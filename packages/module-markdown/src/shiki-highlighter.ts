@@ -1,0 +1,105 @@
+import type { HighlighterCore, LanguageRegistration } from 'shiki/core';
+
+type LangLoader = () => Promise<{ default: LanguageRegistration[] }>;
+
+const LANG_LOADERS: Record<string, LangLoader> = {
+  typescript: () => import('shiki/langs/typescript.mjs'),
+  javascript: () => import('shiki/langs/javascript.mjs'),
+  tsx: () => import('shiki/langs/tsx.mjs'),
+  jsx: () => import('shiki/langs/jsx.mjs'),
+  rust: () => import('shiki/langs/rust.mjs'),
+  python: () => import('shiki/langs/python.mjs'),
+  json: () => import('shiki/langs/json.mjs'),
+  bash: () => import('shiki/langs/bash.mjs'),
+  powershell: () => import('shiki/langs/powershell.mjs'),
+  sql: () => import('shiki/langs/sql.mjs'),
+  css: () => import('shiki/langs/css.mjs'),
+  html: () => import('shiki/langs/html.mjs'),
+  markdown: () => import('shiki/langs/markdown.mjs'),
+  yaml: () => import('shiki/langs/yaml.mjs'),
+  go: () => import('shiki/langs/go.mjs'),
+  java: () => import('shiki/langs/java.mjs'),
+  c: () => import('shiki/langs/c.mjs'),
+  cpp: () => import('shiki/langs/cpp.mjs'),
+  diff: () => import('shiki/langs/diff.mjs'),
+  toml: () => import('shiki/langs/toml.mjs'),
+};
+
+const LANG_ALIAS: Record<string, string> = {
+  ts: 'typescript',
+  js: 'javascript',
+  rs: 'rust',
+  py: 'python',
+  sh: 'bash',
+  shell: 'bash',
+  md: 'markdown',
+  yml: 'yaml',
+};
+
+let highlighterPromise: Promise<HighlighterCore> | null = null;
+const loadedLangs = new Set<string>();
+const pendingLangLoads = new Map<string, Promise<void>>();
+
+async function getHighlighterInstance(): Promise<HighlighterCore> {
+  if (!highlighterPromise) {
+    highlighterPromise = Promise.all([
+      import('shiki/core'),
+      import('shiki/engine/javascript'),
+      import('shiki/themes/github-light.mjs'),
+      import('shiki/themes/github-dark.mjs'),
+    ])
+      .then(([{ createHighlighterCore }, { createJavaScriptRegexEngine }, githubLight, githubDark]) =>
+        createHighlighterCore({
+          themes: [githubLight.default, githubDark.default],
+          langs: [],
+          engine: createJavaScriptRegexEngine(),
+        })
+      )
+      .catch((err) => {
+        highlighterPromise = null;
+        throw err;
+      });
+  }
+  return highlighterPromise;
+}
+
+async function ensureLanguageLoaded(highlighter: HighlighterCore, lang: string): Promise<void> {
+  if (loadedLangs.has(lang)) return;
+  let inflight = pendingLangLoads.get(lang);
+  if (!inflight) {
+    const loader = LANG_LOADERS[lang];
+    if (!loader) return;
+    inflight = loader()
+      .then((mod) => highlighter.loadLanguage(mod.default))
+      .then(() => {
+        loadedLangs.add(lang);
+      })
+      .finally(() => {
+        pendingLangLoads.delete(lang);
+      });
+    pendingLangLoads.set(lang, inflight);
+  }
+  await inflight;
+}
+
+export async function highlightCodeWithShiki(
+  code: string,
+  rawLang: string,
+  colorScheme: 'light' | 'dark'
+): Promise<string | null> {
+  const normalized = rawLang.trim().toLowerCase();
+  if (!normalized) return null;
+  const lang = LANG_ALIAS[normalized] ?? normalized;
+  if (!(lang in LANG_LOADERS)) return null;
+
+  try {
+    const highlighter = await getHighlighterInstance();
+    await ensureLanguageLoaded(highlighter, lang);
+    return highlighter.codeToHtml(code, {
+      lang,
+      theme: colorScheme === 'dark' ? 'github-dark' : 'github-light',
+    });
+  } catch {
+    return null;
+  }
+}

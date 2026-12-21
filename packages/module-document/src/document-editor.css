@@ -1,0 +1,407 @@
+@import "katex/dist/katex.min.css";
+
+/* ============================================================================
+   Sedge Rich Document Module (Tiptap + ProseMirror MIT Extensions)
+   ============================================================================ */
+
+.sedge-rt-editor .ProseMirror {
+  outline: none;
+  min-height: 360px;
+  caret-color: var(--doc-fg, var(--fg-primary));
+}
+
+.sedge-rt-editor .ProseMirror p.is-editor-empty:first-child::before,
+.sedge-rt-editor .ProseMirror .is-empty[data-placeholder]:not([data-placeholder=""])::before {
+  content: attr(data-placeholder);
+  float: left;
+  color: var(--fg-muted);
+  opacity: 0.55;
+  pointer-events: none;
+  height: 0;
+}
+
+/* 左侧块按钮悬停或点击时的整块颜色高亮提示 */
+.sedge-rt-editor .ProseMirror > .sedge-block-active-highlight {
+  background-color: color-mix(in srgb, var(--doc-accent, var(--accent)) 10%, transparent);
+  border-radius: 6px;
+  box-shadow: -6px 0 0 0 color-mix(in srgb, var(--doc-accent, var(--accent)) 10%, transparent),
+    6px 0 0 0 color-mix(in srgb, var(--doc-accent, var(--accent)) 10%, transparent);
+  transition: background-color 120ms ease, box-shadow 120ms ease;
+}
+
+/* 普通有序 / 无序列表：顶层均无额外缩进，使用 Grid 布局避免占位符重叠并精确控制符号与文字间距 */
+.sedge-rt-editor .ProseMirror ol,
+.sedge-rt-editor .ProseMirror ul:not([data-type="taskList"]) {
+  list-style: none !important;
+  padding-left: 0 !important;
+}
+
+.sedge-rt-editor .ProseMirror ol {
+  counter-reset: sedge-ol;
+}
+
+.sedge-rt-editor .ProseMirror ol ol {
+  counter-reset: sedge-ol-alpha;
+  padding-left: 1.5em !important;
+}
+
+.sedge-rt-editor .ProseMirror ol ol ol {
+  counter-reset: sedge-ol-roman;
+  padding-left: 1.5em !important;
+}
+
+.sedge-rt-editor .ProseMirror ul:not([data-type="taskList"]) ul:not([data-type="taskList"]) {
+  padding-left: 1.5em !important;
+}
+
+.sedge-rt-editor .ProseMirror ol > li,
+.sedge-rt-editor .ProseMirror ul:not([data-type="taskList"]) > li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 0.42em;
+  align-items: baseline;
+  margin-bottom: var(--doc-list-spacing, 0.35em);
+}
+
+.sedge-rt-editor .ProseMirror ol > li::before,
+.sedge-rt-editor .ProseMirror ul:not([data-type="taskList"]) > li::before {
+  grid-column: 1;
+  grid-row: 1;
+  color: var(--doc-accent, var(--fg-secondary));
+  font-size: 0.88em;
+  font-weight: 500;
+  line-height: inherit;
+  user-select: none;
+  white-space: nowrap;
+}
+
+.sedge-rt-editor .ProseMirror ol > li {
+  counter-increment: sedge-ol;
+}
+
+.sedge-rt-editor .ProseMirror ol > li::before {
+  content: counter(sedge-ol) ".";
+}
+
+.sedge-rt-editor .ProseMirror ol ol > li {
+  counter-increment: sedge-ol-alpha;
+}
+
+.sedge-rt-editor .ProseMirror ol ol > li::before {
+  content: counter(sedge-ol-alpha, lower-alpha) ".";
+}
+
+.sedge-rt-editor .ProseMirror ol ol ol > li {
+  counter-increment: sedge-ol-roman;
+}
+
+.sedge-rt-editor .ProseMirror ol ol ol > li::before {
+  content: counter(sedge-ol-roman, lower-roman) ".";
+}
+
+.sedge-rt-editor .ProseMirror ul:not([data-type="taskList"]) > li::before {
+  content: "•";
+  font-size: 1em;
+}
+
+.sedge-rt-editor .ProseMirror ol > li > *,
+.sedge-rt-editor .ProseMirror ul:not([data-type="taskList"]) > li > * {
+  grid-column: 2;
+  min-width: 0;
+}
+
+.sedge-rt-editor .ProseMirror ol li > p,
+.sedge-rt-editor .ProseMirror ul:not([data-type="taskList"]) li > p {
+  margin-top: 0;
+  margin-bottom: 0;
+}
+
+/* 任务列表：每条待办独立成块，复选框与首行文字水平居中对齐，间距紧凑 */
+:root .doc-theme-article.sedge-rt-editor ul[data-type="taskList"],
+.sedge-rt-editor ul[data-type="taskList"] {
+  list-style: none !important;
+  padding-left: 0 !important;
+  margin-top: 2px !important;
+  margin-bottom: 2px !important;
+}
+
+:root .doc-theme-article.sedge-rt-editor ul[data-type="taskList"] li,
+.sedge-rt-editor ul[data-type="taskList"] li {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6em;
+  margin-top: 0 !important;
+  margin-bottom: 0 !important;
+  padding: 3px 6px;
+  margin-left: -6px;
+  border-radius: 6px;
+  transition: background-color 120ms ease;
+}
+
+:root .doc-theme-article.sedge-rt-editor ul[data-type="taskList"] li:hover,
+.sedge-rt-editor ul[data-type="taskList"] li:hover {
+  background-color: var(--bg-hover);
+}
+
+.sedge-rt-editor ul[data-type="taskList"] li > label {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 1lh;
+  min-height: 1.5em;
+  margin: 0;
+  padding: 0;
+  cursor: pointer;
+  user-select: none;
+}
+
+.sedge-rt-editor ul[data-type="taskList"] li > label > span {
+  display: none;
+}
+
+.sedge-rt-editor ul[data-type="taskList"] li > label > input[type="checkbox"] {
+  appearance: none;
+  -webkit-appearance: none;
+  display: block;
+  width: 17px;
+  height: 17px;
+  margin: 0;
+  border: 1.5px solid color-mix(in srgb, var(--doc-fg, var(--fg-primary)) 48%, transparent);
+  border-radius: 4.5px;
+  background-color: transparent;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.sedge-rt-editor ul[data-type="taskList"] li > label > input[type="checkbox"]:hover {
+  border-color: var(--doc-accent, var(--accent));
+}
+
+.sedge-rt-editor ul[data-type="taskList"] li > label > input[type="checkbox"]:checked {
+  background-color: var(--doc-accent, var(--accent));
+  border-color: var(--doc-accent, var(--accent));
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M2.5 6.2L5 8.7L9.5 3.5' stroke='white' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: 11px 11px;
+}
+
+:root .doc-theme-article.sedge-rt-editor ul[data-type="taskList"] li > div,
+.sedge-rt-editor ul[data-type="taskList"] li > div {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+:root .doc-theme-article.sedge-rt-editor ul[data-type="taskList"] li > div > p,
+.sedge-rt-editor ul[data-type="taskList"] li > div > p {
+  margin-top: 0 !important;
+  margin-bottom: 0 !important;
+}
+
+:root .doc-theme-article.sedge-rt-editor ul[data-type="taskList"] li > div > ul[data-type="taskList"],
+.sedge-rt-editor ul[data-type="taskList"] li > div > ul[data-type="taskList"] {
+  padding-left: 1.4em !important;
+  margin-top: 2px !important;
+}
+
+.sedge-rt-editor ul[data-type="taskList"] li[data-checked="true"] > div {
+  text-decoration: line-through;
+  opacity: 0.6;
+}
+
+/* Callout 提示块 */
+.sedge-rt-callout {
+  margin: 1em 0;
+  border-radius: 9px;
+  border: 1px solid var(--border-subtle);
+  border-left-width: 3px;
+  background: color-mix(in srgb, var(--doc-quote-bg, var(--bg-muted)) 85%, transparent);
+  overflow: hidden;
+}
+
+.sedge-rt-callout-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.45em 0.9em;
+  font-size: 0.85em;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.sedge-rt-callout-body {
+  padding: 0.65em 0.95em;
+}
+.sedge-rt-callout-body p:last-child {
+  margin-bottom: 0;
+}
+
+.sedge-rt-callout-note {
+  border-left-color: #3b82f6;
+}
+.sedge-rt-callout-tip {
+  border-left-color: #10b981;
+}
+.sedge-rt-callout-important {
+  border-left-color: #8b5cf6;
+}
+.sedge-rt-callout-warning {
+  border-left-color: #f59e0b;
+}
+.sedge-rt-callout-caution {
+  border-left-color: #ef4444;
+}
+
+/* 飞书风格高亮块（> 🐵 文本内容） */
+.sedge-rt-highlight {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 0.75em 0;
+  padding: 14px 16px;
+  border-radius: 10px;
+  border-width: 1px;
+  border-style: solid;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.sedge-rt-highlight-emoji-wrap {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 1lh;
+  min-height: 1.5em;
+  user-select: none;
+}
+
+.sedge-rt-highlight-body {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+:root .doc-theme-article.sedge-rt-editor .sedge-rt-highlight-body p:first-child,
+.sedge-rt-highlight-body p:first-child {
+  margin-top: 0 !important;
+}
+
+:root .doc-theme-article.sedge-rt-editor .sedge-rt-highlight-body p:last-child,
+.sedge-rt-highlight-body p:last-child {
+  margin-bottom: 0 !important;
+}
+
+/* 折叠详情块 */
+.sedge-rt-details {
+  margin: 1em 0;
+  border-radius: 9px;
+  border: 1px solid var(--border-subtle);
+  background: color-mix(in srgb, var(--bg-muted) 42%, transparent);
+  overflow: hidden;
+}
+
+.sedge-rt-details-header {
+  display: flex;
+  align-items: center;
+  gap: 0.4em;
+  padding: 0.55em 0.8em;
+}
+
+.sedge-rt-details-body {
+  padding: 0.2em 1em 0.8em 2.1em;
+  border-top: 1px solid var(--border-subtle);
+}
+.sedge-rt-details-body p:last-child {
+  margin-bottom: 0;
+}
+
+/* 数学公式块 */
+.sedge-rt-math {
+  margin: 1em 0;
+  border-radius: 9px;
+  border: 1px solid var(--border-subtle);
+  background: color-mix(in srgb, var(--doc-code-bg, var(--bg-muted)) 70%, transparent);
+  overflow: hidden;
+}
+
+/* 图片块 */
+.sedge-rt-image-figure {
+  margin: 1.15em 0;
+}
+
+/* 行内文档引用胶囊 */
+.sedge-rt-docref {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px;
+  margin: 0 2px;
+  border-radius: 5px;
+  border: 1px solid color-mix(in srgb, var(--doc-accent, var(--accent)) 28%, transparent);
+  background: color-mix(in srgb, var(--doc-accent, var(--accent)) 10%, transparent);
+  color: var(--doc-accent, var(--accent));
+  font-size: 0.92em;
+  font-weight: 500;
+  line-height: 1.45;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+
+.sedge-rt-docref:hover {
+  background: color-mix(in srgb, var(--doc-accent, var(--accent)) 18%, transparent);
+}
+
+/* 代码块 */
+.sedge-rt-codeblock {
+  margin: 1.1em 0;
+  border-radius: var(--doc-code-radius, 8px);
+  border: 1px solid var(--doc-code-border, var(--border-subtle));
+  background: var(--doc-code-bg, var(--bg-muted));
+  overflow: hidden;
+}
+
+.sedge-rt-codeblock-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.35em 0.75em;
+  border-bottom: 1px solid var(--doc-code-border, var(--border-subtle));
+  color: var(--fg-muted);
+  font-family: var(--font-ui);
+}
+
+.sedge-rt-codeblock-shiki pre {
+  margin: 0 !important;
+  border: none !important;
+  border-radius: 0 !important;
+  padding: 0.9em 1.1em !important;
+}
+
+/* 表格选中单元格高亮 */
+.sedge-rt-editor table .selectedCell::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: color-mix(in srgb, var(--doc-accent, var(--accent)) 14%, transparent);
+  pointer-events: none;
+}
+
+.sedge-rt-editor table td,
+.sedge-rt-editor table th {
+  position: relative;
+  min-width: 72px;
+}
+
+/* 块锚点跳转短暂高亮 */
+.sedge-block-highlight {
+  animation: sedgeBlockFlash 1.2s ease;
+}
+
+@keyframes sedgeBlockFlash {
+  0% {
+    background-color: color-mix(in srgb, var(--doc-accent, var(--accent)) 22%, transparent);
+    border-radius: 6px;
+  }
+  100% {
+    background-color: transparent;
+  }
+}

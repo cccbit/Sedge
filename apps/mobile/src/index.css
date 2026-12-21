@@ -1,0 +1,16 @@
+@import "@sedge/ui/theme.css";
+@source "../../../packages/ui/src";
+@source "../../../packages/module-markdown/src";
+@source "../../../packages/module-document/src";
+
+html,
+body,
+#root {
+  height: 100%;
+  height: 100dvh;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  overscroll-behavior: none;
+  -webkit-tap-highlight-color: transparent;
+}

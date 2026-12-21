@@ -1,0 +1,544 @@
+import type {
+  ContentKind,
+  DataAccessAuditEntry,
+  DataAccessScopePolicy,
+  SemanticDocumentView,
+  SemanticOutlineNode,
+  SemanticRelationTriple,
+} from '@sedge/shared-types';
+import { normalizeRelativePath, stripContentExtension } from '../workspace/paths';
+import { resolveRelativeDocLink } from '../workspace/links';
+
+export const DEFAULT_DATA_ACCESS_POLICY: DataAccessScopePolicy = {
+  enabled: false,
+  accessMode: 'read-only',
+  allowedPathPrefixes: [],
+  deniedPathPrefixes: [],
+  allowExternalCloudTransmission: false,
+};
+
+/**
+ * 受控数据访问安全网关（面向未来 AI 助手与 MCP 适配层）：
+ * - 默认关闭，必须用户显式开启；
+ * - 默认严格只读；
+ * - 黑名单（deniedPathPrefixes）绝对优先于白名单；
+ * - 严格隔离本地调用与外部云端传输边界，并记录访问审计日志。
+ */
+export class DataAccessGuard {
+  constructor(
+    private policy: DataAccessScopePolicy = DEFAULT_DATA_ACCESS_POLICY,
+    private readonly onAudit?: (entry: DataAccessAuditEntry) => void
+  ) {}
+
+  updatePolicy(next: DataAccessScopePolicy): void {
+    this.policy = next;
+  }
+
+  getPolicy(): DataAccessScopePolicy {
+    return this.policy;
+  }
+
+  canAccessPath(
+    relativePath: string,
+    channel: 'local' | 'mcp' | 'cloud-ai'
+  ): { allowed: boolean; reason?: string } {
+    if (!this.policy.enabled) {
+      return { allowed: false, reason: '工作空间 AI / 外部数据访问开关尚未开启' };
+    }
+    if (channel === 'cloud-ai' && !this.policy.allowExternalCloudTransmission) {
+      return { allowed: false, reason: '尚未授权将本地笔记内容发送至外部云端 AI 服务' };
+    }
+
+    let normalized: string;
+    try {
+      normalized = normalizeRelativePath(relativePath).normalize('NFC');
+    } catch {
+      return { allowed: false, reason: `非法路径格式 (${relativePath})` };
+    }
+    const normalizedFolded = normalized.toLowerCase();
+
+    for (const denied of this.policy.deniedPathPrefixes) {
+      if (!denied.trim()) continue;
+      const cleanDenied = normalizeRelativePath(denied).normalize('NFC');
+      if (!cleanDenied) {
+        return { allowed: false, reason: `路径位于禁止访问范围 (${denied})` };
+      }
+      const deniedFolded = cleanDenied.toLowerCase();
+      if (normalizedFolded === deniedFolded || normalizedFolded.startsWith(`${deniedFolded}/`)) {
+        return { allowed: false, reason: `路径位于禁止访问范围 (${cleanDenied})` };
+      }
+    }
+
+    const effectiveAllowed = this.policy.allowedPathPrefixes
+      .map((a) => a.trim())
+      .filter(Boolean);
+    if (effectiveAllowed.length > 0) {
+      const matched = effectiveAllowed.some((allowed) => {
+        const cleanAllowed = normalizeRelativePath(allowed).normalize('NFC');
+        if (!cleanAllowed) return true;
+        const allowedFolded = cleanAllowed.toLowerCase();
+        return (
+          normalizedFolded === allowedFolded || normalizedFolded.startsWith(`${allowedFolded}/`)
+        );
+      });
+      if (!matched) {
+        return { allowed: false, reason: '路径不在已授权的访问白名单内' };
+      }
+    }
+
+    return { allowed: true };
+  }
+
+  assertReadAccess(params: {
+    relativePaths: string[];
+    callerId: string;
+    channel: 'local' | 'mcp' | 'cloud-ai';
+    action: 'list' | 'read' | 'search';
+  }): void {
+    const deny = (reason: string): never => {
+      this.onAudit?.({
+        timestamp: new Date().toISOString(),
+        callerId: params.callerId,
+        channel: params.channel,
+        action: params.action,
+        targetPaths: params.relativePaths,
+        granted: false,
+        reason,
+      });
+      throw new Error(`数据访问被安全网关拒绝: ${reason}`);
+    };
+
+    if (!this.policy.enabled) {
+      deny('工作空间 AI / 外部数据访问开关尚未开启');
+    }
+    if (params.channel === 'cloud-ai' && !this.policy.allowExternalCloudTransmission) {
+      deny('尚未授权将本地笔记内容发送至外部云端 AI 服务');
+    }
+
+    for (const p of params.relativePaths) {
+      const verdict = this.canAccessPath(p, params.channel);
+      if (!verdict.allowed) {
+        deny(verdict.reason ?? '路径访问被策略拒绝');
+      }
+    }
+
+    this.onAudit?.({
+      timestamp: new Date().toISOString(),
+      callerId: params.callerId,
+      channel: params.channel,
+      action: params.action,
+      targetPaths: params.relativePaths,
+      granted: true,
+    });
+  }
+}
+
+/**
+ * 标准化五类内容语义提取器（脱离编辑器 UI，为全文检索索引与未来 AI/MCP 上下文组装提供统一视图）
+ */
+export function extractSemanticDocumentView(
+  relativePath: string,
+  contentKind: ContentKind,
+  rawContent: string
+): SemanticDocumentView {
+  const cleanRel = relativePath.replace(/\\/g, '/');
+  const fileName = cleanRel.split('/').pop() ?? cleanRel;
+  const fallbackTitle = stripContentExtension(fileName);
+
+  if (contentKind === 'markdown') {
+    const outline: SemanticOutlineNode[] = [];
+    const tags = new Set<string>();
+    const links = new Set<string>();
+    const frontmatter: Record<string, unknown> = {};
+
+    const lines = rawContent.split(/\r?\n/);
+    let startLine = 0;
+    if (lines[0]?.trim() === '---') {
+      let endIdx = -1;
+      for (let i = 1; i < lines.length; i += 1) {
+        if (lines[i]?.trim() === '---') {
+          endIdx = i;
+          break;
+        }
+      }
+      if (endIdx > 0) {
+        let activeListKey: string | null = null;
+        for (let i = 1; i < endIdx; i += 1) {
+          const rawLine = lines[i]!;
+          const trimmedLine = rawLine.trim();
+          const listItemMatch = /^-\s+(.+)$/.exec(trimmedLine);
+          if (listItemMatch && activeListKey) {
+            const itemVal = listItemMatch[1]!.trim().replace(/^['"]|['"]$/g, '');
+            if (itemVal) {
+              const prev = Array.isArray(frontmatter[activeListKey])
+                ? (frontmatter[activeListKey] as string[])
+                : [];
+              prev.push(itemVal);
+              frontmatter[activeListKey] = prev;
+              if (activeListKey === 'tags') tags.add(itemVal);
+            }
+            continue;
+          }
+          const kv = /^([a-zA-Z0-9_-]+)\s*:\s*(.*)$/.exec(trimmedLine);
+          if (kv) {
+            const key = kv[1]!;
+            const val = kv[2]!.trim();
+            if (val.startsWith('[') && val.endsWith(']')) {
+              const items = val
+                .slice(1, -1)
+                .split(',')
+                .map((s) => s.trim().replace(/^['"]|['"]$/g, ''))
+                .filter(Boolean);
+              frontmatter[key] = items;
+              if (key === 'tags') items.forEach((t) => tags.add(t));
+              activeListKey = null;
+            } else if (val) {
+              frontmatter[key] = val.replace(/^['"]|['"]$/g, '');
+              if (key === 'tags') tags.add(String(frontmatter[key]));
+              activeListKey = null;
+            } else {
+              activeListKey = key;
+            }
+          } else {
+            activeListKey = null;
+          }
+        }
+        startLine = endIdx + 1;
+      }
+    }
+
+    let fenceChar: string | null = null;
+    let fenceLen = 0;
+    for (let i = startLine; i < lines.length; i += 1) {
+      const line = lines[i]!;
+      const fenceMatch = /^(`{3,}|~{3,})/.exec(line.trim());
+      if (fenceMatch) {
+        const marker = fenceMatch[1]!;
+        if (!fenceChar) {
+          fenceChar = marker[0]!;
+          fenceLen = marker.length;
+        } else if (marker[0] === fenceChar && marker.length >= fenceLen && line.trim().length === marker.length) {
+          fenceChar = null;
+          fenceLen = 0;
+        }
+        continue;
+      }
+      if (fenceChar) continue;
+
+      const headingMatch = /^(#{1,6})\s+(.+?)\s*$/.exec(line);
+      if (headingMatch) {
+        outline.push({
+          level: headingMatch[1]!.length,
+          text: headingMatch[2]!,
+          anchorId: `line-${i + 1}`,
+        });
+      }
+      for (const tagMatch of line.matchAll(/(?:^|\s)#([\p{L}\p{N}_/-]+)/gu)) {
+        if (tagMatch[1]) tags.add(tagMatch[1]);
+      }
+      for (const wikiMatch of line.matchAll(/\[\[([^\]|]+)(?:\|[^\]]+)?\]\]/g)) {
+        if (wikiMatch[1]) links.add(wikiMatch[1].trim());
+      }
+      for (const mdLinkMatch of line.matchAll(/(?<!!)\[[^\]]+\]\(([^)\s]+)\)/g)) {
+        const href = mdLinkMatch[1];
+        if (!href) continue;
+        const resolved = resolveRelativeDocLink(relativePath, href);
+        if (resolved) links.add(resolved);
+      }
+    }
+
+    return {
+      relativePath,
+      title: outline[0]?.level === 1 ? outline[0].text : fallbackTitle,
+      contentKind,
+      plainText: rawContent,
+      outline,
+      tags: Array.from(tags),
+      links: Array.from(links),
+      metadata: Object.keys(frontmatter).length > 0 ? { frontmatter } : {},
+    };
+  }
+
+  try {
+    const parsed = JSON.parse(rawContent) as Record<string, unknown>;
+    const title = typeof parsed.title === 'string' && parsed.title.trim() ? parsed.title : fallbackTitle;
+
+    if (contentKind === 'canvas') {
+      const elements = (parsed.elements ?? {}) as Record<string, Record<string, unknown>>;
+      const textParts: string[] = [];
+      const outline: SemanticOutlineNode[] = [];
+      const links = new Set<string>();
+      const relations: SemanticRelationTriple[] = [];
+
+      const getElText = (el: Record<string, unknown> | undefined): string => {
+        if (!el) return '';
+        if (typeof el.text === 'string' && el.text.trim()) return el.text.trim();
+        if (typeof el.title === 'string' && el.title.trim()) return el.title.trim();
+        return '';
+      };
+
+      for (const el of Object.values(elements)) {
+        if (el.type === 'section' && typeof el.title === 'string' && el.title.trim()) {
+          outline.push({ level: 1, text: el.title.trim(), anchorId: String(el.id ?? '') });
+          textParts.push(`[分区] ${el.title.trim()}`);
+        } else if (el.type === 'doc-ref') {
+          if (typeof el.targetPath === 'string' && el.targetPath.trim()) {
+            links.add(el.targetPath.trim());
+          }
+          if (typeof el.title === 'string' && el.title.trim()) {
+            textParts.push(`[文档引用] ${el.title.trim()}`);
+          }
+        } else if (el.type === 'connector') {
+          const startId = (el.startBinding as Record<string, unknown> | undefined)?.elementId as string | undefined;
+          const endId = (el.endBinding as Record<string, unknown> | undefined)?.elementId as string | undefined;
+          const fromText = startId ? getElText(elements[startId]) : '';
+          const toText = endId ? getElText(elements[endId]) : '';
+          if (fromText && toText) {
+            relations.push({
+              fromLabel: fromText,
+              relationLabel: typeof el.label === 'string' ? el.label : undefined,
+              toLabel: toText,
+            });
+          }
+          if (typeof el.label === 'string' && el.label.trim()) {
+            textParts.push(el.label.trim());
+          }
+        } else if (typeof el.text === 'string' && el.text.trim()) {
+          textParts.push(el.text.trim());
+        }
+      }
+
+      return {
+        relativePath,
+        title,
+        contentKind,
+        plainText: textParts.join('\n'),
+        outline,
+        tags: [],
+        links: Array.from(links),
+        relations,
+        metadata: { elementCount: Object.keys(elements).length },
+      };
+    }
+
+    if (contentKind === 'mindmap') {
+      const nodes = (parsed.nodes ?? {}) as Record<string, Record<string, unknown>>;
+      const rootId = typeof parsed.rootId === 'string' ? parsed.rootId : '';
+      const outline: SemanticOutlineNode[] = [];
+      const textParts: string[] = [];
+      const links = new Set<string>();
+
+      const walk = (id: string, level: number, visited: Set<string>) => {
+        if (!id || visited.has(id)) return;
+        visited.add(id);
+        const node = nodes[id];
+        if (!node) return;
+        const text = typeof node.text === 'string' ? node.text.trim() : '';
+        if (text) {
+          outline.push({ level, text, anchorId: id });
+          textParts.push(`${'  '.repeat(Math.max(0, level - 1))}- ${text}`);
+        }
+        if (typeof node.note === 'string' && node.note.trim()) {
+          textParts.push(`${'  '.repeat(level)}备注: ${node.note.trim()}`);
+        }
+        if (typeof node.docLink === 'string' && node.docLink.trim()) {
+          links.add(node.docLink.trim());
+        }
+        const children = Array.isArray(node.childrenIds) ? (node.childrenIds as string[]) : [];
+        for (const childId of children) {
+          walk(childId, level + 1, visited);
+        }
+      };
+      walk(rootId, 1, new Set());
+
+      const rawRelations = Array.isArray(parsed.relations) ? parsed.relations : [];
+      const relations: SemanticRelationTriple[] = [];
+      for (const r of rawRelations) {
+        if (!r || typeof r !== 'object') continue;
+        const rec = r as Record<string, unknown>;
+        const fromText = typeof nodes[String(rec.fromNodeId)]?.text === 'string' ? String(nodes[String(rec.fromNodeId)]?.text) : '';
+        const toText = typeof nodes[String(rec.toNodeId)]?.text === 'string' ? String(nodes[String(rec.toNodeId)]?.text) : '';
+        if (fromText && toText) {
+          relations.push({
+            fromLabel: fromText,
+            relationLabel: typeof rec.label === 'string' ? rec.label : undefined,
+            toLabel: toText,
+          });
+        }
+      }
+
+      return {
+        relativePath,
+        title,
+        contentKind,
+        plainText: textParts.join('\n'),
+        outline,
+        tags: [],
+        links: Array.from(links),
+        relations: relations.length > 0 ? relations : undefined,
+        metadata: { nodeCount: Object.keys(nodes).length },
+      };
+    }
+
+    if (contentKind === 'database') {
+      const schemaObj =
+        parsed.schema && typeof parsed.schema === 'object' && !Array.isArray(parsed.schema)
+          ? (parsed.schema as Record<string, unknown>)
+          : parsed;
+      const dbTitle =
+        typeof schemaObj.title === 'string' && schemaObj.title.trim()
+          ? schemaObj.title.trim()
+          : title;
+      const columns = Array.isArray(schemaObj.columns)
+        ? (schemaObj.columns as Array<Record<string, unknown>>)
+        : [];
+      const colNameById = new Map<string, string>();
+      const optionLabelByCol = new Map<string, Map<string, string>>();
+      for (const col of columns) {
+        if (typeof col?.id === 'string') {
+          colNameById.set(col.id, typeof col.name === 'string' ? col.name : col.id);
+          if (Array.isArray(col.options)) {
+            const optMap = new Map<string, string>();
+            for (const opt of col.options as Array<Record<string, unknown>>) {
+              if (typeof opt?.id === 'string' && typeof opt?.label === 'string') {
+                optMap.set(opt.id, opt.label);
+              }
+            }
+            optionLabelByCol.set(col.id, optMap);
+          }
+        }
+      }
+
+      const records = Array.isArray(parsed.records)
+        ? (parsed.records as Array<Record<string, unknown>>)
+        : [];
+      const textParts: string[] = [];
+      const links = new Set<string>();
+      const tags = new Set<string>();
+      const outline: SemanticOutlineNode[] = columns
+        .filter((c) => typeof c?.name === 'string' && c.name.trim())
+        .map((c) => ({ level: 2, text: String(c.name).trim(), anchorId: String(c.id ?? '') }));
+
+      for (const rec of records) {
+        if (!rec || typeof rec !== 'object') continue;
+        const values = rec.values;
+        if (!values || typeof values !== 'object' || Array.isArray(values)) continue;
+        const pairs: string[] = [];
+        for (const [colId, val] of Object.entries(values as Record<string, unknown>)) {
+          if (val === null || val === undefined || val === '') continue;
+          const colLabel = colNameById.get(colId) ?? colId;
+          const optMap = optionLabelByCol.get(colId);
+          if (Array.isArray(val)) {
+            const rendered = val
+              .map((item) => {
+                const s = String(item).trim();
+                if (/\.(?:md|doc\.json|canvas\.json|mindmap\.json|table)$/i.test(s)) {
+                  links.add(s);
+                }
+                return optMap?.get(s) ?? s;
+              })
+              .filter(Boolean)
+              .join(', ');
+            if (rendered) pairs.push(`${colLabel}: ${rendered}`);
+          } else {
+            const strVal = optMap?.get(String(val)) ?? String(val).trim();
+            if (strVal) {
+              pairs.push(`${colLabel}: ${strVal}`);
+              for (const tagMatch of strVal.matchAll(/(?:^|\s)#([\p{L}\p{N}_/-]+)/gu)) {
+                if (tagMatch[1]) tags.add(tagMatch[1]);
+              }
+            }
+          }
+        }
+        if (pairs.length > 0) {
+          textParts.push(pairs.join(' | '));
+        }
+      }
+
+      return {
+        relativePath,
+        title: dbTitle,
+        contentKind,
+        plainText: textParts.join('\n'),
+        outline,
+        tags: Array.from(tags),
+        links: Array.from(links),
+        metadata: {
+          schemaVersion: schemaObj.schemaVersion ?? parsed.schemaVersion,
+          columnCount: columns.length,
+          recordCount: records.length,
+        },
+      };
+    }
+
+    // document JSON 通用纯文本递归抽取（带递归深度上限保护）
+    const collectedTexts: string[] = [];
+    const outline: SemanticOutlineNode[] = [];
+    const links = new Set<string>();
+    const tags = new Set<string>();
+    const collect = (node: unknown, depth: number) => {
+      if (!node || typeof node !== 'object' || depth > 32) return;
+      if (Array.isArray(node)) {
+        for (const item of node) collect(item, depth + 1);
+        return;
+      }
+      const record = node as Record<string, unknown>;
+      const attrs = (record.attrs ?? undefined) as Record<string, unknown> | undefined;
+      if (record.type === 'heading' && Array.isArray(record.content)) {
+        const headingText = record.content
+          .map((c) => (typeof (c as Record<string, unknown>).text === 'string' ? (c as Record<string, unknown>).text : ''))
+          .join('');
+        const level = Number(attrs?.level ?? 1);
+        const blockId = typeof attrs?.blockId === 'string' ? attrs.blockId : undefined;
+        if (headingText.trim()) {
+          outline.push({ level, text: headingText.trim(), anchorId: blockId });
+        }
+      }
+      if (record.type === 'docRef' && attrs) {
+        const targetPath = typeof attrs.targetPath === 'string' ? attrs.targetPath.trim() : '';
+        const label = typeof attrs.label === 'string' ? attrs.label.trim() : '';
+        if (targetPath) links.add(targetPath);
+        if (label) collectedTexts.push(label);
+      }
+      if (record.type === 'mathBlock' && attrs && typeof attrs.latex === 'string' && attrs.latex.trim()) {
+        collectedTexts.push(attrs.latex.trim());
+      }
+      if (record.type === 'sedgeImage' && attrs && typeof attrs.caption === 'string' && attrs.caption.trim()) {
+        collectedTexts.push(attrs.caption.trim());
+      }
+      if (typeof record.text === 'string' && record.text.trim()) {
+        const txt = record.text.trim();
+        collectedTexts.push(txt);
+        for (const tagMatch of txt.matchAll(/(?:^|\s)#([\p{L}\p{N}_/-]+)/gu)) {
+          if (tagMatch[1]) tags.add(tagMatch[1]);
+        }
+      }
+      for (const value of Object.values(record)) {
+        if (typeof value === 'object' && value !== null) collect(value, depth + 1);
+      }
+    };
+    collect(parsed, 0);
+
+    return {
+      relativePath,
+      title,
+      contentKind,
+      plainText: collectedTexts.join('\n'),
+      outline,
+      tags: Array.from(tags),
+      links: Array.from(links),
+      metadata: { schemaVersion: parsed.schemaVersion },
+    };
+  } catch {
+    return {
+      relativePath,
+      title: fallbackTitle,
+      contentKind,
+      plainText: rawContent,
+      outline: [],
+      tags: [],
+      links: [],
+      metadata: {},
+    };
+  }
+}

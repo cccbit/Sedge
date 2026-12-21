@@ -1,0 +1,17 @@
+node_modules/
+dist/
+build/
+.turbo/
+*.log
+.DS_Store
+Thumbs.db
+
+# Rust / Tauri
+apps/desktop/src-tauri/target/
+apps/desktop/src-tauri/gen/
+
+# Local test vaults
+.sedge-dev-vault/
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal

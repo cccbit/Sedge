@@ -1,0 +1,488 @@
+@import "tailwindcss";
+
+@theme inline {
+  --font-sans: var(--font-ui);
+}
+
+/* ============================================================================
+   Sedge Design System Tokens (应用主题层 - App Theme)
+   仅控制软件外壳界面，与文档排版主题 (.doc-theme-scope) 严格分离。
+   ============================================================================ */
+
+:root {
+  color-scheme: light;
+  --font-ui: "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei UI", "Noto Sans SC", sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Code", "SF Mono", Consolas, monospace;
+  --font-size-ui: 16px;
+
+  /* 浅色应用外壳：低噪微暖云母灰分层 */
+  --bg-app: #f5f5f7;
+  --bg-sidebar: #f3f4f6;
+  --bg-sidebar-glass: rgba(244, 245, 247, 0.72);
+  --sidebar-glass-highlight: rgba(255, 255, 255, 0.6);
+  --sidebar-icon: #111111;
+  --bg-surface: #ffffff;
+  --bg-elevated: #ffffff;
+  --bg-muted: #eceef1;
+  --bg-hover: rgba(15, 23, 42, 0.045);
+  --bg-active: rgba(15, 23, 42, 0.08);
+
+  --fg-primary: #181a1f;
+  --fg-secondary: #4e5562;
+  --fg-muted: #848c9a;
+  --fg-disabled: #b4bac5;
+
+  --border-subtle: rgba(15, 23, 42, 0.07);
+  --border-default: rgba(15, 23, 42, 0.12);
+  --border-strong: rgba(15, 23, 42, 0.2);
+
+  --accent: #3b66f5;
+  --accent-hover: #2d56e2;
+  --accent-soft: rgba(59, 102, 245, 0.1);
+  --accent-fg: #ffffff;
+
+  --danger: #d94343;
+  --danger-soft: rgba(217, 67, 67, 0.1);
+  --success: #2a9464;
+  --warning: #c88224;
+
+  /* 五类内容模块低饱和度识别色 */
+  --kind-markdown: #4b6584;
+  --kind-document: #3b66f5;
+  --kind-database: #c47d20;
+  --kind-canvas: #7c52c9;
+  --kind-mindmap: #258a66;
+
+  --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.05);
+  --shadow-md: 0 6px 20px -4px rgba(15, 23, 42, 0.1), 0 2px 6px -2px rgba(15, 23, 42, 0.05);
+  --shadow-xl: 0 18px 44px -10px rgba(15, 23, 42, 0.18), 0 6px 16px -6px rgba(15, 23, 42, 0.08);
+
+  --scrollbar-thumb: rgba(15, 23, 42, 0.24);
+  --scrollbar-track: transparent;
+  accent-color: var(--accent);
+}
+
+:root[data-app-theme="dark"] {
+  color-scheme: dark;
+
+  /* 深色应用外壳：深邃石墨灰阶，杜绝刺眼纯黑 */
+  --bg-app: #111215;
+  --bg-sidebar: #14161a;
+  --bg-sidebar-glass: rgba(24, 26, 31, 0.74);
+  --sidebar-glass-highlight: rgba(255, 255, 255, 0.08);
+  --sidebar-icon: #eceef2;
+  --bg-surface: #181a1f;
+  --bg-elevated: #20232a;
+  --bg-muted: #22262f;
+  --bg-hover: rgba(255, 255, 255, 0.055);
+  --bg-active: rgba(255, 255, 255, 0.095);
+
+  --fg-primary: #eceef2;
+  --fg-secondary: #a5acb8;
+  --fg-muted: #6e7685;
+  --fg-disabled: #49505e;
+
+  --border-subtle: rgba(255, 255, 255, 0.075);
+  --border-default: rgba(255, 255, 255, 0.13);
+  --border-strong: rgba(255, 255, 255, 0.22);
+
+  --accent: #6d93ff;
+  --accent-hover: #83a4ff;
+  --accent-soft: rgba(109, 147, 255, 0.15);
+  --accent-fg: #0f1320;
+
+  --danger: #f06565;
+  --danger-soft: rgba(240, 101, 101, 0.14);
+  --success: #4bc18b;
+  --warning: #e5a54b;
+
+  --kind-markdown: #8da5c4;
+  --kind-document: #7498ff;
+  --kind-database: #e2a44c;
+  --kind-canvas: #b18ef0;
+  --kind-mindmap: #52bd95;
+
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-md: 0 8px 24px -4px rgba(0, 0, 0, 0.45), 0 2px 8px rgba(0, 0, 0, 0.3);
+  --shadow-xl: 0 22px 54px -10px rgba(0, 0, 0, 0.65), 0 8px 20px rgba(0, 0, 0, 0.4);
+
+  --scrollbar-thumb: rgba(255, 255, 255, 0.26);
+  --scrollbar-track: transparent;
+  accent-color: var(--accent);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  font-family: var(--font-ui);
+  font-size: var(--font-size-ui);
+  background-color: transparent;
+  color: var(--fg-primary);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  overflow: hidden;
+  user-select: none;
+}
+
+/* 确保所有表单控件、弹窗、下拉菜单与轻提示统一遵循界面字体设置 */
+button,
+input,
+select,
+textarea,
+[data-radix-popper-content-wrapper],
+[role="dialog"],
+[role="menu"],
+[data-sonner-toaster] {
+  font-family: var(--font-ui);
+}
+
+/* 允许编辑与文档阅读区自由选中文本 */
+input,
+textarea,
+[contenteditable="true"],
+.selectable-text {
+  user-select: text;
+}
+
+/* 全局文本选中高亮：统一使用柔和淡蓝色（含行内代码） */
+::selection {
+  background-color: rgba(59, 130, 246, 0.22);
+}
+
+:root[data-app-theme="dark"] ::selection {
+  background-color: rgba(96, 165, 250, 0.3);
+}
+
+.doc-theme-article code::selection,
+.doc-theme-article pre::selection,
+.doc-theme-article pre *::selection {
+  background-color: rgba(59, 130, 246, 0.26);
+}
+
+/* 应用外壳：纯色通透底层（无彩色渐变，透出系统原生毛玻璃材质） */
+.sedge-app-shell {
+  background-color: transparent;
+}
+
+/* 侧边栏纯色毛玻璃材质 */
+.sedge-sidebar-glass {
+  background-color: var(--bg-sidebar-glass);
+  backdrop-filter: blur(24px) saturate(140%);
+  -webkit-backdrop-filter: blur(24px) saturate(140%);
+  box-shadow: inset 0 1px 0 var(--sidebar-glass-highlight);
+}
+
+/* 文档列表滚动容器底部透明渐隐：不加额外模糊层或底色，文字靠近底部「设置」时平滑淡出 */
+.sedge-sidebar-tree-mask {
+  mask-image: linear-gradient(
+    to bottom,
+    black 0%,
+    black calc(100% - 88px),
+    transparent calc(100% - 46px),
+    transparent 100%
+  );
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    black 0%,
+    black calc(100% - 88px),
+    transparent calc(100% - 46px),
+    transparent 100%
+  );
+}
+
+/* 关闭窗口透明度（纯色不透明模式） */
+:root[data-opaque-window="true"],
+:root[data-opaque-window="true"] body,
+:root[data-opaque-window="true"] #root,
+:root[data-opaque-window="true"] .sedge-app-shell {
+  background-color: var(--bg-app);
+}
+
+:root[data-opaque-window="true"] .sedge-sidebar-glass {
+  background-color: var(--bg-sidebar);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: none;
+}
+
+:root[data-doc-font-override="true"] .doc-theme-article,
+:root[data-doc-font-override="true"] .sedge-doc-title-input,
+:root[data-doc-font-override="true"] .sedge-cm-host .cm-content {
+  font-family: var(--sedge-doc-font-override) !important;
+}
+
+:root[data-code-font-override="true"] .doc-theme-article pre,
+:root[data-code-font-override="true"] .doc-theme-article code,
+:root[data-code-font-override="true"] .sedge-cm-host .cm-monospace {
+  font-family: var(--sedge-code-font-override) !important;
+}
+
+/* 设置-外观-文档 排版全局覆盖（正文字号、行高、段间距、默认页宽） */
+:root[data-doc-font-size] .doc-theme-scope,
+:root[data-doc-font-size] .sedge-cm-host .cm-content {
+  font-size: var(--sedge-doc-font-size) !important;
+}
+
+:root[data-doc-line-height] .doc-theme-scope,
+:root[data-doc-line-height] .sedge-cm-host .cm-content {
+  line-height: var(--sedge-doc-line-height) !important;
+}
+
+:root[data-doc-paragraph-spacing] .doc-theme-article p,
+:root[data-doc-paragraph-spacing] .doc-theme-article ul,
+:root[data-doc-paragraph-spacing] .doc-theme-article ol {
+  margin-bottom: var(--sedge-doc-paragraph-spacing) !important;
+}
+
+:root[data-doc-paragraph-spacing] .doc-theme-article li {
+  margin-bottom: var(--sedge-doc-list-spacing, 4px) !important;
+}
+
+:root[data-doc-page-width] .doc-theme-article {
+  max-width: var(--sedge-doc-max-width, 760px);
+}
+
+@keyframes sedge-slide-in-left {
+  from {
+    opacity: 0;
+    transform: translateX(-28px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.sedge-settings-enter {
+  animation: sedge-slide-in-left 200ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* 纤细滚动条（WebView2 / Chromium 直接生效） */
+.sedge-scroll::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+.sedge-scroll::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--scrollbar-thumb) 75%, transparent);
+  border-radius: 999px;
+}
+.sedge-scroll::-webkit-scrollbar-thumb:hover {
+  background: var(--scrollbar-thumb);
+}
+.sedge-scroll::-webkit-scrollbar-track {
+  background: var(--scrollbar-track);
+}
+
+/* ============================================================================
+   独立文档主题作用域 (.doc-theme-scope)
+   完全隔离于软件外壳，支持在深色外壳下锁定浅色纸张主题或反之。
+   ============================================================================ */
+
+.doc-theme-scope {
+  color-scheme: var(--doc-color-scheme, light);
+  background-color: var(--doc-bg, var(--bg-surface));
+  color: var(--doc-fg, var(--fg-primary));
+  accent-color: var(--doc-accent, var(--accent));
+  font-family: var(--doc-font-body, var(--font-ui));
+  font-size: var(--doc-font-size, 15px);
+  font-weight: var(--doc-font-weight-body, 400);
+  line-height: var(--doc-line-height, 1.72);
+  user-select: text;
+}
+
+.doc-theme-article {
+  max-width: var(--doc-max-width, 760px);
+  margin: 0 auto;
+  padding: var(--doc-padding-y, 2.5rem) var(--doc-padding-x, 3rem);
+}
+
+.doc-theme-article h1,
+.doc-theme-article h2,
+.doc-theme-article h3,
+.doc-theme-article h4,
+.doc-theme-article h5 {
+  font-family: var(--doc-font-heading, var(--doc-font-body));
+  font-weight: var(--doc-font-weight-heading, 600);
+  color: var(--doc-heading-color, var(--doc-fg));
+  margin-top: var(--doc-heading-mt, 1.5em);
+  margin-bottom: var(--doc-heading-mb, 0.55em);
+  line-height: 1.32;
+  letter-spacing: -0.015em;
+  text-decoration: none;
+  border-bottom: none;
+}
+
+.sedge-doc-title-input {
+  font-family: var(--doc-font-heading, var(--doc-font-body));
+  font-size: 2.2em;
+  line-height: 1.25;
+}
+
+.sedge-doc-title-input[data-title-style="small"] {
+  font-size: 1.7em;
+}
+
+.doc-theme-article h1 {
+  font-size: 1.85em;
+  margin-top: 0;
+}
+.doc-theme-article h2 {
+  font-size: 1.42em;
+}
+.doc-theme-article h3 {
+  font-size: 1.18em;
+}
+
+.doc-theme-article p {
+  margin-top: 0;
+  margin-bottom: var(--doc-paragraph-spacing, 0.78em);
+}
+
+.doc-theme-article a,
+.doc-theme-article .doc-wikilink {
+  color: var(--doc-accent);
+  text-decoration: none;
+  border-bottom: 1px solid color-mix(in srgb, var(--doc-accent) 35%, transparent);
+  transition: border-color 120ms ease;
+}
+
+.doc-theme-article a:hover,
+.doc-theme-article .doc-wikilink:hover {
+  border-bottom-color: var(--doc-accent);
+}
+
+.doc-theme-article blockquote {
+  margin: 1.1em 0;
+  padding: 0.75em 1.1em;
+  color: var(--doc-quote-fg);
+  background: var(--doc-quote-bg);
+  border-left: 3px solid var(--doc-quote-border);
+  border-radius: 0 6px 6px 0;
+}
+
+.doc-theme-scope[data-quote-style="card"] .doc-theme-article blockquote {
+  border-left: 1px solid var(--doc-quote-border);
+  border: 1px solid var(--doc-quote-border);
+  border-radius: 10px;
+  padding: 0.9em 1.2em;
+}
+
+.doc-theme-scope[data-quote-style="minimal"] .doc-theme-article blockquote {
+  background: transparent;
+  border-left: 2px solid var(--doc-quote-border);
+  padding: 0.25em 0 0.25em 1.1em;
+  font-style: italic;
+}
+
+.doc-theme-article code {
+  font-family: var(--doc-font-mono, var(--font-mono));
+  font-size: 0.88em;
+  background: var(--doc-code-bg);
+  color: var(--doc-code-fg);
+  border: 1px solid var(--doc-code-border);
+  padding: 0.12em 0.38em;
+  border-radius: 4px;
+}
+
+.doc-theme-article pre {
+  font-family: var(--doc-font-mono, var(--font-mono));
+  font-size: 0.87em;
+  background: var(--doc-code-bg);
+  color: var(--doc-code-fg);
+  border: 1px solid var(--doc-code-border);
+  border-radius: var(--doc-code-radius, 8px);
+  padding: 1em 1.15em;
+  overflow-x: auto;
+  margin: 1.1em 0;
+}
+
+.doc-theme-article pre code {
+  border: none;
+  background: transparent;
+  padding: 0;
+}
+
+.doc-theme-article ul:not([data-type="taskList"]) {
+  padding-left: 0;
+  list-style-position: inside;
+  margin: 0.6em 0 var(--doc-paragraph-spacing, 0.78em);
+  list-style-type: disc;
+}
+
+.doc-theme-article ul:not([data-type="taskList"]) ul:not([data-type="taskList"]) {
+  padding-left: 1.5em;
+}
+
+.doc-theme-article ol {
+  padding-left: 0;
+  list-style-position: inside;
+  margin: 0.6em 0 var(--doc-paragraph-spacing, 0.78em);
+  list-style-type: decimal;
+}
+
+.doc-theme-article ol ol {
+  padding-left: 1.5em;
+  list-style-type: lower-alpha;
+}
+
+.doc-theme-article ol ol ol {
+  padding-left: 1.5em;
+  list-style-type: lower-roman;
+}
+
+.doc-theme-scope[data-list-marker="disc"] .doc-theme-article ul {
+  list-style-type: disc;
+}
+.doc-theme-scope[data-list-marker="square"] .doc-theme-article ul {
+  list-style-type: square;
+}
+.doc-theme-scope[data-list-marker="dash"] .doc-theme-article ul {
+  list-style-type: "–  ";
+}
+
+.doc-theme-article ol li::marker {
+  color: var(--doc-accent, var(--fg-secondary));
+  font-size: 0.88em;
+  font-weight: 500;
+}
+
+.doc-theme-article ul:not([data-type="taskList"]) li::marker {
+  color: var(--doc-accent, var(--fg-secondary));
+  font-weight: 500;
+}
+
+.doc-theme-article li {
+  margin-bottom: var(--doc-list-spacing, 0.35em);
+}
+
+.doc-theme-article table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 1.2em 0;
+  font-size: 0.92em;
+}
+
+.doc-theme-article th,
+.doc-theme-article td {
+  border: 1px solid var(--doc-table-border);
+  padding: 0.55em 0.8em;
+  text-align: left;
+}
+
+.doc-theme-article th {
+  background: var(--doc-table-header-bg);
+  font-weight: 600;
+}
+
+.doc-theme-article tbody tr:nth-child(even) {
+  background: var(--doc-table-stripe-bg);
+}
+
+.doc-theme-article hr {
+  border: none;
+  border-top: 1px solid var(--doc-divider);
+  margin: 1.8em 0;
+}

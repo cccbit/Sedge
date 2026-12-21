@@ -1,0 +1,7 @@
+@import "@sedge/ui/theme.css";
+@source "../../../packages/ui/src";
+@source "../../../packages/module-markdown/src";
+@source "../../../packages/module-document/src";
+@source "../../../packages/module-canvas/src";
+@source "../../../packages/module-mindmap/src";
+@source "../../../packages/module-database/src";

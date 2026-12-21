@@ -1,0 +1,4159 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Extension, type JSONContent } from '@tiptap/core';
+import { Plugin, PluginKey } from '@tiptap/pm/state';
+import { EditorContent, useEditor } from '@tiptap/react';
+import StarterKit from '@tiptap/starter-kit';
+import Placeholder from '@tiptap/extension-placeholder';
+import TaskList from '@tiptap/extension-task-list';
+import TaskItem from '@tiptap/extension-task-item';
+import Table from '@tiptap/extension-table';
+import TableRow from '@tiptap/extension-table-row';
+import TableCell from '@tiptap/extension-table-cell';
+import TableHeader from '@tiptap/extension-table-header';
+import Link from '@tiptap/extension-link';
+import Underline from '@tiptap/extension-underline';
+import Highlight from '@tiptap/extension-highlight';
+import TextStyle from '@tiptap/extension-text-style';
+import Color from '@tiptap/extension-color';
+import {
+  AlertTriangle,
+  AlignCenter,
+  AlignLeft,
+  AlignRight,
+  ArrowDown,
+  ArrowUp,
+  Bold,
+  Check,
+  CheckSquare,
+  ChevronDown,
+  ChevronRight,
+  ChevronRightSquare,
+  ChevronUp,
+  ClipboardPaste,
+  Clock,
+  Code,
+  Code2,
+  Copy,
+  FileOutput,
+  GripVertical,
+  Heading1,
+  Heading2,
+  Heading3,
+  Highlighter,
+  Image as ImageIcon,
+  ImagePlus,
+  Info,
+  Italic,
+  Link2,
+  List,
+  ListOrdered,
+  Minus,
+  MoreHorizontal,
+  Palette,
+  Pilcrow,
+  Plus,
+  PlusSquare,
+  Quote,
+  Redo2,
+  Repeat2,
+  Scissors,
+  ShieldAlert,
+  Sigma,
+  SlidersHorizontal,
+  SmilePlus,
+  Strikethrough,
+  Table as TableIcon,
+  TextSelect,
+  Trash2,
+  Underline as UnderlineIcon,
+  Undo2,
+  X,
+} from 'lucide-react';
+import {
+  AUTO_UNTITLED_CHANGED_EVENT,
+  computeAssetRelativePath,
+  isAutoUntitledPath,
+  stripContentExtension,
+} from '@sedge/core';
+import type { LinkSuggestionItem } from '@sedge/shared-types';
+import {
+  CalloutNode,
+  DetailsBlockNode,
+  DocRefNode,
+  HighlightBlockNode,
+  MathBlockNode,
+  RichDocColorSchemeContext,
+  SedgeCodeBlockNode,
+  SedgeImageNode,
+  UniqueBlockId,
+} from './extensions/custom-nodes';
+import { DocEmojiView, EmojiPickerPopover } from './EmojiPickerPopover';
+import {
+  parseAndMigrateRichDocument,
+  serializeRichDocument,
+  type RichDocumentProperty,
+} from './schema';
+import './document-editor.css';
+
+export interface RichDocumentEditorProps {
+  readonly relativePath: string;
+  readonly documentTitle?: string;
+  readonly onRenameTitle?: (nextTitle: string) => void;
+  readonly rawContent: string;
+  /** 外部磁盘重载时递增，以重置编辑器内容 */
+  readonly contentRevision?: number;
+  readonly colorScheme: 'light' | 'dark';
+  readonly linkSuggestions: LinkSuggestionItem[];
+  readonly scrollToBlockId?: { blockId: string; token: number } | null;
+  readonly onChange: (nextJson: string) => void;
+  readonly onOpenLink: (targetPath: string) => void;
+  readonly onUploadAsset: (file: {
+    fileName: string;
+    mimeType: string;
+    bytesBase64: string;
+  }) => Promise<string>;
+  readonly resolveAssetUrl: (assetSubPath: string) => Promise<string | null>;
+  readonly onOpenAssetPicker?: (onSelectAsset: (assetSubPath: string, fileName: string) => void) => void;
+  readonly onRequestConvertToMarkdown?: (currentJson: string) => void;
+  /** 上报标题行中心相对编辑区顶部的垂直位置，用于对齐大纲展开/收起按钮 */
+  readonly onOutlineAnchorChange?: (topPx: number) => void;
+  readonly createdAtMs?: number;
+  readonly updatedAtMs?: number;
+}
+
+interface SlashCommandItem {
+  readonly id: string;
+  readonly group: 'basic' | 'common';
+  readonly title: string;
+  readonly keywords: string[];
+  readonly icon: React.ComponentType<{ className?: string }>;
+  readonly run: () => void;
+}
+
+interface TriggerPopupState {
+  readonly kind: 'slash' | 'wikilink';
+  readonly from: number;
+  readonly to: number;
+  readonly query: string;
+  readonly top: number;
+  readonly left: number;
+}
+
+interface HoveredBlockState {
+  readonly index: number;
+  readonly pos: number;
+  readonly top: number;
+}
+
+async function fileToBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const raw = String(reader.result ?? '');
+      const idx = raw.indexOf(',');
+      resolve(idx >= 0 ? raw.slice(idx + 1) : raw);
+    };
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(file);
+  });
+}
+
+/** 将旧文档中合并在一起的顶层多条待办列表规范化为逐条独立的待办块 */
+function normalizeStandaloneTaskListsDoc(doc: JSONContent): JSONContent {
+  if (!doc || doc.type !== 'doc' || !Array.isArray(doc.content)) return doc;
+  let changed = false;
+  const nextContent: JSONContent[] = [];
+  for (const node of doc.content) {
+    if (
+      node &&
+      node.type === 'taskList' &&
+      Array.isArray(node.content) &&
+      node.content.length > 1
+    ) {
+      changed = true;
+      node.content.forEach((item, idx) => {
+        const baseAttrs = node.attrs ? { ...node.attrs } : undefined;
+        if (baseAttrs && idx > 0) {
+          delete baseAttrs.blockId;
+        }
+        nextContent.push({
+          type: 'taskList',
+          ...(baseAttrs ? { attrs: baseAttrs } : {}),
+          content: [item],
+        });
+      });
+    } else {
+      nextContent.push(node);
+    }
+  }
+  return changed ? { ...doc, content: nextContent } : doc;
+}
+
+/**
+ * 独立块待办列表：自动将顶层包含多个 taskItem 的 taskList 拆分为各自独立的顶层待办块，
+ * 使每条待办都拥有独立的悬停高亮、拖拽句柄与块操作菜单，不会被合并成一大块。
+ */
+const StandaloneTaskList = TaskList.extend({
+  addProseMirrorPlugins() {
+    const parentPlugins = this.parent?.() ?? [];
+    const splitKey = new PluginKey('sedgeStandaloneTaskList');
+    return [
+      ...parentPlugins,
+      new Plugin({
+        key: splitKey,
+        appendTransaction(transactions, _oldState, newState) {
+          if (!transactions.some((tr) => tr.docChanged)) return null;
+          const splitTargets: Array<{ pos: number; node: typeof newState.doc.firstChild }> = [];
+          let offset = 0;
+          for (let i = 0; i < newState.doc.childCount; i += 1) {
+            const child = newState.doc.child(i);
+            if (child.type.name === 'taskList' && child.childCount > 1) {
+              let itemOffset = offset + 1;
+              for (let j = 0; j < child.childCount; j += 1) {
+                if (j > 0) {
+                  splitTargets.push({ pos: itemOffset, node: child });
+                }
+                itemOffset += child.child(j).nodeSize;
+              }
+            }
+            offset += child.nodeSize;
+          }
+          if (splitTargets.length === 0) return null;
+          const tr = newState.tr;
+          for (let k = splitTargets.length - 1; k >= 0; k -= 1) {
+            const target = splitTargets[k]!;
+            if (!target.node) continue;
+            tr.split(target.pos, 1, [
+              {
+                type: target.node.type,
+                attrs: { ...target.node.attrs, blockId: null },
+              },
+            ]);
+          }
+          return tr;
+        },
+      }),
+    ];
+  },
+});
+
+interface BubbleToolbarPos {
+  readonly top: number;
+  readonly left: number;
+}
+
+interface RichContextMenuState {
+  readonly x: number;
+  readonly y: number;
+  readonly hasSelection: boolean;
+  readonly canPaste: boolean;
+  readonly blockIndex: number;
+  readonly blockCount: number;
+  readonly isInTable: boolean;
+}
+
+type RichSubmenuKey = 'insert' | 'convert' | 'align' | 'table' | null;
+
+type DocPageWidthOverride = 'inherit' | 'standard' | 'wide' | 'full';
+
+function formatDocTimestamp(raw?: string | number): string {
+  if (raw === undefined || raw === null || raw === '') return '—';
+  const normalized =
+    typeof raw === 'string' && /^\d+$/.test(raw.trim()) ? Number(raw.trim()) : raw;
+  const d = new Date(normalized);
+  if (Number.isNaN(d.getTime())) return '—';
+  const now = new Date();
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const startOfTarget = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const diffDays = Math.round((startOfToday - startOfTarget) / 86400000);
+  if (diffDays === 0) return '今天';
+  if (diffDays === 1) return '昨天';
+  if (d.getFullYear() === now.getFullYear()) {
+    return `${d.getMonth() + 1}月${d.getDate()}日`;
+  }
+  return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`;
+}
+
+/** 轻量块级对齐扩展（支持段落与标题左/中/右对齐，无需额外依赖） */
+const BlockTextAlign = Extension.create({
+  name: 'blockTextAlign',
+  addGlobalAttributes() {
+    return [
+      {
+        types: ['paragraph', 'heading'],
+        attributes: {
+          textAlign: {
+            default: null,
+            parseHTML: (element: HTMLElement) => element.style.textAlign || null,
+            renderHTML: (attributes: Record<string, unknown>) => {
+              const align = attributes.textAlign;
+              if (!align || align === 'left') return {};
+              return { style: `text-align: ${String(align)}` };
+            },
+          },
+        },
+      },
+    ];
+  },
+});
+
+const TEXT_COLORS = [
+  { label: '默认', value: '' },
+  { label: '灰', value: '#8f959e' },
+  { label: '红', value: '#d83931' },
+  { label: '橙', value: '#de7802' },
+  { label: '黄', value: '#dc9b04' },
+  { label: '绿', value: '#2ea121' },
+  { label: '蓝', value: '#245bdb' },
+  { label: '紫', value: '#6425d0' },
+];
+
+const BG_COLOR_ROWS: Array<Array<{ label: string; value: string }>> = [
+  [
+    { label: '无背景', value: '' },
+    { label: '浅灰', value: '#f2f3f5' },
+    { label: '浅粉', value: '#fbbfbc' },
+    { label: '浅橙', value: '#fed4a4' },
+    { label: '浅黄', value: '#fff67a' },
+    { label: '浅绿', value: '#b7edb1' },
+    { label: '浅蓝', value: '#bacefd' },
+    { label: '浅紫', value: '#cdb2fa' },
+  ],
+  [
+    { label: '中灰', value: '#dee0e3' },
+    { label: '深灰', value: '#bbbfc4' },
+    { label: '红', value: '#f76964' },
+    { label: '橙', value: '#ffa53d' },
+    { label: '黄', value: '#ffe928' },
+    { label: '绿', value: '#62d256' },
+    { label: '蓝', value: '#4e83fd' },
+    { label: '紫', value: '#935af6' },
+  ],
+];
+
+interface TextColorPickerPanelProps {
+  readonly activeTextColor: string;
+  readonly activeBgColor: string;
+  readonly onPickTextColor: (value: string) => void;
+  readonly onPickBgColor: (value: string) => void;
+  readonly onReset: () => void;
+}
+
+/** 飞书风格字体颜色 + 背景颜色选择面板 */
+function TextColorPickerPanel({
+  activeTextColor,
+  activeBgColor,
+  onPickTextColor,
+  onPickBgColor,
+  onReset,
+}: TextColorPickerPanelProps) {
+  const normText = activeTextColor.trim().toLowerCase();
+  const normBg = activeBgColor.trim().toLowerCase();
+
+  return (
+    <div
+      onMouseDown={(e) => e.preventDefault()}
+      className="w-[264px] rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-3 font-[family-name:var(--font-ui)] text-[var(--fg-primary)] shadow-[var(--shadow-xl)]"
+    >
+      <div className="mb-2 text-[12px] font-medium text-[var(--fg-secondary)]">字体颜色</div>
+      <div className="grid grid-cols-8 gap-1.5">
+        {TEXT_COLORS.map((c) => {
+          const isActive = normText === c.value.toLowerCase();
+          return (
+            <button
+              key={c.label}
+              type="button"
+              title={`字体颜色：${c.label}`}
+              onClick={() => onPickTextColor(c.value)}
+              className={`flex h-7 w-7 items-center justify-center rounded-md border bg-[var(--bg-surface)] text-[14px] font-medium transition-colors cursor-pointer ${
+                isActive
+                  ? 'border-[var(--accent)] ring-1 ring-[var(--accent)]/40'
+                  : 'border-[var(--border-default)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)]'
+              }`}
+              style={{ color: c.value || 'var(--fg-primary)' }}
+            >
+              A
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="mb-2 mt-3 text-[12px] font-medium text-[var(--fg-secondary)]">背景颜色</div>
+      <div className="space-y-1.5">
+        {BG_COLOR_ROWS.map((row, rowIdx) => (
+          <div key={rowIdx} className="grid grid-cols-8 gap-1.5">
+            {row.map((c) => {
+              const isActive = normBg === c.value.toLowerCase();
+              const isNone = !c.value;
+              return (
+                <button
+                  key={c.label}
+                  type="button"
+                  title={`背景颜色：${c.label}`}
+                  onClick={() => onPickBgColor(c.value)}
+                  className={`relative flex h-7 w-7 items-center justify-center rounded-md border transition-transform cursor-pointer hover:scale-[1.04] ${
+                    isActive
+                      ? 'border-[var(--accent)] ring-1 ring-[var(--accent)]/40'
+                      : isNone
+                      ? 'border-[var(--border-default)] bg-[var(--bg-surface)] hover:border-[var(--border-strong)]'
+                      : 'border-transparent hover:border-[var(--border-strong)]'
+                  }`}
+                  style={isNone ? undefined : { backgroundColor: c.value }}
+                >
+                  {isNone && (
+                    <svg viewBox="0 0 20 20" className="h-4 w-4 text-[var(--fg-muted)]" aria-hidden="true">
+                      <line x1="3" y1="17" x2="17" y2="3" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+                    </svg>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        ))}
+      </div>
+
+      <button
+        type="button"
+        onClick={onReset}
+        className="mt-3 flex h-8 w-full items-center justify-center rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] text-[12.5px] font-medium text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+      >
+        恢复默认
+      </button>
+    </div>
+  );
+}
+
+const DOC_COVER_PRESETS: Array<{ label: string; value: string }> = [
+  { label: '雾蓝晨光', value: 'linear-gradient(135deg, #dce8ff 0%, #eef2ff 50%, #f5f3ff 100%)' },
+  { label: '暖杏云霞', value: 'linear-gradient(135deg, #fde6d2 0%, #fce7f3 52%, #f5f3ff 100%)' },
+  { label: '青岚薄雾', value: 'linear-gradient(135deg, #d1fae5 0%, #e0f2fe 55%, #eef2ff 100%)' },
+  { label: '深海静谧', value: 'linear-gradient(135deg, #1e3a5f 0%, #2b4c7e 50%, #3b66f5 100%)' },
+  { label: '暮色石墨', value: 'linear-gradient(135deg, #1f242d 0%, #313846 55%, #475569 100%)' },
+  { label: '琥珀晚照', value: 'linear-gradient(135deg, #f59e0b 0%, #f97316 55%, #fb7185 100%)' },
+  { label: '素纸暖灰', value: '#ecebe6' },
+  { label: '云母冷灰', value: '#e8ecf2' },
+];
+
+type HighlightPasteColor = 'amber' | 'blue' | 'green' | 'red' | 'purple' | 'gray';
+
+/** 将飞书高亮块 CSS 变量、hex 或 rgb 颜色映射到 Sedge 高亮块配色键 */
+function mapFeishuCalloutColor(styleText: string): HighlightPasteColor {
+  const s = styleText.toLowerCase();
+  if (!s) return 'amber';
+  if (
+    s.includes('blue') ||
+    s.includes('#f0f4ff') ||
+    s.includes('#bacefd') ||
+    s.includes('240, 244, 255') ||
+    s.includes('186, 206, 253')
+  ) {
+    return 'blue';
+  }
+  if (
+    s.includes('green') ||
+    s.includes('#f0fbef') ||
+    s.includes('#b7edb1') ||
+    s.includes('240, 251, 239') ||
+    s.includes('183, 237, 177')
+  ) {
+    return 'green';
+  }
+  if (
+    s.includes('purple') ||
+    s.includes('#f6f1fe') ||
+    s.includes('#cdb2fa') ||
+    s.includes('246, 241, 254') ||
+    s.includes('205, 178, 250')
+  ) {
+    return 'purple';
+  }
+  if (
+    s.includes('red') ||
+    s.includes('#fef1f1') ||
+    s.includes('#fbbfbc') ||
+    s.includes('254, 241, 241') ||
+    s.includes('251, 191, 188')
+  ) {
+    return 'red';
+  }
+  if (
+    s.includes('gray') ||
+    s.includes('grey') ||
+    s.includes('neutral') ||
+    s.includes('#f5f6f7') ||
+    s.includes('#bbbfc4') ||
+    s.includes('245, 246, 247') ||
+    s.includes('187, 191, 196')
+  ) {
+    return 'gray';
+  }
+  if (
+    s.includes('orange') ||
+    s.includes('yellow') ||
+    s.includes('sunflower') ||
+    s.includes('#fff5eb') ||
+    s.includes('#fed4a4') ||
+    s.includes('#fefff0') ||
+    s.includes('#fffca3') ||
+    s.includes('255, 245, 235') ||
+    s.includes('254, 212, 164')
+  ) {
+    return 'amber';
+  }
+  return 'amber';
+}
+
+/** 清理飞书剪贴板 HTML 里的零宽占位与回车占位 span，保留纯文本与内联格式 */
+function extractFeishuCalloutParagraphs(doc: Document, childrenHost: Element): HTMLElement[] {
+  const aceLines = Array.from(childrenHost.querySelectorAll('.ace-line'));
+  const result: HTMLElement[] = [];
+
+  if (aceLines.length > 0) {
+    for (const line of aceLines) {
+      const clone = line.cloneNode(true) as HTMLElement;
+      clone.querySelectorAll('[data-zero-space], [data-enter]').forEach((el) => el.remove());
+      const p = doc.createElement('p');
+      p.innerHTML = clone.innerHTML.replace(/\u200B|\uFEFF/g, '');
+      result.push(p);
+    }
+    return result;
+  }
+
+  const blockEls = Array.from(childrenHost.children).filter(
+    (el) => !el.classList.contains('callout-emoji-container') && !el.hasAttribute('data-zero-space')
+  );
+  if (blockEls.length > 0) {
+    for (const el of blockEls) {
+      const tag = el.tagName.toLowerCase();
+      if (tag === 'p' || tag === 'ul' || tag === 'ol' || tag === 'blockquote' || tag === 'pre') {
+        const clone = el.cloneNode(true) as HTMLElement;
+        clone.querySelectorAll('[data-zero-space], [data-enter]').forEach((n) => n.remove());
+        result.push(clone);
+      } else {
+        const clone = el.cloneNode(true) as HTMLElement;
+        clone.querySelectorAll('[data-zero-space], [data-enter]').forEach((n) => n.remove());
+        const text = (clone.textContent ?? '').replace(/\u200B|\uFEFF/g, '').trim();
+        if (text) {
+          const p = doc.createElement('p');
+          p.textContent = text;
+          result.push(p);
+        }
+      }
+    }
+  }
+
+  if (result.length === 0) {
+    const p = doc.createElement('p');
+    p.textContent = (childrenHost.textContent ?? '').replace(/\u200B|\uFEFF/g, '').trim();
+    result.push(p);
+  }
+  return result;
+}
+
+/**
+ * 识别并转换飞书云文档复制过来的高亮块（Callout）HTML 为 Sedge 的 highlightBlock 节点结构。
+ * 支持外层 `.docx-callout-block` / `[data-block-type="callout"]` 以及直接复制的内层 `.callout-block`。
+ */
+function normalizeFeishuPastedHtml(html: string): string {
+  if (
+    !html ||
+    (!html.includes('callout-block') && !html.includes('data-block-type="callout"'))
+  ) {
+    return html;
+  }
+  try {
+    const parser = new DOMParser();
+    const doc = parser.parseFromString(html, 'text/html');
+    const candidates = Array.from(
+      doc.body.querySelectorAll('[data-block-type="callout"], .docx-callout-block, .callout-block')
+    );
+    // 仅处理最外层高亮块容器，避免同一高亮块的外/内层被重复替换
+    const outerBlocks = candidates.filter(
+      (el) => !candidates.some((other) => other !== el && other.contains(el))
+    );
+    if (outerBlocks.length === 0) return html;
+
+    let changed = false;
+    for (const block of outerBlocks) {
+      const cardEl = block.classList.contains('callout-block')
+        ? block
+        : (block.querySelector('.callout-block') ?? block);
+
+      const emojiContainer =
+        cardEl.querySelector('.callout-emoji-container, .callout-block-emoji, .emoji-mart-emoji') ??
+        block.querySelector('.callout-emoji-container, .callout-block-emoji, .emoji-mart-emoji');
+      const rawEmoji = (emojiContainer?.textContent ?? block.getAttribute('data-emoji') ?? '')
+        .replace(/\u200B|\uFEFF/g, '')
+        .trim();
+      const emoji = rawEmoji || '🐵';
+
+      const styleText = [
+        cardEl.getAttribute('style') ?? '',
+        block.getAttribute('style') ?? '',
+        cardEl.className ?? '',
+        block.className ?? '',
+      ].join(' ');
+      const color = mapFeishuCalloutColor(styleText);
+
+      const childrenHost =
+        cardEl.querySelector('.callout-block-children') ??
+        block.querySelector('.callout-block-children') ??
+        cardEl;
+
+      const wrapper = doc.createElement('div');
+      wrapper.setAttribute('data-sedge-highlight-block', '');
+      wrapper.setAttribute('data-emoji', emoji);
+      wrapper.setAttribute('data-color', color);
+
+      const paragraphs = extractFeishuCalloutParagraphs(doc, childrenHost);
+      for (const p of paragraphs) {
+        wrapper.appendChild(p);
+      }
+
+      block.replaceWith(wrapper);
+      changed = true;
+    }
+
+    return changed ? doc.body.innerHTML : html;
+  } catch {
+    return html;
+  }
+}
+
+export function RichDocumentEditor({
+  relativePath,
+  documentTitle,
+  onRenameTitle,
+  rawContent,
+  contentRevision = 0,
+  colorScheme,
+  linkSuggestions,
+  scrollToBlockId,
+  onChange,
+  onOpenLink,
+  onUploadAsset,
+  resolveAssetUrl,
+  onOpenAssetPicker,
+  onRequestConvertToMarkdown,
+  onOutlineAnchorChange,
+  createdAtMs,
+  updatedAtMs,
+}: RichDocumentEditorProps) {
+  const title = useMemo(
+    () => documentTitle ?? stripContentExtension(relativePath.split('/').pop() ?? relativePath),
+    [documentTitle, relativePath]
+  );
+  const [autoUntitledTick, setAutoUntitledTick] = useState(0);
+  useEffect(() => {
+    const onAutoUntitledChange = () => setAutoUntitledTick((v) => v + 1);
+    window.addEventListener(AUTO_UNTITLED_CHANGED_EVENT, onAutoUntitledChange);
+    return () => window.removeEventListener(AUTO_UNTITLED_CHANGED_EVENT, onAutoUntitledChange);
+  }, []);
+
+  const [titleDraft, setTitleDraft] = useState(() =>
+    isAutoUntitledPath(relativePath) ? '' : title
+  );
+  useEffect(() => {
+    setTitleDraft(isAutoUntitledPath(relativePath) ? '' : title);
+  }, [relativePath, title, autoUntitledTick]);
+
+  const commitTitleRename = () => {
+    const trimmed = titleDraft.trim();
+    if (trimmed && (trimmed !== title || isAutoUntitledPath(relativePath))) {
+      onRenameTitle?.(trimmed);
+    }
+  };
+
+  const parsedInitial = useMemo(
+    () => parseAndMigrateRichDocument(rawContent, title),
+    // 仅在文档路径变更或外部磁盘强制重载版本递增时重新解析初始文档
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [relativePath, contentRevision]
+  );
+
+  const [triggerPopup, setTriggerPopup] = useState<TriggerPopupState | null>(null);
+  const [bubblePos, setBubblePos] = useState<BubbleToolbarPos | null>(null);
+  const [bubbleColorOpen, setBubbleColorOpen] = useState(false);
+  const [selectedIndex, setSelectedIndex] = useState(0);
+  const [hoveredBlock, setHoveredBlock] = useState<HoveredBlockState | null>(null);
+  const [blockMenuOpen, setBlockMenuOpen] = useState(false);
+  const [blockHandleHovered, setBlockHandleHovered] = useState(false);
+  const [activeBlockHighlightRect, setActiveBlockHighlightRect] = useState<{
+    top: number;
+    left: number;
+    width: number;
+    height: number;
+  } | null>(null);
+  const [blockSubmenu, setBlockSubmenu] = useState<'align' | 'color' | 'insertBelow' | null>(null);
+  const [draggingBlockIdx, setDraggingBlockIdx] = useState<number | null>(null);
+  const draggingBlockIdxRef = useRef<number | null>(null);
+  const [dropIndicator, setDropIndicator] = useState<{
+    top: number;
+    left: number;
+    width: number;
+    insertBeforeIdx: number;
+  } | null>(null);
+  const [draggingSourceRect, setDraggingSourceRect] = useState<{
+    top: number;
+    left: number;
+    width: number;
+    height: number;
+  } | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const [ctxMenu, setCtxMenu] = useState<RichContextMenuState | null>(null);
+  const [activeSubmenu, setActiveSubmenu] = useState<RichSubmenuKey>(null);
+
+  const [docIcon, setDocIcon] = useState<string>(() => parsedInitial.payload.icon ?? '');
+  const [docCover, setDocCover] = useState<string>(() => parsedInitial.payload.cover ?? '');
+  const [docProperties, setDocProperties] = useState<RichDocumentProperty[]>(() =>
+    parsedInitial.payload.properties ? [...parsedInitial.payload.properties] : []
+  );
+  const [propCtxMenu, setPropCtxMenu] = useState<{ x: number; y: number; index: number } | null>(null);
+  const [docCreatedAt, setDocCreatedAt] = useState<string | undefined>(() => parsedInitial.payload.createdAt);
+  const [docUpdatedAt, setDocUpdatedAt] = useState<string | undefined>(() => parsedInitial.payload.updatedAt);
+  const [resolvedCoverUrl, setResolvedCoverUrl] = useState<string | null>(null);
+  const [iconPickerOpen, setIconPickerOpen] = useState(false);
+  const [coverPickerOpen, setCoverPickerOpen] = useState(false);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const [emojiStyle, setEmojiStyle] = useState<'fluent' | 'system'>(() =>
+    document.documentElement.dataset.emojiStyle === 'system' ? 'system' : 'fluent'
+  );
+  const [docTitleStyle, setDocTitleStyle] = useState<'standard' | 'small' | 'hidden'>(() => {
+    const raw = document.documentElement.dataset.docTitleStyle;
+    return raw === 'small' || raw === 'hidden' ? raw : 'standard';
+  });
+  const [showDocInfo, setShowDocInfo] = useState<boolean>(
+    () => document.documentElement.dataset.showDocInfo === 'true'
+  );
+  const [docInfoShowCreated, setDocInfoShowCreated] = useState<boolean>(
+    () => document.documentElement.dataset.docInfoShowCreated !== 'false'
+  );
+  const [docInfoShowUpdated, setDocInfoShowUpdated] = useState<boolean>(
+    () => document.documentElement.dataset.docInfoShowUpdated !== 'false'
+  );
+  const [docInfoMenuOpen, setDocInfoMenuOpen] = useState(false);
+  const docInfoMenuRef = useRef<HTMLDivElement | null>(null);
+  const [showDocProperties, setShowDocProperties] = useState<boolean>(
+    () => document.documentElement.dataset.showDocProperties === 'true'
+  );
+
+  const persistDocInfoSettings = (patch: {
+    showDocInfo?: boolean;
+    docInfoShowCreated?: boolean;
+    docInfoShowUpdated?: boolean;
+  }) => {
+    const root = document.documentElement;
+    if (typeof patch.showDocInfo === 'boolean') {
+      root.dataset.showDocInfo = patch.showDocInfo ? 'true' : 'false';
+      setShowDocInfo(patch.showDocInfo);
+    }
+    if (typeof patch.docInfoShowCreated === 'boolean') {
+      root.dataset.docInfoShowCreated = patch.docInfoShowCreated ? 'true' : 'false';
+      setDocInfoShowCreated(patch.docInfoShowCreated);
+    }
+    if (typeof patch.docInfoShowUpdated === 'boolean') {
+      root.dataset.docInfoShowUpdated = patch.docInfoShowUpdated ? 'true' : 'false';
+      setDocInfoShowUpdated(patch.docInfoShowUpdated);
+    }
+    try {
+      const raw = window.localStorage.getItem('sedge_ui_typography_v2');
+      const parsed = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+      window.localStorage.setItem('sedge_ui_typography_v2', JSON.stringify({ ...parsed, ...patch }));
+    } catch {
+      // ignore storage errors
+    }
+    window.dispatchEvent(new CustomEvent('sedge:doc-appearance-changed', { detail: patch }));
+  };
+  const [docWidthOverride, setDocWidthOverride] = useState<DocPageWidthOverride>(() => {
+    try {
+      const saved = window.localStorage.getItem(`sedge_doc_width_v1:${relativePath}`);
+      return saved === 'standard' || saved === 'wide' || saved === 'full' ? saved : 'inherit';
+    } catch {
+      return 'inherit';
+    }
+  });
+
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const scrollViewportRef = useRef<HTMLDivElement | null>(null);
+  const titleRowRef = useRef<HTMLDivElement | null>(null);
+  const lastReportedOutlineAnchorRef = useRef<number | null>(null);
+  const titleInputRef = useRef<HTMLInputElement | null>(null);
+  const headerPickerRef = useRef<HTMLDivElement | null>(null);
+  const moreMenuRef = useRef<HTMLDivElement | null>(null);
+  const blockMenuRef = useRef<HTMLDivElement | null>(null);
+  const editorRef = useRef<ReturnType<typeof useEditor>>(null);
+  const lastSerializedRef = useRef<string>(rawContent);
+  const readOnlyRef = useRef<boolean>(parsedInitial.readOnly);
+  readOnlyRef.current = parsedInitial.readOnly;
+  const callbacksRef = useRef({
+    relativePath,
+    title,
+    icon: docIcon,
+    cover: docCover,
+    createdAt: docCreatedAt,
+    properties: docProperties,
+    format: parsedInitial.payload.format,
+    onChange,
+    onOpenLink,
+    onUploadAsset,
+    resolveAssetUrl,
+    onOpenAssetPicker,
+  });
+  callbacksRef.current = {
+    relativePath,
+    title,
+    icon: docIcon,
+    cover: docCover,
+    createdAt: docCreatedAt,
+    properties: docProperties,
+    format: parsedInitial.payload.format,
+    onChange,
+    onOpenLink,
+    onUploadAsset,
+    resolveAssetUrl,
+    onOpenAssetPicker,
+  };
+
+  // 上报标题行中心相对编辑区顶部的垂直位置，使展开/收起大纲图标始终重合在同一位置
+  useEffect(() => {
+    if (!onOutlineAnchorChange) return;
+    const update = () => {
+      const vp = scrollViewportRef.current;
+      const row = titleRowRef.current;
+      if (!vp || !row) return;
+      const vpRect = vp.getBoundingClientRect();
+      const rowRect = row.getBoundingClientRect();
+      const nextTop = Math.max(24, Math.round(rowRect.top - vpRect.top + rowRect.height / 2));
+      if (lastReportedOutlineAnchorRef.current !== nextTop) {
+        lastReportedOutlineAnchorRef.current = nextTop;
+        onOutlineAnchorChange(nextTop);
+      }
+    };
+    update();
+    const rafId = window.requestAnimationFrame(update);
+    const vp = scrollViewportRef.current;
+    vp?.addEventListener('scroll', update, { passive: true });
+    const ro = new ResizeObserver(update);
+    if (vp) ro.observe(vp);
+    if (titleRowRef.current) ro.observe(titleRowRef.current);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      vp?.removeEventListener('scroll', update);
+      ro.disconnect();
+    };
+  }, [
+    onOutlineAnchorChange,
+    relativePath,
+    docCover,
+    docIcon,
+    docTitleStyle,
+    docWidthOverride,
+    parsedInitial.readOnly,
+  ]);
+
+  // 同步设置-外观中的 Fluent / 系统 表情样式与文档外观选项
+  useEffect(() => {
+    const onStyleChanged = (e: Event) => {
+      const detail = (e as CustomEvent<'fluent' | 'system'>).detail;
+      setEmojiStyle(detail === 'system' ? 'system' : 'fluent');
+    };
+    const onAppearanceChanged = (e: Event) => {
+      const detail = (
+        e as CustomEvent<{
+          docTitleStyle?: 'standard' | 'small' | 'hidden';
+          showDocInfo?: boolean;
+          docInfoShowCreated?: boolean;
+          docInfoShowUpdated?: boolean;
+          showDocProperties?: boolean;
+        }>
+      ).detail;
+      if (detail?.docTitleStyle) setDocTitleStyle(detail.docTitleStyle);
+      if (typeof detail?.showDocInfo === 'boolean') setShowDocInfo(detail.showDocInfo);
+      if (typeof detail?.docInfoShowCreated === 'boolean') setDocInfoShowCreated(detail.docInfoShowCreated);
+      if (typeof detail?.docInfoShowUpdated === 'boolean') setDocInfoShowUpdated(detail.docInfoShowUpdated);
+      if (typeof detail?.showDocProperties === 'boolean') setShowDocProperties(detail.showDocProperties);
+    };
+    window.addEventListener('sedge:emoji-style-changed', onStyleChanged);
+    window.addEventListener('sedge:doc-appearance-changed', onAppearanceChanged);
+    return () => {
+      window.removeEventListener('sedge:emoji-style-changed', onStyleChanged);
+      window.removeEventListener('sedge:doc-appearance-changed', onAppearanceChanged);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!docInfoMenuOpen) return;
+    const onMouseDown = (e: MouseEvent) => {
+      if (docInfoMenuRef.current && !docInfoMenuRef.current.contains(e.target as globalThis.Node)) {
+        setDocInfoMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onMouseDown);
+    return () => document.removeEventListener('mousedown', onMouseDown);
+  }, [docInfoMenuOpen]);
+
+  // 切换文档时重置图标/封面/属性/单篇页宽并同步到侧栏与标签页，并在新建未命名文档时自动聚焦标题框
+  useEffect(() => {
+    const initialIcon = parsedInitial.payload.icon ?? '';
+    setDocIcon(initialIcon);
+    setDocCover(parsedInitial.payload.cover ?? '');
+    setDocProperties(parsedInitial.payload.properties ? [...parsedInitial.payload.properties] : []);
+    setDocCreatedAt(parsedInitial.payload.createdAt);
+    setDocUpdatedAt(parsedInitial.payload.updatedAt);
+    setIconPickerOpen(false);
+    setCoverPickerOpen(false);
+    setMoreMenuOpen(false);
+    try {
+      const saved = window.localStorage.getItem(`sedge_doc_width_v1:${relativePath}`);
+      setDocWidthOverride(saved === 'standard' || saved === 'wide' || saved === 'full' ? saved : 'inherit');
+    } catch {
+      setDocWidthOverride('inherit');
+    }
+    if (relativePath) {
+      window.dispatchEvent(
+        new CustomEvent('sedge:doc-icon-changed', {
+          detail: { relativePath, icon: initialIcon },
+        })
+      );
+    }
+    if (!parsedInitial.readOnly && isAutoUntitledPath(relativePath)) {
+      requestAnimationFrame(() => {
+        titleInputRef.current?.focus();
+      });
+    }
+  }, [relativePath, contentRevision]);
+
+  // 解析本地图片封面路径
+  useEffect(() => {
+    if (!docCover.startsWith('asset:')) {
+      setResolvedCoverUrl(null);
+      return;
+    }
+    const subPath = docCover.slice('asset:'.length);
+    let cancelled = false;
+    void callbacksRef.current.resolveAssetUrl(subPath).then((url) => {
+      if (!cancelled) setResolvedCoverUrl(url);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [docCover]);
+
+  // 点击外部关闭图标/封面/更多菜单浮层
+  useEffect(() => {
+    if (!iconPickerOpen && !coverPickerOpen && !moreMenuOpen) return;
+    const onMouseDown = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (headerPickerRef.current?.contains(target)) return;
+      if (moreMenuRef.current?.contains(target)) return;
+      setIconPickerOpen(false);
+      setCoverPickerOpen(false);
+      setMoreMenuOpen(false);
+    };
+    window.addEventListener('mousedown', onMouseDown, true);
+    return () => window.removeEventListener('mousedown', onMouseDown, true);
+  }, [iconPickerOpen, coverPickerOpen, moreMenuOpen]);
+
+  // 点击外部或按 Esc 关闭属性右键菜单
+  useEffect(() => {
+    if (!propCtxMenu) return;
+    const close = () => setPropCtxMenu(null);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') close();
+    };
+    window.addEventListener('mousedown', close);
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('scroll', close, true);
+    return () => {
+      window.removeEventListener('mousedown', close);
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('scroll', close, true);
+    };
+  }, [propCtxMenu]);
+
+  const updateDocPageWidthOverride = (next: DocPageWidthOverride) => {
+    setDocWidthOverride(next);
+    setMoreMenuOpen(false);
+    try {
+      if (next === 'inherit') {
+        window.localStorage.removeItem(`sedge_doc_width_v1:${relativePath}`);
+      } else {
+        window.localStorage.setItem(`sedge_doc_width_v1:${relativePath}`, next);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  const persistDocMeta = (
+    nextIcon: string,
+    nextCover: string,
+    nextProps: RichDocumentProperty[]
+  ) => {
+    const ed = editorRef.current;
+    if (!ed || readOnlyRef.current) return;
+    const now = new Date().toISOString();
+    setDocUpdatedAt(now);
+    const json = serializeRichDocument(ed.getJSON(), {
+      format: callbacksRef.current.format,
+      title: callbacksRef.current.title,
+      icon: nextIcon || undefined,
+      cover: nextCover || undefined,
+      createdAt: callbacksRef.current.createdAt ?? now,
+      properties: nextProps,
+    });
+    lastSerializedRef.current = json;
+    callbacksRef.current.onChange(json);
+  };
+
+  const updateDocHeaderMeta = (nextIcon: string, nextCover: string) => {
+    setDocIcon(nextIcon);
+    setDocCover(nextCover);
+    callbacksRef.current.icon = nextIcon;
+    callbacksRef.current.cover = nextCover;
+    if (callbacksRef.current.relativePath) {
+      window.dispatchEvent(
+        new CustomEvent('sedge:doc-icon-changed', {
+          detail: { relativePath: callbacksRef.current.relativePath, icon: nextIcon },
+        })
+      );
+    }
+    persistDocMeta(nextIcon, nextCover, callbacksRef.current.properties);
+  };
+
+  const updateDocProperties = (nextProps: RichDocumentProperty[]) => {
+    setDocProperties(nextProps);
+    callbacksRef.current.properties = nextProps;
+    persistDocMeta(callbacksRef.current.icon, callbacksRef.current.cover, nextProps);
+  };
+
+  const insertImageBlock = (assetSubPath: string, fileName: string) => {
+    const ed = editorRef.current;
+    if (!ed || ed.isDestroyed) return;
+    const relPath = computeAssetRelativePath(callbacksRef.current.relativePath, assetSubPath);
+    const caption = fileName.replace(/\.[^.]+$/, '');
+    ed.chain()
+      .focus()
+      .insertContent({
+        type: 'sedgeImage',
+        attrs: { assetPath: relPath, caption, widthPercent: 100 },
+      })
+      .run();
+  };
+
+  const handleUploadAndInsertImages = async (files: File[]) => {
+    const ed = editorRef.current;
+    if (!ed || ed.isDestroyed || readOnlyRef.current) return;
+    const originPath = callbacksRef.current.relativePath;
+    setUploading(true);
+    try {
+      for (const file of files) {
+        if (file.size <= 0 || file.size > 25 * 1024 * 1024) continue;
+        const bytesBase64 = await fileToBase64(file);
+        const assetSubPath = await callbacksRef.current.onUploadAsset({
+          fileName: file.name || `image_${Date.now()}.png`,
+          mimeType: file.type || 'image/png',
+          bytesBase64,
+        });
+        if (callbacksRef.current.relativePath !== originPath) continue;
+        insertImageBlock(assetSubPath, file.name || '图片');
+      }
+    } catch {
+      // ignore failed upload without leaving uploading stuck
+    } finally {
+      setUploading(false);
+    }
+  };
+  const uploadHandlerRef = useRef(handleUploadAndInsertImages);
+  uploadHandlerRef.current = handleUploadAndInsertImages;
+
+  const editor = useEditor(
+    {
+      editable: !parsedInitial.readOnly,
+      content: normalizeStandaloneTaskListsDoc(parsedInitial.payload.doc),
+      extensions: [
+        StarterKit.configure({
+          codeBlock: false,
+          heading: { levels: [1, 2, 3, 4, 5] },
+          history: { depth: 120, newGroupDelay: 350 },
+        }),
+        Placeholder.configure({
+          includeChildren: true,
+          showOnlyCurrent: true,
+          placeholder: ({ editor: ed, node, pos }) => {
+            if (node.type.name === 'heading') {
+              const level = Number(node.attrs?.level ?? 1);
+              return `H${level}`;
+            }
+            if (node.type.name === 'paragraph') {
+              try {
+                const parentName = ed.state.doc.resolve(pos).parent.type.name;
+                if (parentName === 'blockquote') return '引用内容';
+                if (parentName === 'taskItem') return '待办事项';
+                if (parentName === 'listItem') return '列表项';
+                if (parentName === 'callout') return '提示内容';
+                if (parentName === 'highlightBlock') return '输入高亮内容…';
+                if (parentName === 'tableCell' || parentName === 'tableHeader') return '';
+              } catch {
+                // ignore resolve errors
+              }
+              return '输入“/”快速插入内容';
+            }
+            return '';
+          },
+        }),
+        UniqueBlockId,
+        BlockTextAlign,
+        Underline,
+        TextStyle,
+        Color,
+        Highlight.configure({ multicolor: true }),
+        Link.configure({ openOnClick: false, autolink: true }),
+        StandaloneTaskList,
+        TaskItem.configure({ nested: true }),
+        Table.configure({ resizable: false }),
+        TableRow,
+        TableHeader,
+        TableCell,
+        SedgeCodeBlockNode,
+        CalloutNode,
+        HighlightBlockNode,
+        DetailsBlockNode,
+        MathBlockNode,
+        SedgeImageNode.configure({
+          resolveAssetUrl: (subPath) => callbacksRef.current.resolveAssetUrl(subPath),
+        }),
+        DocRefNode.configure({
+          onOpenLink: (target) => callbacksRef.current.onOpenLink(target),
+        }),
+      ],
+      editorProps: {
+        transformPastedHTML(html) {
+          return normalizeFeishuPastedHtml(html);
+        },
+        handlePaste(_view, event) {
+          const files = Array.from(event.clipboardData?.files ?? []).filter((f) =>
+            f.type.startsWith('image/')
+          );
+          if (files.length === 0) return false;
+          event.preventDefault();
+          void uploadHandlerRef.current(files);
+          return true;
+        },
+        handleDrop(_view, event) {
+          // 块拖拽排序时彻底拦截 ProseMirror 原生拖放，防止把拖拽数据当文本插入导致多出数字或空行
+          if (
+            draggingBlockIdxRef.current !== null ||
+            event.dataTransfer?.types.includes('application/x-sedge-block-idx')
+          ) {
+            event.preventDefault();
+            return true;
+          }
+          const files = Array.from(event.dataTransfer?.files ?? []).filter((f) =>
+            f.type.startsWith('image/')
+          );
+          if (files.length === 0) return false;
+          event.preventDefault();
+          void uploadHandlerRef.current(files);
+          return true;
+        },
+      },
+      onUpdate({ editor: ed }) {
+        if (readOnlyRef.current) return;
+        const now = new Date().toISOString();
+        setDocUpdatedAt(now);
+        const json = serializeRichDocument(ed.getJSON(), {
+          format: callbacksRef.current.format,
+          title: callbacksRef.current.title,
+          icon: callbacksRef.current.icon || undefined,
+          cover: callbacksRef.current.cover || undefined,
+          createdAt: callbacksRef.current.createdAt ?? now,
+          properties: callbacksRef.current.properties,
+        });
+        lastSerializedRef.current = json;
+        callbacksRef.current.onChange(json);
+      },
+    },
+    [relativePath, contentRevision]
+  );
+  editorRef.current = editor;
+
+  // 处理外部切换或高版本只读锁
+  useEffect(() => {
+    if (!editor) return;
+    editor.setEditable(!parsedInitial.readOnly);
+  }, [editor, parsedInitial.readOnly]);
+
+  // 响应外部异步加载 rawContent（例如首次切入文档时首帧为空随后异步读取完成），避免未递增 revision 时内容空白
+  useEffect(() => {
+    if (!editor || editor.isDestroyed) return;
+    if (rawContent === lastSerializedRef.current) return;
+    const nextParsed = parseAndMigrateRichDocument(rawContent, title);
+    lastSerializedRef.current = rawContent;
+    readOnlyRef.current = nextParsed.readOnly;
+    setDocIcon(nextParsed.payload.icon ?? '');
+    setDocCover(nextParsed.payload.cover ?? '');
+    editor.setEditable(!nextParsed.readOnly);
+    editor.commands.setContent(normalizeStandaloneTaskListsDoc(nextParsed.payload.doc), false);
+  }, [editor, rawContent, title]);
+
+  // 检测段内 "/" 斜杠命令或 "[[" 文档双链联想触发器
+  const detectTriggerPopup = (ed: NonNullable<typeof editor>) => {
+    if (ed.isDestroyed || !ed.isEditable) {
+      setTriggerPopup((prev) => (prev === null ? prev : null));
+      return;
+    }
+    const { state } = ed;
+    const { from, empty } = state.selection;
+    if (!empty) {
+      setTriggerPopup((prev) => (prev === null ? prev : null));
+      return;
+    }
+    const $from = state.selection.$from;
+    const textBefore = $from.parent.textBetween(0, $from.parentOffset, undefined, '\ufffc');
+
+    const wikiMatch = /\[\[([^\]\n]*)$/.exec(textBefore);
+    // 同时兼容英文 "/" 与中文输入法下的顿号 "、"
+    const slashMatch = /(?:^|\s)[/、]([a-zA-Z0-9\u4e00-\u9fa5_-]*)$/.exec(textBefore);
+
+    if (!wikiMatch && !slashMatch) {
+      setTriggerPopup((prev) => (prev === null ? prev : null));
+      return;
+    }
+
+    const hostRect = containerRef.current?.getBoundingClientRect();
+    if (!hostRect) return;
+
+    let coords: { left: number; bottom: number };
+    try {
+      coords = ed.view.coordsAtPos(from);
+    } catch {
+      return;
+    }
+
+    if (wikiMatch) {
+      const triggerLen = wikiMatch[0].length;
+      setTriggerPopup({
+        kind: 'wikilink',
+        from: from - triggerLen,
+        to: from,
+        query: wikiMatch[1]!.trim().toLowerCase(),
+        top: coords.bottom - hostRect.top + 6,
+        left: Math.max(12, Math.min(coords.left - hostRect.left, hostRect.width - 280)),
+      });
+      setSelectedIndex(0);
+      return;
+    }
+
+    if (slashMatch) {
+      const slashOffset = /^\s/.test(slashMatch[0]) ? slashMatch[0].length - 1 : slashMatch[0].length;
+      setTriggerPopup({
+        kind: 'slash',
+        from: from - slashOffset,
+        to: from,
+        query: slashMatch[1]!.trim().toLowerCase(),
+        top: coords.bottom - hostRect.top + 6,
+        left: Math.max(12, Math.min(coords.left - hostRect.left, hostRect.width - 280)),
+      });
+      setSelectedIndex(0);
+    }
+  };
+
+  // 纯 React 计算选中文本或选中 2 个及以上表格单元格时的浮动格式化工具栏位置
+  const updateBubbleToolbar = (ed: NonNullable<typeof editor>) => {
+    if (ed.isDestroyed || !ed.isEditable) {
+      setBubblePos((prev) => (prev === null ? prev : null));
+      return;
+    }
+    const sel = ed.state.selection as typeof ed.state.selection & {
+      $anchorCell?: { pos: number };
+      $headCell?: { pos: number };
+    };
+    const isMultiCellSelection = Boolean(
+      sel.$anchorCell &&
+        sel.$headCell &&
+        (sel.$anchorCell.pos !== sel.$headCell.pos || sel.ranges.length >= 2)
+    );
+    const { from, to, empty } = sel;
+    const hasTextSelection = !empty && from !== to && ed.state.doc.textBetween(from, to).length > 0;
+
+    if (!isMultiCellSelection && !hasTextSelection) {
+      setBubblePos((prev) => (prev === null ? prev : null));
+      return;
+    }
+    const hostEl = containerRef.current;
+    if (!hostEl) return;
+    const hostRect = hostEl.getBoundingClientRect();
+    try {
+      let centerX: number;
+      let topY: number;
+      if (isMultiCellSelection) {
+        const selectedCells = Array.from(ed.view.dom.querySelectorAll('.selectedCell'));
+        if (selectedCells.length >= 2) {
+          let minLeft = Infinity;
+          let maxRight = -Infinity;
+          let minTop = Infinity;
+          for (const cell of selectedCells) {
+            const r = cell.getBoundingClientRect();
+            if (r.left < minLeft) minLeft = r.left;
+            if (r.right > maxRight) maxRight = r.right;
+            if (r.top < minTop) minTop = r.top;
+          }
+          centerX = (minLeft + maxRight) / 2 - hostRect.left;
+          topY = minTop - hostRect.top - 44;
+        } else {
+          const start = ed.view.coordsAtPos(from);
+          const end = ed.view.coordsAtPos(to);
+          centerX = (start.left + end.right) / 2 - hostRect.left;
+          topY = Math.min(start.top, end.top) - hostRect.top - 42;
+        }
+      } else {
+        const start = ed.view.coordsAtPos(from);
+        const end = ed.view.coordsAtPos(to);
+        centerX = (start.left + end.right) / 2 - hostRect.left;
+        topY = Math.min(start.top, end.top) - hostRect.top - 42;
+      }
+      const nextTop = Math.max(8, Math.round(topY));
+      const nextLeft = Math.max(12, Math.min(Math.round(centerX - 150), Math.max(12, hostRect.width - 312)));
+      setBubblePos((prev) =>
+        prev && prev.top === nextTop && prev.left === nextLeft
+          ? prev
+          : { top: nextTop, left: nextLeft }
+      );
+    } catch {
+      setBubblePos(null);
+    }
+  };
+
+  // 每次文本变更也刷新斜杠/双链浮层与选区浮动工具栏
+  useEffect(() => {
+    if (!editor) return;
+    const handleTx = () => {
+      detectTriggerPopup(editor);
+      updateBubbleToolbar(editor);
+    };
+    const handleBlur = () => {
+      setBubblePos(null);
+      setBubbleColorOpen(false);
+    };
+    editor.on('transaction', handleTx);
+    editor.on('selectionUpdate', handleTx);
+    editor.on('blur', handleBlur);
+    return () => {
+      editor.off('transaction', handleTx);
+      editor.off('selectionUpdate', handleTx);
+      editor.off('blur', handleBlur);
+    };
+  }, [editor]);
+
+  // 大纲点击定位至目标 blockId
+  useEffect(() => {
+    if (!scrollToBlockId || !containerRef.current) return;
+    const el = containerRef.current.querySelector(
+      `[data-block-id="${CSS.escape(scrollToBlockId.blockId)}"]`
+    ) as HTMLElement | null;
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      el.classList.remove('sedge-block-highlight');
+      void el.offsetWidth;
+      el.classList.add('sedge-block-highlight');
+    }
+  }, [scrollToBlockId]);
+
+  useEffect(() => {
+    if (!hoveredBlock) {
+      setBlockHandleHovered(false);
+    }
+  }, [hoveredBlock]);
+
+  useEffect(() => {
+    if (!editor || !hoveredBlock || (!blockHandleHovered && !blockMenuOpen)) {
+      setActiveBlockHighlightRect(null);
+      return;
+    }
+    const update = () => {
+      const host = containerRef.current;
+      const root = editor.view.dom as HTMLElement;
+      const target = root.children[hoveredBlock.index] as HTMLElement | undefined;
+      if (!host || !target) {
+        setActiveBlockHighlightRect(null);
+        return;
+      }
+      const hostRect = host.getBoundingClientRect();
+      const rect = target.getBoundingClientRect();
+      const next = {
+        top: Math.round(rect.top - hostRect.top - 2),
+        left: Math.round(rect.left - hostRect.left - 6),
+        width: Math.round(rect.width + 12),
+        height: Math.round(rect.height + 4),
+      };
+      setActiveBlockHighlightRect((prev) =>
+        prev &&
+        prev.top === next.top &&
+        prev.left === next.left &&
+        prev.width === next.width &&
+        prev.height === next.height
+          ? prev
+          : next
+      );
+    };
+    update();
+    const rafId = window.requestAnimationFrame(update);
+    editor.on('transaction', update);
+    const ro = new ResizeObserver(update);
+    if (containerRef.current) ro.observe(containerRef.current);
+    const targetEl = (editor.view.dom as HTMLElement).children[hoveredBlock.index] as
+      | HTMLElement
+      | undefined;
+    if (targetEl) ro.observe(targetEl);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      editor.off('transaction', update);
+      ro.disconnect();
+    };
+  }, [editor, hoveredBlock, blockHandleHovered, blockMenuOpen]);
+
+  const slashCommands: SlashCommandItem[] = useMemo(() => {
+    if (!editor) return [];
+    const clearTrigger = () => {
+      if (!triggerPopup) return;
+      editor.chain().focus().deleteRange({ from: triggerPopup.from, to: triggerPopup.to }).run();
+      setTriggerPopup(null);
+    };
+    return [
+      // 基础（图标网格）
+      {
+        id: 'h1',
+        group: 'basic',
+        title: '一级标题',
+        keywords: ['h1', 'heading', '标题', '一级'],
+        icon: Heading1,
+        run: () => {
+          clearTrigger();
+          editor.chain().focus().toggleHeading({ level: 1 }).run();
+        },
+      },
+      {
+        id: 'h2',
+        group: 'basic',
+        title: '二级标题',
+        keywords: ['h2', 'heading', '标题', '二级'],
+        icon: Heading2,
+        run: () => {
+          clearTrigger();
+          editor.chain().focus().toggleHeading({ level: 2 }).run();
+        },
+      },
+      {
+        id: 'h3',
+        group: 'basic',
+        title: '三级标题',
+        keywords: ['h3', 'heading', '标题', '三级'],
+        icon: Heading3,
+        run: () => {
+          clearTrigger();
+          editor.chain().focus().toggleHeading({ level: 3 }).run();
+        },
+      },
+      {
+        id: 'bullet',
+        group: 'basic',
+        title: '无序列表',
+        keywords: ['ul', 'bullet', 'list', '列表', '无序'],
+        icon: List,
+        run: () => {
+          clearTrigger();
+          editor.chain().focus().toggleBulletList().run();
+        },
+      },
+      {
+        id: 'ordered',
+        group: 'basic',
+        title: '有序列表',
+        keywords: ['ol', 'ordered', 'number', '列表', '有序'],
+        icon: ListOrdered,
+        run: () => {
+          clearTrigger();
+          editor.chain().focus().toggleOrderedList().run();
+        },
+      },
+      {
+        id: 'task',
+        group: 'basic',
+        title: '待办清单',
+        keywords: ['todo', 'task', 'check', '任务', '待办'],
+        icon: CheckSquare,
+        run: () => {
+          clearTrigger();
+          editor.chain().focus().toggleTaskList().run();
+        },
+      },
+      {
+        id: 'quote',
+        group: 'basic',
+        title: '引用块',
+        keywords: ['quote', 'blockquote', '引用'],
+        icon: Quote,
+        run: () => {
+          clearTrigger();
+          editor.chain().focus().toggleBlockquote().run();
+        },
+      },
+      {
+        id: 'hr',
+        group: 'basic',
+        title: '分割线',
+        keywords: ['hr', 'divider', '分割线'],
+        icon: Minus,
+        run: () => {
+          clearTrigger();
+          editor.chain().focus().setHorizontalRule().run();
+        },
+      },
+      // 常用（图标 + 文字）
+      {
+        id: 'highlightBlock',
+        group: 'common',
+        title: '高亮块',
+        keywords: ['highlight', 'callout', 'emoji', '高亮', '高亮块', '卡片'],
+        icon: Highlighter,
+        run: () => {
+          clearTrigger();
+          editor
+            .chain()
+            .focus()
+            .insertContent({
+              type: 'highlightBlock',
+              attrs: { emoji: '🐵', color: 'amber' },
+              content: [{ type: 'paragraph' }],
+            })
+            .run();
+        },
+      },
+      {
+        id: 'code',
+        group: 'common',
+        title: '代码块',
+        keywords: ['code', 'codeblock', '代码'],
+        icon: Code2,
+        run: () => {
+          clearTrigger();
+          editor.chain().focus().toggleCodeBlock().run();
+        },
+      },
+      {
+        id: 'table',
+        group: 'common',
+        title: '表格',
+        keywords: ['table', 'grid', '表格'],
+        icon: TableIcon,
+        run: () => {
+          clearTrigger();
+          editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run();
+        },
+      },
+      {
+        id: 'image',
+        group: 'common',
+        title: '图片',
+        keywords: ['image', 'img', 'asset', '图片', '附件'],
+        icon: ImagePlus,
+        run: () => {
+          clearTrigger();
+          callbacksRef.current.onOpenAssetPicker?.((assetSubPath, fileName) => {
+            insertImageBlock(assetSubPath, fileName);
+          });
+        },
+      },
+      {
+        id: 'callout',
+        group: 'common',
+        title: '提示块',
+        keywords: ['callout', 'note', 'tip', 'warning', '提示', '说明'],
+        icon: Info,
+        run: () => {
+          clearTrigger();
+          editor
+            .chain()
+            .focus()
+            .insertContent({
+              type: 'callout',
+              attrs: { calloutType: 'note' },
+              content: [{ type: 'paragraph', content: [{ type: 'text', text: '在此输入提示内容…' }] }],
+            })
+            .run();
+        },
+      },
+      {
+        id: 'details',
+        group: 'common',
+        title: '折叠详情',
+        keywords: ['details', 'toggle', 'collapse', '折叠', '详情'],
+        icon: ChevronRightSquare,
+        run: () => {
+          clearTrigger();
+          editor
+            .chain()
+            .focus()
+            .insertContent({
+              type: 'detailsBlock',
+              attrs: { summary: '点击展开详细说明', open: true },
+              content: [{ type: 'paragraph', content: [{ type: 'text', text: '折叠区域正文内容…' }] }],
+            })
+            .run();
+        },
+      },
+      {
+        id: 'math',
+        group: 'common',
+        title: '数学公式',
+        keywords: ['math', 'latex', 'katex', '公式'],
+        icon: Sigma,
+        run: () => {
+          clearTrigger();
+          editor
+            .chain()
+            .focus()
+            .insertContent({
+              type: 'mathBlock',
+              attrs: { latex: 'E = mc^2' },
+            })
+            .run();
+        },
+      },
+    ];
+  }, [editor, triggerPopup]);
+
+  const filteredSlashItems = useMemo(() => {
+    if (!triggerPopup || triggerPopup.kind !== 'slash') return [];
+    const q = triggerPopup.query;
+    if (!q) return slashCommands;
+    return slashCommands.filter(
+      (cmd) =>
+        cmd.title.toLowerCase().includes(q) ||
+        cmd.keywords.some((k) => k.includes(q))
+    );
+  }, [slashCommands, triggerPopup]);
+
+  const filteredWikiItems = useMemo(() => {
+    if (!triggerPopup || triggerPopup.kind !== 'wikilink') return [];
+    const q = triggerPopup.query;
+    return linkSuggestions
+      .filter((item) => {
+        if (item.relativePath === relativePath) return false;
+        if (!q) return true;
+        return (
+          item.title.toLowerCase().includes(q) ||
+          item.relativePath.toLowerCase().includes(q)
+        );
+      })
+      .slice(0, 12);
+  }, [linkSuggestions, relativePath, triggerPopup]);
+
+  const insertDocRefItem = (item: LinkSuggestionItem) => {
+    if (!editor || !triggerPopup) return;
+    editor
+      .chain()
+      .focus()
+      .deleteRange({ from: triggerPopup.from, to: triggerPopup.to })
+      .insertContent([
+        {
+          type: 'docRef',
+          attrs: {
+            targetPath: item.relativePath,
+            label: item.title,
+            contentKind: item.contentKind,
+          },
+        },
+        { type: 'text', text: ' ' },
+      ])
+      .run();
+    setTriggerPopup(null);
+  };
+
+const SLASH_GRID_COLS = 4;
+
+/**
+ * `/` 快速插入面板二维方向导航：
+ * - 上半区「基础」为 4 列图标网格，支持上下按行跳转、左右在行内循环切换
+ * - 下半区「常用」为单列列表，上下逐项切换，并在边界与网格首尾自然衔接
+ */
+function navigateSlashMenuIndex(
+  currentIndex: number,
+  key: 'ArrowUp' | 'ArrowDown' | 'ArrowLeft' | 'ArrowRight',
+  basicCount: number,
+  commonCount: number,
+  cols = SLASH_GRID_COLS
+): number {
+  const total = basicCount + commonCount;
+  if (total <= 0) return 0;
+  const idx = ((currentIndex % total) + total) % total;
+  const basicRows = basicCount > 0 ? Math.ceil(basicCount / cols) : 0;
+
+  if (key === 'ArrowRight') {
+    if (idx < basicCount) {
+      const rowStart = Math.floor(idx / cols) * cols;
+      const rowEnd = Math.min(rowStart + cols - 1, basicCount - 1);
+      return idx < rowEnd ? idx + 1 : rowStart;
+    }
+    return idx;
+  }
+
+  if (key === 'ArrowLeft') {
+    if (idx < basicCount) {
+      const rowStart = Math.floor(idx / cols) * cols;
+      const rowEnd = Math.min(rowStart + cols - 1, basicCount - 1);
+      return idx > rowStart ? idx - 1 : rowEnd;
+    }
+    return idx;
+  }
+
+  if (key === 'ArrowDown') {
+    if (idx < basicCount) {
+      const row = Math.floor(idx / cols);
+      if (idx + cols < basicCount) return idx + cols;
+      if (row + 1 < basicRows) return basicCount - 1;
+      if (commonCount > 0) return basicCount;
+      const col = idx % cols;
+      return col < basicCount ? col : 0;
+    }
+    return idx + 1 < total ? idx + 1 : basicCount > 0 ? 0 : basicCount;
+  }
+
+  // ArrowUp
+  if (idx < basicCount) {
+    if (idx - cols >= 0) return idx - cols;
+    if (commonCount > 0) return total - 1;
+    const col = idx % cols;
+    const target = (basicRows - 1) * cols + col;
+    return target < basicCount ? target : basicCount - 1;
+  }
+  if (idx > basicCount) return idx - 1;
+  return basicCount > 0 ? (basicRows - 1) * cols : total - 1;
+}
+
+  // 处理浮层键盘上下左右/回车/Esc导航
+  useEffect(() => {
+    if (!triggerPopup) return;
+    const activeLen =
+      triggerPopup.kind === 'slash' ? filteredSlashItems.length : filteredWikiItems.length;
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setTriggerPopup(null);
+        return;
+      }
+      if (activeLen === 0) return;
+      if (triggerPopup.kind === 'slash') {
+        if (
+          e.key === 'ArrowDown' ||
+          e.key === 'ArrowUp' ||
+          e.key === 'ArrowLeft' ||
+          e.key === 'ArrowRight'
+        ) {
+          e.preventDefault();
+          const basicCount = filteredSlashItems.filter((item) => item.group === 'basic').length;
+          const commonCount = filteredSlashItems.length - basicCount;
+          const dir = e.key;
+          setSelectedIndex((i) => navigateSlashMenuIndex(i, dir, basicCount, commonCount));
+          return;
+        }
+      } else {
+        if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          setSelectedIndex((i) => (i + 1) % activeLen);
+          return;
+        }
+        if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          setSelectedIndex((i) => (i - 1 + activeLen) % activeLen);
+          return;
+        }
+      }
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        if (triggerPopup.kind === 'slash') {
+          filteredSlashItems[selectedIndex]?.run();
+        } else {
+          const picked = filteredWikiItems[selectedIndex];
+          if (picked) insertDocRefItem(picked);
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [triggerPopup, filteredSlashItems, filteredWikiItems, selectedIndex]);
+
+  // 顶层块级重排事务辅助函数（全部通过 ProseMirror Transaction 原子执行，完美支持 Ctrl+Z）
+  const moveTopLevelBlock = (fromIdx: number, toIdx: number) => {
+    if (!editor || fromIdx === toIdx || fromIdx < 0) return;
+    const doc = editor.state.doc;
+    const total = doc.childCount;
+    if (fromIdx >= total || toIdx < 0 || toIdx >= total) return;
+
+    const nodes: typeof doc.firstChild[] = [];
+    for (let i = 0; i < total; i += 1) {
+      nodes.push(doc.child(i));
+    }
+    const [moved] = nodes.splice(fromIdx, 1);
+    if (!moved) return;
+    nodes.splice(toIdx, 0, moved);
+
+    const tr = editor.state.tr.replaceWith(
+      0,
+      doc.content.size,
+      nodes.filter((n): n is NonNullable<typeof n> => n !== null)
+    );
+    editor.view.dispatch(tr);
+    setHoveredBlock(null);
+    setBlockMenuOpen(false);
+  };
+
+  const duplicateTopLevelBlock = (idx: number) => {
+    if (!editor) return;
+    const doc = editor.state.doc;
+    if (idx < 0 || idx >= doc.childCount) return;
+    let pos = 0;
+    for (let i = 0; i <= idx; i += 1) {
+      pos += doc.child(i).nodeSize;
+    }
+    const cloned = doc.child(idx).toJSON() as Record<string, unknown>;
+    if (cloned.attrs && typeof cloned.attrs === 'object') {
+      cloned.attrs = { ...(cloned.attrs as Record<string, unknown>), blockId: null };
+    }
+    editor.chain().focus().insertContentAt(pos, cloned).run();
+    setBlockMenuOpen(false);
+  };
+
+  const closeBlockMenu = () => {
+    setBlockMenuOpen(false);
+    setBlockSubmenu(null);
+  };
+
+  const getTopLevelBlockRange = (idx: number) => {
+    if (!editor) return null;
+    const doc = editor.state.doc;
+    if (idx < 0 || idx >= doc.childCount) return null;
+    let start = 0;
+    for (let i = 0; i < idx; i += 1) {
+      start += doc.child(i).nodeSize;
+    }
+    const node = doc.child(idx);
+    return { start, end: start + node.nodeSize, node };
+  };
+
+  const getBlockStyleMeta = (idx: number): { id: string; badge: string; label: string } => {
+    const info = getTopLevelBlockRange(idx);
+    if (!info) return { id: 'paragraph', badge: 'T', label: '正文' };
+    const { node } = info;
+    switch (node.type.name) {
+      case 'heading': {
+        const lvl = Number(node.attrs.level ?? 1);
+        return { id: `h${lvl}`, badge: `H${lvl}`, label: `${lvl}级标题` };
+      }
+      case 'orderedList':
+        return { id: 'orderedList', badge: '1.', label: '有序列表' };
+      case 'bulletList':
+        return { id: 'bulletList', badge: '•', label: '无序列表' };
+      case 'taskList':
+        return { id: 'taskList', badge: '☑', label: '待办列表' };
+      case 'codeBlock':
+        return { id: 'codeBlock', badge: '{}', label: '代码块' };
+      case 'blockquote':
+        return { id: 'blockquote', badge: '“', label: '引用' };
+      case 'callout':
+        return { id: 'callout', badge: '!', label: '提示框' };
+      case 'highlightBlock':
+        return { id: 'highlightBlock', badge: '✦', label: '高亮块' };
+      case 'table':
+        return { id: 'table', badge: '田', label: '表格' };
+      case 'horizontalRule':
+        return { id: 'hr', badge: '—', label: '分割线' };
+      default:
+        return { id: 'paragraph', badge: 'T', label: '正文' };
+    }
+  };
+
+  const focusTopLevelBlock = (idx: number): boolean => {
+    if (!editor) return false;
+    const info = getTopLevelBlockRange(idx);
+    if (!info) return false;
+    const innerPos = Math.min(info.start + 1, editor.state.doc.content.size);
+    editor.chain().setTextSelection(innerPos).focus().run();
+    return true;
+  };
+
+  const convertHoveredBlockTo = (
+    idx: number,
+    target:
+      | 'paragraph'
+      | 'h1'
+      | 'h2'
+      | 'h3'
+      | 'h4'
+      | 'h5'
+      | 'orderedList'
+      | 'bulletList'
+      | 'taskList'
+      | 'codeBlock'
+      | 'blockquote'
+      | 'callout'
+  ) => {
+    if (!editor || !editor.isEditable) return;
+    const info = getTopLevelBlockRange(idx);
+    if (!info) return;
+    if (target === 'callout') {
+      if (info.node.type.name !== 'callout') {
+        const text = info.node.textContent;
+        editor
+          .chain()
+          .focus()
+          .deleteRange({ from: info.start, to: info.end })
+          .insertContentAt(info.start, {
+            type: 'callout',
+            attrs: { calloutType: 'note' },
+            content: [
+              text
+                ? { type: 'paragraph', content: [{ type: 'text', text }] }
+                : { type: 'paragraph' },
+            ],
+          })
+          .run();
+      }
+      closeBlockMenu();
+      return;
+    }
+    focusTopLevelBlock(idx);
+    const chain = editor.chain().focus();
+    switch (target) {
+      case 'paragraph':
+        chain.setParagraph().run();
+        break;
+      case 'h1':
+        chain.setHeading({ level: 1 }).run();
+        break;
+      case 'h2':
+        chain.setHeading({ level: 2 }).run();
+        break;
+      case 'h3':
+        chain.setHeading({ level: 3 }).run();
+        break;
+      case 'h4':
+        chain.setHeading({ level: 4 }).run();
+        break;
+      case 'h5':
+        chain.setHeading({ level: 5 }).run();
+        break;
+      case 'orderedList':
+        chain.toggleOrderedList().run();
+        break;
+      case 'bulletList':
+        chain.toggleBulletList().run();
+        break;
+      case 'taskList':
+        chain.toggleTaskList().run();
+        break;
+      case 'codeBlock':
+        chain.toggleCodeBlock().run();
+        break;
+      case 'blockquote':
+        chain.toggleBlockquote().run();
+        break;
+    }
+    closeBlockMenu();
+  };
+
+  const applyHoveredBlockColor = (idx: number, colorValue: string) => {
+    if (!editor || !editor.isEditable) return;
+    const info = getTopLevelBlockRange(idx);
+    if (!info) return;
+    const from = Math.min(info.start + 1, editor.state.doc.content.size);
+    const to = Math.max(from, info.end - 1);
+    const chain = editor.chain().focus().setTextSelection({ from, to });
+    if (colorValue) {
+      chain.setColor(colorValue).run();
+    } else {
+      chain.unsetColor().run();
+    }
+    closeBlockMenu();
+  };
+
+  const applyHoveredBlockBgColor = (idx: number, bgValue: string) => {
+    if (!editor || !editor.isEditable) return;
+    const info = getTopLevelBlockRange(idx);
+    if (!info) return;
+    const from = Math.min(info.start + 1, editor.state.doc.content.size);
+    const to = Math.max(from, info.end - 1);
+    const chain = editor.chain().focus().setTextSelection({ from, to });
+    if (bgValue) {
+      chain.setHighlight({ color: bgValue }).run();
+    } else {
+      chain.unsetHighlight().run();
+    }
+    closeBlockMenu();
+  };
+
+  const resetHoveredBlockColors = (idx: number) => {
+    if (!editor || !editor.isEditable) return;
+    const info = getTopLevelBlockRange(idx);
+    if (!info) return;
+    const from = Math.min(info.start + 1, editor.state.doc.content.size);
+    const to = Math.max(from, info.end - 1);
+    editor.chain().focus().setTextSelection({ from, to }).unsetColor().unsetHighlight().run();
+    closeBlockMenu();
+  };
+
+  const copyHoveredBlock = (idx: number) => {
+    const info = getTopLevelBlockRange(idx);
+    if (!info) return;
+    const text = info.node.textContent;
+    if (text) {
+      void navigator.clipboard?.writeText(text).catch(() => {
+        document.execCommand('copy');
+      });
+    }
+    closeBlockMenu();
+  };
+
+  const cutHoveredBlock = (idx: number) => {
+    if (!editor || !editor.isEditable) return;
+    const info = getTopLevelBlockRange(idx);
+    if (!info) return;
+    const text = info.node.textContent;
+    if (text) {
+      void navigator.clipboard?.writeText(text).catch(() => {
+        document.execCommand('copy');
+      });
+    }
+    if (editor.state.doc.childCount <= 1) {
+      editor.chain().focus().clearContent().run();
+    } else {
+      editor.chain().focus().deleteRange({ from: info.start, to: info.end }).run();
+    }
+    setHoveredBlock(null);
+    closeBlockMenu();
+  };
+
+  const insertBlockBelow = (
+    idx: number,
+    kind:
+      | 'paragraph'
+      | 'h2'
+      | 'bulletList'
+      | 'taskList'
+      | 'codeBlock'
+      | 'table'
+      | 'hr'
+      | 'callout'
+      | 'highlightBlock'
+  ) => {
+    if (!editor || !editor.isEditable) return;
+    const info = getTopLevelBlockRange(idx);
+    if (!info) return;
+    const insertPos = info.end;
+    if (kind === 'table') {
+      editor
+        .chain()
+        .focus()
+        .insertContentAt(insertPos, { type: 'paragraph' })
+        .setTextSelection(insertPos + 1)
+        .insertTable({ rows: 3, cols: 3, withHeaderRow: true })
+        .run();
+      closeBlockMenu();
+      return;
+    }
+    let content: Record<string, unknown>;
+    switch (kind) {
+      case 'h2':
+        content = { type: 'heading', attrs: { level: 2 } };
+        break;
+      case 'bulletList':
+        content = {
+          type: 'bulletList',
+          content: [{ type: 'listItem', content: [{ type: 'paragraph' }] }],
+        };
+        break;
+      case 'taskList':
+        content = {
+          type: 'taskList',
+          content: [{ type: 'taskItem', attrs: { checked: false }, content: [{ type: 'paragraph' }] }],
+        };
+        break;
+      case 'codeBlock':
+        content = { type: 'codeBlock', attrs: { language: 'typescript' } };
+        break;
+      case 'hr':
+        content = { type: 'horizontalRule' };
+        break;
+      case 'callout':
+        content = {
+          type: 'callout',
+          attrs: { calloutType: 'note' },
+          content: [{ type: 'paragraph' }],
+        };
+        break;
+      case 'highlightBlock':
+        content = {
+          type: 'highlightBlock',
+          attrs: { emoji: '🐵', color: 'amber' },
+          content: [{ type: 'paragraph' }],
+        };
+        break;
+      default:
+        content = { type: 'paragraph' };
+        break;
+    }
+    editor
+      .chain()
+      .insertContentAt(insertPos, content)
+      .setTextSelection(Math.min(insertPos + 1, editor.state.doc.content.size))
+      .focus()
+      .run();
+    closeBlockMenu();
+  };
+
+  const handleBlankAreaClick = () => {
+    if (!editor || !editor.isEditable) return;
+    const lastChild = editor.state.doc.lastChild;
+    if (lastChild && lastChild.type.name === 'paragraph' && lastChild.content.size === 0) {
+      editor.chain().focus('end').run();
+      return;
+    }
+    const endPos = editor.state.doc.content.size;
+    editor
+      .chain()
+      .insertContentAt(endPos, { type: 'paragraph' })
+      .setTextSelection(endPos + 1)
+      .focus()
+      .run();
+  };
+
+  const deleteTopLevelBlock = (idx: number) => {
+    if (!editor) return;
+    const doc = editor.state.doc;
+    if (idx < 0 || idx >= doc.childCount) return;
+    if (doc.childCount <= 1) {
+      editor.chain().focus().clearContent().run();
+      setHoveredBlock(null);
+      closeBlockMenu();
+      return;
+    }
+    let start = 0;
+    for (let i = 0; i < idx; i += 1) {
+      start += doc.child(i).nodeSize;
+    }
+    const end = start + doc.child(idx).nodeSize;
+    editor.chain().focus().deleteRange({ from: start, to: end }).run();
+    setHoveredBlock(null);
+    closeBlockMenu();
+  };
+
+  // 点击面板外部或按 Esc 时关闭左侧块操作面板
+  useEffect(() => {
+    if (!blockMenuOpen) return;
+    const handleMouseDown = (e: MouseEvent) => {
+      if (blockMenuRef.current && blockMenuRef.current.contains(e.target as Node)) {
+        return;
+      }
+      setBlockMenuOpen(false);
+      setBlockSubmenu(null);
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setBlockMenuOpen(false);
+        setBlockSubmenu(null);
+      }
+    };
+    window.addEventListener('mousedown', handleMouseDown, true);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('mousedown', handleMouseDown, true);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [blockMenuOpen]);
+
+  // 关闭编辑区自定义右键菜单
+  useEffect(() => {
+    if (!ctxMenu) return;
+    const close = () => {
+      setCtxMenu(null);
+      setActiveSubmenu(null);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') close();
+    };
+    window.addEventListener('mousedown', close);
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('scroll', close, true);
+    return () => {
+      window.removeEventListener('mousedown', close);
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('scroll', close, true);
+    };
+  }, [ctxMenu]);
+
+  const closeCtxMenu = () => {
+    setCtxMenu(null);
+    setActiveSubmenu(null);
+  };
+
+  const getCurrentTopLevelBlockIndex = (): number => {
+    if (!editor) return -1;
+    const { $from } = editor.state.selection;
+    if ($from.depth >= 1) {
+      return $from.index(0);
+    }
+    return Math.min(Math.max(0, $from.index(0)), Math.max(0, editor.state.doc.childCount - 1));
+  };
+
+  const handleEditorContextMenu = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!editor || editor.isDestroyed) return;
+    e.preventDefault();
+    const targetEl = e.target as HTMLElement | null;
+    const clickedCell = targetEl?.closest('td, th');
+    const sel = editor.state.selection as typeof editor.state.selection & {
+      $anchorCell?: { pos: number };
+      $headCell?: { pos: number };
+    };
+    const isMultiCell = Boolean(
+      sel.$anchorCell && sel.$headCell && sel.$anchorCell.pos !== sel.$headCell.pos
+    );
+    // 右键直接点击单元格且当前非多单元格选区时，自动定位光标到该单元格以便行/列操作准确生效
+    if (clickedCell && !isMultiCell && editor.isEditable) {
+      const posInfo = editor.view.posAtCoords({ left: e.clientX, top: e.clientY });
+      if (posInfo && typeof posInfo.pos === 'number') {
+        try {
+          editor.commands.setTextSelection(posInfo.pos);
+        } catch {
+          // ignore non-text pos
+        }
+      }
+    }
+    const { from, to, empty } = editor.state.selection;
+    const hasSelection = !empty && editor.state.doc.textBetween(from, to).length > 0;
+    const blockIndex = getCurrentTopLevelBlockIndex();
+    const blockCount = editor.state.doc.childCount;
+    const inTable = Boolean(clickedCell) || editor.isActive('table');
+
+    const menuWidth = 208;
+    const menuHeight = inTable ? 420 : 320;
+    const x = Math.min(e.clientX, Math.max(8, window.innerWidth - menuWidth - 12));
+    const y = Math.min(e.clientY, Math.max(8, window.innerHeight - menuHeight - 12));
+
+    setActiveSubmenu(null);
+    setCtxMenu({
+      x,
+      y,
+      hasSelection,
+      canPaste: editor.isEditable,
+      blockIndex,
+      blockCount,
+      isInTable: inTable,
+    });
+
+    if (editor.isEditable && navigator.clipboard && typeof navigator.clipboard.readText === 'function') {
+      void navigator.clipboard
+        .readText()
+        .then((clip) => {
+          if (!clip) {
+            setCtxMenu((prev) => (prev ? { ...prev, canPaste: false } : null));
+          }
+        })
+        .catch(() => {
+          // 权限受限时保留粘贴选项
+        });
+    }
+  };
+
+  const handleCtxCopy = () => {
+    if (!editor) return;
+    const { from, to } = editor.state.selection;
+    const text = editor.state.doc.textBetween(from, to, '\n');
+    if (text) {
+      void navigator.clipboard?.writeText(text).catch(() => {
+        document.execCommand('copy');
+      });
+    }
+    closeCtxMenu();
+    editor.commands.focus();
+  };
+
+  const handleCtxCut = () => {
+    if (!editor || !editor.isEditable) return;
+    const { from, to } = editor.state.selection;
+    const text = editor.state.doc.textBetween(from, to, '\n');
+    if (text) {
+      void navigator.clipboard?.writeText(text).catch(() => {
+        document.execCommand('copy');
+      });
+      editor.chain().focus().deleteSelection().run();
+    }
+    closeCtxMenu();
+  };
+
+  const handleCtxPaste = async () => {
+    closeCtxMenu();
+    if (!editor || !editor.isEditable) return;
+    try {
+      const text = await navigator.clipboard.readText();
+      if (text) {
+        editor.chain().focus().insertContent(text).run();
+      }
+    } catch {
+      editor.commands.focus();
+      document.execCommand('paste');
+    }
+  };
+
+  const handleCtxSelectAll = () => {
+    closeCtxMenu();
+    editor?.chain().focus().selectAll().run();
+  };
+
+  const setBlockAlignment = (align: 'left' | 'center' | 'right') => {
+    closeCtxMenu();
+    if (!editor || !editor.isEditable) return;
+    const attrValue = align === 'left' ? null : align;
+    if (editor.isActive('heading')) {
+      editor.chain().focus().updateAttributes('heading', { textAlign: attrValue }).run();
+    } else {
+      editor.chain().focus().updateAttributes('paragraph', { textAlign: attrValue }).run();
+    }
+  };
+
+  // 跟踪鼠标悬停的顶层块以定位左侧拖拽句柄
+  const handleArticleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!editor || !editor.isEditable || blockMenuOpen) return;
+    const proseDom = editor.view.dom;
+    const hostRect = containerRef.current?.getBoundingClientRect();
+    if (!hostRect) return;
+
+    const children = Array.from(proseDom.children) as HTMLElement[];
+    for (let i = 0; i < children.length; i += 1) {
+      const child = children[i]!;
+      const rect = child.getBoundingClientRect();
+      if (e.clientY >= rect.top - 4 && e.clientY <= rect.bottom + 4) {
+        let pos = 0;
+        for (let k = 0; k < i && k < editor.state.doc.childCount; k += 1) {
+          pos += editor.state.doc.child(k).nodeSize;
+        }
+        const nextTop = Math.round(rect.top - hostRect.top + 3);
+        setHoveredBlock((prev) =>
+          prev && prev.index === i && prev.pos === pos && prev.top === nextTop
+            ? prev
+            : { index: i, pos, top: nextTop }
+        );
+        return;
+      }
+    }
+  };
+
+  if (!editor) return null;
+
+  return (
+    <RichDocColorSchemeContext.Provider value={colorScheme}>
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+      {/* 高版本或损坏文件只读保护警告横幅 */}
+      {parsedInitial.readOnly && (
+        <div className="flex items-center gap-2 border-b border-amber-500/30 bg-amber-500/12 px-4 py-2 text-xs text-[var(--fg-primary)]">
+          <ShieldAlert className="h-4 w-4 shrink-0 text-[var(--warning)]" />
+          <span>
+            {parsedInitial.status === 'corrupted' ? (
+              <>
+                该富文本文档格式受损（{parsedInitial.errorMessage}）。已锁定为
+                <strong>只读保护模式</strong>，请先备份或在本地文件目录检查原文件，防止自动覆盖原始数据。
+              </>
+            ) : (
+              <>
+                该文档由更高版本客户端创建（schemaVersion v{parsedInitial.fileVersion}，当前支持 v
+                {parsedInitial.supportedVersion}）。已自动锁定为<strong>只读安全预览模式</strong>
+                ，防止写回导致新字段丢失。
+              </>
+            )}
+          </span>
+        </div>
+      )}
+
+      {/* 富文本版心滚动视口 */}
+      <div
+        ref={scrollViewportRef}
+        className="sedge-scroll relative flex min-h-0 flex-1 flex-col overflow-y-auto"
+        onMouseLeave={() => {
+          if (!blockMenuOpen) setHoveredBlock(null);
+        }}
+      >
+        {/* 文档封面横幅：顶部全宽铺满展示 */}
+        {docCover && (
+          <div className="group/cover relative h-52 w-full shrink-0 overflow-hidden">
+            {docCover.startsWith('asset:') ? (
+              resolvedCoverUrl ? (
+                <img
+                  src={resolvedCoverUrl}
+                  alt="文档封面"
+                  className="h-full w-full object-cover"
+                />
+              ) : (
+                <div className="flex h-full w-full items-center justify-center bg-[var(--bg-muted)] text-xs text-[var(--fg-muted)]">
+                  正在加载封面图片…
+                </div>
+              )
+            ) : (
+              <div className="h-full w-full" style={{ background: docCover }} />
+            )}
+            {editor.isEditable && (
+              <div className="absolute bottom-3 right-4 flex items-center gap-1.5 opacity-0 transition-opacity group-hover/cover:opacity-100">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIconPickerOpen(false);
+                    setCoverPickerOpen((v) => !v);
+                  }}
+                  className="rounded-md bg-black/60 px-2.5 py-1 text-xs font-medium text-white backdrop-blur-sm hover:bg-black/75 cursor-pointer"
+                >
+                  更换封面
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCoverPickerOpen(false);
+                    updateDocHeaderMeta(docIcon, '');
+                  }}
+                  className="rounded-md bg-black/60 px-2.5 py-1 text-xs font-medium text-white backdrop-blur-sm hover:bg-black/75 cursor-pointer"
+                >
+                  移除
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        <div
+          ref={containerRef}
+          onContextMenu={handleEditorContextMenu}
+          onMouseMove={handleArticleMouseMove}
+          onMouseDown={(e) => {
+            if (e.button !== 0 || !editor || !editor.isEditable || blockMenuOpen) return;
+            const target = e.target as HTMLElement | null;
+            if (target?.closest('[data-block-menu-root="true"]')) return;
+            const children = Array.from(editor.view.dom.children) as HTMLElement[];
+            const lastChild = children[children.length - 1];
+            if (lastChild && e.clientY > lastChild.getBoundingClientRect().bottom + 6) {
+              e.preventDefault();
+              handleBlankAreaClick();
+            }
+          }}
+          onDragOver={(e) => {
+            const activeDragIdx = draggingBlockIdxRef.current;
+            if (activeDragIdx === null || !editor || !containerRef.current) return;
+            e.preventDefault();
+            e.dataTransfer.dropEffect = 'move';
+            const hostRect = containerRef.current.getBoundingClientRect();
+            const children = Array.from(editor.view.dom.children) as HTMLElement[];
+            if (children.length === 0) return;
+            for (let i = 0; i < children.length; i += 1) {
+              const rect = children[i]!.getBoundingClientRect();
+              if (e.clientY <= rect.top + rect.height / 2) {
+                setDropIndicator({
+                  top: Math.round(rect.top - hostRect.top - 1),
+                  left: Math.round(rect.left - hostRect.left),
+                  width: Math.round(rect.width),
+                  insertBeforeIdx: i,
+                });
+                return;
+              }
+            }
+            const lastRect = children[children.length - 1]!.getBoundingClientRect();
+            setDropIndicator({
+              top: Math.round(lastRect.bottom - hostRect.top + 1),
+              left: Math.round(lastRect.left - hostRect.left),
+              width: Math.round(lastRect.width),
+              insertBeforeIdx: children.length,
+            });
+          }}
+          onDrop={(e) => {
+            const fromIdx = draggingBlockIdxRef.current;
+            if (fromIdx !== null) {
+              e.preventDefault();
+              e.stopPropagation();
+              if (dropIndicator) {
+                const { insertBeforeIdx } = dropIndicator;
+                if (insertBeforeIdx !== fromIdx && insertBeforeIdx !== fromIdx + 1) {
+                  const toIdx = insertBeforeIdx > fromIdx ? insertBeforeIdx - 1 : insertBeforeIdx;
+                  moveTopLevelBlock(fromIdx, toIdx);
+                }
+              }
+            }
+            draggingBlockIdxRef.current = null;
+            setDraggingBlockIdx(null);
+            setDropIndicator(null);
+            setDraggingSourceRect(null);
+          }}
+          style={
+            docWidthOverride !== 'inherit'
+              ? {
+                  maxWidth:
+                    docWidthOverride === 'full'
+                      ? '100%'
+                      : docWidthOverride === 'wide'
+                      ? '960px'
+                      : '760px',
+                }
+              : undefined
+          }
+          className="doc-theme-article sedge-rt-editor relative w-full"
+        >
+          {/* 点击或悬停左侧块图标时，对应右侧整块显示淡蓝色高亮遮罩 */}
+          {activeBlockHighlightRect && editor.isEditable && (
+            <div
+              aria-hidden="true"
+              style={{
+                top: `${activeBlockHighlightRect.top}px`,
+                left: `${activeBlockHighlightRect.left}px`,
+                width: `${activeBlockHighlightRect.width}px`,
+                height: `${activeBlockHighlightRect.height}px`,
+              }}
+              className={`pointer-events-none absolute z-10 rounded-[6px] transition-all duration-100 ${
+                blockMenuOpen
+                  ? colorScheme === 'dark'
+                    ? 'bg-[#60a5fa]/22 ring-1 ring-[#60a5fa]/35'
+                    : 'bg-[#3b82f6]/14 ring-1 ring-[#3b82f6]/22'
+                  : colorScheme === 'dark'
+                    ? 'bg-[#60a5fa]/12'
+                    : 'bg-[#3b82f6]/8'
+              }`}
+            />
+          )}
+
+          {/* 拖拽中的源块虚线占位框 */}
+          {draggingBlockIdx !== null && draggingSourceRect && editor.isEditable && (
+            <div
+              aria-hidden="true"
+              style={{
+                top: `${draggingSourceRect.top}px`,
+                left: `${draggingSourceRect.left}px`,
+                width: `${draggingSourceRect.width}px`,
+                height: `${draggingSourceRect.height}px`,
+              }}
+              className={`pointer-events-none absolute z-10 rounded-[6px] border border-dashed transition-all duration-100 ${
+                colorScheme === 'dark'
+                  ? 'border-[#60a5fa]/60 bg-[#60a5fa]/12'
+                  : 'border-[#3b82f6]/55 bg-[#3b82f6]/8'
+              }`}
+            />
+          )}
+
+          {/* 拖拽目标落点蓝色水平指示线 */}
+          {draggingBlockIdx !== null && dropIndicator && editor.isEditable && (
+            <div
+              aria-hidden="true"
+              style={{
+                top: `${dropIndicator.top}px`,
+                left: `${dropIndicator.left}px`,
+                width: `${dropIndicator.width}px`,
+              }}
+              className="pointer-events-none absolute z-30 -translate-y-1/2 flex items-center"
+            >
+              <span className="-ml-1.5 h-2.5 w-2.5 shrink-0 rounded-full border-2 border-[#3b82f6] bg-[var(--doc-bg,var(--bg-surface))]" />
+              <span className="h-[2.5px] flex-1 rounded-full bg-[#3b82f6] shadow-[0_0_6px_rgba(59,130,246,0.45)]" />
+            </div>
+          )}
+
+          {/* 左侧块级排序句柄与飞书风格块样式/快捷操作面板 */}
+          {hoveredBlock && editor.isEditable && (() => {
+            const currentMeta = getBlockStyleMeta(hoveredBlock.index);
+            const blockCount = editor.state.doc.childCount;
+            const row1Items: Array<{ id: 'paragraph' | 'h1' | 'h2' | 'h3' | 'h4' | 'h5'; label: string; title: string }> = [
+              { id: 'paragraph', label: 'T', title: '正文' },
+              { id: 'h1', label: 'H1', title: '一级标题' },
+              { id: 'h2', label: 'H2', title: '二级标题' },
+              { id: 'h3', label: 'H3', title: '三级标题' },
+              { id: 'h4', label: 'H4', title: '四级标题' },
+              { id: 'h5', label: 'H5', title: '五级标题' },
+            ];
+            const row2Items: Array<{
+              id: 'orderedList' | 'bulletList' | 'taskList' | 'codeBlock' | 'blockquote' | 'callout';
+              title: string;
+              icon: React.ComponentType<{ className?: string }>;
+            }> = [
+              { id: 'orderedList', title: '有序列表', icon: ListOrdered },
+              { id: 'bulletList', title: '无序列表', icon: List },
+              { id: 'taskList', title: '待办清单', icon: CheckSquare },
+              { id: 'codeBlock', title: '代码块', icon: Code2 },
+              { id: 'blockquote', title: '引用', icon: Quote },
+              { id: 'callout', title: '提示框', icon: Info },
+            ];
+
+            return (
+              <div
+                ref={blockMenuRef}
+                data-block-menu-root="true"
+                style={{ top: `${hoveredBlock.top}px` }}
+                className="absolute left-1.5 z-30 flex flex-col items-start select-none"
+              >
+                <button
+                  type="button"
+                  draggable
+                  onMouseEnter={() => setBlockHandleHovered(true)}
+                  onMouseLeave={() => setBlockHandleHovered(false)}
+                  onDragStart={(e) => {
+                    draggingBlockIdxRef.current = hoveredBlock.index;
+                    setDraggingBlockIdx(hoveredBlock.index);
+                    setBlockMenuOpen(false);
+                    setBlockSubmenu(null);
+                    e.dataTransfer.effectAllowed = 'move';
+                    // 使用自定义 MIME，绝不写入 text/plain，避免编辑器原生拖放将其当成数字插入
+                    e.dataTransfer.setData('application/x-sedge-block-idx', String(hoveredBlock.index));
+                    const host = containerRef.current;
+                    const targetEl = (editor.view.dom as HTMLElement).children[hoveredBlock.index] as
+                      | HTMLElement
+                      | undefined;
+                    if (host && targetEl) {
+                      const hostRect = host.getBoundingClientRect();
+                      const rect = targetEl.getBoundingClientRect();
+                      setDraggingSourceRect({
+                        top: Math.round(rect.top - hostRect.top - 2),
+                        left: Math.round(rect.left - hostRect.left - 6),
+                        width: Math.round(rect.width + 12),
+                        height: Math.round(rect.height + 4),
+                      });
+                      try {
+                        e.dataTransfer.setDragImage(
+                          targetEl,
+                          16,
+                          Math.min(20, Math.round(rect.height / 2))
+                        );
+                      } catch {
+                        // ignore setDragImage errors on unsupported elements
+                      }
+                    }
+                  }}
+                  onDragEnd={() => {
+                    draggingBlockIdxRef.current = null;
+                    setDraggingBlockIdx(null);
+                    setDropIndicator(null);
+                    setDraggingSourceRect(null);
+                  }}
+                  onClick={() => {
+                    focusTopLevelBlock(hoveredBlock.index);
+                    setBlockSubmenu(null);
+                    setBlockMenuOpen((v) => !v);
+                  }}
+                  title={`当前块：${currentMeta.label}（点击切换样式与常用操作，拖拽排序）`}
+                  className={`flex h-6 items-center gap-0.5 rounded-md border px-1 transition-colors cursor-grab active:cursor-grabbing ${
+                    blockMenuOpen
+                      ? 'border-[var(--border-default)] bg-[var(--bg-elevated)] text-[var(--fg-primary)] shadow-[var(--shadow-xs)]'
+                      : 'border-transparent text-[var(--fg-muted)] hover:border-[var(--border-subtle)] hover:bg-[var(--bg-elevated)] hover:text-[var(--fg-primary)]'
+                  }`}
+                >
+                  <span className="min-w-[14px] text-center text-[11px] font-semibold leading-none text-[var(--accent)]">
+                    {currentMeta.badge}
+                  </span>
+                  <GripVertical className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                </button>
+
+                {blockMenuOpen && (
+                  <div className="mt-1.5 w-[236px] rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 font-[family-name:var(--font-ui)] text-[13px] leading-normal text-[var(--fg-primary)] shadow-[var(--shadow-xl)]">
+                    {/* 第一行：正文 + H1-H5 快速切换 */}
+                    <div className="grid grid-cols-6 gap-0.5">
+                      {row1Items.map((item) => {
+                        const active = currentMeta.id === item.id;
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            title={item.title}
+                            onClick={() => convertHoveredBlockTo(hoveredBlock.index, item.id)}
+                            className={`flex h-7 items-center justify-center rounded-md text-[12px] font-medium transition-colors cursor-pointer ${
+                              active
+                                ? 'bg-[var(--accent-soft)] text-[var(--accent)] font-semibold'
+                                : 'text-[var(--fg-primary)] hover:bg-[var(--bg-hover)]'
+                            }`}
+                          >
+                            {item.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {/* 第二行：列表、待办、代码、引用、提示框快速切换 */}
+                    <div className="mt-1 grid grid-cols-6 gap-0.5">
+                      {row2Items.map((item) => {
+                        const Icon = item.icon;
+                        const active = currentMeta.id === item.id;
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            title={item.title}
+                            onClick={() => convertHoveredBlockTo(hoveredBlock.index, item.id)}
+                            className={`flex h-7 items-center justify-center rounded-md transition-colors cursor-pointer ${
+                              active
+                                ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                                : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
+                            }`}
+                          >
+                            <Icon className="h-3.5 w-3.5" />
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="my-1.5 h-px bg-[var(--border-subtle)]" />
+
+                    {/* 缩进和对齐子菜单 */}
+                    <div
+                      className="relative"
+                      onMouseEnter={() => setBlockSubmenu('align')}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setBlockSubmenu((v) => (v === 'align' ? null : 'align'))}
+                        className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                      >
+                        <AlignLeft className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                        <span className="flex-1">缩进和对齐</span>
+                        <ChevronRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                      </button>
+                      {blockSubmenu === 'align' && (
+                        <div className="absolute left-full top-0 z-50 ml-1.5 w-36 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1 shadow-[var(--shadow-xl)]">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              focusTopLevelBlock(hoveredBlock.index);
+                              setBlockAlignment('left');
+                              closeBlockMenu();
+                            }}
+                            className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                          >
+                            <AlignLeft className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                            左对齐
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              focusTopLevelBlock(hoveredBlock.index);
+                              setBlockAlignment('center');
+                              closeBlockMenu();
+                            }}
+                            className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                          >
+                            <AlignCenter className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                            居中对齐
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              focusTopLevelBlock(hoveredBlock.index);
+                              setBlockAlignment('right');
+                              closeBlockMenu();
+                            }}
+                            className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                          >
+                            <AlignRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                            右对齐
+                          </button>
+                          <div className="my-1 h-px bg-[var(--border-subtle)]" />
+                          <button
+                            type="button"
+                            disabled={hoveredBlock.index <= 0}
+                            onClick={() => moveTopLevelBlock(hoveredBlock.index, hoveredBlock.index - 1)}
+                            className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)] disabled:opacity-40 cursor-pointer"
+                          >
+                            <ArrowUp className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                            上移一块
+                          </button>
+                          <button
+                            type="button"
+                            disabled={hoveredBlock.index >= blockCount - 1}
+                            onClick={() => moveTopLevelBlock(hoveredBlock.index, hoveredBlock.index + 1)}
+                            className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)] disabled:opacity-40 cursor-pointer"
+                          >
+                            <ArrowDown className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                            下移一块
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* 颜色子菜单 */}
+                    <div
+                      className="relative"
+                      onMouseEnter={() => setBlockSubmenu('color')}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setBlockSubmenu((v) => (v === 'color' ? null : 'color'))}
+                        className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                      >
+                        <Palette className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                        <span className="flex-1">颜色</span>
+                        <ChevronRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                      </button>
+                      {blockSubmenu === 'color' && (
+                        <div className="absolute left-full top-0 z-50 ml-1.5">
+                          <TextColorPickerPanel
+                            activeTextColor={String(editor.getAttributes('textStyle').color ?? '')}
+                            activeBgColor={String(editor.getAttributes('highlight').color ?? '')}
+                            onPickTextColor={(val) => applyHoveredBlockColor(hoveredBlock.index, val)}
+                            onPickBgColor={(val) => applyHoveredBlockBgColor(hoveredBlock.index, val)}
+                            onReset={() => resetHoveredBlockColors(hoveredBlock.index)}
+                          />
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="my-1.5 h-px bg-[var(--border-subtle)]" />
+
+                    {/* 常用操作：剪切 / 复制 / 创建副本 / 删除 */}
+                    <button
+                      type="button"
+                      onMouseEnter={() => setBlockSubmenu(null)}
+                      onClick={() => cutHoveredBlock(hoveredBlock.index)}
+                      className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                    >
+                      <Scissors className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                      剪切
+                    </button>
+                    <button
+                      type="button"
+                      onMouseEnter={() => setBlockSubmenu(null)}
+                      onClick={() => copyHoveredBlock(hoveredBlock.index)}
+                      className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                    >
+                      <Copy className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                      复制
+                    </button>
+                    <button
+                      type="button"
+                      onMouseEnter={() => setBlockSubmenu(null)}
+                      onClick={() => duplicateTopLevelBlock(hoveredBlock.index)}
+                      className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                    >
+                      <Repeat2 className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                      创建副本
+                    </button>
+                    <button
+                      type="button"
+                      onMouseEnter={() => setBlockSubmenu(null)}
+                      onClick={() => deleteTopLevelBlock(hoveredBlock.index)}
+                      className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[var(--danger)] hover:bg-[var(--danger-soft)] cursor-pointer"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      删除
+                    </button>
+
+                    <div className="my-1.5 h-px bg-[var(--border-subtle)]" />
+
+                    {/* 在下方添加子菜单 */}
+                    <div
+                      className="relative"
+                      onMouseEnter={() => setBlockSubmenu('insertBelow')}
+                    >
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setBlockSubmenu((v) => (v === 'insertBelow' ? null : 'insertBelow'))
+                        }
+                        className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                      >
+                        <PlusSquare className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                        <span className="flex-1">在下方添加</span>
+                        <ChevronRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                      </button>
+                      {blockSubmenu === 'insertBelow' && (
+                        <div className="absolute bottom-0 left-full z-50 ml-1.5 w-40 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1 shadow-[var(--shadow-xl)]">
+                          <button
+                            type="button"
+                            onClick={() => insertBlockBelow(hoveredBlock.index, 'paragraph')}
+                            className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                          >
+                            <Pilcrow className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                            正文段落
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => insertBlockBelow(hoveredBlock.index, 'h2')}
+                            className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                          >
+                            <Heading2 className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                            二级标题
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => insertBlockBelow(hoveredBlock.index, 'bulletList')}
+                            className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                          >
+                            <List className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                            无序列表
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => insertBlockBelow(hoveredBlock.index, 'taskList')}
+                            className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                          >
+                            <CheckSquare className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                            待办清单
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => insertBlockBelow(hoveredBlock.index, 'codeBlock')}
+                            className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                          >
+                            <Code2 className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                            代码块
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => insertBlockBelow(hoveredBlock.index, 'table')}
+                            className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                          >
+                            <TableIcon className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                            表格
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => insertBlockBelow(hoveredBlock.index, 'highlightBlock')}
+                            className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                          >
+                            <Highlighter className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                            高亮块
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => insertBlockBelow(hoveredBlock.index, 'callout')}
+                            className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                          >
+                            <Info className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                            提示框
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => insertBlockBelow(hoveredBlock.index, 'hr')}
+                            className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                          >
+                            <Minus className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                            分割线
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+
+          {/* 选中文本浮动格式化工具栏（纯 React 定位渲染，彻底规避 Tippy DOM 剥离冲突） */}
+          {editor.isEditable && bubblePos && (
+            <div
+              style={{ top: `${bubblePos.top}px`, left: `${bubblePos.left}px` }}
+              onMouseDown={(e) => e.preventDefault()}
+              className="absolute z-30 flex items-center gap-0.5 rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1 text-[var(--fg-primary)] shadow-[var(--shadow-md)]"
+            >
+              <button
+                type="button"
+                onClick={() => editor.chain().focus().toggleBold().run()}
+                className={`flex h-6 w-6 items-center justify-center rounded cursor-pointer ${
+                  editor.isActive('bold') ? 'bg-[var(--accent-soft)] text-[var(--accent)]' : 'hover:bg-[var(--bg-hover)]'
+                }`}
+                title="粗体"
+              >
+                <Bold className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => editor.chain().focus().toggleItalic().run()}
+                className={`flex h-6 w-6 items-center justify-center rounded cursor-pointer ${
+                  editor.isActive('italic') ? 'bg-[var(--accent-soft)] text-[var(--accent)]' : 'hover:bg-[var(--bg-hover)]'
+                }`}
+                title="斜体"
+              >
+                <Italic className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => editor.chain().focus().toggleUnderline().run()}
+                className={`flex h-6 w-6 items-center justify-center rounded cursor-pointer ${
+                  editor.isActive('underline') ? 'bg-[var(--accent-soft)] text-[var(--accent)]' : 'hover:bg-[var(--bg-hover)]'
+                }`}
+                title="下划线"
+              >
+                <UnderlineIcon className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => editor.chain().focus().toggleStrike().run()}
+                className={`flex h-6 w-6 items-center justify-center rounded cursor-pointer ${
+                  editor.isActive('strike') ? 'bg-[var(--accent-soft)] text-[var(--accent)]' : 'hover:bg-[var(--bg-hover)]'
+                }`}
+                title="删除线"
+              >
+                <Strikethrough className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => editor.chain().focus().toggleCode().run()}
+                className={`flex h-6 w-6 items-center justify-center rounded cursor-pointer ${
+                  editor.isActive('code') ? 'bg-[var(--accent-soft)] text-[var(--accent)]' : 'hover:bg-[var(--bg-hover)]'
+                }`}
+                title="行内代码"
+              >
+                <Code className="h-3.5 w-3.5" />
+              </button>
+              {(() => {
+                const activeTextColor = String(editor.getAttributes('textStyle').color ?? '');
+                const activeBgColor = String(editor.getAttributes('highlight').color ?? '');
+                return (
+                  <div className="relative">
+                    <button
+                      type="button"
+                      onClick={() => setBubbleColorOpen((v) => !v)}
+                      title="字体与背景颜色"
+                      className={`flex h-6 items-center overflow-hidden rounded border transition-colors cursor-pointer ${
+                        bubbleColorOpen
+                          ? 'border-[var(--border-strong)] bg-[var(--bg-hover)]'
+                          : 'border-transparent hover:bg-[var(--bg-hover)]'
+                      }`}
+                    >
+                      <span
+                        className="flex h-full w-6 items-center justify-center text-[13px] font-semibold leading-none"
+                        style={{
+                          color: activeTextColor || 'var(--fg-primary)',
+                          backgroundColor: activeBgColor || 'transparent',
+                        }}
+                      >
+                        A
+                      </span>
+                      <span className="flex h-full w-4 items-center justify-center text-[var(--fg-muted)]">
+                        {bubbleColorOpen ? (
+                          <ChevronUp className="h-3 w-3" />
+                        ) : (
+                          <ChevronDown className="h-3 w-3" />
+                        )}
+                      </span>
+                    </button>
+                    {bubbleColorOpen && (
+                      <div className="absolute left-1/2 top-full z-40 mt-2 -translate-x-1/2">
+                        <TextColorPickerPanel
+                          activeTextColor={activeTextColor}
+                          activeBgColor={activeBgColor}
+                          onPickTextColor={(val) => {
+                            if (val) {
+                              editor.chain().focus().setColor(val).run();
+                            } else {
+                              editor.chain().focus().unsetColor().run();
+                            }
+                          }}
+                          onPickBgColor={(val) => {
+                            if (val) {
+                              editor.chain().focus().setHighlight({ color: val }).run();
+                            } else {
+                              editor.chain().focus().unsetHighlight().run();
+                            }
+                          }}
+                          onReset={() => {
+                            editor.chain().focus().unsetColor().unsetHighlight().run();
+                          }}
+                        />
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+              <span className="mx-0.5 h-4 w-px bg-[var(--border-subtle)]" />
+              <button
+                type="button"
+                onClick={() => {
+                  const prev = editor.getAttributes('link').href as string | undefined;
+                  const url = window.prompt('输入超链接 URL（留空清除链接）', prev ?? 'https://');
+                  if (url === null) return;
+                  const cleanedUrl = url.trim();
+                  if (!cleanedUrl) {
+                    editor.chain().focus().unsetLink().run();
+                  } else if (/^(?:https?:|mailto:|\/|#)/i.test(cleanedUrl)) {
+                    editor.chain().focus().setLink({ href: cleanedUrl }).run();
+                  }
+                }}
+                className={`flex h-6 w-6 items-center justify-center rounded cursor-pointer ${
+                  editor.isActive('link') ? 'bg-[var(--accent-soft)] text-[var(--accent)]' : 'hover:bg-[var(--bg-hover)]'
+                }`}
+                title="插入或编辑超链接"
+              >
+                <Link2 className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
+
+
+
+
+          {/* 添加图标 / 添加封面操作栏与标题输入区 */}
+          <div ref={headerPickerRef} className="group/doc-header relative mb-3">
+
+            {/* 标题上方快捷操作栏：添加图标 / 添加封面 / 添加属性 */}
+            {editor.isEditable && (
+              <div className="mb-1.5 flex items-center gap-2 text-[13px] text-[var(--fg-muted)]">
+                {!docIcon && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCoverPickerOpen(false);
+                      setIconPickerOpen((v) => !v);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
+                  >
+                    <SmilePlus className="h-4 w-4" />
+                    <span>添加图标</span>
+                  </button>
+                )}
+                {!docCover && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIconPickerOpen(false);
+                      setCoverPickerOpen((v) => !v);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
+                  >
+                    <ImageIcon className="h-4 w-4" />
+                    <span>添加封面</span>
+                  </button>
+                )}
+                {showDocProperties && docProperties.length > 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPropCtxMenu(null);
+                      updateDocProperties([]);
+                      setShowDocProperties(false);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--danger)] cursor-pointer"
+                  >
+                    <SlidersHorizontal className="h-3.5 w-3.5" />
+                    <span>移除属性</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowDocProperties(true);
+                      if (docProperties.length === 0) {
+                        updateDocProperties([{ key: '属性', value: '' }]);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
+                  >
+                    <SlidersHorizontal className="h-3.5 w-3.5" />
+                    <span>添加属性</span>
+                  </button>
+                )}
+              </div>
+            )}
+
+            {/* 全量表情图标选择面板（支持搜索、随机、最近与分类跳转，遵循 Fluent / 系统 样式） */}
+            {iconPickerOpen && editor.isEditable && (
+              <EmojiPickerPopover
+                selectedEmoji={docIcon}
+                styleMode={emojiStyle}
+                onSelect={(emoji) => {
+                  updateDocHeaderMeta(emoji, docCover);
+                  setIconPickerOpen(false);
+                }}
+                onRemove={() => {
+                  updateDocHeaderMeta('', docCover);
+                  setIconPickerOpen(false);
+                }}
+              />
+            )}
+
+            {/* 封面选择面板（预设色板 + 本地图片上传） */}
+            {coverPickerOpen && editor.isEditable && (
+              <div className="absolute left-0 top-full z-40 mt-1 w-80 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-3 shadow-[var(--shadow-xl)]">
+                <div className="mb-2 flex items-center justify-between text-xs text-[var(--fg-muted)]">
+                  <span>选择文档封面</span>
+                  {docCover && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        updateDocHeaderMeta(docIcon, '');
+                        setCoverPickerOpen(false);
+                      }}
+                      className="rounded px-1.5 py-0.5 text-[11px] text-[var(--danger)] hover:bg-[var(--danger-soft)] cursor-pointer"
+                    >
+                      移除封面
+                    </button>
+                  )}
+                </div>
+                <div className="grid grid-cols-4 gap-2">
+                  {DOC_COVER_PRESETS.map((preset) => (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      title={preset.label}
+                      onClick={() => {
+                        updateDocHeaderMeta(docIcon, preset.value);
+                        setCoverPickerOpen(false);
+                      }}
+                      className="h-10 w-full rounded-lg border border-black/10 transition-transform hover:scale-[1.03] cursor-pointer"
+                      style={{ background: preset.value }}
+                    />
+                  ))}
+                </div>
+                {onOpenAssetPicker && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCoverPickerOpen(false);
+                      onOpenAssetPicker((assetSubPath) => {
+                        updateDocHeaderMeta(docIcon, `asset:${assetSubPath}`);
+                      });
+                    }}
+                    className="mt-2.5 flex w-full items-center justify-center gap-1.5 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] py-1.5 text-xs font-medium text-[var(--fg-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                  >
+                    <ImagePlus className="h-3.5 w-3.5" />
+                    从本地选择封面图片…
+                  </button>
+                )}
+              </div>
+            )}
+
+            {/* 文档标题输入区：大纲图标始终锚定在标题左侧，文档图标紧贴标题左侧同行显示 */}
+            <div ref={titleRowRef} className="relative flex items-center">
+              <div
+                className={`flex min-w-0 flex-1 items-center gap-2.5 ${
+                  docTitleStyle === 'hidden'
+                    ? 'max-h-2 overflow-hidden opacity-0 transition-all duration-150 hover:max-h-16 hover:opacity-100 focus-within:max-h-16 focus-within:opacity-100'
+                    : ''
+                }`}
+              >
+                {docIcon && (
+                  <button
+                    type="button"
+                    disabled={!editor.isEditable}
+                    onClick={() => {
+                      if (!editor.isEditable) return;
+                      setCoverPickerOpen(false);
+                      setIconPickerOpen((v) => !v);
+                    }}
+                    title="点击更换或移除文档图标"
+                    style={{ border: 'none', boxShadow: 'none' }}
+                    className={`inline-flex shrink-0 appearance-none items-center justify-center rounded-lg border-none bg-transparent p-0 shadow-none ring-0 outline-none focus:outline-none focus-visible:outline-none transition-colors hover:bg-[var(--bg-hover)] cursor-pointer ${
+                      docTitleStyle === 'small' ? 'h-8 w-8' : 'h-10 w-10'
+                    }`}
+                  >
+                    <DocEmojiView
+                      emoji={docIcon}
+                      styleMode={emojiStyle}
+                      size={docTitleStyle === 'small' ? 24 : 30}
+                    />
+                  </button>
+                )}
+                <input
+                  ref={titleInputRef}
+                  type="text"
+                  value={titleDraft}
+                  disabled={parsedInitial.readOnly}
+                  onChange={(e) => setTitleDraft(e.target.value)}
+                  onBlur={commitTitleRename}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      commitTitleRename();
+                      editor.commands.focus('start');
+                    }
+                  }}
+                  placeholder="请输入标题"
+                  data-title-style={docTitleStyle === 'small' ? 'small' : 'default'}
+                  className="sedge-doc-title-input min-w-0 flex-1 bg-transparent font-bold tracking-tight text-[var(--doc-heading-color,var(--fg-primary))] placeholder:text-[var(--fg-muted)]/60 outline-none"
+                />
+              </div>
+            </div>
+
+            {/* 文档信息（点击可选择显示创建时间/最近修改时间或快捷关闭） */}
+            {showDocInfo && (
+              <div ref={docInfoMenuRef} className="relative mt-2 inline-flex flex-col items-start">
+                <button
+                  type="button"
+                  onClick={() => setDocInfoMenuOpen((v) => !v)}
+                  title="点击设置显示的文档信息"
+                  className="inline-flex flex-wrap items-center gap-4 rounded-md px-1.5 py-0.5 -ml-1.5 text-[12px] text-[var(--fg-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-secondary)] cursor-pointer"
+                >
+                  {docInfoShowCreated && (
+                    <span className="inline-flex items-center gap-1">
+                      <Clock className="h-3 w-3" />
+                      {formatDocTimestamp(
+                        docCreatedAt ||
+                          (createdAtMs && Number.isFinite(createdAtMs)
+                            ? new Date(createdAtMs).toISOString()
+                            : undefined) ||
+                          docUpdatedAt ||
+                          (updatedAtMs && Number.isFinite(updatedAtMs)
+                            ? new Date(updatedAtMs).toISOString()
+                            : undefined)
+                      )}创建
+                    </span>
+                  )}
+                  {docInfoShowUpdated && (
+                    <span>
+                      {formatDocTimestamp(
+                        docUpdatedAt ||
+                          (updatedAtMs && Number.isFinite(updatedAtMs)
+                            ? new Date(updatedAtMs).toISOString()
+                            : undefined)
+                      )}修改
+                    </span>
+                  )}
+                  {!docInfoShowCreated && !docInfoShowUpdated && (
+                    <span className="inline-flex items-center gap-1">
+                      <Clock className="h-3 w-3" />
+                      文档信息（点击选择显示项）
+                    </span>
+                  )}
+                </button>
+                {docInfoMenuOpen && (
+                  <div className="absolute left-0 top-full z-40 mt-1.5 w-48 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 font-[family-name:var(--font-ui)] text-[12.5px] text-[var(--fg-primary)] shadow-[var(--shadow-xl)]">
+                    <div className="px-2 py-1 text-[11px] font-medium text-[var(--fg-muted)]">
+                      显示文档信息
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        persistDocInfoSettings({ docInfoShowCreated: !docInfoShowCreated })
+                      }
+                      className="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                    >
+                      <span>创建时间</span>
+                      {docInfoShowCreated && <Check className="h-3.5 w-3.5 text-[var(--accent)]" />}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        persistDocInfoSettings({ docInfoShowUpdated: !docInfoShowUpdated })
+                      }
+                      className="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                    >
+                      <span>最近修改时间</span>
+                      {docInfoShowUpdated && <Check className="h-3.5 w-3.5 text-[var(--accent)]" />}
+                    </button>
+                    <div className="my-1 h-px bg-[var(--border-subtle)]" />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDocInfoMenuOpen(false);
+                        persistDocInfoSettings({ showDocInfo: false });
+                      }}
+                      className="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-[var(--danger)] transition-colors hover:bg-[var(--danger-soft)] cursor-pointer"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                      <span>关闭文档信息</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* 文档属性（关闭显示后属性仍完整保留在文件内，支持右键删除单条属性） */}
+            {showDocProperties && (
+              <div className="mt-2.5 space-y-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)]/35 px-3 py-2 text-[12.5px]">
+                {docProperties.length === 0 && (
+                  <div className="text-[12px] text-[var(--fg-muted)]">暂无文档属性</div>
+                )}
+                {docProperties.map((prop, idx) => (
+                  <div
+                    key={idx}
+                    onContextMenu={(e) => {
+                      if (!editor.isEditable) return;
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setCtxMenu(null);
+                      setPropCtxMenu({
+                        x: Math.min(e.clientX, Math.max(8, window.innerWidth - 156)),
+                        y: Math.min(e.clientY, Math.max(8, window.innerHeight - 60)),
+                        index: idx,
+                      });
+                    }}
+                    className={`group/prop flex items-center gap-2 rounded-md transition-colors ${
+                      propCtxMenu?.index === idx ? 'bg-[var(--bg-hover)]' : ''
+                    }`}
+                  >
+                    <input
+                      type="text"
+                      value={prop.key}
+                      disabled={!editor.isEditable}
+                      onChange={(e) => {
+                        const next = docProperties.map((p, i) =>
+                          i === idx ? { ...p, key: e.target.value } : p
+                        );
+                        updateDocProperties(next);
+                      }}
+                      placeholder="属性名"
+                      className="w-28 shrink-0 rounded bg-transparent px-1.5 py-0.5 text-[var(--fg-muted)] hover:bg-[var(--bg-hover)] focus:bg-[var(--bg-surface)] focus:text-[var(--fg-primary)] outline-none"
+                    />
+                    <input
+                      type="text"
+                      value={prop.value}
+                      disabled={!editor.isEditable}
+                      onChange={(e) => {
+                        const next = docProperties.map((p, i) =>
+                          i === idx ? { ...p, value: e.target.value } : p
+                        );
+                        updateDocProperties(next);
+                      }}
+                      placeholder="输入属性值"
+                      className="min-w-0 flex-1 rounded bg-transparent px-1.5 py-0.5 text-[var(--fg-primary)] hover:bg-[var(--bg-hover)] focus:bg-[var(--bg-surface)] outline-none"
+                    />
+                    {editor.isEditable && (
+                      <button
+                        type="button"
+                        title="删除此属性"
+                        onClick={() => {
+                          const next = docProperties.filter((_, i) => i !== idx);
+                          updateDocProperties(next);
+                          if (next.length === 0) setShowDocProperties(false);
+                        }}
+                        className="flex h-5 w-5 items-center justify-center rounded text-[var(--fg-muted)] opacity-0 transition-opacity hover:bg-[var(--bg-hover)] hover:text-[var(--danger)] group-hover/prop:opacity-100 cursor-pointer"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    )}
+                  </div>
+                ))}
+                {propCtxMenu && editor.isEditable && (
+                  <div
+                    style={{ top: `${propCtxMenu.y}px`, left: `${propCtxMenu.x}px` }}
+                    onMouseDown={(e) => e.stopPropagation()}
+                    onContextMenu={(e) => e.preventDefault()}
+                    className="fixed z-50 w-36 rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1 font-[family-name:var(--font-ui)] text-[13px] leading-normal text-[var(--fg-primary)] shadow-[var(--shadow-xl)] select-none"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const targetIdx = propCtxMenu.index;
+                        setPropCtxMenu(null);
+                        const next = docProperties.filter((_, i) => i !== targetIdx);
+                        updateDocProperties(next);
+                        if (next.length === 0) setShowDocProperties(false);
+                      }}
+                      className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[var(--danger)] hover:bg-[var(--danger-soft)] cursor-pointer"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      <span>删除</span>
+                    </button>
+                  </div>
+                )}
+                {editor.isEditable && (
+                  <button
+                    type="button"
+                    onClick={() => updateDocProperties([...docProperties, { key: '新属性', value: '' }])}
+                    className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[12px] text-[var(--fg-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
+                  >
+                    <Plus className="h-3 w-3" />
+                    添加属性
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* 编辑器正文内容 */}
+          <EditorContent editor={editor} />
+
+          {/* "/" 斜杠命令菜单 与 "[[" 文档引用联想浮层 */}
+          {triggerPopup && (
+            <div
+              style={{ top: `${triggerPopup.top}px`, left: `${triggerPopup.left}px` }}
+              className="absolute z-30 w-56 overflow-hidden rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 font-[family-name:var(--font-ui)] text-xs text-[var(--fg-primary)] shadow-[var(--shadow-xl)]"
+            >
+              {triggerPopup.kind === 'slash' ? (() => {
+                const basicItems = filteredSlashItems
+                  .map((cmd, flatIdx) => ({ cmd, flatIdx }))
+                  .filter((entry) => entry.cmd.group === 'basic');
+                const commonItems = filteredSlashItems
+                  .map((cmd, flatIdx) => ({ cmd, flatIdx }))
+                  .filter((entry) => entry.cmd.group === 'common');
+
+                return (
+                  <div className="sedge-scroll max-h-72 overflow-y-auto">
+                    {filteredSlashItems.length === 0 ? (
+                      <div className="px-2 py-3 text-center text-[var(--fg-muted)]">
+                        无匹配的块命令
+                      </div>
+                    ) : (
+                      <>
+                        {basicItems.length > 0 && (
+                          <div>
+                            <div className="px-1.5 pb-1 pt-0.5 text-[11px] font-medium text-[var(--fg-muted)]">
+                              基础
+                            </div>
+                            <div className="grid grid-cols-4 gap-1">
+                              {basicItems.map(({ cmd, flatIdx }) => {
+                                const Icon = cmd.icon;
+                                return (
+                                  <button
+                                    key={cmd.id}
+                                    type="button"
+                                    title={cmd.title}
+                                    data-slash-active={flatIdx === selectedIndex ? 'true' : undefined}
+                                    ref={
+                                      flatIdx === selectedIndex
+                                        ? (el) => el?.scrollIntoView({ block: 'nearest' })
+                                        : undefined
+                                    }
+                                    onMouseEnter={() => setSelectedIndex(flatIdx)}
+                                    onMouseDown={(e) => {
+                                      e.preventDefault();
+                                      cmd.run();
+                                    }}
+                                    className={`flex h-8 w-full items-center justify-center rounded-md transition-colors cursor-pointer ${
+                                      flatIdx === selectedIndex
+                                        ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                                        : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
+                                    }`}
+                                  >
+                                    <Icon className="h-4 w-4" />
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
+
+                        {basicItems.length > 0 && commonItems.length > 0 && (
+                          <div className="my-1.5 h-px bg-[var(--border-subtle)]" />
+                        )}
+
+                        {commonItems.length > 0 && (
+                          <div>
+                            <div className="px-1.5 pb-1 pt-0.5 text-[11px] font-medium text-[var(--fg-muted)]">
+                              常用
+                            </div>
+                            <div className="space-y-0.5">
+                              {commonItems.map(({ cmd, flatIdx }) => {
+                                const Icon = cmd.icon;
+                                return (
+                                  <button
+                                    key={cmd.id}
+                                    type="button"
+                                    data-slash-active={flatIdx === selectedIndex ? 'true' : undefined}
+                                    ref={
+                                      flatIdx === selectedIndex
+                                        ? (el) => el?.scrollIntoView({ block: 'nearest' })
+                                        : undefined
+                                    }
+                                    onMouseEnter={() => setSelectedIndex(flatIdx)}
+                                    onMouseDown={(e) => {
+                                      e.preventDefault();
+                                      cmd.run();
+                                    }}
+                                    className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors cursor-pointer ${
+                                      flatIdx === selectedIndex
+                                        ? 'bg-[var(--accent-soft)] text-[var(--fg-primary)]'
+                                        : 'text-[var(--fg-primary)] hover:bg-[var(--bg-hover)]'
+                                    }`}
+                                  >
+                                    <Icon className="h-4 w-4 shrink-0 text-[var(--fg-secondary)]" />
+                                    <span className="truncate text-[13px]">{cmd.title}</span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
+                      </>
+                    )}
+                  </div>
+                );
+              })() : (
+                <>
+                  <div className="px-2 py-1 text-[10.5px] font-medium text-[var(--fg-muted)]">
+                    关联工作空间文档
+                  </div>
+                  <div className="sedge-scroll max-h-60 overflow-y-auto">
+                    {filteredWikiItems.length === 0 ? (
+                      <div className="px-2 py-3 text-center text-[var(--fg-muted)]">
+                        未找到匹配文档
+                      </div>
+                    ) : (
+                      filteredWikiItems.map((item, idx) => (
+                        <button
+                          key={item.relativePath}
+                          type="button"
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                            insertDocRefItem(item);
+                          }}
+                          className={`flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left cursor-pointer ${
+                            idx === selectedIndex
+                              ? 'bg-[var(--accent-soft)] text-[var(--fg-primary)]'
+                              : 'hover:bg-[var(--bg-hover)]'
+                          }`}
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate font-medium">{item.title}</div>
+                            <div className="truncate text-[10.5px] text-[var(--fg-muted)]">
+                              {item.folder ? `notes/${item.folder}` : 'notes/'}
+                            </div>
+                          </div>
+                          <span className="shrink-0 rounded bg-[var(--bg-muted)] px-1.5 py-0.5 text-[10px] text-[var(--fg-muted)]">
+                            {item.contentKind}
+                          </span>
+                        </button>
+                      ))
+                    )}
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+
+          {/* 拖拽排序放置指示提示 */}
+          {draggingBlockIdx !== null && dropIndicator && (
+            <div className="pointer-events-none fixed bottom-6 left-1/2 z-40 -translate-x-1/2 rounded-full border border-[var(--border-default)] bg-[var(--bg-elevated)] px-3 py-1 text-xs shadow-[var(--shadow-md)]">
+              <span className="inline-flex items-center gap-1.5 text-[var(--fg-secondary)]">
+                <GripVertical className="h-3.5 w-3.5 text-[#3b82f6]" />
+                松开鼠标放置到蓝线位置
+              </span>
+            </div>
+          )}
+
+          {/* 富文本编辑区自定义右键快捷菜单 */}
+          {ctxMenu && (
+            <div
+              style={{ top: `${ctxMenu.y}px`, left: `${ctxMenu.x}px` }}
+              onMouseDown={(e) => e.stopPropagation()}
+              onContextMenu={(e) => e.preventDefault()}
+              className="fixed z-50 w-48 rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1 font-[family-name:var(--font-ui)] text-[13px] leading-normal text-[var(--fg-primary)] shadow-[var(--shadow-xl)] select-none"
+            >
+              {ctxMenu.hasSelection && (
+                <>
+                  <button
+                    type="button"
+                    onClick={handleCtxCopy}
+                    className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                  >
+                    <Copy className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                    <span className="flex-1">复制</span>
+                    <span className="text-[10.5px] text-[var(--fg-muted)]">Ctrl+C</span>
+                  </button>
+                  {editor.isEditable && (
+                    <button
+                      type="button"
+                      onClick={handleCtxCut}
+                      className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                    >
+                      <Scissors className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                      <span className="flex-1">剪切</span>
+                      <span className="text-[10.5px] text-[var(--fg-muted)]">Ctrl+X</span>
+                    </button>
+                  )}
+                </>
+              )}
+
+              {ctxMenu.canPaste && editor.isEditable && (
+                <button
+                  type="button"
+                  onClick={() => void handleCtxPaste()}
+                  className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                >
+                  <ClipboardPaste className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                  <span className="flex-1">粘贴</span>
+                  <span className="text-[10.5px] text-[var(--fg-muted)]">Ctrl+V</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={handleCtxSelectAll}
+                className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+              >
+                <TextSelect className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                <span className="flex-1">全选</span>
+                <span className="text-[10.5px] text-[var(--fg-muted)]">Ctrl+A</span>
+              </button>
+
+              {editor.isEditable && (
+                <>
+                  {/* 表格单元格右键专属编辑菜单 */}
+                  {ctxMenu.isInTable && (
+                    <>
+                      <div className="my-1 h-px bg-[var(--border-subtle)]" />
+                      <div
+                        className="relative"
+                        onMouseEnter={() => setActiveSubmenu('table')}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => setActiveSubmenu((v) => (v === 'table' ? null : 'table'))}
+                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                        >
+                          <TableIcon className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                          <span className="flex-1">表格操作</span>
+                          <ChevronRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                        </button>
+                        {activeSubmenu === 'table' && (
+                          <div
+                            className={`absolute top-0 z-50 w-44 rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1 shadow-[var(--shadow-xl)] ${
+                              ctxMenu.x + 390 > window.innerWidth ? 'right-full mr-1' : 'left-full ml-1'
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => {
+                                closeCtxMenu();
+                                editor.chain().focus().addRowBefore().run();
+                              }}
+                              className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                            >
+                              在上方插入行
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                closeCtxMenu();
+                                editor.chain().focus().addRowAfter().run();
+                              }}
+                              className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                            >
+                              在下方插入行
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                closeCtxMenu();
+                                editor.chain().focus().addColumnBefore().run();
+                              }}
+                              className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                            >
+                              在左侧插入列
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                closeCtxMenu();
+                                editor.chain().focus().addColumnAfter().run();
+                              }}
+                              className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                            >
+                              在右侧插入列
+                            </button>
+                            <div className="my-1 h-px bg-[var(--border-subtle)]" />
+                            {editor.can().mergeCells() && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  closeCtxMenu();
+                                  editor.chain().focus().mergeCells().run();
+                                }}
+                                className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                              >
+                                合并单元格
+                              </button>
+                            )}
+                            {editor.can().splitCell() && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  closeCtxMenu();
+                                  editor.chain().focus().splitCell().run();
+                                }}
+                                className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                              >
+                                拆分单元格
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                closeCtxMenu();
+                                editor.chain().focus().toggleHeaderRow().run();
+                              }}
+                              className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                            >
+                              切换表头行
+                            </button>
+                            <div className="my-1 h-px bg-[var(--border-subtle)]" />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                closeCtxMenu();
+                                editor.chain().focus().deleteRow().run();
+                              }}
+                              className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[var(--danger)] hover:bg-[var(--danger-soft)] cursor-pointer"
+                            >
+                              删除当前行
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                closeCtxMenu();
+                                editor.chain().focus().deleteColumn().run();
+                              }}
+                              className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[var(--danger)] hover:bg-[var(--danger-soft)] cursor-pointer"
+                            >
+                              删除当前列
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                closeCtxMenu();
+                                editor.chain().focus().deleteTable().run();
+                              }}
+                              className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[var(--danger)] hover:bg-[var(--danger-soft)] cursor-pointer"
+                            >
+                              删除表格
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    </>
+                  )}
+
+                  <div className="my-1 h-px bg-[var(--border-subtle)]" />
+
+                  {/* 插入子菜单 */}
+                  <div
+                    className="relative"
+                    onMouseEnter={() => setActiveSubmenu('insert')}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setActiveSubmenu((v) => (v === 'insert' ? null : 'insert'))}
+                      className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                    >
+                      <PlusSquare className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                      <span className="flex-1">插入</span>
+                      <ChevronRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                    </button>
+                    {activeSubmenu === 'insert' && (
+                      <div
+                        className={`absolute top-0 z-50 w-44 rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1 shadow-[var(--shadow-xl)] ${
+                          ctxMenu.x + 390 > window.innerWidth ? 'right-full mr-1' : 'left-full ml-1'
+                        }`}
+                      >
+                        {onOpenAssetPicker && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              closeCtxMenu();
+                              onOpenAssetPicker((assetSubPath, fileName) =>
+                                insertImageBlock(assetSubPath, fileName)
+                              );
+                            }}
+                            className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                          >
+                            <ImagePlus className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                            图片
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            closeCtxMenu();
+                            editor.chain().focus().insertContent('[[').run();
+                          }}
+                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                        >
+                          <Link2 className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                          双向链接
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            closeCtxMenu();
+                            editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run();
+                          }}
+                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                        >
+                          <TableIcon className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                          表格
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            closeCtxMenu();
+                            editor.chain().focus().toggleCodeBlock().run();
+                          }}
+                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                        >
+                          <Code2 className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                          代码块
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            closeCtxMenu();
+                            editor.chain().focus().setHorizontalRule().run();
+                          }}
+                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                        >
+                          <Minus className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                          分割线
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            closeCtxMenu();
+                            editor.chain().focus().insertContent({ type: 'mathBlock', attrs: { latex: 'E = mc^2' } }).run();
+                          }}
+                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                        >
+                          <Sigma className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                          数学公式
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            closeCtxMenu();
+                            editor.chain().focus().insertContent({
+                              type: 'callout',
+                              attrs: { tone: 'note', title: '提示' },
+                              content: [{ type: 'paragraph' }],
+                            }).run();
+                          }}
+                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                        >
+                          <Info className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                          提示框
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            closeCtxMenu();
+                            editor.chain().focus().insertContent({
+                              type: 'detailsBlock',
+                              attrs: { summary: '点击展开详情', open: true },
+                              content: [{ type: 'paragraph' }],
+                            }).run();
+                          }}
+                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                        >
+                          <ChevronRightSquare className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                          折叠块
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* 转换为子菜单 */}
+                  <div
+                    className="relative"
+                    onMouseEnter={() => setActiveSubmenu('convert')}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setActiveSubmenu((v) => (v === 'convert' ? null : 'convert'))}
+                      className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                    >
+                      <Repeat2 className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                      <span className="flex-1">转换为</span>
+                      <ChevronRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                    </button>
+                    {activeSubmenu === 'convert' && (
+                      <div
+                        className={`absolute top-0 z-50 w-44 rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1 shadow-[var(--shadow-xl)] ${
+                          ctxMenu.x + 390 > window.innerWidth ? 'right-full mr-1' : 'left-full ml-1'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            closeCtxMenu();
+                            editor.chain().focus().setParagraph().run();
+                          }}
+                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                        >
+                          <Pilcrow className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                          正文段落
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            closeCtxMenu();
+                            editor.chain().focus().setHeading({ level: 1 }).run();
+                          }}
+                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                        >
+                          <Heading1 className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                          一级标题
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            closeCtxMenu();
+                            editor.chain().focus().setHeading({ level: 2 }).run();
+                          }}
+                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                        >
+                          <Heading2 className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                          二级标题
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            closeCtxMenu();
+                            editor.chain().focus().setHeading({ level: 3 }).run();
+                          }}
+                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                        >
+                          <Heading3 className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                          三级标题
+                        </button>
+                        <div className="my-1 h-px bg-[var(--border-subtle)]" />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            closeCtxMenu();
+                            editor.chain().focus().toggleBulletList().run();
+                          }}
+                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                        >
+                          <List className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                          无序列表
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            closeCtxMenu();
+                            editor.chain().focus().toggleOrderedList().run();
+                          }}
+                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                        >
+                          <ListOrdered className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                          有序列表
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            closeCtxMenu();
+                            editor.chain().focus().toggleTaskList().run();
+                          }}
+                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                        >
+                          <CheckSquare className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                          待办清单
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            closeCtxMenu();
+                            editor.chain().focus().toggleBlockquote().run();
+                          }}
+                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                        >
+                          <Quote className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                          引用块
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            closeCtxMenu();
+                            editor.chain().focus().toggleCodeBlock().run();
+                          }}
+                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                        >
+                          <Code2 className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                          代码块
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* 对齐子菜单 */}
+                  <div
+                    className="relative"
+                    onMouseEnter={() => setActiveSubmenu('align')}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setActiveSubmenu((v) => (v === 'align' ? null : 'align'))}
+                      className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                    >
+                      <AlignLeft className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                      <span className="flex-1">对齐</span>
+                      <ChevronRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                    </button>
+                    {activeSubmenu === 'align' && (
+                      <div
+                        className={`absolute top-0 z-50 w-36 rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1 shadow-[var(--shadow-xl)] ${
+                          ctxMenu.x + 390 > window.innerWidth ? 'right-full mr-1' : 'left-full ml-1'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => setBlockAlignment('left')}
+                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                        >
+                          <AlignLeft className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                          左对齐
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setBlockAlignment('center')}
+                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                        >
+                          <AlignCenter className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                          居中对齐
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setBlockAlignment('right')}
+                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                        >
+                          <AlignRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                          右对齐
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="my-1 h-px bg-[var(--border-subtle)]" />
+
+                  <button
+                    type="button"
+                    disabled={ctxMenu.blockIndex <= 0}
+                    onClick={() => {
+                      const idx = ctxMenu.blockIndex;
+                      closeCtxMenu();
+                      moveTopLevelBlock(idx, idx - 1);
+                    }}
+                    className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] disabled:opacity-40 cursor-pointer"
+                  >
+                    <ArrowUp className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                    上移块
+                  </button>
+                  <button
+                    type="button"
+                    disabled={ctxMenu.blockIndex < 0 || ctxMenu.blockIndex >= ctxMenu.blockCount - 1}
+                    onClick={() => {
+                      const idx = ctxMenu.blockIndex;
+                      closeCtxMenu();
+                      moveTopLevelBlock(idx, idx + 1);
+                    }}
+                    className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] disabled:opacity-40 cursor-pointer"
+                  >
+                    <ArrowDown className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                    下移块
+                  </button>
+                </>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* 文档底部空白区域：点击即可快速在末尾新起一行并定位光标 */}
+        {editor.isEditable && (
+          <div
+            onMouseDown={(e) => {
+              if (e.button !== 0) return;
+              e.preventDefault();
+              handleBlankAreaClick();
+            }}
+            className="min-h-[220px] w-full flex-1 cursor-text"
+          />
+        )}
+      </div>
+    </div>
+    </RichDocColorSchemeContext.Provider>
+  );
+}

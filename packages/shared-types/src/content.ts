@@ -1,0 +1,120 @@
+export type ContentKind =
+  | 'markdown'
+  | 'document'
+  | 'database'
+  | 'canvas'
+  | 'mindmap';
+
+export interface ContentKindMeta {
+  readonly kind: ContentKind;
+  readonly label: string;
+  readonly shortLabel: string;
+  readonly extension: string;
+  readonly isDirectoryContainer: boolean;
+  readonly supportsDocumentTheme: boolean;
+  readonly description: string;
+}
+
+export const CONTENT_KIND_META: Record<ContentKind, ContentKindMeta> = {
+  markdown: {
+    kind: 'markdown',
+    label: 'Markdown 笔记',
+    shortLabel: 'Markdown',
+    extension: '.md',
+    isDirectoryContainer: false,
+    supportsDocumentTheme: true,
+    description: '标准 CommonMark / GFM 纯文本笔记',
+  },
+  document: {
+    kind: 'document',
+    label: '文档',
+    shortLabel: '文档',
+    extension: '.doc.json',
+    isDirectoryContainer: false,
+    supportsDocumentTheme: true,
+    description: '结构化块级排版文档（版本化 JSON）',
+  },
+  database: {
+    kind: 'database',
+    label: '数据库表格',
+    shortLabel: '数据库',
+    extension: '.table',
+    isDirectoryContainer: true,
+    supportsDocumentTheme: false,
+    description: '支持表格、看板、画廊的多视图结构化数据集',
+  },
+  canvas: {
+    kind: 'canvas',
+    label: '无限画板',
+    shortLabel: '画板',
+    extension: '.canvas.json',
+    isDirectoryContainer: false,
+    supportsDocumentTheme: false,
+    description: '现代化自由办公画布与结构化连线',
+  },
+  mindmap: {
+    kind: 'mindmap',
+    label: '思维导图',
+    shortLabel: '导图',
+    extension: '.mindmap.json',
+    isDirectoryContainer: false,
+    supportsDocumentTheme: false,
+    description: '键盘驱动的树形发散与大纲导图',
+  },
+};
+
+export type WorkspaceNodeType = 'folder' | 'document';
+
+export interface WorkspaceNode {
+  /** 相对于 notes/ 的规范化正斜杠路径，如 "项目/架构思考.md" */
+  readonly relativePath: string;
+  /** 展示名称（文档不含后缀，文件夹为目录名） */
+  readonly name: string;
+  /** 磁盘文件名（含后缀） */
+  readonly fileName: string;
+  readonly nodeType: WorkspaceNodeType;
+  readonly contentKind?: ContentKind;
+  readonly sizeBytes: number;
+  readonly updatedAtMs: number;
+  readonly createdAtMs: number;
+  readonly children?: WorkspaceNode[];
+}
+
+export interface TrashItem {
+  readonly trashId: string;
+  readonly originalRelativePath: string;
+  readonly fileName: string;
+  readonly nodeType: WorkspaceNodeType;
+  readonly contentKind?: ContentKind;
+  readonly deletedAtMs: number;
+}
+
+export interface WorkspaceConfig {
+  readonly schemaVersion: number;
+  readonly workspaceId: string;
+  readonly name: string;
+  readonly defaultDocumentThemeId: string;
+  readonly preferredLinkFormat: 'relative-markdown' | 'wikilink';
+  readonly pinnedPaths: string[];
+  readonly expandedFolders: string[];
+  readonly updatedAt: string;
+}
+
+export interface WorkspaceInfo {
+  readonly rootPath: string;
+  readonly config: WorkspaceConfig;
+}
+
+export interface DocumentMetadataEntry {
+  /** 'inherit' 或未设置表示继承工作空间/全局默认文档主题 */
+  readonly documentThemeId?: string | 'inherit';
+  readonly icon?: string;
+  readonly pinned?: boolean;
+  readonly updatedAt?: string;
+}
+
+export interface DocumentMetadataStore {
+  readonly schemaVersion: number;
+  /** key 为相对于 notes/ 的规范化正斜杠路径 */
+  readonly entries: Record<string, DocumentMetadataEntry>;
+}
