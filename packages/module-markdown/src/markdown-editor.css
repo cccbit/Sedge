@@ -143,8 +143,9 @@
   padding-left: 0.25em;
 }
 .cm-live-ol-marker {
-  font-size: 0.88em;
-  font-weight: 600;
+  font-size: 1em;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
   color: var(--doc-accent, var(--fg-primary));
 }
 .cm-live-hr {

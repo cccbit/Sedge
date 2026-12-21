@@ -33,6 +33,9 @@ export function TitleBar({ onOpenSearch }: { onOpenSearch: () => void }) {
   const setAppThemeMode = useWorkspaceStore((s) => s.setAppThemeMode);
 
   const isTauri = isTauriRuntime();
+  const isMacOS =
+    typeof navigator !== 'undefined' &&
+    /mac/i.test(navigator.platform || navigator.userAgent);
   const win = getPlatformAdapter().windowControls;
 
   const ThemeIcon =
@@ -47,7 +50,9 @@ export function TitleBar({ onOpenSearch }: { onOpenSearch: () => void }) {
   return (
     <header
       data-tauri-drag-region
-      className="flex h-10 shrink-0 items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-app)] px-2.5"
+      className={`flex h-10 shrink-0 items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-app)] pr-2.5 ${
+        isTauri && isMacOS ? 'pl-[88px]' : 'pl-2.5'
+      }`}
     >
       {/* 左侧品牌与侧栏控制 */}
       <div className="flex items-center gap-1.5">
@@ -127,7 +132,7 @@ export function TitleBar({ onOpenSearch }: { onOpenSearch: () => void }) {
         </DropdownMenu>
 
 
-        {isTauri && (
+        {isTauri && !isMacOS && (
           <div className="ml-1 flex items-center border-l border-[var(--border-subtle)] pl-1">
             <Button variant="ghost" size="icon" onClick={() => void win.minimize()} title="最小化">
               <Minus className="h-3.5 w-3.5" />

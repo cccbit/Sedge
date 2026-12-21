@@ -1843,7 +1843,16 @@ export function RichDocumentEditor({
         keywords: ['ul', 'bullet', 'list', '列表', '无序'],
         icon: List,
         run: () => {
-          clearTrigger();
+          if (triggerPopup) {
+            editor
+              .chain()
+              .focus()
+              .deleteRange({ from: triggerPopup.from, to: triggerPopup.to })
+              .toggleBulletList()
+              .run();
+            setTriggerPopup(null);
+            return;
+          }
           editor.chain().focus().toggleBulletList().run();
         },
       },
@@ -1854,7 +1863,16 @@ export function RichDocumentEditor({
         keywords: ['ol', 'ordered', 'number', '列表', '有序'],
         icon: ListOrdered,
         run: () => {
-          clearTrigger();
+          if (triggerPopup) {
+            editor
+              .chain()
+              .focus()
+              .deleteRange({ from: triggerPopup.from, to: triggerPopup.to })
+              .toggleOrderedList()
+              .run();
+            setTriggerPopup(null);
+            return;
+          }
           editor.chain().focus().toggleOrderedList().run();
         },
       },
@@ -2992,7 +3010,13 @@ function navigateSlashMenuIndex(
           onMouseDown={(e) => {
             if (e.button !== 0 || !editor || !editor.isEditable || blockMenuOpen) return;
             const target = e.target as HTMLElement | null;
-            if (target?.closest('[data-block-menu-root="true"]')) return;
+            if (
+              target?.closest(
+                '[data-block-menu-root="true"], [data-trigger-popup="true"]'
+              )
+            ) {
+              return;
+            }
             const children = Array.from(editor.view.dom.children) as HTMLElement[];
             const lastChild = children[children.length - 1];
             if (lastChild && e.clientY > lastChild.getBoundingClientRect().bottom + 6) {
@@ -4014,7 +4038,12 @@ function navigateSlashMenuIndex(
           {/* "/" 斜杠命令菜单 与 "[[" 文档引用联想浮层 */}
           {triggerPopup && (
             <div
+              data-trigger-popup="true"
               style={{ top: `${triggerPopup.top}px`, left: `${triggerPopup.left}px` }}
+              onMouseDown={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+              }}
               className="absolute z-30 w-56 overflow-hidden rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 font-[family-name:var(--font-ui)] text-xs text-[var(--fg-primary)] shadow-[var(--shadow-xl)]"
             >
               {triggerPopup.kind === 'slash' ? (() => {

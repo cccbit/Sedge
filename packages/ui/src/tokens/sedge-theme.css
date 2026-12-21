@@ -445,8 +445,9 @@ textarea,
 
 .doc-theme-article ol li::marker {
   color: var(--doc-accent, var(--fg-secondary));
-  font-size: 0.88em;
+  font-size: 1em;
   font-weight: 500;
+  font-variant-numeric: tabular-nums;
 }
 
 .doc-theme-article ul:not([data-type="taskList"]) li::marker {

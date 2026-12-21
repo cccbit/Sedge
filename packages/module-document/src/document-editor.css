@@ -10,14 +10,21 @@
   caret-color: var(--doc-fg, var(--fg-primary));
 }
 
+.sedge-rt-editor .ProseMirror p.is-editor-empty:first-child,
+.sedge-rt-editor .ProseMirror .is-empty[data-placeholder]:not([data-placeholder=""]) {
+  position: relative;
+}
+
 .sedge-rt-editor .ProseMirror p.is-editor-empty:first-child::before,
 .sedge-rt-editor .ProseMirror .is-empty[data-placeholder]:not([data-placeholder=""])::before {
   content: attr(data-placeholder);
-  float: left;
+  position: absolute;
+  left: 0;
+  top: 0;
   color: var(--fg-muted);
   opacity: 0.55;
   pointer-events: none;
-  height: 0;
+  white-space: nowrap;
 }
 
 /* 左侧块按钮悬停或点击时的整块颜色高亮提示 */
@@ -89,8 +96,9 @@
   left: 0;
   top: 0;
   color: var(--doc-accent, var(--fg-secondary));
-  font-size: 0.88em;
+  font-size: 1em;
   font-weight: 500;
+  font-variant-numeric: tabular-nums;
   line-height: inherit;
   user-select: none;
   pointer-events: none;
