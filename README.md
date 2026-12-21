@@ -131,7 +131,7 @@ node tooling/benchmarks/mindmap-layout-bench.mjs
 | 工作流文件 | 触发条件 | 作用 |
 | --- | --- | --- |
 | [ci.yml](.github/workflows/ci.yml) | `push` (`main`) / `pull_request` / 手动触发 | 对桌面端及其依赖包执行许可证审计、`typecheck`、`vitest` 测试、前端构建，以及 Rust `cargo test` |
-| [release-desktop.yml](.github/workflows/release-desktop.yml) | 推送 `v*` 标签（如 `v0.1.0`） / 手动触发 | 使用 Tauri 2 自动打包桌面端安装包（Windows NSIS、Linux `.deb` / AppImage），并上传到 GitHub **Draft Release** |
+| [release-desktop.yml](.github/workflows/release-desktop.yml) | 推送 `v*` 标签（如 `v0.1.0`） / 手动触发 | 使用 Tauri 2 自动打包三端桌面端安装包（Windows NSIS、Linux `.deb` / AppImage、macOS `.dmg`），并上传到 GitHub **Draft Release** |
 
 ### 自动打包与发布步骤
 
@@ -151,7 +151,7 @@ node tooling/benchmarks/mindmap-layout-bench.mjs
 3. **下载与发布**
    - 工作流完成后，在仓库 **Releases** 页面审阅草稿并下载对应平台的安装包，确认无误后点击发布。
 
-> **提示**：当前 `apps/desktop/src-tauri/icons/` 包含 Windows (`icon.ico`) 与 Linux (`32x32.png`、`128x128.png`) 图标。如需同时自动打包 macOS (`.dmg` / `.app`)，补充 `icon.icns` 后在 `release-desktop.yml` 的矩阵中取消 macOS 任务注释即可。
+> **提示**：未配置 Apple Developer 签名证书时，macOS 会产出未签名的 `.dmg` 安装包，首次打开时需在系统安全提示中手动允许（或右键打开）。后续如有 `1024x1024` 高清源图，可运行 `pnpm --filter @sedge/desktop tauri icon <path>` 一键重新生成全平台图标。
 
 ---
 
