@@ -428,7 +428,7 @@ class EmptyFormatHintWidget extends WidgetType {
     super();
   }
 
-  eq(other: EmptyFormatHintWidget): boolean {
+  override eq(other: EmptyFormatHintWidget): boolean {
     return this.label === other.label;
   }
 
@@ -439,7 +439,7 @@ class EmptyFormatHintWidget extends WidgetType {
     return span;
   }
 
-  ignoreEvent(): boolean {
+  override ignoreEvent(): boolean {
     return true;
   }
 }

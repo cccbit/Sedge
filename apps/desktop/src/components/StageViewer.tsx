@@ -376,7 +376,16 @@ export function StageViewer({
                   documentTitle={title}
                   onRenameTitle={(nextTitle) => {
                     void renameNode(
-                      { relativePath, name: title, nodeType: 'document', contentKind },
+                      currentNode ?? {
+                        relativePath,
+                        name: title,
+                        fileName: relativePath.split('/').pop() ?? relativePath,
+                        nodeType: 'document',
+                        contentKind,
+                        sizeBytes: 0,
+                        updatedAtMs: 0,
+                        createdAtMs: 0,
+                      },
                       nextTitle
                     ).catch((err) => toast.error(String(err)));
                   }}
@@ -404,7 +413,16 @@ export function StageViewer({
                   documentTitle={title}
                   onRenameTitle={(nextTitle) => {
                     void renameNode(
-                      { relativePath, name: title, nodeType: 'document', contentKind },
+                      currentNode ?? {
+                        relativePath,
+                        name: title,
+                        fileName: relativePath.split('/').pop() ?? relativePath,
+                        nodeType: 'document',
+                        contentKind,
+                        sizeBytes: 0,
+                        updatedAtMs: 0,
+                        createdAtMs: 0,
+                      },
                       nextTitle
                     ).catch((err) => toast.error(String(err)));
                   }}
