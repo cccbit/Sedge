@@ -23,6 +23,7 @@ import {
   ArrowDown,
   ArrowUp,
   Bold,
+  CaseSensitive,
   Check,
   CheckSquare,
   ChevronDown,
@@ -35,6 +36,7 @@ import {
   Code2,
   Copy,
   FileOutput,
+  FileVideo,
   GripVertical,
   Heading1,
   Heading2,
@@ -50,6 +52,7 @@ import {
   Minus,
   MoreHorizontal,
   Palette,
+  Paperclip,
   Pilcrow,
   Plus,
   PlusSquare,
@@ -57,6 +60,7 @@ import {
   Redo2,
   Repeat2,
   Scissors,
+  Search,
   ShieldAlert,
   Sigma,
   SlidersHorizontal,
@@ -84,7 +88,9 @@ import {
   MathBlockNode,
   RichDocColorSchemeContext,
   SedgeCodeBlockNode,
+  SedgeFileNode,
   SedgeImageNode,
+  SedgeVideoNode,
   UniqueBlockId,
 } from './extensions/custom-nodes';
 import { DocEmojiView, EmojiPickerPopover } from './EmojiPickerPopover';
@@ -93,6 +99,7 @@ import {
   serializeRichDocument,
   type RichDocumentProperty,
 } from './schema';
+import katex from 'katex';
 import './document-editor.css';
 
 export interface RichDocumentEditorProps {
@@ -119,6 +126,16 @@ export interface RichDocumentEditorProps {
   readonly onOutlineAnchorChange?: (topPx: number) => void;
   readonly createdAtMs?: number;
   readonly updatedAtMs?: number;
+  /** 锁定页面为只读模式 */
+  readonly locked?: boolean;
+  /** 单页页宽覆盖（未传则继承全局/本地默认） */
+  readonly pageWidthOverride?: 'standard' | 'wide' | 'full';
+  /** 单页标题样式覆盖（未传则继承全局默认） */
+  readonly titleStyleOverride?: 'standard' | 'small' | 'hidden';
+  /** 外部请求打开页内查找/替换栏 */
+  readonly findReplaceRequest?: { mode: 'find' | 'replace'; token: number } | null;
+  /** 外部请求插入本地视频或文件 */
+  readonly insertMediaRequest?: { kind: 'video' | 'file'; token: number } | null;
 }
 
 interface SlashCommandItem {
@@ -620,6 +637,184 @@ function normalizeFeishuPastedHtml(html: string): string {
   }
 }
 
+const PASTE_PRESERVED_MEDIA_SELECTOR =
+  'img, video, audio, table, hr, svg, canvas, iframe, input, figure, pre, code, [data-sedge-image], [data-sedge-video], [data-sedge-file], [data-sedge-highlight-block], [data-sedge-callout], [data-sedge-math], [data-sedge-doc-ref]';
+
+const PASTE_BLOCK_TAGS = new Set([
+  'ADDRESS',
+  'ARTICLE',
+  'ASIDE',
+  'BLOCKQUOTE',
+  'DD',
+  'DETAILS',
+  'DIV',
+  'DL',
+  'DT',
+  'FIGCAPTION',
+  'FIGURE',
+  'FOOTER',
+  'H1',
+  'H2',
+  'H3',
+  'H4',
+  'H5',
+  'H6',
+  'HEADER',
+  'HR',
+  'LI',
+  'MAIN',
+  'NAV',
+  'OL',
+  'P',
+  'PRE',
+  'SECTION',
+  'TABLE',
+  'UL',
+]);
+
+function isMeaninglessPasteText(raw: string | null | undefined): boolean {
+  if (!raw) return true;
+  return raw.replace(/[\s\u00A0\u200B\uFEFF]+/g, '').length === 0;
+}
+
+function isEmptyPasteBlockElement(el: Element): boolean {
+  if (el.matches(PASTE_PRESERVED_MEDIA_SELECTOR)) return false;
+  if (el.querySelector(PASTE_PRESERVED_MEDIA_SELECTOR)) return false;
+  return isMeaninglessPasteText(el.textContent);
+}
+
+/**
+ * 清理从 AI 聊天页面（ChatGPT / Claude / DeepSeek / Gemini / 豆包等）复制 HTML 时
+ * 夹带的空段落、空容器、块间多余 `<br>` 与连续 `<br>`，避免粘贴后出现大量多余空行。
+ * `<pre>` / `<code>` 内部格式保持原样不动。
+ */
+export function normalizePastedHtml(rawHtml: string): string {
+  const html = normalizeFeishuPastedHtml(rawHtml);
+  if (!html) return html;
+  try {
+    const parser = new DOMParser();
+    const doc = parser.parseFromString(html, 'text/html');
+    const body = doc.body;
+
+    // 1. 清除块容器间或块元素首尾的多余 <br>，并折叠同一段落内的连续 <br>
+    const allBrs = Array.from(body.querySelectorAll('br'));
+    for (const br of allBrs) {
+      if (!br.parentElement || br.closest('pre, code')) continue;
+      const parent = br.parentElement;
+
+      // 直接位于列表、引用或外层布局容器中且相邻有块级兄弟节点的孤立 <br>
+      const prevEl = br.previousElementSibling;
+      const nextEl = br.nextElementSibling;
+      const isBetweenBlocks =
+        (prevEl && PASTE_BLOCK_TAGS.has(prevEl.tagName)) ||
+        (nextEl && PASTE_BLOCK_TAGS.has(nextEl.tagName));
+      if (isBetweenBlocks || parent.tagName === 'UL' || parent.tagName === 'OL') {
+        br.remove();
+        continue;
+      }
+
+      // 折叠同一块内连续的 <br>（中间仅隔空白文本节点也视为连续）
+      let cursor: globalThis.Node | null = br.previousSibling;
+      while (cursor && cursor.nodeType === 3 && isMeaninglessPasteText(cursor.textContent)) {
+        cursor = cursor.previousSibling;
+      }
+      if (cursor && cursor.nodeType === 1 && (cursor as Element).tagName === 'BR') {
+        br.remove();
+      }
+    }
+
+    // 2. 自底向上移除无实质内容的空块（如 <p><br></p>、<p>&nbsp;</p>、空 <div>、空 <li>）
+    const emptyCandidates = Array.from(
+      body.querySelectorAll('p, div, section, article, header, footer, li')
+    ).reverse();
+    for (const el of emptyCandidates) {
+      if (!el.parentElement || el.closest('pre, code')) continue;
+      if (isEmptyPasteBlockElement(el)) {
+        el.remove();
+      }
+    }
+
+    // 3. 剥离段落、标题、列表项首尾残留的 <br>
+    const textBlocks = Array.from(body.querySelectorAll('p, h1, h2, h3, h4, h5, h6, li, blockquote, div'));
+    for (const block of textBlocks) {
+      if (block.closest('pre, code')) continue;
+      while (block.firstChild) {
+        const first = block.firstChild;
+        if (first.nodeType === 3 && isMeaninglessPasteText(first.textContent)) {
+          first.remove();
+          continue;
+        }
+        if (first.nodeType === 1 && (first as Element).tagName === 'BR') {
+          first.remove();
+          continue;
+        }
+        break;
+      }
+      while (block.lastChild) {
+        const last = block.lastChild;
+        if (last.nodeType === 3 && isMeaninglessPasteText(last.textContent)) {
+          last.remove();
+          continue;
+        }
+        if (last.nodeType === 1 && (last as Element).tagName === 'BR') {
+          last.remove();
+          continue;
+        }
+        break;
+      }
+    }
+
+    return body.innerHTML;
+  } catch {
+    return html;
+  }
+}
+
+/**
+ * 清理纯文本粘贴（如 AI 回复点击“复制”得到的 Markdown 文本）中的多余空行：
+ * 保留围栏代码块（``` / ~~~）内部原样，代码块外过滤仅含空白的行并合并连续空行，
+ * 避免 ProseMirror 按行拆分为大量空段落。
+ */
+export function normalizePastedText(rawText: string): string {
+  if (!rawText) return rawText;
+  const normalized = rawText.replace(/\r\n?/g, '\n');
+  const lines = normalized.split('\n');
+  const out: string[] = [];
+  let inFence = false;
+  let fenceChar = '';
+  let fenceLen = 0;
+
+  for (const line of lines) {
+    const trimmed = line.replace(/[\u00A0\u200B\uFEFF]/g, '').trim();
+    const fenceMatch = /^(`{3,}|~{3,})/.exec(trimmed);
+    if (!inFence && fenceMatch) {
+      inFence = true;
+      fenceChar = fenceMatch[1]![0] ?? '`';
+      fenceLen = fenceMatch[1]!.length;
+      out.push(line);
+      continue;
+    }
+    if (inFence) {
+      out.push(line);
+      if (
+        trimmed.length >= fenceLen &&
+        trimmed.startsWith(fenceChar.repeat(fenceLen)) &&
+        /^[`~]+$/.test(trimmed)
+      ) {
+        inFence = false;
+      }
+      continue;
+    }
+    // 代码块外跳过纯空白行（包括仅含空格、Tab、NBSP、零宽空格的行）
+    if (trimmed.length === 0) {
+      continue;
+    }
+    out.push(line.replace(/[\u200B\uFEFF]/g, ''));
+  }
+
+  return out.join('\n');
+}
+
 export function RichDocumentEditor({
   relativePath,
   documentTitle,
@@ -638,6 +833,11 @@ export function RichDocumentEditor({
   onOutlineAnchorChange,
   createdAtMs,
   updatedAtMs,
+  locked = false,
+  pageWidthOverride,
+  titleStyleOverride,
+  findReplaceRequest,
+  insertMediaRequest,
 }: RichDocumentEditorProps) {
   const title = useMemo(
     () => documentTitle ?? stripContentExtension(relativePath.split('/').pop() ?? relativePath),
@@ -675,6 +875,9 @@ export function RichDocumentEditor({
   const [bubblePos, setBubblePos] = useState<BubbleToolbarPos | null>(null);
   const [bubbleColorOpen, setBubbleColorOpen] = useState(false);
   const [selectedIndex, setSelectedIndex] = useState(0);
+  const [mathDialogOpen, setMathDialogOpen] = useState(false);
+  const [mathInputValue, setMathInputValue] = useState('');
+  const mathInputRef = useRef<HTMLTextAreaElement | null>(null);
   const [hoveredBlock, setHoveredBlock] = useState<HoveredBlockState | null>(null);
   const [blockMenuOpen, setBlockMenuOpen] = useState(false);
   const [blockHandleHovered, setBlockHandleHovered] = useState(false);
@@ -1027,36 +1230,98 @@ export function RichDocumentEditor({
     persistDocMeta(callbacksRef.current.icon, callbacksRef.current.cover, nextProps);
   };
 
-  const insertImageBlock = (assetSubPath: string, fileName: string) => {
+  const effectiveReadOnly = parsedInitial.readOnly || locked;
+  readOnlyRef.current = effectiveReadOnly;
+  const effectiveTitleStyle = titleStyleOverride ?? docTitleStyle;
+  const effectivePageWidth = pageWidthOverride ?? docWidthOverride;
+
+  const videoInputRef = useRef<HTMLInputElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [findBarOpen, setFindBarOpen] = useState(false);
+  const [showReplaceRow, setShowReplaceRow] = useState(false);
+  const [findQuery, setFindQuery] = useState('');
+  const [replaceQuery, setReplaceQuery] = useState('');
+  const [findCaseSensitive, setFindCaseSensitive] = useState(false);
+  const [findMatchIndex, setFindMatchIndex] = useState(0);
+  const [findMatches, setFindMatches] = useState<Array<{ from: number; to: number }>>([]);
+  const findInputRef = useRef<HTMLInputElement | null>(null);
+
+  const isVideoFile = (file: File): boolean => {
+    if (file.type.startsWith('video/')) return true;
+    return /\.(mp4|webm|mov|mkv|m4v|ogv|avi)$/i.test(file.name);
+  };
+
+  const insertImageBlock = (assetSubPath: string, _fileName: string) => {
     const ed = editorRef.current;
     if (!ed || ed.isDestroyed) return;
     const relPath = computeAssetRelativePath(callbacksRef.current.relativePath, assetSubPath);
-    const caption = fileName.replace(/\.[^.]+$/, '');
     ed.chain()
       .focus()
       .insertContent({
         type: 'sedgeImage',
-        attrs: { assetPath: relPath, caption, widthPercent: 100 },
+        attrs: { assetPath: relPath, caption: '', widthPercent: 100 },
       })
       .run();
   };
 
-  const handleUploadAndInsertImages = async (files: File[]) => {
+  const insertVideoBlock = (assetSubPath: string, fileName: string, sizeBytes = 0) => {
+    const ed = editorRef.current;
+    if (!ed || ed.isDestroyed) return;
+    const relPath = computeAssetRelativePath(callbacksRef.current.relativePath, assetSubPath);
+    ed.chain()
+      .focus()
+      .insertContent({
+        type: 'sedgeVideo',
+        attrs: { assetPath: relPath, fileName, widthPercent: 100, align: 'center', sizeBytes },
+      })
+      .run();
+  };
+
+  const insertFileBlock = (assetSubPath: string, fileName: string, mimeType = '', sizeBytes = 0) => {
+    const ed = editorRef.current;
+    if (!ed || ed.isDestroyed) return;
+    const relPath = computeAssetRelativePath(callbacksRef.current.relativePath, assetSubPath);
+    ed.chain()
+      .focus()
+      .insertContent({
+        type: 'sedgeFile',
+        attrs: { assetPath: relPath, fileName, mimeType, sizeBytes },
+      })
+      .run();
+  };
+
+  const handleUploadAndInsertMedia = async (
+    files: File[],
+    preferredKind?: 'image' | 'video' | 'file'
+  ) => {
     const ed = editorRef.current;
     if (!ed || ed.isDestroyed || readOnlyRef.current) return;
     const originPath = callbacksRef.current.relativePath;
     setUploading(true);
     try {
       for (const file of files) {
-        if (file.size <= 0 || file.size > 25 * 1024 * 1024) continue;
+        if (file.size <= 0 || file.size > 200 * 1024 * 1024) continue;
         const bytesBase64 = await fileToBase64(file);
         const assetSubPath = await callbacksRef.current.onUploadAsset({
-          fileName: file.name || `image_${Date.now()}.png`,
-          mimeType: file.type || 'image/png',
+          fileName: file.name || `file_${Date.now()}`,
+          mimeType: file.type || 'application/octet-stream',
           bytesBase64,
         });
         if (callbacksRef.current.relativePath !== originPath) continue;
-        insertImageBlock(assetSubPath, file.name || '图片');
+        const kind =
+          preferredKind ??
+          (file.type.startsWith('image/')
+            ? 'image'
+            : isVideoFile(file)
+            ? 'video'
+            : 'file');
+        if (kind === 'image') {
+          insertImageBlock(assetSubPath, file.name || '图片');
+        } else if (kind === 'video') {
+          insertVideoBlock(assetSubPath, file.name || '视频', file.size);
+        } else {
+          insertFileBlock(assetSubPath, file.name || '附件文件', file.type || '', file.size);
+        }
       }
     } catch {
       // ignore failed upload without leaving uploading stuck
@@ -1064,12 +1329,12 @@ export function RichDocumentEditor({
       setUploading(false);
     }
   };
-  const uploadHandlerRef = useRef(handleUploadAndInsertImages);
-  uploadHandlerRef.current = handleUploadAndInsertImages;
+  const uploadHandlerRef = useRef(handleUploadAndInsertMedia);
+  uploadHandlerRef.current = handleUploadAndInsertMedia;
 
   const editor = useEditor(
     {
-      editable: !parsedInitial.readOnly,
+      editable: !effectiveReadOnly,
       content: normalizeStandaloneTaskListsDoc(parsedInitial.payload.doc),
       extensions: [
         StarterKit.configure({
@@ -1123,18 +1388,26 @@ export function RichDocumentEditor({
         SedgeImageNode.configure({
           resolveAssetUrl: (subPath) => callbacksRef.current.resolveAssetUrl(subPath),
         }),
+        SedgeVideoNode.configure({
+          resolveAssetUrl: (subPath) => callbacksRef.current.resolveAssetUrl(subPath),
+        }),
+        SedgeFileNode.configure({
+          resolveAssetUrl: (subPath) => callbacksRef.current.resolveAssetUrl(subPath),
+        }),
         DocRefNode.configure({
           onOpenLink: (target) => callbacksRef.current.onOpenLink(target),
         }),
       ],
       editorProps: {
         transformPastedHTML(html) {
-          return normalizeFeishuPastedHtml(html);
+          return normalizePastedHtml(html);
+        },
+        transformPastedText(text) {
+          return normalizePastedText(text);
         },
         handlePaste(_view, event) {
-          const files = Array.from(event.clipboardData?.files ?? []).filter((f) =>
-            f.type.startsWith('image/')
-          );
+          if (readOnlyRef.current) return false;
+          const files = Array.from(event.clipboardData?.files ?? []);
           if (files.length === 0) return false;
           event.preventDefault();
           void uploadHandlerRef.current(files);
@@ -1149,9 +1422,8 @@ export function RichDocumentEditor({
             event.preventDefault();
             return true;
           }
-          const files = Array.from(event.dataTransfer?.files ?? []).filter((f) =>
-            f.type.startsWith('image/')
-          );
+          if (readOnlyRef.current) return false;
+          const files = Array.from(event.dataTransfer?.files ?? []);
           if (files.length === 0) return false;
           event.preventDefault();
           void uploadHandlerRef.current(files);
@@ -1178,11 +1450,120 @@ export function RichDocumentEditor({
   );
   editorRef.current = editor;
 
-  // 处理外部切换或高版本只读锁
+  // 处理外部切换、页面锁定或高版本只读锁
   useEffect(() => {
     if (!editor) return;
-    editor.setEditable(!parsedInitial.readOnly);
-  }, [editor, parsedInitial.readOnly]);
+    editor.setEditable(!effectiveReadOnly);
+  }, [editor, effectiveReadOnly]);
+
+  // 外部触发打开查找/替换栏
+  useEffect(() => {
+    if (!findReplaceRequest) return;
+    setFindBarOpen(true);
+    setShowReplaceRow(findReplaceRequest.mode === 'replace');
+    window.setTimeout(() => findInputRef.current?.focus(), 20);
+  }, [findReplaceRequest]);
+
+  // 外部触发插入视频或文件
+  useEffect(() => {
+    if (!insertMediaRequest || effectiveReadOnly) return;
+    if (insertMediaRequest.kind === 'video') {
+      videoInputRef.current?.click();
+    } else {
+      fileInputRef.current?.click();
+    }
+  }, [insertMediaRequest, effectiveReadOnly]);
+
+  // 快捷键 Ctrl/Cmd+F 查找、Ctrl/Cmd+H 查找替换
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey)) return;
+      const key = e.key.toLowerCase();
+      if (key === 'f' || key === 'h') {
+        const viewport = scrollViewportRef.current;
+        if (!viewport || !viewport.offsetParent) return;
+        e.preventDefault();
+        setFindBarOpen(true);
+        if (key === 'h') setShowReplaceRow(true);
+        window.setTimeout(() => {
+          findInputRef.current?.focus();
+          findInputRef.current?.select();
+        }, 20);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  const computeRichMatches = (query: string, caseSensitive: boolean): Array<{ from: number; to: number }> => {
+    if (!editor || !query) return [];
+    const needle = caseSensitive ? query : query.toLowerCase();
+    const hits: Array<{ from: number; to: number }> = [];
+    editor.state.doc.descendants((node, pos) => {
+      if (!node.isText || !node.text) return;
+      const hay = caseSensitive ? node.text : node.text.toLowerCase();
+      let start = 0;
+      while (start <= hay.length - needle.length) {
+        const idx = hay.indexOf(needle, start);
+        if (idx === -1) break;
+        hits.push({ from: pos + idx, to: pos + idx + needle.length });
+        start = idx + Math.max(1, needle.length);
+      }
+    });
+    return hits;
+  };
+
+  const selectRichMatch = (hits: Array<{ from: number; to: number }>, idx: number) => {
+    if (!editor || hits.length === 0) return;
+    const safeIdx = ((idx % hits.length) + hits.length) % hits.length;
+    const target = hits[safeIdx]!;
+    setFindMatchIndex(safeIdx);
+    editor.chain().setTextSelection({ from: target.from, to: target.to }).scrollIntoView().run();
+  };
+
+  useEffect(() => {
+    if (!findBarOpen) {
+      setFindMatches([]);
+      setFindMatchIndex(0);
+      return;
+    }
+    const hits = computeRichMatches(findQuery, findCaseSensitive);
+    setFindMatches(hits);
+    setFindMatchIndex((prev) => (hits.length === 0 ? 0 : Math.min(prev, hits.length - 1)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [findBarOpen, findQuery, findCaseSensitive, rawContent, editor]);
+
+  const handleReplaceCurrent = () => {
+    if (!editor || effectiveReadOnly || findMatches.length === 0) return;
+    const target = findMatches[findMatchIndex] ?? findMatches[0];
+    if (!target) return;
+    editor
+      .chain()
+      .focus()
+      .insertContentAt({ from: target.from, to: target.to }, replaceQuery)
+      .run();
+    window.setTimeout(() => {
+      const nextHits = computeRichMatches(findQuery, findCaseSensitive);
+      setFindMatches(nextHits);
+      if (nextHits.length > 0) {
+        selectRichMatch(nextHits, Math.min(findMatchIndex, nextHits.length - 1));
+      }
+    }, 10);
+  };
+
+  const handleReplaceAll = () => {
+    if (!editor || effectiveReadOnly || findMatches.length === 0) return;
+    const hits = computeRichMatches(findQuery, findCaseSensitive);
+    if (hits.length === 0) return;
+    const tr = editor.state.tr;
+    for (let i = hits.length - 1; i >= 0; i -= 1) {
+      const h = hits[i]!;
+      tr.insertText(replaceQuery, h.from, h.to);
+    }
+    editor.view.dispatch(tr);
+    setFindMatches([]);
+    setFindMatchIndex(0);
+  };
 
   // 响应外部异步加载 rawContent（例如首次切入文档时首帧为空随后异步读取完成），避免未递增 revision 时内容空白
   useEffect(() => {
@@ -1556,13 +1937,35 @@ export function RichDocumentEditor({
         id: 'image',
         group: 'common',
         title: '图片',
-        keywords: ['image', 'img', 'asset', '图片', '附件'],
+        keywords: ['image', 'img', 'asset', '图片'],
         icon: ImagePlus,
         run: () => {
           clearTrigger();
           callbacksRef.current.onOpenAssetPicker?.((assetSubPath, fileName) => {
             insertImageBlock(assetSubPath, fileName);
           });
+        },
+      },
+      {
+        id: 'video',
+        group: 'common',
+        title: '视频',
+        keywords: ['video', 'mp4', 'movie', 'media', '视频'],
+        icon: FileVideo,
+        run: () => {
+          clearTrigger();
+          videoInputRef.current?.click();
+        },
+      },
+      {
+        id: 'file',
+        group: 'common',
+        title: '文件',
+        keywords: ['file', 'attachment', 'pdf', 'zip', '文件', '附件'],
+        icon: Paperclip,
+        run: () => {
+          clearTrigger();
+          fileInputRef.current?.click();
         },
       },
       {
@@ -1611,14 +2014,9 @@ export function RichDocumentEditor({
         icon: Sigma,
         run: () => {
           clearTrigger();
-          editor
-            .chain()
-            .focus()
-            .insertContent({
-              type: 'mathBlock',
-              attrs: { latex: 'E = mc^2' },
-            })
-            .run();
+          setMathInputValue('');
+          setMathDialogOpen(true);
+          requestAnimationFrame(() => mathInputRef.current?.focus());
         },
       },
     ];
@@ -2297,8 +2695,23 @@ function navigateSlashMenuIndex(
     if (!editor || !editor.isEditable) return;
     try {
       const text = await navigator.clipboard.readText();
-      if (text) {
-        editor.chain().focus().insertContent(text).run();
+      const cleaned = normalizePastedText(text);
+      if (cleaned) {
+        const lines = cleaned.split('\n');
+        if (lines.length === 1) {
+          editor.chain().focus().insertContent(lines[0]!).run();
+        } else {
+          editor
+            .chain()
+            .focus()
+            .insertContent(
+              lines.map((line) => ({
+                type: 'paragraph',
+                content: line ? [{ type: 'text', text: line }] : [],
+              }))
+            )
+            .run();
+        }
       }
     } catch {
       editor.commands.focus();
@@ -2338,7 +2751,10 @@ function navigateSlashMenuIndex(
         for (let k = 0; k < i && k < editor.state.doc.childCount; k += 1) {
           pos += editor.state.doc.child(k).nodeSize;
         }
-        const nextTop = Math.round(rect.top - hostRect.top + 3);
+        const nextTop =
+          child.tagName === 'HR'
+            ? Math.round(rect.top + rect.height / 2 - hostRect.top - 12)
+            : Math.round(rect.top - hostRect.top + 3);
         setHoveredBlock((prev) =>
           prev && prev.index === i && prev.pos === pos && prev.top === nextTop
             ? prev
@@ -2372,6 +2788,147 @@ function navigateSlashMenuIndex(
               </>
             )}
           </span>
+        </div>
+      )}
+
+      {/* 隐藏的视频与通用文件选择器 */}
+      <input
+        ref={videoInputRef}
+        type="file"
+        accept="video/*,.mp4,.webm,.mov,.mkv,.m4v,.ogv,.avi"
+        multiple
+        className="hidden"
+        onChange={(e) => {
+          const picked = Array.from(e.target.files ?? []);
+          e.target.value = '';
+          if (picked.length > 0) void handleUploadAndInsertMedia(picked, 'video');
+        }}
+      />
+      <input
+        ref={fileInputRef}
+        type="file"
+        multiple
+        className="hidden"
+        onChange={(e) => {
+          const picked = Array.from(e.target.files ?? []);
+          e.target.value = '';
+          if (picked.length > 0) void handleUploadAndInsertMedia(picked, 'file');
+        }}
+      />
+
+      {/* 页内查找与替换浮层 */}
+      {findBarOpen && (
+        <div
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') {
+              e.stopPropagation();
+              setFindBarOpen(false);
+            }
+          }}
+          className="absolute right-12 top-2.5 z-40 w-[340px] rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-2 font-[family-name:var(--font-ui)] text-[12.5px] shadow-[var(--shadow-xl)]"
+        >
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              title={showReplaceRow ? '收起替换' : '展开替换'}
+              onClick={() => setShowReplaceRow((v) => !v)}
+              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--fg-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
+            >
+              {showReplaceRow ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+            </button>
+            <div className="relative flex min-w-0 flex-1 items-center">
+              <Search className="pointer-events-none absolute left-2 h-3.5 w-3.5 text-[var(--fg-muted)]" />
+              <input
+                ref={findInputRef}
+                type="text"
+                value={findQuery}
+                onChange={(e) => setFindQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    selectRichMatch(findMatches, e.shiftKey ? findMatchIndex - 1 : findMatchIndex + 1);
+                  }
+                }}
+                placeholder="查找当前页面…"
+                className="h-7 w-full rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] pl-7 pr-14 text-[12.5px] text-[var(--fg-primary)] outline-none focus:border-[var(--accent)]"
+              />
+              <span className="pointer-events-none absolute right-2 text-[11px] text-[var(--fg-muted)]">
+                {findQuery ? (findMatches.length > 0 ? `${findMatchIndex + 1}/${findMatches.length}` : '0/0') : ''}
+              </span>
+            </div>
+            <button
+              type="button"
+              title="区分大小写"
+              onClick={() => setFindCaseSensitive((v) => !v)}
+              className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md cursor-pointer ${
+                findCaseSensitive
+                  ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                  : 'text-[var(--fg-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
+              }`}
+            >
+              <CaseSensitive className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              title="上一处 (Shift+Enter)"
+              disabled={findMatches.length === 0}
+              onClick={() => selectRichMatch(findMatches, findMatchIndex - 1)}
+              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--fg-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] disabled:opacity-40 cursor-pointer"
+            >
+              <ChevronUp className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              title="下一处 (Enter)"
+              disabled={findMatches.length === 0}
+              onClick={() => selectRichMatch(findMatches, findMatchIndex + 1)}
+              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--fg-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] disabled:opacity-40 cursor-pointer"
+            >
+              <ChevronDown className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              title="关闭 (Esc)"
+              onClick={() => setFindBarOpen(false)}
+              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--fg-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+          {showReplaceRow && (
+            <div className="mt-1.5 flex items-center gap-1.5 pl-7">
+              <input
+                type="text"
+                value={replaceQuery}
+                disabled={effectiveReadOnly}
+                onChange={(e) => setReplaceQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    handleReplaceCurrent();
+                  }
+                }}
+                placeholder={effectiveReadOnly ? '页面已锁定，无法替换' : '替换为…'}
+                className="h-7 min-w-0 flex-1 rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] px-2 text-[12.5px] text-[var(--fg-primary)] outline-none focus:border-[var(--accent)] disabled:opacity-50"
+              />
+              <button
+                type="button"
+                disabled={effectiveReadOnly || findMatches.length === 0}
+                onClick={handleReplaceCurrent}
+                className="h-7 shrink-0 rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] px-2 text-[11.5px] text-[var(--fg-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-40 cursor-pointer"
+              >
+                替换
+              </button>
+              <button
+                type="button"
+                disabled={effectiveReadOnly || findMatches.length === 0}
+                onClick={handleReplaceAll}
+                className="h-7 shrink-0 rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] px-2 text-[11.5px] text-[var(--fg-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-40 cursor-pointer"
+              >
+                全部
+              </button>
+            </div>
+          )}
         </div>
       )}
 
@@ -2490,12 +3047,12 @@ function navigateSlashMenuIndex(
             setDraggingSourceRect(null);
           }}
           style={
-            docWidthOverride !== 'inherit'
+            effectivePageWidth !== 'inherit'
               ? {
                   maxWidth:
-                    docWidthOverride === 'full'
+                    effectivePageWidth === 'full'
                       ? '100%'
-                      : docWidthOverride === 'wide'
+                      : effectivePageWidth === 'wide'
                       ? '960px'
                       : '760px',
                 }
@@ -3091,8 +3648,8 @@ function navigateSlashMenuIndex(
           {/* 添加图标 / 添加封面操作栏与标题输入区 */}
           <div ref={headerPickerRef} className="group/doc-header relative mb-3">
 
-            {/* 标题上方快捷操作栏：添加图标 / 添加封面 / 添加属性 */}
-            {editor.isEditable && (
+            {/* 标题上方快捷操作栏：添加图标 / 添加封面 / 文档属性（仅在开启文档属性设置时显示） */}
+            {editor.isEditable && (!docIcon || !docCover || showDocProperties) && (
               <div className="mb-1.5 flex items-center gap-2 text-[13px] text-[var(--fg-muted)]">
                 {!docIcon && (
                   <button
@@ -3120,34 +3677,31 @@ function navigateSlashMenuIndex(
                     <span>添加封面</span>
                   </button>
                 )}
-                {showDocProperties && docProperties.length > 0 ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPropCtxMenu(null);
-                      updateDocProperties([]);
-                      setShowDocProperties(false);
-                    }}
-                    className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--danger)] cursor-pointer"
-                  >
-                    <SlidersHorizontal className="h-3.5 w-3.5" />
-                    <span>移除属性</span>
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowDocProperties(true);
-                      if (docProperties.length === 0) {
+                {showDocProperties &&
+                  (docProperties.length > 0 ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPropCtxMenu(null);
+                        updateDocProperties([]);
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--danger)] cursor-pointer"
+                    >
+                      <SlidersHorizontal className="h-3.5 w-3.5" />
+                      <span>移除属性</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
                         updateDocProperties([{ key: '属性', value: '' }]);
-                      }
-                    }}
-                    className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
-                  >
-                    <SlidersHorizontal className="h-3.5 w-3.5" />
-                    <span>添加属性</span>
-                  </button>
-                )}
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
+                    >
+                      <SlidersHorizontal className="h-3.5 w-3.5" />
+                      <span>添加属性</span>
+                    </button>
+                  ))}
               </div>
             )}
 
@@ -3222,7 +3776,7 @@ function navigateSlashMenuIndex(
             <div ref={titleRowRef} className="relative flex items-center">
               <div
                 className={`flex min-w-0 flex-1 items-center gap-2.5 ${
-                  docTitleStyle === 'hidden'
+                  effectiveTitleStyle === 'hidden'
                     ? 'max-h-2 overflow-hidden opacity-0 transition-all duration-150 hover:max-h-16 hover:opacity-100 focus-within:max-h-16 focus-within:opacity-100'
                     : ''
                 }`}
@@ -3239,13 +3793,13 @@ function navigateSlashMenuIndex(
                     title="点击更换或移除文档图标"
                     style={{ border: 'none', boxShadow: 'none' }}
                     className={`inline-flex shrink-0 appearance-none items-center justify-center rounded-lg border-none bg-transparent p-0 shadow-none ring-0 outline-none focus:outline-none focus-visible:outline-none transition-colors hover:bg-[var(--bg-hover)] cursor-pointer ${
-                      docTitleStyle === 'small' ? 'h-8 w-8' : 'h-10 w-10'
+                      effectiveTitleStyle === 'small' ? 'h-8 w-8' : 'h-10 w-10'
                     }`}
                   >
                     <DocEmojiView
                       emoji={docIcon}
                       styleMode={emojiStyle}
-                      size={docTitleStyle === 'small' ? 24 : 30}
+                      size={effectiveTitleStyle === 'small' ? 24 : 30}
                     />
                   </button>
                 )}
@@ -3253,7 +3807,7 @@ function navigateSlashMenuIndex(
                   ref={titleInputRef}
                   type="text"
                   value={titleDraft}
-                  disabled={parsedInitial.readOnly}
+                  disabled={effectiveReadOnly}
                   onChange={(e) => setTitleDraft(e.target.value)}
                   onBlur={commitTitleRename}
                   onKeyDown={(e) => {
@@ -3264,7 +3818,7 @@ function navigateSlashMenuIndex(
                     }
                   }}
                   placeholder="请输入标题"
-                  data-title-style={docTitleStyle === 'small' ? 'small' : 'default'}
+                  data-title-style={effectiveTitleStyle === 'small' ? 'small' : 'default'}
                   className="sedge-doc-title-input min-w-0 flex-1 bg-transparent font-bold tracking-tight text-[var(--doc-heading-color,var(--fg-primary))] placeholder:text-[var(--fg-muted)]/60 outline-none"
                 />
               </div>
@@ -3410,7 +3964,6 @@ function navigateSlashMenuIndex(
                         onClick={() => {
                           const next = docProperties.filter((_, i) => i !== idx);
                           updateDocProperties(next);
-                          if (next.length === 0) setShowDocProperties(false);
                         }}
                         className="flex h-5 w-5 items-center justify-center rounded text-[var(--fg-muted)] opacity-0 transition-opacity hover:bg-[var(--bg-hover)] hover:text-[var(--danger)] group-hover/prop:opacity-100 cursor-pointer"
                       >
@@ -3433,7 +3986,6 @@ function navigateSlashMenuIndex(
                         setPropCtxMenu(null);
                         const next = docProperties.filter((_, i) => i !== targetIdx);
                         updateDocProperties(next);
-                        if (next.length === 0) setShowDocProperties(false);
                       }}
                       className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[var(--danger)] hover:bg-[var(--danger-soft)] cursor-pointer"
                     >
@@ -3850,6 +4402,28 @@ function navigateSlashMenuIndex(
                           type="button"
                           onClick={() => {
                             closeCtxMenu();
+                            videoInputRef.current?.click();
+                          }}
+                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                        >
+                          <FileVideo className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                          视频
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            closeCtxMenu();
+                            fileInputRef.current?.click();
+                          }}
+                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                        >
+                          <Paperclip className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                          文件
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            closeCtxMenu();
                             editor.chain().focus().insertContent('[[').run();
                           }}
                           className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
@@ -3894,7 +4468,9 @@ function navigateSlashMenuIndex(
                           type="button"
                           onClick={() => {
                             closeCtxMenu();
-                            editor.chain().focus().insertContent({ type: 'mathBlock', attrs: { latex: 'E = mc^2' } }).run();
+                            setMathInputValue('');
+                            setMathDialogOpen(true);
+                            requestAnimationFrame(() => mathInputRef.current?.focus());
                           }}
                           className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
@@ -4153,6 +4729,111 @@ function navigateSlashMenuIndex(
           />
         )}
       </div>
+
+      {/* 数学公式输入弹窗：先输入并实时预览，确认后再插入正文 */}
+      {mathDialogOpen && (
+        <div
+          className="fixed inset-0 z-[120] flex items-center justify-center bg-black/35 p-4 backdrop-blur-[2px]"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setMathDialogOpen(false);
+          }}
+        >
+          <div className="w-full max-w-lg rounded-2xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-4 font-[family-name:var(--font-ui)] text-[var(--fg-primary)] shadow-2xl">
+            <div className="mb-3 flex items-center justify-between">
+              <div className="flex items-center gap-2 text-sm font-semibold">
+                <Sigma className="h-4 w-4 text-[var(--accent)]" />
+                <span>插入数学公式（LaTeX）</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMathDialogOpen(false)}
+                className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--fg-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <textarea
+              ref={mathInputRef}
+              value={mathInputValue}
+              onChange={(e) => setMathInputValue(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  e.preventDefault();
+                  setMathDialogOpen(false);
+                } else if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                  e.preventDefault();
+                  const latex = mathInputValue.trim();
+                  if (!latex) return;
+                  editor
+                    .chain()
+                    .focus()
+                    .insertContent({ type: 'mathBlock', attrs: { latex } })
+                    .run();
+                  setMathDialogOpen(false);
+                }
+              }}
+              rows={3}
+              placeholder="输入 LaTeX 公式，例如 E = mc^2 或 \int_0^\infty e^{-x^2} dx = \frac{\sqrt{\pi}}{2}"
+              className="w-full resize-y rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] p-2.5 font-[family-name:var(--font-mono)] text-xs text-[var(--fg-primary)] outline-none placeholder:text-[var(--fg-muted)] focus:border-[var(--accent)]"
+            />
+
+            <div className="mt-3 min-h-[56px] overflow-x-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-3 text-center">
+              {mathInputValue.trim() ? (
+                <div
+                  dangerouslySetInnerHTML={{
+                    __html: (() => {
+                      try {
+                        return katex.renderToString(mathInputValue.trim(), {
+                          throwOnError: false,
+                          displayMode: true,
+                          trust: false,
+                        });
+                      } catch {
+                        return '';
+                      }
+                    })(),
+                  }}
+                />
+              ) : (
+                <span className="text-xs text-[var(--fg-muted)]">公式预览区域</span>
+              )}
+            </div>
+
+            <div className="mt-3 flex items-center justify-between">
+              <span className="text-[11px] text-[var(--fg-muted)]">
+                Ctrl / ⌘ + Enter 快速插入
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setMathDialogOpen(false)}
+                  className="h-8 rounded-lg border border-[var(--border-default)] px-3 text-xs font-medium text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
+                >
+                  取消
+                </button>
+                <button
+                  type="button"
+                  disabled={!mathInputValue.trim()}
+                  onClick={() => {
+                    const latex = mathInputValue.trim();
+                    if (!latex) return;
+                    editor
+                      .chain()
+                      .focus()
+                      .insertContent({ type: 'mathBlock', attrs: { latex } })
+                      .run();
+                    setMathDialogOpen(false);
+                  }}
+                  className="h-8 rounded-lg bg-[var(--accent)] px-3.5 text-xs font-medium text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
+                >
+                  插入公式
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
     </RichDocColorSchemeContext.Provider>
   );

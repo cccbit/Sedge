@@ -117,57 +117,72 @@ const AUTO_LAUNCH_REG_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersi
 const AUTO_LAUNCH_VALUE_NAME: &str = "Sedge";
 
 #[tauri::command]
-fn get_auto_launch_enabled() -> Result<bool, String> {
-    #[cfg(target_os = "windows")]
-    {
-        let output = std::process::Command::new("reg")
-            .args(["query", AUTO_LAUNCH_REG_KEY, "/v", AUTO_LAUNCH_VALUE_NAME])
-            .output()
-            .map_err(|e| format!("查询开机自启失败: {}", e))?;
-        Ok(output.status.success())
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        Ok(false)
-    }
+async fn get_auto_launch_enabled() -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x08000000;
+            let output = std::process::Command::new("reg")
+                .args(["query", AUTO_LAUNCH_REG_KEY, "/v", AUTO_LAUNCH_VALUE_NAME])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output()
+                .map_err(|e| format!("查询开机自启失败: {}", e))?;
+            Ok(output.status.success())
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            Ok(false)
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-fn set_auto_launch_enabled(enabled: bool) -> Result<(), String> {
-    #[cfg(target_os = "windows")]
-    {
-        if enabled {
-            let exe = std::env::current_exe().map_err(|e| format!("获取程序路径失败: {}", e))?;
-            let quoted = format!("\"{}\"", exe.to_string_lossy());
-            let output = std::process::Command::new("reg")
-                .args([
-                    "add",
-                    AUTO_LAUNCH_REG_KEY,
-                    "/v",
-                    AUTO_LAUNCH_VALUE_NAME,
-                    "/t",
-                    "REG_SZ",
-                    "/d",
-                    &quoted,
-                    "/f",
-                ])
-                .output()
-                .map_err(|e| format!("写入开机自启失败: {}", e))?;
-            if !output.status.success() {
-                return Err("写入系统开机自启注册表失败".to_string());
+async fn set_auto_launch_enabled(enabled: bool) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x08000000;
+            if enabled {
+                let exe = std::env::current_exe().map_err(|e| format!("获取程序路径失败: {}", e))?;
+                let quoted = format!("\"{}\"", exe.to_string_lossy());
+                let output = std::process::Command::new("reg")
+                    .args([
+                        "add",
+                        AUTO_LAUNCH_REG_KEY,
+                        "/v",
+                        AUTO_LAUNCH_VALUE_NAME,
+                        "/t",
+                        "REG_SZ",
+                        "/d",
+                        &quoted,
+                        "/f",
+                    ])
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .output()
+                    .map_err(|e| format!("写入开机自启失败: {}", e))?;
+                if !output.status.success() {
+                    return Err("写入系统开机自启注册表失败".to_string());
+                }
+            } else {
+                let _ = std::process::Command::new("reg")
+                    .args(["delete", AUTO_LAUNCH_REG_KEY, "/v", AUTO_LAUNCH_VALUE_NAME, "/f"])
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .output();
             }
-        } else {
-            let _ = std::process::Command::new("reg")
-                .args(["delete", AUTO_LAUNCH_REG_KEY, "/v", AUTO_LAUNCH_VALUE_NAME, "/f"])
-                .output();
+            Ok(())
         }
-        Ok(())
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = enabled;
-        Err("当前平台暂不支持开机自动启动设置".to_string())
-    }
+        #[cfg(not(target_os = "windows"))]
+        {
+            let _ = enabled;
+            Err("当前平台暂不支持开机自动启动设置".to_string())
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 fn show_main_window(app: &AppHandle) {
@@ -323,8 +338,10 @@ async fn move_to_trash(
 }
 
 #[tauri::command]
-fn list_trash(root_path: String) -> Result<Vec<TrashItem>, String> {
-    fs_vault::list_trash(&PathBuf::from(root_path))
+async fn list_trash(root_path: String) -> Result<Vec<TrashItem>, String> {
+    tauri::async_runtime::spawn_blocking(move || fs_vault::list_trash(&PathBuf::from(root_path)))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -345,8 +362,12 @@ async fn restore_from_trash(
 }
 
 #[tauri::command]
-fn permanently_delete_trash_item(root_path: String, trash_id: String) -> Result<(), String> {
-    fs_vault::permanently_delete_trash_item(&PathBuf::from(root_path), &trash_id)
+async fn permanently_delete_trash_item(root_path: String, trash_id: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        fs_vault::permanently_delete_trash_item(&PathBuf::from(root_path), &trash_id)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -628,8 +649,53 @@ pub fn run() {
             }
             let _ = tray_builder.build(app);
 
-            if initial_behavior.start_minimized_to_tray {
-                if let Some(win) = app.get_webview_window("main") {
+            if let Some(win) = app.get_webview_window("main") {
+                // Windows WebView2：默认自动同意剪贴板读取权限，避免右键或粘贴时弹出权限确认框
+                #[cfg(target_os = "windows")]
+                {
+                    let _ = win.with_webview(|webview| unsafe {
+                        use webview2_com::Microsoft::Web::WebView2::Win32::{
+                            COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ,
+                            COREWEBVIEW2_PERMISSION_STATE_ALLOW,
+                        };
+                        use webview2_com::PermissionRequestedEventHandler;
+
+                        if let Ok(core) = webview.controller().CoreWebView2() {
+                            let mut token = Default::default();
+                            let handler = PermissionRequestedEventHandler::create(Box::new(
+                                move |_webview, args| {
+                                    if let Some(args) = args {
+                                        let mut kind = Default::default();
+                                        if args.PermissionKind(&mut kind).is_ok()
+                                            && kind == COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ
+                                        {
+                                            let _ = args.SetState(
+                                                COREWEBVIEW2_PERMISSION_STATE_ALLOW,
+                                            );
+                                        }
+                                    }
+                                    Ok(())
+                                },
+                            ));
+                            let _ = core.add_PermissionRequested(&handler, &mut token);
+                        }
+                    });
+                }
+
+                // macOS：显式挂载原生 NSVisualEffectMaterialSidebar 毛玻璃材质，避免窗口呈纯透明
+                #[cfg(target_os = "macos")]
+                {
+                    use tauri::window::{Effect, EffectState, EffectsBuilder};
+                    let _ = win.set_effects(
+                        EffectsBuilder::new()
+                            .effect(Effect::Sidebar)
+                            .state(EffectState::Active)
+                            .radius(12.0)
+                            .build(),
+                    );
+                }
+
+                if initial_behavior.start_minimized_to_tray {
                     let _ = win.hide();
                 }
             }

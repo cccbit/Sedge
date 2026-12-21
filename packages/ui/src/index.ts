@@ -1,6 +1,7 @@
 export * from './primitives/cn';
 export * from './primitives/Button';
 export * from './primitives/Input';
+export * from './primitives/Select';
 export * from './primitives/Overlay';
 export * from './workspace/ContentKindIcon';
 export * from './workspace/VirtualizedFileTree';

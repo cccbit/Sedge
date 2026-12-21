@@ -532,6 +532,18 @@ export function richDocumentToMarkdownWithReport(
           blocks.push(`![${caption}](${assetPath})`);
           break;
         }
+        case 'sedgeVideo': {
+          const assetPath = String(node.attrs?.assetPath ?? '');
+          const fileName = String(node.attrs?.fileName ?? '') || '视频';
+          blocks.push(`<video src="${assetPath}" controls width="100%" title="${fileName}"></video>`);
+          break;
+        }
+        case 'sedgeFile': {
+          const assetPath = String(node.attrs?.assetPath ?? '');
+          const fileName = String(node.attrs?.fileName ?? '') || assetPath.split('/').pop() || '附件';
+          blocks.push(`[📎 ${fileName}](${assetPath})`);
+          break;
+        }
         case 'table': {
           const rows = node.content ?? [];
           if (rows.length === 0) break;

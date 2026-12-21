@@ -248,10 +248,25 @@ function safeNormalizeRelativePath(input: string): string {
   }
 }
 
+interface BrowserStorageGlobal {
+  localStorage?: {
+    getItem(key: string): string | null;
+    setItem(key: string, value: string): void;
+  };
+  dispatchEvent?: (event: unknown) => boolean;
+  CustomEvent?: new (type: string) => unknown;
+}
+
+function getBrowserGlobal(): BrowserStorageGlobal | null {
+  if (typeof globalThis === 'undefined') return null;
+  return globalThis as unknown as BrowserStorageGlobal;
+}
+
 function readAutoUntitledSet(): Set<string> {
-  if (typeof window === 'undefined' || !window.localStorage) return new Set();
+  const g = getBrowserGlobal();
+  if (!g?.localStorage) return new Set();
   try {
-    const raw = window.localStorage.getItem(AUTO_UNTITLED_STORAGE_KEY);
+    const raw = g.localStorage.getItem(AUTO_UNTITLED_STORAGE_KEY);
     if (!raw) return new Set();
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return new Set();
@@ -266,10 +281,13 @@ function readAutoUntitledSet(): Set<string> {
 }
 
 function writeAutoUntitledSet(set: Set<string>): void {
-  if (typeof window === 'undefined' || !window.localStorage) return;
+  const g = getBrowserGlobal();
+  if (!g?.localStorage) return;
   try {
-    window.localStorage.setItem(AUTO_UNTITLED_STORAGE_KEY, JSON.stringify(Array.from(set)));
-    window.dispatchEvent(new CustomEvent(AUTO_UNTITLED_CHANGED_EVENT));
+    g.localStorage.setItem(AUTO_UNTITLED_STORAGE_KEY, JSON.stringify(Array.from(set)));
+    if (typeof g.dispatchEvent === 'function' && typeof g.CustomEvent === 'function') {
+      g.dispatchEvent(new g.CustomEvent(AUTO_UNTITLED_CHANGED_EVENT));
+    }
   } catch {
     // 忽略本地存储空间不足等异常
   }

@@ -71,12 +71,33 @@ pub fn infer_mime_type(path: &str) -> String {
         "bmp" => "image/bmp",
         "ico" => "image/x-icon",
         "pdf" => "application/pdf",
-        "mp4" => "video/mp4",
+        "mp4" | "m4v" => "video/mp4",
         "webm" => "video/webm",
+        "mov" => "video/quicktime",
+        "mkv" => "video/x-matroska",
+        "ogv" => "video/ogg",
+        "avi" => "video/x-msvideo",
         "mp3" => "audio/mpeg",
         "wav" => "audio/wav",
+        "ogg" => "audio/ogg",
+        "m4a" => "audio/mp4",
+        "flac" => "audio/flac",
         "txt" | "md" => "text/plain",
+        "csv" => "text/csv",
+        "html" | "htm" => "text/html",
+        "xml" => "application/xml",
         "json" => "application/json",
+        "zip" => "application/zip",
+        "7z" => "application/x-7z-compressed",
+        "rar" => "application/vnd.rar",
+        "gz" => "application/gzip",
+        "tar" => "application/x-tar",
+        "doc" => "application/msword",
+        "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "xls" => "application/vnd.ms-excel",
+        "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "ppt" => "application/vnd.ms-powerpoint",
+        "pptx" => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
         _ => "application/octet-stream",
     }
     .to_string()
@@ -122,8 +143,8 @@ pub fn read_asset_data_url(vault_root: &Path, asset_path: &str) -> Result<String
         return Err(format!("附件不存在: {}", clean));
     }
     let meta = fs::metadata(&full_path).map_err(|e| format!("读取附件元信息失败: {}", e))?;
-    if meta.len() > 50 * 1024 * 1024 {
-        return Err("附件体积超过 50MB 安全读取上限".to_string());
+    if meta.len() > 200 * 1024 * 1024 {
+        return Err("附件体积超过 200MB 安全读取上限".to_string());
     }
     let bytes = fs::read(&full_path).map_err(|e| format!("读取附件失败: {}", e))?;
     let mime = infer_mime_type(&clean);
@@ -136,8 +157,8 @@ pub fn read_local_file_as_picked_asset(file_path: &Path) -> Result<PickedLocalAs
     if !meta.is_file() {
         return Err("所选目标不是有效文件".to_string());
     }
-    if meta.len() > 50 * 1024 * 1024 {
-        return Err("单个附件不能超过 50MB".to_string());
+    if meta.len() > 200 * 1024 * 1024 {
+        return Err("单个附件不能超过 200MB".to_string());
     }
     let bytes = fs::read(file_path).map_err(|e| format!("读取所选文件失败: {}", e))?;
     let file_name = file_path

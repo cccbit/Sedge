@@ -161,11 +161,23 @@ export function createTauriPlatformAdapter(): PlatformAdapter {
       const selected = await openDialog({
         multiple: true,
         directory: false,
-        title: '选择要导入工作空间的图片或附件',
+        title: '选择要导入工作空间的图片、视频或文件',
         filters: [
           {
-            name: '图片与常见附件',
-            extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'avif', 'pdf'],
+            name: '所有文件',
+            extensions: ['*'],
+          },
+          {
+            name: '图片',
+            extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'avif', 'bmp'],
+          },
+          {
+            name: '视频',
+            extensions: ['mp4', 'webm', 'mov', 'mkv', 'm4v', 'ogv', 'avi'],
+          },
+          {
+            name: '文档与压缩包',
+            extensions: ['pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'txt', 'md', 'csv', 'zip', '7z', 'rar'],
           },
         ],
       });

@@ -110,6 +110,12 @@ export interface DocumentMetadataEntry {
   readonly documentThemeId?: string | 'inherit';
   readonly icon?: string;
   readonly pinned?: boolean;
+  /** 是否锁定页面为只读模式，防止误编辑 */
+  readonly locked?: boolean;
+  /** 单页覆盖页宽设置（未设置则继承全局默认页宽） */
+  readonly pageWidth?: 'standard' | 'wide' | 'full';
+  /** 单页覆盖标题样式（未设置则继承全局默认标题样式） */
+  readonly titleStyle?: 'standard' | 'small' | 'hidden';
   readonly updatedAt?: string;
 }
 

@@ -379,6 +379,38 @@
 .cm-live-image-box.is-selected .cm-live-image-handle {
   opacity: 1;
 }
+.cm-live-image-caption-slot {
+  width: 100%;
+}
+.cm-live-image-caption {
+  margin-top: 6px;
+  text-align: center;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--fg-muted);
+  word-break: break-word;
+  cursor: text;
+}
+.cm-live-image-caption:hover {
+  color: var(--fg-secondary);
+}
+.cm-live-image-caption-input {
+  margin-top: 6px;
+  width: 100%;
+  box-sizing: border-box;
+  border-radius: 6px;
+  border: 1px solid var(--border-default);
+  background: var(--bg-surface);
+  padding: 4px 10px;
+  text-align: center;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--fg-primary);
+  outline: none;
+}
+.cm-live-image-caption-input:focus {
+  border-color: var(--accent);
+}
 .cm-live-image-handle.is-nw {
   top: -5.5px;
   left: -5.5px;

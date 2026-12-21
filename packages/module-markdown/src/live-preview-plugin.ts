@@ -234,8 +234,12 @@ class InlineImagePreviewWidget extends WidgetType {
     box.className = 'cm-live-image-box';
     box.style.width = `${widthPercent}%`;
 
-    const commitUpdate = (nextWidth: number, nextAlign: 'left' | 'center' | 'right') => {
-      const nextText = formatImageMarkdown(cleanAlt, this.rawSrc, nextWidth, nextAlign);
+    const commitUpdate = (
+      nextWidth: number,
+      nextAlign: 'left' | 'center' | 'right',
+      nextAlt: string = cleanAlt
+    ) => {
+      const nextText = formatImageMarkdown(nextAlt, this.rawSrc, nextWidth, nextAlign);
       view.dispatch({
         changes: { from: this.matchFrom, to: this.matchTo, insert: nextText },
       });
@@ -305,6 +309,79 @@ class InlineImagePreviewWidget extends WidgetType {
     const sep2 = document.createElement('span');
     sep2.className = 'cm-live-image-tool-sep';
     toolbar.appendChild(sep2);
+
+    const captionDisplayText = cleanAlt && cleanAlt !== '图片' ? cleanAlt : '';
+    const captionSlot = document.createElement('div');
+    captionSlot.className = 'cm-live-image-caption-slot';
+
+    const openCaptionInput = () => {
+      box.classList.add('is-selected');
+      captionSlot.innerHTML = '';
+      const input = document.createElement('input');
+      input.type = 'text';
+      input.className = 'cm-live-image-caption-input';
+      input.placeholder = '输入图片描述…';
+      input.value = captionDisplayText;
+      let committed = false;
+      const commit = () => {
+        if (committed) return;
+        committed = true;
+        const next = input.value.trim();
+        if (next !== cleanAlt) {
+          commitUpdate(widthPercent, align, next);
+        } else {
+          renderCaptionDisplay();
+        }
+      };
+      input.addEventListener('mousedown', (ev) => ev.stopPropagation());
+      input.addEventListener('click', (ev) => ev.stopPropagation());
+      input.addEventListener('keydown', (ev) => {
+        ev.stopPropagation();
+        if (ev.key === 'Enter') {
+          ev.preventDefault();
+          commit();
+        } else if (ev.key === 'Escape') {
+          ev.preventDefault();
+          committed = true;
+          renderCaptionDisplay();
+        }
+      });
+      input.addEventListener('blur', commit);
+      captionSlot.appendChild(input);
+      window.requestAnimationFrame(() => {
+        input.focus();
+        input.select();
+      });
+    };
+
+    const renderCaptionDisplay = () => {
+      captionSlot.innerHTML = '';
+      if (!captionDisplayText) return;
+      const cap = document.createElement('div');
+      cap.className = 'cm-live-image-caption';
+      cap.title = '点击编辑图片描述';
+      cap.textContent = captionDisplayText;
+      cap.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        openCaptionInput();
+      });
+      captionSlot.appendChild(cap);
+    };
+    renderCaptionDisplay();
+
+    const descBtn = document.createElement('button');
+    descBtn.type = 'button';
+    descBtn.title = captionDisplayText ? '编辑图片描述' : '增加图片描述';
+    descBtn.className = `cm-live-image-tool-btn${captionDisplayText ? ' is-active' : ''}`;
+    descBtn.innerHTML =
+      '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M13 8H7"/><path d="M17 12H7"/></svg>';
+    descBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      openCaptionInput();
+    });
+    toolbar.appendChild(descBtn);
 
     const copyBtn = document.createElement('button');
     copyBtn.type = 'button';
@@ -403,6 +480,7 @@ class InlineImagePreviewWidget extends WidgetType {
 
     box.appendChild(toolbar);
     box.appendChild(frame);
+    box.appendChild(captionSlot);
     wrap.appendChild(box);
 
     if (/^https?:\/\//i.test(this.rawSrc)) {

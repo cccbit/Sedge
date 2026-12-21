@@ -14,15 +14,23 @@ import {
   AlignCenter,
   AlignLeft,
   AlignRight,
+  Check,
   ChevronDown,
   ChevronRight,
   Code2,
   Copy,
+  Download,
   Eye,
+  FileArchive,
+  FileAudio,
+  FileSpreadsheet,
   FileText,
+  FileVideo,
   Flame,
   Info,
   Lightbulb,
+  MessageSquareText,
+  Paperclip,
   Sparkles,
   Sigma,
   Trash2,
@@ -46,6 +54,8 @@ const BLOCK_ID_TYPES = [
   'codeBlock',
   'mathBlock',
   'sedgeImage',
+  'sedgeVideo',
+  'sedgeFile',
   'table',
   'horizontalRule',
 ];
@@ -612,13 +622,42 @@ function SedgeImageNodeView({
   deleteNode,
 }: NodeViewProps) {
   const assetPath = String(node.attrs.assetPath ?? '');
+  const caption = String(node.attrs.caption ?? '');
   const widthPercent = Number(node.attrs.widthPercent ?? 100);
   const align = (node.attrs.align as 'left' | 'center' | 'right') || 'center';
   const [resolvedSrc, setResolvedSrc] = useState<string | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
   const [draggingWidth, setDraggingWidth] = useState<number | null>(null);
   const [active, setActive] = useState(false);
+  const [editingCaption, setEditingCaption] = useState(false);
+  const [captionDraft, setCaptionDraft] = useState(caption);
   const figureRef = React.useRef<HTMLDivElement | null>(null);
+  const captionInputRef = React.useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!editingCaption) {
+      setCaptionDraft(caption);
+    }
+  }, [caption, editingCaption]);
+
+  const openCaptionEditor = () => {
+    if (!editor.isEditable) return;
+    setActive(true);
+    setCaptionDraft(caption);
+    setEditingCaption(true);
+    window.requestAnimationFrame(() => {
+      captionInputRef.current?.focus();
+      captionInputRef.current?.select();
+    });
+  };
+
+  const commitCaption = () => {
+    const trimmed = captionDraft.trim();
+    setEditingCaption(false);
+    if (trimmed !== caption) {
+      updateAttributes({ caption: trimmed });
+    }
+  };
 
   const resolver = (extension.options as SedgeImageNodeOptions).resolveAssetUrl;
 
@@ -776,6 +815,24 @@ function SedgeImageNodeView({
 
             <button
               type="button"
+              title={caption.trim() ? '编辑图片描述' : '增加图片描述'}
+              onClick={() => {
+                if (editingCaption && !captionDraft.trim() && !caption.trim()) {
+                  setEditingCaption(false);
+                  return;
+                }
+                openCaptionEditor();
+              }}
+              className={`flex h-6 w-6 items-center justify-center rounded transition-colors cursor-pointer ${
+                editingCaption || caption.trim()
+                  ? 'bg-[var(--bg-hover)] text-[var(--fg-primary)]'
+                  : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)]'
+              }`}
+            >
+              <MessageSquareText className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
               title="复制图片路径"
               onClick={() => {
                 void navigator.clipboard?.writeText(assetPath);
@@ -856,6 +913,46 @@ function SedgeImageNodeView({
             </div>
           )}
         </div>
+
+        {/* 图片文字描述：点击顶部“增加描述”按钮或已有描述后可就地编辑 */}
+        {editingCaption && editor.isEditable ? (
+          <input
+            ref={captionInputRef}
+            type="text"
+            value={captionDraft}
+            placeholder="输入图片描述…"
+            onChange={(e) => setCaptionDraft(e.target.value)}
+            onMouseDown={(e) => e.stopPropagation()}
+            onClick={(e) => e.stopPropagation()}
+            onBlur={commitCaption}
+            onKeyDown={(e) => {
+              e.stopPropagation();
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                commitCaption();
+              } else if (e.key === 'Escape') {
+                e.preventDefault();
+                setCaptionDraft(caption);
+                setEditingCaption(false);
+              }
+            }}
+            className="mt-1.5 w-full rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 py-1 text-center text-[12.5px] leading-relaxed text-[var(--fg-primary)] placeholder:text-[var(--fg-muted)]/70 outline-none focus:border-[var(--accent)]"
+          />
+        ) : caption.trim() ? (
+          <figcaption
+            onClick={(e) => {
+              if (!editor.isEditable) return;
+              e.stopPropagation();
+              openCaptionEditor();
+            }}
+            title={editor.isEditable ? '点击编辑图片描述' : undefined}
+            className={`mt-1.5 w-full break-words text-center text-[12.5px] leading-relaxed text-[var(--fg-muted)] ${
+              editor.isEditable ? 'cursor-text hover:text-[var(--fg-secondary)]' : ''
+            }`}
+          >
+            {caption}
+          </figcaption>
+        ) : null}
       </div>
     </NodeViewWrapper>
   );
@@ -983,7 +1080,30 @@ function SedgeCodeBlockView({ node, updateAttributes, editor }: NodeViewProps) {
   const language = String(node.attrs.language || 'typescript');
   const [previewShiki, setPreviewShiki] = useState(false);
   const [shikiHtml, setShikiHtml] = useState<string | null>(null);
+  const [langMenuOpen, setLangMenuOpen] = useState(false);
+  const langMenuRef = useRef<HTMLDivElement | null>(null);
   const colorScheme = useContext(RichDocColorSchemeContext);
+
+  const currentLangLabel =
+    CODE_LANGUAGES.find((l) => l.value === language)?.label ?? language;
+
+  useEffect(() => {
+    if (!langMenuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (langMenuRef.current && !langMenuRef.current.contains(e.target as globalThis.Node)) {
+        setLangMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setLangMenuOpen(false);
+    };
+    window.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [langMenuOpen]);
 
   useEffect(() => {
     if (!previewShiki) return;
@@ -1013,18 +1133,46 @@ function SedgeCodeBlockView({ node, updateAttributes, editor }: NodeViewProps) {
       <div className="sedge-rt-codeblock-bar" contentEditable={false}>
         <div className="flex items-center gap-1.5">
           <Code2 className="h-3.5 w-3.5 opacity-65" />
-          <select
-            value={language}
-            disabled={!editor.isEditable}
-            onChange={(e) => updateAttributes({ language: e.target.value })}
-            className="rounded bg-transparent px-1 py-0.5 text-[11.5px] font-medium outline-none hover:bg-[var(--bg-hover)] cursor-pointer"
-          >
-            {CODE_LANGUAGES.map((l) => (
-              <option key={l.value} value={l.value}>
-                {l.label}
-              </option>
-            ))}
-          </select>
+          <div ref={langMenuRef} className="relative">
+            <button
+              type="button"
+              disabled={!editor.isEditable}
+              onClick={() => editor.isEditable && setLangMenuOpen((v) => !v)}
+              className="inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-[11.5px] font-medium text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-default disabled:opacity-70 cursor-pointer"
+            >
+              <span>{currentLangLabel}</span>
+              <ChevronDown
+                className={`h-3 w-3 text-[var(--fg-muted)] transition-transform duration-150 ${
+                  langMenuOpen ? 'rotate-180 text-[var(--fg-primary)]' : ''
+                }`}
+              />
+            </button>
+            {langMenuOpen && (
+              <div className="sedge-scroll absolute left-0 top-full z-50 mt-1 max-h-56 w-36 overflow-y-auto rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1 text-[var(--fg-primary)] shadow-xl">
+                {CODE_LANGUAGES.map((l) => {
+                  const active = l.value === language;
+                  return (
+                    <button
+                      key={l.value}
+                      type="button"
+                      onClick={() => {
+                        updateAttributes({ language: l.value });
+                        setLangMenuOpen(false);
+                      }}
+                      className={`flex w-full items-center justify-between rounded-lg px-2 py-1 text-left text-xs transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-[var(--accent-soft)] font-medium text-[var(--accent)]'
+                          : 'hover:bg-[var(--bg-hover)]'
+                      }`}
+                    >
+                      <span className="truncate">{l.label}</span>
+                      {active && <Check className="h-3 w-3 shrink-0 text-[var(--accent)]" />}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         </div>
         <button
           type="button"
@@ -1060,5 +1208,388 @@ export const SedgeCodeBlockNode = CodeBlock.extend<SedgeCodeBlockOptions>({
 
   addNodeView() {
     return ReactNodeViewRenderer(SedgeCodeBlockView);
+  },
+});
+
+/* ============================================================================
+   7. SedgeVideoNode 视频块（仅存相对路径，支持内嵌播放、对齐、宽度调节与下载）
+   ============================================================================ */
+export interface SedgeVideoNodeOptions {
+  resolveAssetUrl?: (assetSubPath: string) => Promise<string | null>;
+}
+
+function formatBytesLabel(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function SedgeVideoNodeView({
+  node,
+  updateAttributes,
+  deleteNode,
+  extension,
+  editor,
+  selected,
+}: NodeViewProps) {
+  const assetPath = String(node.attrs.assetPath ?? '');
+  const fileName = String(node.attrs.fileName ?? '') || assetPath.split('/').pop() || '视频';
+  const widthPercent = Number(node.attrs.widthPercent ?? 100);
+  const align = (node.attrs.align as 'left' | 'center' | 'right') || 'center';
+  const [resolvedSrc, setResolvedSrc] = useState<string | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const resolver = (extension.options as SedgeVideoNodeOptions).resolveAssetUrl;
+
+  useEffect(() => {
+    let cancelled = false;
+    const sub = extractAssetSubPathFromRef(assetPath);
+    if (!sub) {
+      if (assetPath.startsWith('http://') || assetPath.startsWith('https://') || assetPath.startsWith('data:')) {
+        setResolvedSrc(assetPath);
+        setLoadFailed(false);
+      } else {
+        setResolvedSrc(null);
+        setLoadFailed(true);
+      }
+      return;
+    }
+    if (!resolver) return;
+    void resolver(sub)
+      .then((url) => {
+        if (cancelled) return;
+        setResolvedSrc(url);
+        setLoadFailed(!url);
+      })
+      .catch(() => {
+        if (!cancelled) setLoadFailed(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [assetPath, resolver]);
+
+  const alignClass =
+    align === 'left' ? 'mr-auto ml-0' : align === 'right' ? 'ml-auto mr-0' : 'mx-auto';
+  const presets = [50, 75, 100];
+
+  const handleDownload = () => {
+    if (!resolvedSrc) return;
+    const a = document.createElement('a');
+    a.href = resolvedSrc;
+    a.download = fileName;
+    a.click();
+  };
+
+  return (
+    <NodeViewWrapper
+      className="my-3"
+      data-block-id={node.attrs.blockId ?? undefined}
+      contentEditable={false}
+    >
+      <div
+        className={`group relative ${alignClass}`}
+        style={{ width: `${Math.max(30, Math.min(100, widthPercent))}%` }}
+      >
+        {editor.isEditable && (
+          <div
+            className={`absolute -top-9 left-1/2 z-20 flex -translate-x-1/2 items-center gap-0.5 whitespace-nowrap rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] px-1.5 py-1 shadow-md transition-opacity ${
+              selected ? 'opacity-100' : 'opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto'
+            }`}
+          >
+            <button
+              type="button"
+              title="左对齐"
+              onClick={() => updateAttributes({ align: 'left' })}
+              className={`flex h-6 w-6 items-center justify-center rounded transition-colors cursor-pointer ${
+                align === 'left' ? 'bg-[var(--bg-hover)] text-[var(--fg-primary)]' : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)]'
+              }`}
+            >
+              <AlignLeft className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              title="居中对齐"
+              onClick={() => updateAttributes({ align: 'center' })}
+              className={`flex h-6 w-6 items-center justify-center rounded transition-colors cursor-pointer ${
+                align === 'center' ? 'bg-[var(--bg-hover)] text-[var(--fg-primary)]' : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)]'
+              }`}
+            >
+              <AlignCenter className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              title="右对齐"
+              onClick={() => updateAttributes({ align: 'right' })}
+              className={`flex h-6 w-6 items-center justify-center rounded transition-colors cursor-pointer ${
+                align === 'right' ? 'bg-[var(--bg-hover)] text-[var(--fg-primary)]' : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)]'
+              }`}
+            >
+              <AlignRight className="h-3.5 w-3.5" />
+            </button>
+            <span className="mx-1 h-3.5 w-px bg-[var(--border-subtle)]" />
+            {presets.map((pct) => (
+              <button
+                key={pct}
+                type="button"
+                onClick={() => updateAttributes({ widthPercent: pct })}
+                className={`rounded px-1.5 py-0.5 text-[11.5px] font-medium transition-colors cursor-pointer ${
+                  widthPercent === pct
+                    ? 'bg-[var(--bg-hover)] text-[var(--fg-primary)] font-semibold'
+                    : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)]'
+                }`}
+              >
+                {pct}%
+              </button>
+            ))}
+            <span className="mx-1 h-3.5 w-px bg-[var(--border-subtle)]" />
+            {resolvedSrc && (
+              <button
+                type="button"
+                title="下载视频"
+                onClick={handleDownload}
+                className="flex h-6 w-6 items-center justify-center rounded text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+              >
+                <Download className="h-3.5 w-3.5" />
+              </button>
+            )}
+            <button
+              type="button"
+              title="删除视频"
+              onClick={() => deleteNode()}
+              className="flex h-6 w-6 items-center justify-center rounded text-[var(--fg-secondary)] transition-colors hover:bg-red-500/10 hover:text-red-500 cursor-pointer"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
+
+        <div
+          className={`overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-black/90 transition-shadow ${
+            selected ? 'ring-[1.5px] ring-[#2563eb]' : 'group-hover:ring-1 group-hover:ring-[#2563eb]/60'
+          }`}
+        >
+          {resolvedSrc ? (
+            <video
+              src={resolvedSrc}
+              controls
+              playsInline
+              preload="metadata"
+              className="block max-h-[540px] w-full bg-black"
+            />
+          ) : (
+            <div className="flex w-full items-center justify-center gap-2 bg-[var(--bg-muted)]/60 px-4 py-10 text-xs text-[var(--fg-muted)]">
+              <FileVideo className="h-4 w-4" />
+              <span>{loadFailed ? `无法加载视频：${fileName}` : `正在读取本地视频「${fileName}」…`}</span>
+            </div>
+          )}
+        </div>
+      </div>
+    </NodeViewWrapper>
+  );
+}
+
+export const SedgeVideoNode = Node.create<SedgeVideoNodeOptions>({
+  name: 'sedgeVideo',
+  group: 'block',
+  atom: true,
+
+  addOptions() {
+    return {
+      resolveAssetUrl: undefined,
+    };
+  },
+
+  addAttributes() {
+    return {
+      assetPath: { default: '' },
+      fileName: { default: '' },
+      widthPercent: { default: 100 },
+      align: { default: 'center' },
+      sizeBytes: { default: 0 },
+    };
+  },
+
+  parseHTML() {
+    return [{ tag: 'figure[data-sedge-video]' }];
+  },
+
+  renderHTML({ HTMLAttributes }) {
+    return ['figure', mergeAttributes(HTMLAttributes, { 'data-sedge-video': '' })];
+  },
+
+  addNodeView() {
+    return ReactNodeViewRenderer(SedgeVideoNodeView);
+  },
+});
+
+/* ============================================================================
+   8. SedgeFileNode 通用附件文件卡片块（仅存相对路径，支持一键下载与类型识别）
+   ============================================================================ */
+export interface SedgeFileNodeOptions {
+  resolveAssetUrl?: (assetSubPath: string) => Promise<string | null>;
+}
+
+function pickFileIcon(fileName: string, mimeType: string) {
+  const ext = fileName.split('.').pop()?.toLowerCase() ?? '';
+  if (mimeType.startsWith('video/') || ['mp4', 'webm', 'mov', 'mkv', 'm4v', 'avi'].includes(ext)) {
+    return FileVideo;
+  }
+  if (mimeType.startsWith('audio/') || ['mp3', 'wav', 'ogg', 'm4a', 'flac'].includes(ext)) {
+    return FileAudio;
+  }
+  if (['zip', '7z', 'rar', 'tar', 'gz'].includes(ext)) {
+    return FileArchive;
+  }
+  if (['xls', 'xlsx', 'csv'].includes(ext)) {
+    return FileSpreadsheet;
+  }
+  if (['pdf', 'doc', 'docx', 'txt', 'md', 'ppt', 'pptx'].includes(ext)) {
+    return FileText;
+  }
+  return Paperclip;
+}
+
+function SedgeFileNodeView({
+  node,
+  deleteNode,
+  extension,
+  editor,
+  selected,
+}: NodeViewProps) {
+  const assetPath = String(node.attrs.assetPath ?? '');
+  const fileName = String(node.attrs.fileName ?? '') || assetPath.split('/').pop() || '附件文件';
+  const mimeType = String(node.attrs.mimeType ?? '');
+  const sizeBytes = Number(node.attrs.sizeBytes ?? 0);
+  const [downloading, setDownloading] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const resolver = (extension.options as SedgeFileNodeOptions).resolveAssetUrl;
+
+  const extLabel = (fileName.includes('.') ? fileName.split('.').pop()?.toUpperCase() : '') || 'FILE';
+  const sizeLabel = formatBytesLabel(sizeBytes);
+  const Icon = pickFileIcon(fileName, mimeType);
+
+  const handleDownload = async () => {
+    if (downloading) return;
+    setErrorMsg(null);
+    setDownloading(true);
+    try {
+      let url: string | null = null;
+      const sub = extractAssetSubPathFromRef(assetPath);
+      if (sub && resolver) {
+        url = await resolver(sub);
+      } else if (assetPath.startsWith('http://') || assetPath.startsWith('https://') || assetPath.startsWith('data:')) {
+        url = assetPath;
+      }
+      if (!url) {
+        setErrorMsg('无法读取该本地文件');
+        return;
+      }
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = fileName;
+      a.click();
+    } catch {
+      setErrorMsg('下载失败');
+    } finally {
+      setDownloading(false);
+    }
+  };
+
+  return (
+    <NodeViewWrapper
+      className="my-2.5"
+      data-block-id={node.attrs.blockId ?? undefined}
+      contentEditable={false}
+    >
+      <div
+        className={`group flex items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)]/35 px-3.5 py-2.5 font-[family-name:var(--font-ui)] transition-all hover:border-[var(--border-default)] hover:bg-[var(--bg-muted)]/55 ${
+          selected ? 'ring-[1.5px] ring-[var(--accent)]' : ''
+        }`}
+      >
+        <div className="flex min-w-0 items-center gap-3">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--accent)]">
+            <Icon className="h-4 w-4" />
+          </div>
+          <div className="min-w-0">
+            <div className="truncate text-[13.5px] font-medium text-[var(--fg-primary)]" title={fileName}>
+              {fileName}
+            </div>
+            <div className="mt-0.5 flex items-center gap-2 text-[11.5px] text-[var(--fg-muted)]">
+              <span className="rounded bg-[var(--bg-surface)] px-1.5 py-0.2 font-mono text-[10.5px] text-[var(--fg-secondary)]">
+                {extLabel}
+              </span>
+              {sizeLabel && <span>{sizeLabel}</span>}
+              {errorMsg && <span className="text-[var(--danger)]">{errorMsg}</span>}
+            </div>
+          </div>
+        </div>
+        <div className="flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            disabled={downloading}
+            onClick={() => void handleDownload()}
+            title="下载或打开文件"
+            className="inline-flex h-7 items-center gap-1 rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 text-[12px] font-medium text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-50 cursor-pointer"
+          >
+            <Download className="h-3.5 w-3.5" />
+            <span>{downloading ? '读取中…' : '下载'}</span>
+          </button>
+          {editor.isEditable && (
+            <>
+              <button
+                type="button"
+                title="复制附件路径"
+                onClick={() => void navigator.clipboard?.writeText(assetPath)}
+                className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--fg-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
+              >
+                <Copy className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                title="删除附件"
+                onClick={() => deleteNode()}
+                className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--fg-muted)] transition-colors hover:bg-red-500/10 hover:text-[var(--danger)] cursor-pointer"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+    </NodeViewWrapper>
+  );
+}
+
+export const SedgeFileNode = Node.create<SedgeFileNodeOptions>({
+  name: 'sedgeFile',
+  group: 'block',
+  atom: true,
+
+  addOptions() {
+    return {
+      resolveAssetUrl: undefined,
+    };
+  },
+
+  addAttributes() {
+    return {
+      assetPath: { default: '' },
+      fileName: { default: '' },
+      mimeType: { default: '' },
+      sizeBytes: { default: 0 },
+    };
+  },
+
+  parseHTML() {
+    return [{ tag: 'div[data-sedge-file]' }];
+  },
+
+  renderHTML({ HTMLAttributes }) {
+    return ['div', mergeAttributes(HTMLAttributes, { 'data-sedge-file': '' })];
+  },
+
+  addNodeView() {
+    return ReactNodeViewRenderer(SedgeFileNodeView);
   },
 });

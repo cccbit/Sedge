@@ -1,7 +1,6 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState, useTransition } from 'react';
 import {
   ArrowLeft,
-  ChevronDown,
   Cloud,
   Info,
   Keyboard,
@@ -14,8 +13,8 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { getAllDocumentThemes } from '@sedge/core';
-import type { AppThemeMode } from '@sedge/shared-types';
-import { ContentKindIcon, FolderNodeIcon } from '@sedge/ui';
+import type { AppThemeMode, TrashItem } from '@sedge/shared-types';
+import { ContentKindIcon, FolderNodeIcon, Select } from '@sedge/ui';
 import {
   getAutoLaunchEnabled,
   isTauriRuntime,
@@ -513,22 +512,7 @@ function SettingsSelect<T extends string>({
   options: Array<{ value: T; label: string }>;
   onChange: (next: T) => void;
 }) {
-  return (
-    <div className="relative inline-flex items-center">
-      <select
-        value={value}
-        onChange={(e) => onChange(e.target.value as T)}
-        className="h-8 appearance-none rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] pl-3 pr-8 text-[0.8125rem] text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] focus:border-[var(--accent)] focus:outline-none cursor-pointer"
-      >
-        {options.map((opt) => (
-          <option key={opt.value} value={opt.value}>
-            {opt.label}
-          </option>
-        ))}
-      </select>
-      <ChevronDown className="pointer-events-none absolute right-2.5 h-3.5 w-3.5 text-[var(--fg-muted)]" />
-    </div>
-  );
+  return <Select value={value} options={options} onChange={onChange} align="right" />;
 }
 
 function SettingsSwitch({
@@ -591,6 +575,56 @@ function SettingsActionButton({
   );
 }
 
+const TRASH_DATE_FORMATTER = new Intl.DateTimeFormat(undefined, {
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+const TRASH_INITIAL_BATCH = 30;
+const TRASH_LOAD_STEP = 40;
+
+interface FormattedTrashItem {
+  readonly item: TrashItem;
+  readonly description: string;
+}
+
+const TrashItemRow = memo(function TrashItemRow({
+  entry,
+  onRestore,
+  onPermanentDelete,
+}: {
+  entry: FormattedTrashItem;
+  onRestore: (trashId: string) => void;
+  onPermanentDelete: (trashId: string) => void;
+}) {
+  const { item, description } = entry;
+  return (
+    <SettingsRow
+      title={
+        <span className="inline-flex items-center gap-2">
+          {item.nodeType === 'folder' ? (
+            <FolderNodeIcon expanded={false} />
+          ) : item.contentKind ? (
+            <ContentKindIcon kind={item.contentKind} />
+          ) : null}
+          <span className="truncate">{item.fileName}</span>
+        </span>
+      }
+      description={description}
+    >
+      <div className="flex items-center gap-2">
+        <SettingsActionButton onClick={() => onRestore(item.trashId)}>
+          <RotateCcw className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+          还原
+        </SettingsActionButton>
+        <SettingsActionButton danger onClick={() => onPermanentDelete(item.trashId)}>
+          彻底删除
+        </SettingsActionButton>
+      </div>
+    </SettingsRow>
+  );
+});
+
 export interface SettingsPageProps {
   readonly open: boolean;
   readonly onClose: () => void;
@@ -611,6 +645,8 @@ export function SettingsPage({
   onDocumentThemeChanged,
 }: SettingsPageProps) {
   const [activeSection, setActiveSection] = useState<SettingsSectionId>('appearance');
+  const [selectedSection, setSelectedSection] = useState<SettingsSectionId>('appearance');
+  const [, startSectionTransition] = useTransition();
   const [uiTypo, setUiTypo] = useState<UiTypographySettings>(() => loadUiTypographySettings());
 
   const appThemeMode = useWorkspaceStore((s) => s.appThemeMode);
@@ -626,6 +662,7 @@ export function SettingsPage({
   const indexStatus = useWorkspaceStore((s) => s.indexStatus);
   const assets = useWorkspaceStore((s) => s.assets);
   const trashItems = useWorkspaceStore((s) => s.trashItems);
+  const refreshTrash = useWorkspaceStore((s) => s.refreshTrash);
   const trashAutoCleanupDays = useWorkspaceStore((s) => s.trashAutoCleanupDays);
   const restoreTrashItem = useWorkspaceStore((s) => s.restoreTrashItem);
   const permanentlyDeleteTrashItem = useWorkspaceStore((s) => s.permanentlyDeleteTrashItem);
@@ -633,6 +670,9 @@ export function SettingsPage({
   const setTrashAutoCleanupDays = useWorkspaceStore((s) => s.setTrashAutoCleanupDays);
   const [confirmingEmptyTrash, setConfirmingEmptyTrash] = useState(false);
   const [emptyingTrash, setEmptyingTrash] = useState(false);
+  const [visibleTrashCount, setVisibleTrashCount] = useState(TRASH_INITIAL_BATCH);
+  const trashSentinelRef = useRef<HTMLDivElement | null>(null);
+  const lastSilentTrashScanRef = useRef<number>(0);
   const TRASH_CLEANUP_PRESETS = [0, 7, 15, 30, 60, 90];
   const isCustomCleanupDays =
     trashAutoCleanupDays > 0 && !TRASH_CLEANUP_PRESETS.includes(trashAutoCleanupDays);
@@ -641,11 +681,107 @@ export function SettingsPage({
     trashAutoCleanupDays > 0 ? String(trashAutoCleanupDays) : '30'
   );
 
+  const handleSelectSection = useCallback((sectionId: SettingsSectionId) => {
+    setSelectedSection(sectionId);
+    if (sectionId === 'trash') {
+      setVisibleTrashCount(TRASH_INITIAL_BATCH);
+    }
+    startSectionTransition(() => {
+      setActiveSection(sectionId);
+    });
+  }, []);
+
+  // 打开设置页时在空闲期后台静默扫描回收站，避免切换回收站 Tab 时同步阻塞卡顿
+  useEffect(() => {
+    if (!open || !rootPath) return;
+    const now = Date.now();
+    if (now - lastSilentTrashScanRef.current < 15_000) return;
+    let cancelled = false;
+    const runSilentScan = () => {
+      if (cancelled) return;
+      lastSilentTrashScanRef.current = Date.now();
+      void refreshTrash().catch(() => {
+        // 静默扫描失败不打断用户当前设置操作
+      });
+    };
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof win.requestIdleCallback === 'function') {
+      const idleId = win.requestIdleCallback(runSilentScan, { timeout: 600 });
+      return () => {
+        cancelled = true;
+        win.cancelIdleCallback?.(idleId);
+      };
+    }
+    const timer = window.setTimeout(runSilentScan, 150);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [open, rootPath, refreshTrash]);
+
   useEffect(() => {
     if (trashItems.length === 0 || activeSection !== 'trash') {
       setConfirmingEmptyTrash(false);
     }
   }, [trashItems.length, activeSection]);
+
+  // 回收站列表分批渐进加载：滚动接近底部时自动追加，避免一次性挂载大量 DOM
+  useEffect(() => {
+    if (!open || activeSection !== 'trash') return;
+    if (visibleTrashCount >= trashItems.length) return;
+    const sentinel = trashSentinelRef.current;
+    if (!sentinel || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setVisibleTrashCount((prev) => Math.min(trashItems.length, prev + TRASH_LOAD_STEP));
+        }
+      },
+      { rootMargin: '200px' }
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [open, activeSection, visibleTrashCount, trashItems.length]);
+
+  const formattedTrashItems = useMemo<FormattedTrashItem[]>(() => {
+    if (activeSection !== 'trash' || trashItems.length === 0) return [];
+    const nowMs = Date.now();
+    const cleanupWindowMs = trashAutoCleanupDays * 24 * 60 * 60 * 1000;
+    return trashItems.map((item) => {
+      const deletedDate = item.deletedAtMs ? TRASH_DATE_FORMATTER.format(item.deletedAtMs) : '';
+      const remainingDays =
+        trashAutoCleanupDays > 0 && item.deletedAtMs
+          ? Math.max(0, Math.ceil((item.deletedAtMs + cleanupWindowMs - nowMs) / (24 * 60 * 60 * 1000)))
+          : null;
+      const descParts = [`原路径：notes/${item.originalRelativePath}`];
+      if (deletedDate) descParts.push(`删除于 ${deletedDate}`);
+      if (remainingDays !== null) {
+        descParts.push(remainingDays === 0 ? '即将自动清理' : `剩余 ${remainingDays} 天自动清理`);
+      }
+      return { item, description: descParts.join(' · ') };
+    });
+  }, [activeSection, trashItems, trashAutoCleanupDays]);
+
+  const handleRestoreTrash = useCallback(
+    (trashId: string) => {
+      void restoreTrashItem(trashId).then(() => {
+        toast.success('已从回收站还原');
+      });
+    },
+    [restoreTrashItem]
+  );
+
+  const handleDeleteTrash = useCallback(
+    (trashId: string) => {
+      void permanentlyDeleteTrashItem(trashId).then(() => {
+        toast.success('已彻底删除');
+      });
+    },
+    [permanentlyDeleteTrashItem]
+  );
   const pickAndOpenWorkspace = useWorkspaceStore((s) => s.pickAndOpenWorkspace);
   const setPreferredLinkFormat = useWorkspaceStore((s) => s.setPreferredLinkFormat);
 
@@ -738,12 +874,12 @@ export function SettingsPage({
         <nav className="space-y-0.5">
           {SETTINGS_NAV.map((item) => {
             const Icon = item.icon;
-            const active = activeSection === item.id;
+            const active = selectedSection === item.id;
             return (
               <button
                 key={item.id}
                 type="button"
-                onClick={() => setActiveSection(item.id)}
+                onClick={() => handleSelectSection(item.id)}
                 className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm transition-colors cursor-pointer ${
                   active
                     ? 'bg-black/[0.07] font-medium text-[var(--fg-primary)] dark:bg-white/[0.1]'
@@ -1462,69 +1598,32 @@ export function SettingsPage({
                     </div>
                   </div>
                 ) : (
-                  trashItems.map((item) => {
-                    const deletedDate = item.deletedAtMs
-                      ? new Date(item.deletedAtMs).toLocaleDateString()
-                      : '';
-                    const remainingDays =
-                      trashAutoCleanupDays > 0 && item.deletedAtMs
-                        ? Math.max(
-                            0,
-                            Math.ceil(
-                              (item.deletedAtMs +
-                                trashAutoCleanupDays * 24 * 60 * 60 * 1000 -
-                                Date.now()) /
-                                (24 * 60 * 60 * 1000)
-                            )
-                          )
-                        : null;
-                    const descParts = [`原路径：notes/${item.originalRelativePath}`];
-                    if (deletedDate) descParts.push(`删除于 ${deletedDate}`);
-                    if (remainingDays !== null) {
-                      descParts.push(
-                        remainingDays === 0 ? '即将自动清理' : `剩余 ${remainingDays} 天自动清理`
-                      );
-                    }
-                    return (
-                      <SettingsRow
-                        key={item.trashId}
-                        title={
-                          <span className="inline-flex items-center gap-2">
-                            {item.nodeType === 'folder' ? (
-                              <FolderNodeIcon expanded={false} />
-                            ) : item.contentKind ? (
-                              <ContentKindIcon kind={item.contentKind} />
-                            ) : null}
-                            <span className="truncate">{item.fileName}</span>
-                          </span>
-                        }
-                        description={descParts.join(' · ')}
+                  <>
+                    {formattedTrashItems.slice(0, visibleTrashCount).map((entry) => (
+                      <TrashItemRow
+                        key={entry.item.trashId}
+                        entry={entry}
+                        onRestore={handleRestoreTrash}
+                        onPermanentDelete={handleDeleteTrash}
+                      />
+                    ))}
+                    {visibleTrashCount < formattedTrashItems.length && (
+                      <div
+                        ref={trashSentinelRef}
+                        className="flex items-center justify-center px-5 py-3"
                       >
-                        <div className="flex items-center gap-2">
-                          <SettingsActionButton
-                            onClick={() => {
-                              void restoreTrashItem(item.trashId).then(() => {
-                                toast.success('已从回收站还原');
-                              });
-                            }}
-                          >
-                            <RotateCcw className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
-                            还原
-                          </SettingsActionButton>
-                          <SettingsActionButton
-                            danger
-                            onClick={() => {
-                              void permanentlyDeleteTrashItem(item.trashId).then(() => {
-                                toast.success('已彻底删除');
-                              });
-                            }}
-                          >
-                            彻底删除
-                          </SettingsActionButton>
-                        </div>
-                      </SettingsRow>
-                    );
-                  })
+                        <SettingsActionButton
+                          onClick={() =>
+                            setVisibleTrashCount((prev) =>
+                              Math.min(formattedTrashItems.length, prev + TRASH_LOAD_STEP)
+                            )
+                          }
+                        >
+                          加载更多（剩余 {formattedTrashItems.length - visibleTrashCount} 项）
+                        </SettingsActionButton>
+                      </div>
+                    )}
+                  </>
                 )}
               </SettingsCard>
             </>

@@ -29,7 +29,7 @@
   transition: background-color 120ms ease, box-shadow 120ms ease;
 }
 
-/* 普通有序 / 无序列表：顶层均无额外缩进，使用 Grid 布局避免占位符重叠并精确控制符号与文字间距 */
+/* 普通有序 / 无序列表：顶层均无额外缩进，使用 block + 绝对定位符号，避免 Grid 在 contenteditable 中触发输入自动换行 */
 .sedge-rt-editor .ProseMirror ol,
 .sedge-rt-editor .ProseMirror ul:not([data-type="taskList"]) {
   list-style: none !important;
@@ -42,57 +42,67 @@
 
 .sedge-rt-editor .ProseMirror ol ol {
   counter-reset: sedge-ol-alpha;
-  padding-left: 1.5em !important;
 }
 
 .sedge-rt-editor .ProseMirror ol ol ol {
   counter-reset: sedge-ol-roman;
-  padding-left: 1.5em !important;
 }
 
-.sedge-rt-editor .ProseMirror ul:not([data-type="taskList"]) ul:not([data-type="taskList"]) {
-  padding-left: 1.5em !important;
+.sedge-rt-editor .ProseMirror ol ol,
+.sedge-rt-editor .ProseMirror ul:not([data-type="taskList"]) ul:not([data-type="taskList"]),
+.sedge-rt-editor .ProseMirror ol ul:not([data-type="taskList"]),
+.sedge-rt-editor .ProseMirror ul:not([data-type="taskList"]) ol {
+  padding-left: 0 !important;
+  margin-top: 0.25em !important;
+  margin-bottom: 0 !important;
 }
 
 .sedge-rt-editor .ProseMirror ol > li,
 .sedge-rt-editor .ProseMirror ul:not([data-type="taskList"]) > li {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  column-gap: 0.42em;
-  align-items: baseline;
+  display: block !important;
+  position: relative;
   margin-bottom: var(--doc-list-spacing, 0.35em);
+}
+
+.sedge-rt-editor .ProseMirror ol > li {
+  padding-left: 1.65em;
+  counter-increment: sedge-ol;
+}
+
+.sedge-rt-editor .ProseMirror ol ol > li {
+  padding-left: 1.65em;
+  counter-increment: sedge-ol-alpha;
+}
+
+.sedge-rt-editor .ProseMirror ol ol ol > li {
+  padding-left: 1.9em;
+  counter-increment: sedge-ol-roman;
+}
+
+.sedge-rt-editor .ProseMirror ul:not([data-type="taskList"]) > li {
+  padding-left: 1.15em;
 }
 
 .sedge-rt-editor .ProseMirror ol > li::before,
 .sedge-rt-editor .ProseMirror ul:not([data-type="taskList"]) > li::before {
-  grid-column: 1;
-  grid-row: 1;
+  position: absolute;
+  left: 0;
+  top: 0;
   color: var(--doc-accent, var(--fg-secondary));
   font-size: 0.88em;
   font-weight: 500;
   line-height: inherit;
   user-select: none;
+  pointer-events: none;
   white-space: nowrap;
-}
-
-.sedge-rt-editor .ProseMirror ol > li {
-  counter-increment: sedge-ol;
 }
 
 .sedge-rt-editor .ProseMirror ol > li::before {
   content: counter(sedge-ol) ".";
 }
 
-.sedge-rt-editor .ProseMirror ol ol > li {
-  counter-increment: sedge-ol-alpha;
-}
-
 .sedge-rt-editor .ProseMirror ol ol > li::before {
   content: counter(sedge-ol-alpha, lower-alpha) ".";
-}
-
-.sedge-rt-editor .ProseMirror ol ol ol > li {
-  counter-increment: sedge-ol-roman;
 }
 
 .sedge-rt-editor .ProseMirror ol ol ol > li::before {
@@ -104,16 +114,12 @@
   font-size: 1em;
 }
 
-.sedge-rt-editor .ProseMirror ol > li > *,
-.sedge-rt-editor .ProseMirror ul:not([data-type="taskList"]) > li > * {
-  grid-column: 2;
-  min-width: 0;
-}
-
+:root .doc-theme-article.sedge-rt-editor .ProseMirror ol li > p,
+:root .doc-theme-article.sedge-rt-editor .ProseMirror ul:not([data-type="taskList"]) li > p,
 .sedge-rt-editor .ProseMirror ol li > p,
 .sedge-rt-editor .ProseMirror ul:not([data-type="taskList"]) li > p {
-  margin-top: 0;
-  margin-bottom: 0;
+  margin-top: 0 !important;
+  margin-bottom: 0 !important;
 }
 
 /* 任务列表：每条待办独立成块，复选框与首行文字水平居中对齐，间距紧凑 */

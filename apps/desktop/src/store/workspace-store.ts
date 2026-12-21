@@ -226,8 +226,16 @@ export interface WorkspaceState {
   deleteAssets(assetPaths: string[]): Promise<number>;
   resolveAssetUrl(assetPath: string): Promise<string | null>;
 
-  // 主题与索引
+  // 主题、单页设置与索引
   setDocumentThemeOverride(relativePath: string, themeId: string | 'inherit'): Promise<void>;
+  updateDocumentMetadata(
+    relativePath: string,
+    patch: {
+      locked?: boolean;
+      pageWidth?: 'standard' | 'wide' | 'full' | null;
+      titleStyle?: 'standard' | 'small' | 'hidden' | null;
+    }
+  ): Promise<void>;
   setWorkspaceDefaultDocumentTheme(themeId: string): Promise<void>;
   saveCustomDocumentTheme(theme: DocumentThemeDefinition): Promise<void>;
   deleteCustomDocumentTheme(themeId: string): Promise<void>;
@@ -1414,6 +1422,40 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
         entries: nextEntries,
       };
       // 仅更新 .sedge/config/doc-meta.json，不修改原始 .md / .doc.json 文件
+      set({ docMetaStore: nextStore });
+      await getPlatformAdapter().saveDocumentMetadataStore(rootPath, nextStore);
+    },
+
+    updateDocumentMetadata: async (relativePath, patch) => {
+      const { rootPath, docMetaStore } = get();
+      if (!rootPath) return;
+      const nextEntries = { ...docMetaStore.entries };
+      const current = { ...(nextEntries[relativePath] ?? {}) } as Record<string, unknown>;
+      if ('locked' in patch) {
+        if (patch.locked) current.locked = true;
+        else delete current.locked;
+      }
+      if ('pageWidth' in patch) {
+        if (patch.pageWidth) current.pageWidth = patch.pageWidth;
+        else delete current.pageWidth;
+      }
+      if ('titleStyle' in patch) {
+        if (patch.titleStyle) current.titleStyle = patch.titleStyle;
+        else delete current.titleStyle;
+      }
+      delete current.updatedAt;
+      if (Object.keys(current).length === 0) {
+        delete nextEntries[relativePath];
+      } else {
+        nextEntries[relativePath] = {
+          ...current,
+          updatedAt: new Date().toISOString(),
+        };
+      }
+      const nextStore: DocumentMetadataStore = {
+        schemaVersion: 1,
+        entries: nextEntries,
+      };
       set({ docMetaStore: nextStore });
       await getPlatformAdapter().saveDocumentMetadataStore(rootPath, nextStore);
     },

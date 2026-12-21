@@ -82,6 +82,12 @@ pub struct DocumentMetadataEntry {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pinned: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub locked: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page_width: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title_style: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub updated_at: Option<String>,
 }
 
