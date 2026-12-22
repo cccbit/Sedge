@@ -5,6 +5,7 @@ import {
   ArrowUpDown,
   Check,
   CheckSquare,
+  ChevronDown,
   ChevronRight,
   ChevronsDownUp,
   Copy,
@@ -12,12 +13,14 @@ import {
   FolderOpen,
   FolderPlus,
   Images,
+  PanelLeft,
   Pencil,
   Plus,
   RefreshCw,
   Settings,
   Trash2,
 } from 'lucide-react';
+import { formatAutoUntitledDisplayName } from '@sedge/core';
 import { CONTENT_KIND_META, type ContentKind, type WorkspaceNode } from '@sedge/shared-types';
 import {
   AssetManagerDialog,
@@ -38,7 +41,6 @@ import {
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
-  EmptyState,
   GlobalSearchDialog,
   Input,
   TooltipProvider,
@@ -51,6 +53,12 @@ import { getPlatformAdapter } from './platform';
 import { isTauriRuntime, pickSaveZipDialog, revealNodeInExplorer } from './platform/tauri-adapter';
 import { useWorkspaceStore } from './store/workspace-store';
 import { TitleBar } from './components/TitleBar';
+import {
+  SHORTCUTS_CHANGED_EVENT,
+  getEffectiveShortcuts,
+  matchesShortcut,
+  type ShortcutActionId,
+} from './components/shortcuts';
 import { StageViewer } from './components/StageViewer';
 import { SyncBackupDialog } from './components/SyncBackupDialog';
 import {
@@ -79,6 +87,40 @@ export function App() {
   const [renameWorkspaceOpen, setRenameWorkspaceOpen] = useState(false);
   const [workspaceNameDraft, setWorkspaceNameDraft] = useState('');
   const [batchMode, setBatchMode] = useState(false);
+  const [sidebarWidth, setSidebarWidth] = useState<number>(() => {
+    try {
+      const saved = Number(window.localStorage.getItem('sedge_sidebar_width_v1'));
+      if (Number.isFinite(saved) && saved >= 200 && saved <= 360) return saved;
+    } catch {
+      // ignore
+    }
+    return 244;
+  });
+  const startResizeSidebar = useCallback((e: React.MouseEvent) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startWidth = sidebarWidth;
+    document.body.style.userSelect = 'none';
+    document.body.style.cursor = 'col-resize';
+    const onMove = (ev: MouseEvent) => {
+      const next = Math.min(360, Math.max(200, startWidth + ev.clientX - startX));
+      setSidebarWidth(next);
+    };
+    const onUp = (ev: MouseEvent) => {
+      document.body.style.userSelect = '';
+      document.body.style.cursor = '';
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+      const finalWidth = Math.min(360, Math.max(200, startWidth + ev.clientX - startX));
+      try {
+        window.localStorage.setItem('sedge_sidebar_width_v1', String(finalWidth));
+      } catch {
+        // ignore
+      }
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  }, [sidebarWidth]);
   const [selectedPaths, setSelectedPaths] = useState<Set<string>>(() => new Set());
   const [sortMode, setSortMode] = useState<FileTreeSortMode>(() => {
     try {
@@ -138,8 +180,17 @@ export function App() {
         return next;
       });
     };
+    const onDocIconsMigrated = (e: Event) => {
+      const detail = (e as CustomEvent<{ rootPath?: string; icons?: Record<string, string> }>).detail;
+      if (detail?.rootPath !== rootPath || !detail?.icons) return;
+      setDocumentIcons(detail.icons);
+    };
     window.addEventListener('sedge:doc-icon-changed', onDocIconChanged);
-    return () => window.removeEventListener('sedge:doc-icon-changed', onDocIconChanged);
+    window.addEventListener('sedge:doc-icons-migrated', onDocIconsMigrated);
+    return () => {
+      window.removeEventListener('sedge:doc-icon-changed', onDocIconChanged);
+      window.removeEventListener('sedge:doc-icons-migrated', onDocIconsMigrated);
+    };
   }, [rootPath]);
   const config = useWorkspaceStore((s) => s.config);
   const tree = useWorkspaceStore((s) => s.tree);
@@ -182,7 +233,10 @@ export function App() {
   const resolveAssetUrl = useWorkspaceStore((s) => s.resolveAssetUrl);
   const rebuildSearchIndex = useWorkspaceStore((s) => s.rebuildSearchIndex);
 
+  const didInitRef = useRef(false);
   useEffect(() => {
+    if (didInitRef.current) return;
+    didInitRef.current = true;
     applyUiTypographySettings(loadUiTypographySettings());
     void initApp().catch((err) => {
       toast.error(`初始化工作空间失败：${String(err)}`);
@@ -191,6 +245,22 @@ export function App() {
 
   useEffect(() => {
     document.documentElement.dataset.appTheme = resolvedAppColorScheme;
+    if (isTauriRuntime()) {
+      const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
+      if (/linux/i.test(ua) && !/android/i.test(ua)) {
+        document.documentElement.dataset.platform = 'linux';
+      }
+      void import('@tauri-apps/api/window')
+        .then(({ getCurrentWindow }) => getCurrentWindow().setTheme(resolvedAppColorScheme))
+        .catch(() => undefined);
+      void import('@tauri-apps/api/core')
+        .then(({ invoke }) =>
+          invoke('set_window_vibrancy_theme', {
+            dark: resolvedAppColorScheme === 'dark',
+          })
+        )
+        .catch(() => undefined);
+    }
   }, [resolvedAppColorScheme]);
 
   useEffect(() => {
@@ -200,6 +270,30 @@ export function App() {
     mq.addEventListener('change', handler);
     return () => mq.removeEventListener('change', handler);
   }, [syncSystemColorScheme]);
+
+  // 全局监听滚动，给当前滚动的 .sedge-scroll 容器标记 data-scrolling="true"（停滚 900ms 自动淡出）
+  useEffect(() => {
+    const timers = new WeakMap<HTMLElement, number>();
+    const onScrollCapture = (e: Event) => {
+      const target = e.target;
+      if (!(target instanceof HTMLElement)) return;
+      if (!target.classList.contains('sedge-scroll')) return;
+      if (target.dataset.scrolling !== 'true') {
+        target.dataset.scrolling = 'true';
+      }
+      const prevTimer = timers.get(target);
+      if (prevTimer !== undefined) window.clearTimeout(prevTimer);
+      const nextTimer = window.setTimeout(() => {
+        delete target.dataset.scrolling;
+        timers.delete(target);
+      }, 900);
+      timers.set(target, nextTimer);
+    };
+    window.addEventListener('scroll', onScrollCapture, { capture: true, passive: true });
+    return () => {
+      window.removeEventListener('scroll', onScrollCapture, { capture: true });
+    };
+  }, []);
 
   // 桌面端原生体验：禁止界面非输入区弹出浏览器/系统默认右键菜单（保留自定义菜单与表单输入框粘贴菜单）
   useEffect(() => {
@@ -220,35 +314,140 @@ export function App() {
     return () => window.removeEventListener('contextmenu', onGlobalContextMenu);
   }, []);
 
-  // 窗口关闭前立即刷盘未保存修改
+  // 窗口关闭前立即刷盘未保存修改（Tauri 运行时拦截关闭等待异步落盘完成）
   useEffect(() => {
     const onBeforeUnload = () => {
       void flushAllDirtyDocuments();
     };
     window.addEventListener('beforeunload', onBeforeUnload);
-    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+
+    let disposed = false;
+    let unlistenClose: (() => void) | undefined;
+    if (isTauriRuntime()) {
+      void import('@tauri-apps/api/window').then(({ getCurrentWindow }) => {
+        if (disposed) return;
+        const win = getCurrentWindow();
+        let allowNextClose = false;
+        void win
+          .onCloseRequested((event) => {
+            if (allowNextClose) return;
+            const hasDirty = useWorkspaceStore.getState().tabs.some((t) => t.isDirty);
+            if (!hasDirty) return;
+            event.preventDefault();
+            void flushAllDirtyDocuments().then((allOk) => {
+              if (allOk) {
+                allowNextClose = true;
+                void win.close();
+              } else {
+                const forceClose = window.confirm(
+                  '仍有未保存的文档落盘失败，强行关闭可能导致最近编辑丢失。\n\n确定要放弃这些未保存修改并关闭窗口吗？'
+                );
+                if (forceClose) {
+                  allowNextClose = true;
+                  void win.close();
+                }
+              }
+            });
+          })
+          .then((unlisten) => {
+            if (disposed) unlisten();
+            else unlistenClose = unlisten;
+          });
+      });
+    }
+
+    return () => {
+      disposed = true;
+      window.removeEventListener('beforeunload', onBeforeUnload);
+      if (unlistenClose) unlistenClose();
+    };
   }, [flushAllDirtyDocuments]);
 
-  // 集中快捷键监听
+  // 集中快捷键监听（支持自定义快捷键实时生效）
+  const [effectiveShortcuts, setEffectiveShortcuts] = useState<Record<ShortcutActionId, string>>(
+    () => getEffectiveShortcuts(),
+  );
+
+  useEffect(() => {
+    const sync = () => setEffectiveShortcuts(getEffectiveShortcuts());
+    window.addEventListener(SHORTCUTS_CHANGED_EVENT, sync);
+    return () => window.removeEventListener(SHORTCUTS_CHANGED_EVENT, sync);
+  }, []);
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      const mod = e.ctrlKey || e.metaKey;
-      if (mod && e.key.toLowerCase() === 'k') {
+      // 快捷键录制期间暂停全局快捷键触发
+      if ((window as unknown as { __sedgeRecordingShortcut?: boolean }).__sedgeRecordingShortcut) {
+        return;
+      }
+
+      const matchesOther = (combo: string, except: ShortcutActionId) =>
+        (Object.entries(effectiveShortcuts) as Array<[ShortcutActionId, string]>).some(
+          ([id, c]) => id !== except && c === combo,
+        );
+
+      const isSearchAlias =
+        (matchesShortcut(e, 'mod+p') && !matchesOther('mod+p', 'search')) ||
+        (matchesShortcut(e, 'mod+shift+f') && !matchesOther('mod+shift+f', 'search'));
+
+      if (matchesShortcut(e, effectiveShortcuts.search) || isSearchAlias) {
         e.preventDefault();
         setSearchOpen((v) => !v);
-      } else if (mod && e.key === '\\') {
+      } else if (matchesShortcut(e, effectiveShortcuts.openSettings)) {
+        e.preventDefault();
+        setSettingsOpen((v) => !v);
+      } else if (matchesShortcut(e, effectiveShortcuts.toggleSidebar)) {
         e.preventDefault();
         toggleSidebar();
-      } else if (mod && e.key.toLowerCase() === 's') {
+      } else if (matchesShortcut(e, effectiveShortcuts.newNote)) {
+        e.preventDefault();
+        void createDocument('', 'markdown', '未命名笔记').then(() => {
+          toast.success('已新建笔记');
+        });
+      } else if (matchesShortcut(e, effectiveShortcuts.closeTab)) {
+        if (activeTabPath) {
+          e.preventDefault();
+          void closeTab(activeTabPath);
+        }
+      } else if (matchesShortcut(e, effectiveShortcuts.nextTab)) {
+        if (tabs.length > 1 && activeTabPath) {
+          e.preventDefault();
+          const idx = tabs.findIndex((t) => t.relativePath === activeTabPath);
+          if (idx >= 0) {
+            const nextTab = tabs[(idx + 1) % tabs.length];
+            if (nextTab) selectTab(nextTab.relativePath);
+          }
+        }
+      } else if (matchesShortcut(e, effectiveShortcuts.prevTab)) {
+        if (tabs.length > 1 && activeTabPath) {
+          e.preventDefault();
+          const idx = tabs.findIndex((t) => t.relativePath === activeTabPath);
+          if (idx >= 0) {
+            const nextTab = tabs[(idx - 1 + tabs.length) % tabs.length];
+            if (nextTab) selectTab(nextTab.relativePath);
+          }
+        }
+      } else if (matchesShortcut(e, effectiveShortcuts.save)) {
         e.preventDefault();
         if (activeTabPath) {
-          void saveDocumentNow(activeTabPath).then(() => toast.success('已原子保存至本地文件'));
+          void saveDocumentNow(activeTabPath).then((ok) => {
+            if (ok) toast.success('已保存');
+          });
         }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeTabPath, saveDocumentNow, toggleSidebar]);
+  }, [
+    activeTabPath,
+    closeTab,
+    createDocument,
+    effectiveShortcuts,
+    saveDocumentNow,
+    selectTab,
+    tabs,
+    toggleSidebar,
+  ]);
 
 
 
@@ -313,44 +512,52 @@ export function App() {
     }
   };
 
+  const isMacDesktop =
+    isTauriRuntime() &&
+    typeof navigator !== 'undefined' &&
+    /mac/i.test(navigator.platform || navigator.userAgent);
+
   return (
     <TooltipProvider>
-      <div className="sedge-app-shell flex h-screen w-screen flex-col overflow-hidden text-[var(--fg-primary)]">
-        <TitleBar onOpenSearch={() => setSearchOpen(true)} />
+      <div className="sedge-app-shell flex h-screen w-screen flex-row overflow-hidden text-[var(--fg-primary)]">
+        {/* 全高通顶可折叠毛玻璃侧边栏 */}
+        {sidebarOpen && (
+          <aside
+            style={{ width: `${sidebarWidth}px` }}
+            className={
+              settingsOpen
+                ? 'hidden'
+                : 'sedge-sidebar-glass relative flex shrink-0 flex-col border-r border-[var(--border-subtle)]'
+            }
+          >
+            {/* macOS 顶部红绿灯安全区 */}
+            {isMacDesktop && <div data-tauri-drag-region className="h-7 shrink-0" />}
 
-        <div className="relative flex min-h-0 flex-1 overflow-hidden">
-          {/* 左侧可折叠工作空间侧边栏（进入设置页时隐藏，避免透出在设置侧栏毛玻璃后方） */}
-          {sidebarOpen && (
-            <aside
-              className={
-                settingsOpen
-                  ? 'hidden'
-                  : 'sedge-sidebar-glass relative flex w-[256px] shrink-0 flex-col border-r border-[var(--border-subtle)]'
-              }
+            {/* 侧栏顶栏：空间切换（去重复 S 方块）+ 折叠按钮 + 新建 */}
+            <div
+              data-tauri-drag-region
+              className="flex h-10 shrink-0 items-center justify-between gap-1 px-2"
             >
-              <div className="flex items-center justify-between gap-1.5 border-b border-[var(--border-subtle)] px-2.5 py-2">
-                <DropdownMenu>
-                  <ContextMenu>
-                    <ContextMenuTrigger asChild>
-                      <DropdownMenuTrigger asChild>
-                        <button
-                          type="button"
-                          className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-1.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
-                        >
-                          <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] text-xs font-semibold text-[var(--fg-primary)]">
-                            {(config?.name ?? 'S').slice(0, 1)}
-                          </span>
-                          <div className="min-w-0 flex-1 truncate text-[0.8125rem] font-medium text-[var(--fg-primary)]">
-                            {config?.name ?? 'Sedge 知识库'}
-                          </div>
-                        </button>
-                      </DropdownMenuTrigger>
-                    </ContextMenuTrigger>
+              <DropdownMenu>
+                <ContextMenu>
+                  <ContextMenuTrigger asChild>
+                    <DropdownMenuTrigger asChild>
+                      <button
+                        type="button"
+                        className="flex min-w-0 flex-1 items-center gap-1 rounded-md px-1.5 py-1 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                      >
+                        <span className="min-w-0 truncate text-[0.875rem] font-semibold tracking-tight text-[var(--fg-primary)]">
+                          {config?.name ?? 'Sedge 知识库'}
+                        </span>
+                        <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--fg-muted)]" />
+                      </button>
+                    </DropdownMenuTrigger>
+                  </ContextMenuTrigger>
 
                     <ContextMenuContent className="w-52">
                     <ContextMenuSub>
                       <ContextMenuSubTrigger>
-                        <FilePlus className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                        <FilePlus className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                         <span className="flex-1">新建文档</span>
                         <ChevronRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
                       </ContextMenuSubTrigger>
@@ -360,11 +567,11 @@ export function App() {
                             key={kind}
                             onSelect={() => {
                               void createDocument('', kind).then((n) =>
-                                toast.success(`已新建${CONTENT_KIND_META[kind].shortLabel}「${n.name}」`)
+                                toast.success(`已新建${CONTENT_KIND_META[kind].shortLabel}「${formatAutoUntitledDisplayName(n.name, n.relativePath)}」`)
                               );
                             }}
                           >
-                            <ContentKindIcon kind={kind} className="h-3.5 w-3.5" />
+                            <ContentKindIcon kind={kind} className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                             <span>{CONTENT_KIND_META[kind].label}</span>
                           </ContextMenuItem>
                         ))}
@@ -377,7 +584,7 @@ export function App() {
                         setNewFolderName('');
                       }}
                     >
-                      <FolderPlus className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                      <FolderPlus className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                       新建文件夹
                     </ContextMenuItem>
 
@@ -391,7 +598,7 @@ export function App() {
                         });
                       }}
                     >
-                      <CheckSquare className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                      <CheckSquare className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                       {batchMode ? '退出批量管理' : '批量管理'}
                     </ContextMenuItem>
 
@@ -401,7 +608,7 @@ export function App() {
                         toast.success('已折叠全部文件夹');
                       }}
                     >
-                      <ChevronsDownUp className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                      <ChevronsDownUp className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                       全部折叠
                     </ContextMenuItem>
 
@@ -411,13 +618,13 @@ export function App() {
                         setRenameWorkspaceOpen(true);
                       }}
                     >
-                      <Pencil className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                      <Pencil className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                       重命名
                     </ContextMenuItem>
 
                     <ContextMenuSub>
                       <ContextMenuSubTrigger>
-                        <ArrowUpDown className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                        <ArrowUpDown className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                         <span className="flex-1">排序</span>
                         <ChevronRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
                       </ContextMenuSubTrigger>
@@ -464,7 +671,7 @@ export function App() {
                           );
                         }}
                       >
-                        <FolderOpen className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                        <FolderOpen className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                         在文件资源管理器中打开
                       </ContextMenuItem>
                     )}
@@ -493,7 +700,7 @@ export function App() {
                         })().catch((e) => toast.error(`导出失败：${String(e)}`));
                       }}
                     >
-                      <Archive className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                      <Archive className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                       导出为压缩包
                     </ContextMenuItem>
 
@@ -509,7 +716,7 @@ export function App() {
                           .catch(() => toast.error('复制路径失败'));
                       }}
                     >
-                      <Copy className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                      <Copy className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                       复制路径
                     </ContextMenuItem>
                   </ContextMenuContent>
@@ -518,12 +725,12 @@ export function App() {
                 <DropdownMenuContent align="start" className="w-64">
                   {isTauriRuntime() ? (
                     <DropdownMenuItem onSelect={() => void pickAndOpenWorkspace()}>
-                      <FolderOpen className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                      <FolderOpen className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                       打开或新建本地 Vault 目录…
                     </DropdownMenuItem>
                   ) : (
                     <DropdownMenuItem disabled>
-                      <FolderOpen className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                      <FolderOpen className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                       桌面端运行可挂载任意本地目录
                     </DropdownMenuItem>
                   )}
@@ -563,15 +770,15 @@ export function App() {
                   </DropdownMenuItem>
                   <DropdownMenuSeparator />
                   <DropdownMenuItem onSelect={handleOpenAssetManager}>
-                    <Images className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                    <Images className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                     附件库与孤立清理 ({assets.length})
                   </DropdownMenuItem>
                   <DropdownMenuItem onSelect={() => void handleRebuildIndex()}>
-                    <RefreshCw className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                    <RefreshCw className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                     重建 SQLite 派生索引
                   </DropdownMenuItem>
                   <DropdownMenuItem onSelect={() => setTrashOpen(true)}>
-                    <Trash2 className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                    <Trash2 className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                     回收站 ({trashItems.length})
                   </DropdownMenuItem>
                 </DropdownMenuContent>
@@ -589,11 +796,11 @@ export function App() {
                         key={kind}
                         onSelect={() => {
                           void createDocument('', kind).then((n) =>
-                            toast.success(`已新建${CONTENT_KIND_META[kind].shortLabel}「${n.name}」`)
+                            toast.success(`已新建${CONTENT_KIND_META[kind].shortLabel}「${formatAutoUntitledDisplayName(n.name, n.relativePath)}」`)
                           );
                         }}
                       >
-                        <ContentKindIcon kind={kind} className="h-3.5 w-3.5" />
+                        <ContentKindIcon kind={kind} className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                         新建{CONTENT_KIND_META[kind].label}
                       </DropdownMenuItem>
                     ))}
@@ -604,7 +811,7 @@ export function App() {
                         setNewFolderName('');
                       }}
                     >
-                      <FolderPlus className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                      <FolderPlus className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                       新建文件夹
                     </DropdownMenuItem>
                   </DropdownMenuContent>
@@ -686,6 +893,70 @@ export function App() {
                       return next;
                     });
                   }}
+                  onBatchMovePaths={(paths, targetFolderPath) => {
+                    void (async () => {
+                      let count = 0;
+                      for (const p of paths) {
+                        const parent = p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '';
+                        if (parent === targetFolderPath) continue;
+                        await moveNode(p, targetFolderPath);
+                        count += 1;
+                      }
+                      setSelectedPaths(new Set());
+                      setBatchMode(false);
+                      if (count > 0) {
+                        toast.success(
+                          `已移动 ${count} 项至「${targetFolderPath || '根目录'}」`
+                        );
+                      }
+                    })().catch((e) => toast.error(String(e)));
+                  }}
+                  onBatchTrashPaths={(paths) => {
+                    const findNode = (
+                      list: readonly WorkspaceNode[],
+                      target: string
+                    ): WorkspaceNode | null => {
+                      for (const n of list) {
+                        if (n.relativePath === target) return n;
+                        if (n.children?.length) {
+                          const found = findNode(n.children, target);
+                          if (found) return found;
+                        }
+                      }
+                      return null;
+                    };
+                    const targets = paths
+                      .map((p) => findNode(tree, p))
+                      .filter((n): n is WorkspaceNode => Boolean(n));
+                    void (async () => {
+                      let count = 0;
+                      for (const node of targets) {
+                        await trashNode(node);
+                        count += 1;
+                      }
+                      setSelectedPaths(new Set());
+                      setBatchMode(false);
+                      if (count > 0) {
+                        toast.success(`已批量移入回收站 ${count} 项`);
+                      }
+                    })().catch((e) => toast.error(String(e)));
+                  }}
+                  onSelectAllPaths={() => {
+                    const all = new Set<string>();
+                    const collect = (list: readonly WorkspaceNode[]) => {
+                      for (const n of list) {
+                        all.add(n.relativePath);
+                        if (n.children?.length) collect(n.children);
+                      }
+                    };
+                    collect(tree);
+                    setSelectedPaths(all);
+                  }}
+                  onClearSelectedPaths={() => setSelectedPaths(new Set())}
+                  onExitBatchMode={() => {
+                    setBatchMode(false);
+                    setSelectedPaths(new Set());
+                  }}
                   onToggleFolder={toggleFolder}
                   onOpenDocument={(node) => void openDocument(node.relativePath)}
                   onOpenSplitDocument={(node) =>
@@ -693,7 +964,7 @@ export function App() {
                   }
                   onCreateDocument={(parent, kind) => {
                     void createDocument(parent, kind).then((n) =>
-                      toast.success(`已新建${CONTENT_KIND_META[kind].shortLabel}「${n.name}」`)
+                      toast.success(`已新建${CONTENT_KIND_META[kind].shortLabel}「${formatAutoUntitledDisplayName(n.name, n.relativePath)}」`)
                     );
                   }}
                   onCreateSubDocument={(parentDoc, kind) => {
@@ -734,7 +1005,7 @@ export function App() {
                   onMoveNode={(src, targetFolder) => {
                     void moveNode(src, targetFolder)
                       .then(() =>
-                        toast.success('已移动并同步重算附件路径、双向链接与主题元数据')
+                        toast.success('已移动')
                       )
                       .catch((e) => toast.error(String(e)));
                   }}
@@ -756,22 +1027,62 @@ export function App() {
                 />
               )}
 
-              {/* 侧栏底部设置入口（无边线、无额外背景色或模糊条，列表文字靠 mask 平滑淡出） */}
-              <div className="pointer-events-none absolute inset-x-0 bottom-0 p-2">
+              {/* 侧栏底部轻量常驻工具栏：设置 + 回收站（带数量角标） */}
+              <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-between gap-1 px-2 pb-2 pt-1">
                 <button
                   type="button"
                   onClick={() => setSettingsOpen(true)}
-                  title="软件设置"
-                  className="pointer-events-auto flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
+                  title="软件设置 (Ctrl+,)"
+                  className="pointer-events-auto flex items-center gap-1.5 rounded-md px-2 py-1.5 text-sm text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
                 >
                   <Settings className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
                   <span>设置</span>
                 </button>
+                <div className="pointer-events-auto flex items-center gap-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setTrashOpen(true)}
+                    title="回收站"
+                    aria-label="回收站"
+                    className="inline-flex items-center gap-1 rounded-md px-2 py-1.5 text-xs text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
+                  >
+                    <Trash2 className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                    {trashItems.length > 0 && (
+                      <span className="rounded-full bg-[var(--bg-active)] px-1.5 text-[10px] font-medium text-[var(--fg-secondary)]">
+                        {trashItems.length}
+                      </span>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={toggleSidebar}
+                    title="收起侧边栏 (Ctrl+\\)"
+                    aria-label="收起侧边栏"
+                    className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
+                  >
+                    <PanelLeft className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" strokeWidth={1.65} />
+                  </button>
+                </div>
               </div>
+
+              {/* 右边缘拖拽调宽手柄（双击复位 244px） */}
+              <div
+                onMouseDown={startResizeSidebar}
+                onDoubleClick={() => {
+                  setSidebarWidth(244);
+                  try {
+                    window.localStorage.setItem('sedge_sidebar_width_v1', '244');
+                  } catch {
+                    // ignore
+                  }
+                }}
+                title="拖拽调整侧边栏宽度（双击复位）"
+                className="absolute inset-y-0 -right-[2px] z-20 w-1 cursor-col-resize transition-colors hover:bg-[var(--accent)]/50"
+              />
             </aside>
           )}
 
-          {/* 中部多标签与分屏主内容舞台（为已打开的标签页保留独立撤销栈实例） */}
+          {/* 中部多标签与分屏主内容舞台（顶栏与标签栏融为一体） */}
           <main
             className={
               settingsOpen
@@ -779,16 +1090,40 @@ export function App() {
                 : 'flex min-w-0 flex-1 flex-col overflow-hidden bg-[var(--bg-surface)]'
             }
           >
-            <WorkspaceTabBar
-              tabs={tabs}
-              activePath={activeTabPath}
-              documentIcons={documentIcons}
-              onSelectTab={(p) => void selectTab(p)}
-              onCloseTab={closeTab}
-              onCloseOtherTabs={closeOtherTabs}
-              onTogglePinTab={togglePinTab}
-              onSplitRight={(p) => void openDocument(p, { inSplit: true })}
-            />
+            <div
+              data-tauri-drag-region
+              className="flex h-10 shrink-0 items-center border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+            >
+              {!sidebarOpen && (
+                <button
+                  type="button"
+                  onClick={toggleSidebar}
+                  title="展开侧边栏 (Ctrl+\\)"
+                  aria-label="展开侧边栏"
+                  className={`ml-1.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer ${
+                    isMacDesktop ? 'ml-[78px]' : ''
+                  }`}
+                >
+                  <PanelLeft className="h-4 w-4 text-[var(--sidebar-icon)]" strokeWidth={1.65} />
+                </button>
+              )}
+
+              <div className="flex min-w-0 flex-1 items-center overflow-hidden">
+                <WorkspaceTabBar
+                  tabs={tabs}
+                  activePath={activeTabPath}
+                  documentIcons={documentIcons}
+                  className="h-10 border-b-0 bg-transparent"
+                  onSelectTab={(p) => void selectTab(p)}
+                  onCloseTab={closeTab}
+                  onCloseOtherTabs={closeOtherTabs}
+                  onTogglePinTab={togglePinTab}
+                  onSplitRight={(p) => void openDocument(p, { inSplit: true })}
+                />
+              </div>
+
+              <TitleBar embedded onOpenSearch={() => setSearchOpen(true)} />
+            </div>
 
             {activeTabPath ? (
               <div className="flex min-h-0 flex-1 divide-x divide-[var(--border-subtle)] overflow-hidden">
@@ -819,7 +1154,7 @@ export function App() {
                 </div>
 
                 {/* 右侧对照分屏窗格 */}
-                {splitTabPath && splitTabPath !== activeTabPath && (
+                {splitTabPath && (
                   <StageViewer
                     key={`split::${splitTabPath}`}
                     relativePath={splitTabPath}
@@ -830,26 +1165,62 @@ export function App() {
                 )}
               </div>
             ) : (
-              <EmptyState
-                className="flex-1"
-                title="欢迎回到 Sedge"
-                description="从左侧目录树选择一篇笔记，或快速新建 Markdown、富文本、画板、思维导图与数据库。"
-                action={
-                  <div className="flex flex-wrap justify-center gap-2">
-                    {ALL_KINDS.map((kind) => (
-                      <Button
-                        key={kind}
-                        variant="secondary"
-                        size="sm"
-                        onClick={() => void createDocument('', kind)}
-                      >
-                        <ContentKindIcon kind={kind} className="h-3.5 w-3.5" />
-                        新建{CONTENT_KIND_META[kind].shortLabel}
-                      </Button>
-                    ))}
-                  </div>
-                }
-              />
+              <div className="flex flex-1 flex-col items-center justify-center px-6 text-center">
+                <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--accent)] text-xl font-bold text-white shadow-sm">
+                  S
+                </div>
+                <h2 className="text-base font-semibold tracking-tight text-[var(--fg-primary)]">
+                  欢迎回到 Sedge
+                </h2>
+                <p className="mt-1.5 max-w-md text-xs text-[var(--fg-muted)]">
+                  从左侧目录选择一篇文档，或直接新建内容开始创作。
+                </p>
+                <div className="mt-5 flex flex-wrap justify-center gap-2">
+                  {ALL_KINDS.map((kind) => (
+                    <Button
+                      key={kind}
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => void createDocument('', kind)}
+                    >
+                      <ContentKindIcon kind={kind} className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                      {CONTENT_KIND_META[kind].shortLabel}
+                    </Button>
+                  ))}
+                </div>
+                <div className="mt-7 flex flex-wrap items-center justify-center gap-4 text-[11px] text-[var(--fg-muted)]">
+                  <button
+                    type="button"
+                    onClick={() => setSearchOpen(true)}
+                    className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
+                  >
+                    <kbd className="rounded border border-[var(--border-default)] bg-[var(--bg-app)] px-1.5 py-0.5 font-mono text-[10px]">
+                      Ctrl+K
+                    </kbd>
+                    <span>快速搜索</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void createDocument('', 'markdown', '未命名笔记')}
+                    className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
+                  >
+                    <kbd className="rounded border border-[var(--border-default)] bg-[var(--bg-app)] px-1.5 py-0.5 font-mono text-[10px]">
+                      Ctrl+N
+                    </kbd>
+                    <span>新建笔记</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSettingsOpen(true)}
+                    className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
+                  >
+                    <kbd className="rounded border border-[var(--border-default)] bg-[var(--bg-app)] px-1.5 py-0.5 font-mono text-[10px]">
+                      Ctrl+,
+                    </kbd>
+                    <span>打开设置</span>
+                  </button>
+                </div>
+              </div>
             )}
           </main>
 
@@ -872,12 +1243,12 @@ export function App() {
               toast.success(`已统一应用文档排版主题「${name}」`)
             }
           />
-        </div>
 
         {/* 全局搜索与命令面板 (Ctrl/Cmd + K) */}
         <GlobalSearchDialog
           open={searchOpen}
           onOpenChange={setSearchOpen}
+          documentIcons={documentIcons}
           onSearch={handleSearch}
           onSelectResult={(item) => void openDocument(item.relativePath)}
           onQuickCreate={(kind) => void createDocument('', kind)}

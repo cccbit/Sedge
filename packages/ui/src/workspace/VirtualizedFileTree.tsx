@@ -2,13 +2,16 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import {
   Check,
+  CheckSquare,
   ChevronRight,
   Columns2,
   FilePlus,
+  FolderInput,
   FolderOpen,
   FolderPlus,
   Pencil,
   Plus,
+  Square,
   Trash2,
   X,
 } from 'lucide-react';
@@ -65,6 +68,11 @@ export interface VirtualizedFileTreeProps {
   readonly batchMode?: boolean;
   readonly selectedPaths?: Set<string>;
   readonly onToggleSelectPath?: (relativePath: string) => void;
+  readonly onBatchMovePaths?: (paths: string[], targetFolderPath: string) => void;
+  readonly onBatchTrashPaths?: (paths: string[]) => void;
+  readonly onSelectAllPaths?: () => void;
+  readonly onClearSelectedPaths?: () => void;
+  readonly onExitBatchMode?: () => void;
   readonly onToggleFolder: (folderPath: string) => void;
   readonly onOpenDocument: (node: WorkspaceNode) => void;
   readonly onOpenSplitDocument: (node: WorkspaceNode) => void;
@@ -103,6 +111,11 @@ export function VirtualizedFileTree({
   batchMode = false,
   selectedPaths,
   onToggleSelectPath,
+  onBatchMovePaths,
+  onBatchTrashPaths,
+  onSelectAllPaths,
+  onClearSelectedPaths,
+  onExitBatchMode,
   onToggleFolder,
   onOpenDocument,
   onOpenSplitDocument,
@@ -416,6 +429,98 @@ export function VirtualizedFileTree({
     };
   };
 
+  const allFolders = useMemo(() => {
+    const out: Array<{ path: string; name: string; depth: number }> = [];
+    const visit = (list: WorkspaceNode[], depth: number) => {
+      for (const n of list) {
+        if (n.nodeType === 'folder') {
+          out.push({ path: n.relativePath, name: n.name, depth });
+          if (n.children?.length) visit(n.children, depth + 1);
+        }
+      }
+    };
+    visit(nodes, 0);
+    return out;
+  }, [nodes]);
+
+  const renderBatchContextMenu = (targetPaths: string[]) => {
+    const hasTargets = targetPaths.length > 0;
+    const isInvalidFolderTarget = (folderPath: string) =>
+      targetPaths.some(
+        (p) => folderPath === p || folderPath.startsWith(`${p}/`)
+      );
+    const validFolders = allFolders.filter((f) => !isInvalidFolderTarget(f.path));
+
+    return (
+      <>
+        <div className="px-2 py-1 text-[11px] font-medium text-[var(--fg-muted)]">
+          已选 {selectedPaths?.size ?? 0} 项
+        </div>
+        <ContextMenuSeparator />
+        {onBatchMovePaths && (
+          <ContextMenuSub>
+            <ContextMenuSubTrigger disabled={!hasTargets}>
+              <FolderInput className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+              <span className="flex-1">移动到</span>
+              <ChevronRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+            </ContextMenuSubTrigger>
+            <ContextMenuSubContent className="sedge-scroll max-h-64 overflow-y-auto">
+              <ContextMenuItem
+                onSelect={() => onBatchMovePaths(targetPaths, '')}
+              >
+                <FolderNodeIcon expanded={false} className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                <span>根目录</span>
+              </ContextMenuItem>
+              {validFolders.length > 0 && <ContextMenuSeparator />}
+              {validFolders.map((folder) => (
+                <ContextMenuItem
+                  key={folder.path}
+                  onSelect={() => onBatchMovePaths(targetPaths, folder.path)}
+                  style={{ paddingLeft: `${8 + folder.depth * 12}px` }}
+                >
+                  <FolderNodeIcon expanded={false} className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                  <span className="truncate">{folder.name}</span>
+                </ContextMenuItem>
+              ))}
+            </ContextMenuSubContent>
+          </ContextMenuSub>
+        )}
+        {onBatchTrashPaths && (
+          <ContextMenuItem
+            danger
+            disabled={!hasTargets}
+            onSelect={() => onBatchTrashPaths(targetPaths)}
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            <span>移入回收站{hasTargets ? `（${targetPaths.length}）` : ''}</span>
+          </ContextMenuItem>
+        )}
+        <ContextMenuSeparator />
+        {onSelectAllPaths && (
+          <ContextMenuItem onSelect={onSelectAllPaths}>
+            <CheckSquare className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+            <span>全选</span>
+          </ContextMenuItem>
+        )}
+        {onClearSelectedPaths && (selectedPaths?.size ?? 0) > 0 && (
+          <ContextMenuItem onSelect={onClearSelectedPaths}>
+            <Square className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+            <span>取消全选</span>
+          </ContextMenuItem>
+        )}
+        {onExitBatchMode && (
+          <>
+            <ContextMenuSeparator />
+            <ContextMenuItem onSelect={onExitBatchMode}>
+              <X className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+              <span>退出批量管理</span>
+            </ContextMenuItem>
+          </>
+        )}
+      </>
+    );
+  };
+
   const dragTargetHint = useMemo(() => {
     if (!draggingState || !dragOverPath) return null;
     const targetFolder = dragOverPath === '__root__' ? '' : dragOverPath;
@@ -430,8 +535,68 @@ export function VirtualizedFileTree({
       <ContextMenuTrigger asChild>
         <div
           ref={scrollRef}
+          role="tree"
+          aria-label="工作空间文档树"
+          tabIndex={0}
+          onKeyDown={(e) => {
+            if (renamingPath || e.nativeEvent.isComposing || flatRows.length === 0) return;
+            const target = e.target as HTMLElement | null;
+            if (target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA') return;
+
+            const currentIndex = activePath
+              ? flatRows.findIndex((r) => r.node.relativePath === activePath)
+              : -1;
+            const currentRow = currentIndex >= 0 ? flatRows[currentIndex] : undefined;
+
+            if (e.key === 'ArrowDown') {
+              e.preventDefault();
+              const nextIdx = Math.min(currentIndex + 1, flatRows.length - 1);
+              const nextRow = flatRows[nextIdx];
+              if (!nextRow) return;
+              rowVirtualizer.scrollToIndex(nextIdx, { align: 'auto' });
+              if (nextRow.node.nodeType !== 'folder') {
+                onOpenDocument(nextRow.node);
+              }
+            } else if (e.key === 'ArrowUp') {
+              e.preventDefault();
+              const prevIdx = currentIndex <= 0 ? 0 : currentIndex - 1;
+              const prevRow = flatRows[prevIdx];
+              if (!prevRow) return;
+              rowVirtualizer.scrollToIndex(prevIdx, { align: 'auto' });
+              if (prevRow.node.nodeType !== 'folder') {
+                onOpenDocument(prevRow.node);
+              }
+            } else if (e.key === 'ArrowRight' && currentRow) {
+              const targetPath =
+                currentRow.node.nodeType === 'folder'
+                  ? currentRow.node.relativePath
+                  : currentRow.pairedFolderPath;
+              if (targetPath && !currentRow.expanded) {
+                e.preventDefault();
+                onToggleFolder(targetPath);
+              }
+            } else if (e.key === 'ArrowLeft' && currentRow) {
+              const targetPath =
+                currentRow.node.nodeType === 'folder'
+                  ? currentRow.node.relativePath
+                  : currentRow.pairedFolderPath;
+              if (targetPath && currentRow.expanded) {
+                e.preventDefault();
+                onToggleFolder(targetPath);
+              }
+            } else if (e.key === 'F2' && currentRow) {
+              e.preventDefault();
+              setRenamingPath(currentRow.node.relativePath);
+              setRenameDraft(
+                formatAutoUntitledDisplayName(currentRow.node.name, currentRow.node.relativePath)
+              );
+            } else if (e.key === 'Delete' && currentRow) {
+              e.preventDefault();
+              onTrashNode(currentRow.node);
+            }
+          }}
           className={cn(
-            'sedge-scroll sedge-sidebar-tree-mask flex-1 overflow-y-auto px-2 pt-1.5 pb-20',
+            'sedge-scroll sedge-sidebar-tree-mask flex-1 overflow-y-auto px-2 pt-1.5 pb-20 outline-none',
             dragOverPath === '__root__' && 'bg-[var(--accent-soft)]/50'
           )}
         >
@@ -472,6 +637,10 @@ export function VirtualizedFileTree({
                   <ContextMenu>
                     <ContextMenuTrigger asChild>
                       <div
+                        role="treeitem"
+                        aria-level={depth + 1}
+                        aria-selected={isActive}
+                        aria-expanded={hasExpandToggle ? expanded : undefined}
                         data-tree-node-path={node.relativePath}
                         data-tree-node-type={node.nodeType}
                         onPointerDown={(e) => {
@@ -595,7 +764,7 @@ export function VirtualizedFileTree({
                                   key={kind}
                                   onSelect={() => onCreateDocument(node.relativePath, kind)}
                                 >
-                                  <ContentKindIcon kind={kind} className="h-3.5 w-3.5" />
+                                  <ContentKindIcon kind={kind} className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                                   新建{CONTENT_KIND_META[kind].label}
                                 </DropdownMenuItem>
                               ))}
@@ -603,7 +772,7 @@ export function VirtualizedFileTree({
                               <DropdownMenuItem
                                 onSelect={() => onCreateFolder(node.relativePath)}
                               >
-                                <FolderPlus className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                                <FolderPlus className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                                 新建子文件夹
                               </DropdownMenuItem>
                             </DropdownMenuContent>
@@ -625,16 +794,24 @@ export function VirtualizedFileTree({
                         }
                       }}
                     >
+                      {batchMode ? (
+                        renderBatchContextMenu(
+                          selectedPaths?.has(node.relativePath)
+                            ? Array.from(selectedPaths)
+                            : [node.relativePath]
+                        )
+                      ) : (
+                        <>
                       {!isFolder && (
                         <>
                           <ContextMenuItem onSelect={() => onOpenSplitDocument(node)}>
-                            <Columns2 className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                            <Columns2 className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                             向右分屏打开
                           </ContextMenuItem>
                           {onCreateSubDocument && (
                             <ContextMenuSub>
                               <ContextMenuSubTrigger>
-                                <FilePlus className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                                <FilePlus className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                                 <span className="flex-1">新建子文档</span>
                                 <ChevronRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
                               </ContextMenuSubTrigger>
@@ -644,7 +821,7 @@ export function VirtualizedFileTree({
                                     key={kind}
                                     onSelect={() => onCreateSubDocument(node, kind)}
                                   >
-                                    <ContentKindIcon kind={kind} className="h-3.5 w-3.5" />
+                                    <ContentKindIcon kind={kind} className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                                     <span>{CONTENT_KIND_META[kind].label}</span>
                                   </ContextMenuItem>
                                 ))}
@@ -659,18 +836,18 @@ export function VirtualizedFileTree({
                           key={kind}
                           onSelect={() => onCreateDocument(targetFolderForNew, kind)}
                         >
-                          <ContentKindIcon kind={kind} className="h-3.5 w-3.5" />
+                          <ContentKindIcon kind={kind} className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                           新建{CONTENT_KIND_META[kind].shortLabel}
                         </ContextMenuItem>
                       ))}
                       <ContextMenuItem onSelect={() => onCreateFolder(targetFolderForNew)}>
-                        <FolderPlus className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                        <FolderPlus className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                         新建子文件夹
                       </ContextMenuItem>
                       <ContextMenuSeparator />
                       {onRevealInExplorer && (
                         <ContextMenuItem onSelect={() => onRevealInExplorer(node.relativePath)}>
-                          <FolderOpen className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                          <FolderOpen className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                           在资源管理器中显示
                         </ContextMenuItem>
                       )}
@@ -679,13 +856,15 @@ export function VirtualizedFileTree({
                           pendingRenameRef.current = node;
                         }}
                       >
-                        <Pencil className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                        <Pencil className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                         重命名
                       </ContextMenuItem>
                       <ContextMenuItem danger onSelect={() => onTrashNode(node)}>
                         <Trash2 className="h-3.5 w-3.5" />
                         移入回收站
                       </ContextMenuItem>
+                        </>
+                      )}
                     </ContextMenuContent>
                   </ContextMenu>
                 </div>
@@ -726,24 +905,30 @@ export function VirtualizedFileTree({
       </ContextMenuTrigger>
 
       <ContextMenuContent>
+        {batchMode ? (
+          renderBatchContextMenu(Array.from(selectedPaths ?? []))
+        ) : (
+          <>
         {ALL_KINDS.map((kind) => (
           <ContextMenuItem key={kind} onSelect={() => onCreateDocument('', kind)}>
-            <ContentKindIcon kind={kind} className="h-3.5 w-3.5" />
+            <ContentKindIcon kind={kind} className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
             新建{CONTENT_KIND_META[kind].label}
           </ContextMenuItem>
         ))}
         <ContextMenuSeparator />
         <ContextMenuItem onSelect={() => onCreateFolder('')}>
-          <FolderPlus className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+          <FolderPlus className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
           新建根文件夹
         </ContextMenuItem>
         {onRevealInExplorer && (
           <>
             <ContextMenuSeparator />
             <ContextMenuItem onSelect={() => onRevealInExplorer('')}>
-              <FolderOpen className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+              <FolderOpen className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
               在资源管理器中显示
             </ContextMenuItem>
+          </>
+        )}
           </>
         )}
       </ContextMenuContent>

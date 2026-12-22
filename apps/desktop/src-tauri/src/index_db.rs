@@ -816,36 +816,77 @@ pub fn search_workspace(
 ) -> Result<Vec<SearchResultItem>, String> {
     let conn = open_or_init_db(vault_root)?;
     let limit = query.limit.unwrap_or(40).min(200) as i64;
-    let allowed_kinds: Option<HashSet<String>> = query
+    let allowed_kinds: Vec<String> = query
         .content_kinds
         .as_ref()
         .filter(|v| !v.is_empty())
-        .map(|v| v.iter().cloned().collect());
-    let required_tags: Option<HashSet<String>> = query
+        .cloned()
+        .unwrap_or_default();
+    let required_tags: Vec<String> = query
         .tags
         .as_ref()
         .filter(|v| !v.is_empty())
-        .map(|v| v.iter().cloned().collect());
+        .cloned()
+        .unwrap_or_default();
+
+    // 动态拼装参数化 WHERE 过滤条件（在 LIMIT 之前完成过滤，避免召回丢失）
+    let build_filters = |table_alias: &str,
+                         params_vec: &mut Vec<rusqlite::types::Value>,
+                         conditions: &mut Vec<String>| {
+        if !allowed_kinds.is_empty() {
+            let placeholders: Vec<String> = allowed_kinds
+                .iter()
+                .map(|k| {
+                    params_vec.push(rusqlite::types::Value::Text(k.clone()));
+                    format!("?{}", params_vec.len())
+                })
+                .collect();
+            conditions.push(format!(
+                "{}.content_kind IN ({})",
+                table_alias,
+                placeholders.join(", ")
+            ));
+        }
+        for tag in &required_tags {
+            params_vec.push(rusqlite::types::Value::Text(tag.clone()));
+            let idx = params_vec.len();
+            conditions.push(format!(
+                "EXISTS (SELECT 1 FROM doc_tags dt WHERE dt.relative_path = {}.relative_path AND dt.tag = ?{})",
+                table_alias, idx
+            ));
+        }
+    };
 
     let mut results = Vec::new();
 
     if let Some(fts_expr) = build_fts5_match_query(&query.keyword) {
+        let mut params_vec: Vec<rusqlite::types::Value> =
+            vec![rusqlite::types::Value::Text(fts_expr)];
+        let mut conditions: Vec<String> = vec!["fts_documents MATCH ?1".to_string()];
+        build_filters("d", &mut params_vec, &mut conditions);
+        params_vec.push(rusqlite::types::Value::Integer(limit));
+        let limit_idx = params_vec.len();
+
+        let sql = format!(
+            r#"
+            SELECT d.relative_path, d.title, d.content_kind, d.updated_at_ms, d.raw_preview,
+                   bm25(fts_documents, 0.0, 10.0, 1.0, 5.0) AS rank
+            FROM fts_documents
+            JOIN documents d ON d.relative_path = fts_documents.relative_path
+            WHERE {}
+            ORDER BY rank ASC, d.updated_at_ms DESC
+            LIMIT ?{}
+            "#,
+            conditions.join(" AND "),
+            limit_idx
+        );
+
         let mut stmt = conn
-            .prepare(
-                r#"
-                SELECT d.relative_path, d.title, d.content_kind, d.updated_at_ms, d.raw_preview,
-                       bm25(fts_documents, 0.0, 10.0, 1.0, 5.0) AS rank
-                FROM fts_documents
-                JOIN documents d ON d.relative_path = fts_documents.relative_path
-                WHERE fts_documents MATCH ?1
-                ORDER BY rank ASC, d.updated_at_ms DESC
-                LIMIT ?2
-                "#,
-            )
+            .prepare(&sql)
             .map_err(|e| format!("查询 FTS5 失败: {}", e))?;
 
         let rows = stmt
-            .query_map(params![fts_expr, limit * 2], |r| {
+            .query_map(rusqlite::params_from_iter(params_vec), |r| {
                 Ok((
                     r.get::<_, String>(0)?,
                     r.get::<_, String>(1)?,
@@ -859,17 +900,7 @@ pub fn search_workspace(
 
         for row in rows.flatten() {
             let (rel, title, kind, updated_at_ms, preview, rank) = row;
-            if let Some(ref kinds) = allowed_kinds {
-                if !kinds.contains(&kind) {
-                    continue;
-                }
-            }
             let tags = load_tags(&conn, &rel);
-            if let Some(ref req_tags) = required_tags {
-                if !req_tags.iter().all(|t| tags.contains(t)) {
-                    continue;
-                }
-            }
             let snippet = build_context_snippet(&preview, &query.keyword);
             results.push(SearchResultItem {
                 relative_path: rel,
@@ -880,20 +911,29 @@ pub fn search_workspace(
                 updated_at_ms,
                 score: -rank,
             });
-            if results.len() >= limit as usize {
-                break;
-            }
         }
     } else {
         // 空关键词时返回最近更新文档
-        let mut stmt = conn
-            .prepare(
-                "SELECT relative_path, title, content_kind, updated_at_ms, raw_preview
-                 FROM documents ORDER BY updated_at_ms DESC LIMIT ?1",
-            )
-            .map_err(|e| e.to_string())?;
+        let mut params_vec: Vec<rusqlite::types::Value> = Vec::new();
+        let mut conditions: Vec<String> = Vec::new();
+        build_filters("d", &mut params_vec, &mut conditions);
+        params_vec.push(rusqlite::types::Value::Integer(limit));
+        let limit_idx = params_vec.len();
+
+        let where_clause = if conditions.is_empty() {
+            String::new()
+        } else {
+            format!("WHERE {}", conditions.join(" AND "))
+        };
+        let sql = format!(
+            "SELECT d.relative_path, d.title, d.content_kind, d.updated_at_ms, d.raw_preview
+             FROM documents d {} ORDER BY d.updated_at_ms DESC LIMIT ?{}",
+            where_clause, limit_idx
+        );
+
+        let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
         let rows = stmt
-            .query_map(params![limit * 2], |r| {
+            .query_map(rusqlite::params_from_iter(params_vec), |r| {
                 Ok((
                     r.get::<_, String>(0)?,
                     r.get::<_, String>(1)?,
@@ -905,17 +945,7 @@ pub fn search_workspace(
             .map_err(|e| e.to_string())?;
         for row in rows.flatten() {
             let (rel, title, kind, updated_at_ms, preview) = row;
-            if let Some(ref kinds) = allowed_kinds {
-                if !kinds.contains(&kind) {
-                    continue;
-                }
-            }
             let tags = load_tags(&conn, &rel);
-            if let Some(ref req_tags) = required_tags {
-                if !req_tags.iter().all(|t| tags.contains(t)) {
-                    continue;
-                }
-            }
             results.push(SearchResultItem {
                 relative_path: rel,
                 title,
@@ -925,9 +955,6 @@ pub fn search_workspace(
                 updated_at_ms,
                 score: 0.0,
             });
-            if results.len() >= limit as usize {
-                break;
-            }
         }
     }
 

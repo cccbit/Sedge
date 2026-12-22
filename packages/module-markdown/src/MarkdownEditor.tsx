@@ -1,6 +1,8 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Compartment, EditorState, Prec } from '@codemirror/state';
+﻿import React, { useEffect, useRef, useState } from 'react';
+import { Compartment, EditorState, Prec, StateEffect, StateField } from '@codemirror/state';
 import {
+  Decoration,
+  type DecorationSet,
   EditorView,
   keymap,
   drawSelection,
@@ -14,6 +16,7 @@ import { autocompletion } from '@codemirror/autocomplete';
 import { searchKeymap } from '@codemirror/search';
 import {
   AlignCenter,
+  AlignJustify,
   AlignLeft,
   AlignRight,
   ArrowDown,
@@ -35,6 +38,9 @@ import {
   Heading1,
   Heading2,
   Heading3,
+  Heading4,
+  Heading5,
+  Highlighter,
   ImagePlus,
   Info,
   Italic,
@@ -61,7 +67,10 @@ import {
   isAutoUntitledPath,
 } from '@sedge/core';
 import type { LinkSuggestionItem } from '@sedge/shared-types';
-import { createMarkdownLivePreviewPlugin } from './live-preview-plugin';
+import {
+  createMarkdownBlockPreviewField,
+  createMarkdownLivePreviewPlugin,
+} from './live-preview-plugin';
 import { createWikiLinkCompletionSource } from './wikilink-completion';
 import './markdown-editor.css';
 
@@ -122,142 +131,27 @@ interface SlashPopupState {
   readonly query: string;
   readonly top: number;
   readonly left: number;
+  readonly placement: 'bottom' | 'top';
+  readonly maxHeight: number;
 }
 
-const SLASH_GRID_COLS = 4;
 
-/**
- * 清理从 AI 回复复制进 Markdown 编辑器的多余空行：
- * - 完整保留围栏代码块（``` / ~~~）内部内容；
- * - 代码块外移除纯空白/零宽字符行，合并连续多余空行，并去掉列表项之间的多余空行。
- */
-function normalizeMarkdownPastedText(rawText: string): string {
-  if (!rawText) return rawText;
-  const lines = rawText.replace(/\r\n?/g, '\n').split('\n');
-  const out: string[] = [];
-  let inFence = false;
-  let fenceChar = '';
-  let fenceLen = 0;
-  let prevWasBlank = true;
-
-  const isListLine = (s: string) => /^\s*(?:[-*+]\s+|\d+\.\s+)/.test(s);
-
-  for (let i = 0; i < lines.length; i += 1) {
-    const line = lines[i]!;
-    const trimmed = line.replace(/[\u00A0\u200B\uFEFF]/g, '').trim();
-    const fenceMatch = /^(`{3,}|~{3,})/.exec(trimmed);
-    if (!inFence && fenceMatch) {
-      inFence = true;
-      fenceChar = fenceMatch[1]![0] ?? '`';
-      fenceLen = fenceMatch[1]!.length;
-      out.push(line);
-      prevWasBlank = false;
-      continue;
-    }
-    if (inFence) {
-      out.push(line);
-      if (
-        trimmed.length >= fenceLen &&
-        trimmed.startsWith(fenceChar.repeat(fenceLen)) &&
-        /^[`~]+$/.test(trimmed)
-      ) {
-        inFence = false;
-      }
-      continue;
-    }
-    if (trimmed.length === 0) {
-      // 跳过连续空行、首部空行，以及相邻列表项之间的空行
-      if (prevWasBlank) continue;
-      const prevLine = out[out.length - 1] ?? '';
-      let nextIdx = i + 1;
-      while (
-        nextIdx < lines.length &&
-        lines[nextIdx]!.replace(/[\u00A0\u200B\uFEFF]/g, '').trim().length === 0
-      ) {
-        nextIdx += 1;
-      }
-      const nextLine = nextIdx < lines.length ? lines[nextIdx]! : '';
-      if (!nextLine) continue;
-      if (isListLine(prevLine) && isListLine(nextLine)) continue;
-      out.push('');
-      prevWasBlank = true;
-      continue;
-    }
-    out.push(line.replace(/[\u200B\uFEFF]/g, ''));
-    prevWasBlank = false;
-  }
-
-  while (out.length > 0 && out[out.length - 1] === '') {
-    out.pop();
-  }
-  return out.join('\n');
-}
-
-/**
- * `/` 快速插入面板二维方向导航：
- * - 上半区「基础」为 4 列图标网格，支持上下按行跳转、左右在行内循环切换
- * - 下半区「常用」为单列列表，上下逐项切换，并在边界与网格首尾自然衔接
- */
-function navigateSlashMenuIndex(
-  currentIndex: number,
-  key: 'ArrowUp' | 'ArrowDown' | 'ArrowLeft' | 'ArrowRight',
-  basicCount: number,
-  commonCount: number,
-  cols = SLASH_GRID_COLS
-): number {
-  const total = basicCount + commonCount;
-  if (total <= 0) return 0;
-  const idx = ((currentIndex % total) + total) % total;
-  const basicRows = basicCount > 0 ? Math.ceil(basicCount / cols) : 0;
-
-  if (key === 'ArrowRight') {
-    if (idx < basicCount) {
-      const rowStart = Math.floor(idx / cols) * cols;
-      const rowEnd = Math.min(rowStart + cols - 1, basicCount - 1);
-      return idx < rowEnd ? idx + 1 : rowStart;
-    }
-    return idx;
-  }
-
-  if (key === 'ArrowLeft') {
-    if (idx < basicCount) {
-      const rowStart = Math.floor(idx / cols) * cols;
-      const rowEnd = Math.min(rowStart + cols - 1, basicCount - 1);
-      return idx > rowStart ? idx - 1 : rowEnd;
-    }
-    return idx;
-  }
-
-  if (key === 'ArrowDown') {
-    if (idx < basicCount) {
-      const row = Math.floor(idx / cols);
-      if (idx + cols < basicCount) return idx + cols;
-      if (row + 1 < basicRows) return basicCount - 1;
-      if (commonCount > 0) return basicCount;
-      const col = idx % cols;
-      return col < basicCount ? col : 0;
-    }
-    return idx + 1 < total ? idx + 1 : basicCount > 0 ? 0 : basicCount;
-  }
-
-  // ArrowUp
-  if (idx < basicCount) {
-    if (idx - cols >= 0) return idx - cols;
-    if (commonCount > 0) return total - 1;
-    const col = idx % cols;
-    const target = (basicRows - 1) * cols + col;
-    return target < basicCount ? target : basicCount - 1;
-  }
-  if (idx > basicCount) return idx - 1;
-  return basicCount > 0 ? (basicRows - 1) * cols : total - 1;
-}
+import {
+  normalizeMarkdownPastedText,
+  navigateSlashMenuIndex,
+  wrapSelection,
+  handleSmartListEnter,
+  stripLineBlockWrapper,
+  formatMdTimestamp,
+  parseMarkdownFrontmatter,
+} from './markdown-editor-helpers';
 
 interface MarkdownSlashCommand {
   readonly id: string;
   readonly group: 'basic' | 'common';
   readonly title: string;
   readonly keywords: string[];
-  readonly icon: React.ComponentType<{ className?: string }>;
+  readonly icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
   readonly run: (view: EditorView, from: number, to: number) => void;
 }
 
@@ -307,131 +201,46 @@ async function fileToBase64(file: File): Promise<string> {
   });
 }
 
-function wrapSelection(view: EditorView, before: string, after = before, fallback = '文本') {
-  const { from, to } = view.state.selection.main;
-  const selected = view.state.doc.sliceString(from, to) || fallback;
-  const insert = `${before}${selected}${after}`;
-  view.dispatch({
-    changes: { from, to, insert },
-    selection: { anchor: from + before.length, head: from + before.length + selected.length },
-  });
-  view.focus();
+
+interface MdFindHighlightPayload {
+  readonly matches: ReadonlyArray<{ readonly from: number; readonly to: number }>;
+  readonly activeIndex: number;
 }
 
-/** 列表回车自动续行，空列表项按回车自动退出列表 */
-function handleSmartListEnter(view: EditorView): boolean {
-  const sel = view.state.selection.main;
-  if (!sel.empty) return false;
-  const line = view.state.doc.lineAt(sel.from);
-  if (sel.from !== line.to) return false;
+const setFindHighlightEffect = StateEffect.define<MdFindHighlightPayload>();
 
-  const taskMatch = /^(\s*)([-*+]\s+\[[ xX]\]\s+)(.*)$/.exec(line.text);
-  if (taskMatch) {
-    if (!taskMatch[3]!.trim()) {
-      view.dispatch({
-        changes: { from: line.from, to: line.to, insert: '' },
-        selection: { anchor: line.from },
-      });
-    } else {
-      const insert = `\n${taskMatch[1]}- [ ] `;
-      view.dispatch({
-        changes: { from: sel.from, insert },
-        selection: { anchor: sel.from + insert.length },
-      });
+const findHighlightField = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(value, tr) {
+    let next = tr.docChanged ? value.map(tr.changes) : value;
+    for (const effect of tr.effects) {
+      if (effect.is(setFindHighlightEffect)) {
+        const { matches, activeIndex } = effect.value;
+        if (matches.length === 0) {
+          next = Decoration.none;
+        } else {
+          const docLen = tr.state.doc.length;
+          const ranges = [];
+          for (let i = 0; i < matches.length; i += 1) {
+            const m = matches[i]!;
+            if (m.from < 0 || m.to > docLen || m.from >= m.to) continue;
+            ranges.push(
+              Decoration.mark({
+                class:
+                  i === activeIndex
+                    ? 'sedge-find-match sedge-find-match-active'
+                    : 'sedge-find-match',
+              }).range(m.from, m.to)
+            );
+          }
+          next = Decoration.set(ranges, true);
+        }
+      }
     }
-    return true;
-  }
-
-  const bulletMatch = /^(\s*)([-*+]\s+)(.*)$/.exec(line.text);
-  if (bulletMatch) {
-    if (!bulletMatch[3]!.trim()) {
-      view.dispatch({
-        changes: { from: line.from, to: line.to, insert: '' },
-        selection: { anchor: line.from },
-      });
-    } else {
-      const insert = `\n${bulletMatch[1]}- `;
-      view.dispatch({
-        changes: { from: sel.from, insert },
-        selection: { anchor: sel.from + insert.length },
-      });
-    }
-    return true;
-  }
-
-  const orderedMatch = /^(\s*)(\d+)\.\s+(.*)$/.exec(line.text);
-  if (orderedMatch) {
-    if (!orderedMatch[3]!.trim()) {
-      view.dispatch({
-        changes: { from: line.from, to: line.to, insert: '' },
-        selection: { anchor: line.from },
-      });
-    } else {
-      const nextNum = Number(orderedMatch[2]) + 1;
-      const insert = `\n${orderedMatch[1]}${nextNum}. `;
-      view.dispatch({
-        changes: { from: sel.from, insert },
-        selection: { anchor: sel.from + insert.length },
-      });
-    }
-    return true;
-  }
-
-  return false;
-}
-
-/** 剥离行首块级前缀（标题、列表、任务、引用）及对齐标签，返回纯正文 */
-function stripLineBlockWrapper(raw: string): {
-  text: string;
-  align: 'left' | 'center' | 'right' | null;
-} {
-  let text = raw;
-  let align: 'left' | 'center' | 'right' | null = null;
-  const alignMatch = /^<(div|p)\s+align="(left|center|right)">(.*)<\/\1>$/i.exec(text);
-  if (alignMatch) {
-    align = alignMatch[2]!.toLowerCase() as 'left' | 'center' | 'right';
-    text = alignMatch[3]!;
-  }
-  text = text
-    .replace(/^\s*#{1,6}\s+/, '')
-    .replace(/^\s*[-*+]\s+\[[ xX]\]\s+/, '')
-    .replace(/^\s*[-*+]\s+/, '')
-    .replace(/^\s*\d+\.\s+/, '')
-    .replace(/^\s*>\s?/, '');
-  return { text, align };
-}
-
-function formatMdTimestamp(ms?: number | string): string {
-  if (ms === undefined || ms === null || ms === '' || ms === 0) return '—';
-  const normalized =
-    typeof ms === 'string' && /^\d+$/.test(ms.trim()) ? Number(ms.trim()) : ms;
-  const d = new Date(normalized);
-  if (Number.isNaN(d.getTime())) return '—';
-  const now = new Date();
-  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  const startOfTarget = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
-  const diffDays = Math.round((startOfToday - startOfTarget) / 86400000);
-  if (diffDays === 0) return '今天';
-  if (diffDays === 1) return '昨天';
-  if (d.getFullYear() === now.getFullYear()) {
-    return `${d.getMonth() + 1}月${d.getDate()}日`;
-  }
-  return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`;
-}
-
-/** 轻量解析 Markdown 顶部 YAML Frontmatter 键值对供「文档属性」区展示 */
-function parseMarkdownFrontmatter(raw: string): Array<{ key: string; value: string }> {
-  const m = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(raw);
-  if (!m || !m[1]) return [];
-  const items: Array<{ key: string; value: string }> = [];
-  for (const line of m[1].split(/\r?\n/)) {
-    const kv = /^([A-Za-z0-9_\-\u4e00-\u9fff]+)\s*:\s*(.*)$/.exec(line.trim());
-    if (kv && kv[1]) {
-      items.push({ key: kv[1], value: (kv[2] ?? '').trim().replace(/^["']|["']$/g, '') });
-    }
-  }
-  return items;
-}
+    return next;
+  },
+  provide: (f) => EditorView.decorations.from(f),
+});
 
 export function MarkdownEditor({
   relativePath,
@@ -458,6 +267,8 @@ export function MarkdownEditor({
   insertMediaRequest,
 }: MarkdownEditorProps) {
   const [uploading, setUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<{ current: number; total: number; fileName: string } | null>(null);
+  const [uploadError, setUploadError] = useState<string | null>(null);
   const [docTitleStyle, setDocTitleStyle] = useState<'standard' | 'small' | 'hidden'>(() => {
     const raw = document.documentElement.dataset.docTitleStyle;
     return raw === 'small' || raw === 'hidden' ? raw : 'standard';
@@ -686,6 +497,22 @@ export function MarkdownEditor({
       run: (v, f, t) => applySlashSnippet(v, f, t, '### '),
     },
     {
+      id: 'h4',
+      group: 'basic',
+      title: '四级标题',
+      keywords: ['h4', 'heading', '标题', '四级'],
+      icon: Heading4,
+      run: (v, f, t) => applySlashSnippet(v, f, t, '#### '),
+    },
+    {
+      id: 'h5',
+      group: 'basic',
+      title: '五级标题',
+      keywords: ['h5', 'heading', '标题', '五级'],
+      icon: Heading5,
+      run: (v, f, t) => applySlashSnippet(v, f, t, '##### '),
+    },
+    {
       id: 'bullet',
       group: 'basic',
       title: '无序列表',
@@ -724,6 +551,22 @@ export function MarkdownEditor({
       keywords: ['hr', 'divider', '分割线'],
       icon: Minus,
       run: (v, f, t) => applySlashSnippet(v, f, t, '---\n'),
+    },
+    {
+      id: 'highlightBlock',
+      group: 'basic',
+      title: '高亮块',
+      keywords: ['highlight', 'callout', 'note', '高亮', '高亮块', '卡片'],
+      icon: Highlighter,
+      run: (v, f, t) => applySlashSnippet(v, f, t, '> [!NOTE]\n> '),
+    },
+    {
+      id: 'link',
+      group: 'basic',
+      title: '超链接',
+      keywords: ['link', 'url', 'href', '链接', '超链接'],
+      icon: Link2,
+      run: (v, f, t) => applySlashSnippet(v, f, t, '[链接](https://)', 1),
     },
     // 常用（图标 + 文字）
     {
@@ -855,12 +698,34 @@ export function MarkdownEditor({
   const handleUploadFiles = async (files: File[], preferredKind?: 'image' | 'video' | 'file') => {
     if (lockedRef.current) return;
     const MAX_UPLOAD_BYTES = 200 * 1024 * 1024;
-    const validFiles = files.filter((f) => f.size > 0 && f.size <= MAX_UPLOAD_BYTES);
+    const rejected: string[] = [];
+    const validFiles: File[] = [];
+    for (const f of files) {
+      if (f.size <= 0) {
+        rejected.push(`「${f.name || '未命名文件'}」为空文件（0 字节）`);
+      } else if (f.size > MAX_UPLOAD_BYTES) {
+        rejected.push(`「${f.name || '未命名文件'}」超过 200MB 上限`);
+      } else {
+        validFiles.push(f);
+      }
+    }
+    if (rejected.length > 0) {
+      setUploadError(rejected.join('；'));
+    } else {
+      setUploadError(null);
+    }
     if (validFiles.length === 0) return;
+
     const originPath = callbacksRef.current.relativePath;
     setUploading(true);
     try {
-      for (const file of validFiles) {
+      for (let i = 0; i < validFiles.length; i += 1) {
+        const file = validFiles[i]!;
+        setUploadProgress({
+          current: i + 1,
+          total: validFiles.length,
+          fileName: file.name || `file_${Date.now()}`,
+        });
         const bytesBase64 = await fileToBase64(file);
         const assetSubPath = await callbacksRef.current.onUploadAsset({
           fileName: file.name || `file_${Date.now()}`,
@@ -907,10 +772,11 @@ export function MarkdownEditor({
           }
         }
       }
-    } catch {
-      // ignore failed upload without leaving uploading stuck
+    } catch (err) {
+      setUploadError(`附件上传失败：${err instanceof Error ? err.message : String(err)}`);
     } finally {
       setUploading(false);
+      setUploadProgress(null);
     }
   };
 
@@ -988,9 +854,31 @@ export function MarkdownEditor({
     const safeIdx = ((idx % hits.length) + hits.length) % hits.length;
     const target = hits[safeIdx]!;
     setFindMatchIndex(safeIdx);
+    const effects = view.state.field(findHighlightField, false)
+      ? [setFindHighlightEffect.of({ matches: hits, activeIndex: safeIdx })]
+      : [];
     view.dispatch({
       selection: { anchor: target.from, head: target.to },
-      effects: EditorView.scrollIntoView(target.from, { y: 'center' }),
+      effects,
+    });
+    window.requestAnimationFrame(() => {
+      const host = editorHostRef.current;
+      const activeEl = host?.querySelector('.sedge-find-match-active') as HTMLElement | null;
+      if (activeEl) {
+        activeEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        return;
+      }
+      const viewport = scrollViewportRef.current;
+      if (!viewport) return;
+      try {
+        const coords = view.coordsAtPos(target.from);
+        if (!coords) return;
+        const vpRect = viewport.getBoundingClientRect();
+        const nextTop = viewport.scrollTop + (coords.top - vpRect.top) - vpRect.height / 2;
+        viewport.scrollTo({ top: Math.max(0, nextTop), behavior: 'smooth' });
+      } catch {
+        // ignore invalid pos
+      }
     });
   };
 
@@ -1005,6 +893,18 @@ export function MarkdownEditor({
     setFindMatchIndex((prev) => (hits.length === 0 ? 0 : Math.min(prev, hits.length - 1)));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [findBarOpen, findQuery, findCaseSensitive, content]);
+
+  // 将查找匹配项同步到 CodeMirror 装饰层，高亮所有匹配项与当前激活项
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view || !view.state.field(findHighlightField, false)) return;
+    view.dispatch({
+      effects: setFindHighlightEffect.of({
+        matches: findBarOpen ? findMatches : [],
+        activeIndex: findMatchIndex,
+      }),
+    });
+  }, [findBarOpen, findMatches, findMatchIndex]);
 
   const handleMdReplaceCurrent = () => {
     const view = viewRef.current;
@@ -1069,6 +969,7 @@ export function MarkdownEditor({
           }),
           // 输入「·」+ 空格 或 「•」+ 空格，立即自动转为无序列表 "- " 并实时渲染圆点
           EditorView.inputHandler.of((view, from, to, text) => {
+            if (view.composing) return false;
             if (from !== to) return false;
             const line = view.state.doc.lineAt(from);
             const before = line.text.slice(0, from - line.from);
@@ -1096,12 +997,15 @@ export function MarkdownEditor({
             onOpenLink: (target) => callbacksRef.current.onOpenLink(target),
             resolveAssetUrl: resolveRawImageRef,
           }),
+          createMarkdownBlockPreviewField(),
+          findHighlightField,
           // 最高优先级拦截快速插入菜单的回车、上下方向键与 Esc，避免被默认换行吞掉
           Prec.highest(
             keymap.of([
               {
                 key: 'Enter',
                 run: (view) => {
+                  if (view.composing) return false;
                   const popup = slashPopupRef.current;
                   if (!popup) return false;
                   const items = slashCommandsRef.current(popup.query);
@@ -1114,7 +1018,8 @@ export function MarkdownEditor({
               },
               {
                 key: 'ArrowDown',
-                run: () => {
+                run: (view) => {
+                  if (view.composing) return false;
                   const popup = slashPopupRef.current;
                   if (!popup) return false;
                   const items = slashCommandsRef.current(popup.query);
@@ -1129,7 +1034,8 @@ export function MarkdownEditor({
               },
               {
                 key: 'ArrowUp',
-                run: () => {
+                run: (view) => {
+                  if (view.composing) return false;
                   const popup = slashPopupRef.current;
                   if (!popup) return false;
                   const items = slashCommandsRef.current(popup.query);
@@ -1144,7 +1050,8 @@ export function MarkdownEditor({
               },
               {
                 key: 'ArrowLeft',
-                run: () => {
+                run: (view) => {
+                  if (view.composing) return false;
                   const popup = slashPopupRef.current;
                   if (!popup) return false;
                   const items = slashCommandsRef.current(popup.query);
@@ -1159,7 +1066,8 @@ export function MarkdownEditor({
               },
               {
                 key: 'ArrowRight',
-                run: () => {
+                run: (view) => {
+                  if (view.composing) return false;
                   const popup = slashPopupRef.current;
                   if (!popup) return false;
                   const items = slashCommandsRef.current(popup.query);
@@ -1174,7 +1082,8 @@ export function MarkdownEditor({
               },
               {
                 key: 'Escape',
-                run: () => {
+                run: (view) => {
+                  if (view.composing) return false;
                   if (!slashPopupRef.current) return false;
                   setSlashPopup(null);
                   return true;
@@ -1297,8 +1206,11 @@ export function MarkdownEditor({
               }
               const line = update.state.doc.lineAt(sel.from);
               const textBefore = line.text.slice(0, sel.from - line.from);
-              // 支持英文 / 和中文顿号 、 触发快速插入菜单
+              // 支持英文 / 和中文顿号 、 触发快速插入菜单；若仍在组合输入但刚敲出单独的 / 或 、 也允许触发
               const slashMatch = /(?:^|\s)[/、]([^\s/、]*)$/.exec(textBefore);
+              if (update.view.composing && !(slashMatch && slashMatch[1] === '')) {
+                return;
+              }
               if (!slashMatch) {
                 setSlashPopup(null);
                 return;
@@ -1310,20 +1222,29 @@ export function MarkdownEditor({
                 return;
               }
               const hostRect = hostEl.getBoundingClientRect();
+              const vpRect = scrollViewportRef.current?.getBoundingClientRect() ?? hostRect;
               const tokenLen = /^\s/.test(slashMatch[0]) ? slashMatch[0].length - 1 : slashMatch[0].length;
-              const rawTop = coords.bottom - hostRect.top + 6;
-              const popupHeight = 296;
+              const spaceBelow = vpRect.bottom - coords.bottom - 12;
+              const spaceAbove = coords.top - vpRect.top - 12;
+              const placement: 'bottom' | 'top' =
+                spaceBelow < 292 && spaceAbove > spaceBelow ? 'top' : 'bottom';
+              const maxHeight = Math.max(
+                120,
+                Math.min(288, Math.floor(placement === 'top' ? spaceAbove : spaceBelow))
+              );
               const top =
-                rawTop + popupHeight > hostRect.height
-                  ? Math.max(8, coords.top - hostRect.top - popupHeight - 6)
-                  : rawTop;
-              const left = Math.max(12, Math.min(coords.left - hostRect.left, Math.max(12, hostRect.width - 272)));
+                placement === 'top'
+                  ? coords.top - hostRect.top - 6
+                  : coords.bottom - hostRect.top + 6;
+              const left = Math.max(12, Math.min(coords.left - hostRect.left, Math.max(12, hostRect.width - 292)));
               setSlashPopup({
                 from: sel.from - tokenLen,
                 to: sel.from,
                 query: slashMatch[1]!.trim().toLowerCase(),
                 top,
                 left,
+                placement,
+                maxHeight,
               });
               setSlashIndex(0);
             }
@@ -1591,7 +1512,7 @@ export function MarkdownEditor({
     view.focus();
   };
 
-  const alignCurrentBlock = (align: 'left' | 'center' | 'right') => {
+  const alignCurrentBlock = (align: 'left' | 'center' | 'right' | 'justify') => {
     const view = viewRef.current;
     closeCtxMenu();
     if (!view) return;
@@ -1601,7 +1522,7 @@ export function MarkdownEditor({
     const changes: Array<{ from: number; to: number; insert: string }> = [];
     for (let l = startLine; l <= endLine; l += 1) {
       const line = view.state.doc.line(l);
-      const raw = line.text.replace(/^<(div|p)\s+align="(?:left|center|right)">(.*)<\/\1>$/i, '$2');
+      const raw = line.text.replace(/^<(div|p)\s+align="(?:left|center|right|justify)">(.*)<\/\1>$/i, '$2');
       const next = align === 'left' ? raw : `<div align="${align}">${raw}</div>`;
       changes.push({ from: line.from, to: line.to, insert: next });
     }
@@ -1650,6 +1571,33 @@ export function MarkdownEditor({
 
   return (
     <div style={pageMaxWidthStyle} className="flex min-h-0 flex-1 flex-col overflow-hidden">
+      {(uploading || uploadError) && (
+        <div
+          className={`flex shrink-0 items-center justify-between gap-2 border-b px-4 py-1.5 text-[12px] ${
+            uploadError
+              ? 'border-[var(--danger)]/30 bg-[var(--danger)]/10 text-[var(--danger)]'
+              : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--fg-secondary)]'
+          }`}
+          role={uploadError ? 'alert' : 'status'}
+        >
+          <span className="truncate">
+            {uploadError
+              ? uploadError
+              : uploadProgress
+              ? `正在上传附件 (${uploadProgress.current}/${uploadProgress.total})：${uploadProgress.fileName}`
+              : '正在上传附件…'}
+          </span>
+          {uploadError && (
+            <button
+              type="button"
+              onClick={() => setUploadError(null)}
+              className="shrink-0 rounded px-1.5 py-0.5 text-[11px] hover:bg-black/5 dark:hover:bg-white/10"
+            >
+              关闭
+            </button>
+          )}
+        </div>
+      )}
       {/* 隐藏的视频与通用文件选择器 */}
       <input
         ref={videoInputRef}
@@ -1684,103 +1632,134 @@ export function MarkdownEditor({
         {/* 页内查找与替换浮层 */}
         {findBarOpen && (
           <div
+            role="dialog"
+            aria-label="查找与替换"
             onKeyDown={(e) => {
               if (e.key === 'Escape') {
                 e.stopPropagation();
                 setFindBarOpen(false);
               }
             }}
-            className="absolute right-12 top-2.5 z-40 w-[340px] rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-2 font-[family-name:var(--font-ui)] text-[12.5px] shadow-[var(--shadow-xl)]"
+            className="absolute right-6 top-3 z-40 w-[372px] rounded-[10px] border border-[var(--border-default)] bg-[var(--bg-elevated)]/95 p-2 font-[family-name:var(--font-ui)] shadow-[var(--shadow-lg)] backdrop-blur-md"
           >
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
+                aria-label={showReplaceRow ? '收起替换' : '展开替换'}
                 title={showReplaceRow ? '收起替换' : '展开替换'}
                 onClick={() => setShowReplaceRow((v) => !v)}
-                className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--fg-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
+                className="flex h-[30px] w-6 shrink-0 items-center justify-center rounded-md text-[var(--fg-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
               >
-                {showReplaceRow ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+                {showReplaceRow ? (
+                  <ChevronDown className="h-3.5 w-3.5" />
+                ) : (
+                  <ChevronRight className="h-3.5 w-3.5" />
+                )}
               </button>
               <div className="relative flex min-w-0 flex-1 items-center">
-                <Search className="pointer-events-none absolute left-2 h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                <Search className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                 <input
                   ref={findInputRef}
                   type="text"
                   value={findQuery}
                   onChange={(e) => setFindQuery(e.target.value)}
                   onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                     if (e.key === 'Enter') {
                       e.preventDefault();
-                      selectMdMatch(findMatches, e.shiftKey ? findMatchIndex - 1 : findMatchIndex + 1);
+                      selectMdMatch(
+                        findMatches,
+                        e.shiftKey ? findMatchIndex - 1 : findMatchIndex + 1
+                      );
                     }
                   }}
-                  placeholder="查找当前页面…"
-                  className="h-7 w-full rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] pl-7 pr-14 text-[12.5px] text-[var(--fg-primary)] outline-none focus:border-[var(--accent)]"
+                  placeholder="查找"
+                  className="h-[30px] w-full rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] pl-8 pr-[72px] text-[13px] leading-none text-[var(--fg-primary)] placeholder:text-[var(--fg-muted)]/75 outline-none transition-all focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/15"
                 />
-                <span className="pointer-events-none absolute right-2 text-[11px] text-[var(--fg-muted)]">
-                  {findQuery ? (findMatches.length > 0 ? `${findMatchIndex + 1}/${findMatches.length}` : '0/0') : ''}
-                </span>
+                <div className="absolute right-1 flex items-center gap-1">
+                  {findQuery && (
+                    <span
+                      className={`pointer-events-none select-none px-1 text-[11px] font-medium tabular-nums leading-none ${
+                        findMatches.length === 0
+                          ? 'text-[var(--danger)]'
+                          : 'text-[var(--fg-muted)]'
+                      }`}
+                    >
+                      {findMatches.length > 0
+                        ? `${findMatchIndex + 1}/${findMatches.length}`
+                        : '0/0'}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    aria-label="区分大小写"
+                    aria-pressed={findCaseSensitive}
+                    title="区分大小写"
+                    onClick={() => setFindCaseSensitive((v) => !v)}
+                    className={`flex h-5 w-5 shrink-0 items-center justify-center rounded transition-colors cursor-pointer ${
+                      findCaseSensitive
+                        ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                        : 'text-[var(--fg-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
+                    }`}
+                  >
+                    <CaseSensitive className="h-3.5 w-3.5" />
+                  </button>
+                </div>
               </div>
-              <button
-                type="button"
-                title="区分大小写"
-                onClick={() => setFindCaseSensitive((v) => !v)}
-                className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md cursor-pointer ${
-                  findCaseSensitive
-                    ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-                    : 'text-[var(--fg-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
-                }`}
-              >
-                <CaseSensitive className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                title="上一处 (Shift+Enter)"
-                disabled={findMatches.length === 0}
-                onClick={() => selectMdMatch(findMatches, findMatchIndex - 1)}
-                className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--fg-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] disabled:opacity-40 cursor-pointer"
-              >
-                <ChevronUp className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                title="下一处 (Enter)"
-                disabled={findMatches.length === 0}
-                onClick={() => selectMdMatch(findMatches, findMatchIndex + 1)}
-                className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--fg-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] disabled:opacity-40 cursor-pointer"
-              >
-                <ChevronDown className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                title="关闭 (Esc)"
-                onClick={() => setFindBarOpen(false)}
-                className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--fg-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
+              <div className="flex shrink-0 items-center gap-0.5 border-l border-[var(--border-subtle)] pl-1">
+                <button
+                  type="button"
+                  aria-label="上一处"
+                  title="上一处 (Shift+Enter)"
+                  disabled={findMatches.length === 0}
+                  onClick={() => selectMdMatch(findMatches, findMatchIndex - 1)}
+                  className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--fg-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:bg-transparent cursor-pointer"
+                >
+                  <ChevronUp className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="下一处"
+                  title="下一处 (Enter)"
+                  disabled={findMatches.length === 0}
+                  onClick={() => selectMdMatch(findMatches, findMatchIndex + 1)}
+                  className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--fg-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:bg-transparent cursor-pointer"
+                >
+                  <ChevronDown className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="关闭查找"
+                  title="关闭 (Esc)"
+                  onClick={() => setFindBarOpen(false)}
+                  className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--fg-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
             </div>
             {showReplaceRow && (
-              <div className="mt-1.5 flex items-center gap-1.5 pl-7">
+              <div className="mt-1.5 flex items-center gap-1.5 pl-[30px]">
                 <input
                   type="text"
                   value={replaceQuery}
                   disabled={locked}
                   onChange={(e) => setReplaceQuery(e.target.value)}
                   onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                     if (e.key === 'Enter') {
                       e.preventDefault();
                       handleMdReplaceCurrent();
                     }
                   }}
-                  placeholder={locked ? '页面已锁定，无法替换' : '替换为…'}
-                  className="h-7 min-w-0 flex-1 rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] px-2 text-[12.5px] text-[var(--fg-primary)] outline-none focus:border-[var(--accent)] disabled:opacity-50"
+                  placeholder={locked ? '页面已锁定，无法替换' : '替换为'}
+                  className="h-[30px] min-w-0 flex-1 rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 text-[13px] leading-none text-[var(--fg-primary)] placeholder:text-[var(--fg-muted)]/75 outline-none transition-all focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/15 disabled:cursor-not-allowed disabled:opacity-50"
                 />
                 <button
                   type="button"
                   disabled={locked || findMatches.length === 0}
                   onClick={handleMdReplaceCurrent}
-                  className="h-7 shrink-0 rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] px-2 text-[11.5px] text-[var(--fg-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-40 cursor-pointer"
+                  className="h-[30px] shrink-0 rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 text-[12px] font-medium text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-[var(--bg-surface)] cursor-pointer"
                 >
                   替换
                 </button>
@@ -1788,7 +1767,7 @@ export function MarkdownEditor({
                   type="button"
                   disabled={locked || findMatches.length === 0}
                   onClick={handleMdReplaceAll}
-                  className="h-7 shrink-0 rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] px-2 text-[11.5px] text-[var(--fg-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-40 cursor-pointer"
+                  className="h-[30px] shrink-0 rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 text-[12px] font-medium text-[var(--fg-primary)] transition-colors hover:border-[var(--accent)]/40 hover:bg-[var(--accent-soft)] hover:text-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-[var(--border-default)] disabled:hover:bg-[var(--bg-surface)] disabled:hover:text-[var(--fg-primary)] cursor-pointer"
                 >
                   全部
                 </button>
@@ -1818,6 +1797,7 @@ export function MarkdownEditor({
                 onChange={(e) => setTitleDraft(e.target.value)}
                 onBlur={commitTitleRename}
                 onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                   if (e.key === 'Enter') {
                     e.preventDefault();
                     commitTitleRename();
@@ -1937,11 +1917,18 @@ export function MarkdownEditor({
             .filter((entry) => entry.cmd.group === 'common');
           return (
             <div
-              style={{ top: `${slashPopup.top}px`, left: `${slashPopup.left}px` }}
+              style={{
+                top: `${slashPopup.top}px`,
+                left: `${slashPopup.left}px`,
+                ...(slashPopup.placement === 'top' ? { transform: 'translateY(-100%)' } : {}),
+              }}
               onMouseDown={(e) => e.preventDefault()}
-              className="absolute z-30 w-56 overflow-hidden rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 font-[family-name:var(--font-ui)] text-xs text-[var(--fg-primary)] shadow-[var(--shadow-xl)]"
+              className="absolute z-30 w-[280px] overflow-hidden rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 font-[family-name:var(--font-ui)] text-xs text-[var(--fg-primary)] shadow-[var(--shadow-xl)]"
             >
-              <div className="sedge-scroll max-h-72 overflow-y-auto">
+              <div
+                style={{ maxHeight: `${slashPopup.maxHeight}px` }}
+                className="sedge-scroll overflow-y-auto"
+              >
                 {filtered.length === 0 ? (
                   <div className="px-2 py-3 text-center text-[var(--fg-muted)]">无匹配的块命令</div>
                 ) : (
@@ -1951,7 +1938,7 @@ export function MarkdownEditor({
                         <div className="px-1.5 pb-1 pt-0.5 text-[11px] font-medium text-[var(--fg-muted)]">
                           基础
                         </div>
-                        <div className="grid grid-cols-4 gap-1">
+                        <div className="grid grid-cols-6 gap-1">
                           {basicItems.map(({ cmd, flatIdx }) => {
                             const Icon = cmd.icon;
                             return (
@@ -1971,13 +1958,13 @@ export function MarkdownEditor({
                                   const view = viewRef.current;
                                   if (view) cmd.run(view, slashPopup.from, slashPopup.to);
                                 }}
-                                className={`flex h-8 w-full items-center justify-center rounded-md transition-colors cursor-pointer ${
+                                className={`flex h-9 w-full items-center justify-center rounded-lg transition-colors cursor-pointer ${
                                   flatIdx === activeIdx
                                     ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
                                     : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
                                 }`}
                               >
-                                <Icon className="h-4 w-4" />
+                                <Icon className="h-[19px] w-[19px]" strokeWidth={2.2} />
                               </button>
                             );
                           })}
@@ -2049,7 +2036,7 @@ export function MarkdownEditor({
                   onClick={handleCopy}
                   className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                 >
-                  <Copy className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                  <Copy className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                   <span className="flex-1">复制</span>
                   <span className="text-[10.5px] text-[var(--fg-muted)]">Ctrl+C</span>
                 </button>
@@ -2058,7 +2045,7 @@ export function MarkdownEditor({
                   onClick={handleCut}
                   className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                 >
-                  <Scissors className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                  <Scissors className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                   <span className="flex-1">剪切</span>
                   <span className="text-[10.5px] text-[var(--fg-muted)]">Ctrl+X</span>
                 </button>
@@ -2071,7 +2058,7 @@ export function MarkdownEditor({
                 onClick={() => void handlePaste()}
                 className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
               >
-                <ClipboardPaste className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                <ClipboardPaste className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                 <span className="flex-1">粘贴</span>
                 <span className="text-[10.5px] text-[var(--fg-muted)]">Ctrl+V</span>
               </button>
@@ -2082,7 +2069,7 @@ export function MarkdownEditor({
               onClick={handleSelectAll}
               className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
             >
-              <TextSelect className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+              <TextSelect className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
               <span className="flex-1">全选</span>
               <span className="text-[10.5px] text-[var(--fg-muted)]">Ctrl+A</span>
             </button>
@@ -2099,7 +2086,7 @@ export function MarkdownEditor({
                 onClick={() => setActiveSubmenu((v) => (v === 'insert' ? null : 'insert'))}
                 className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
               >
-                <PlusSquare className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                <PlusSquare className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                 <span className="flex-1">插入</span>
                 <ChevronRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
               </button>
@@ -2118,7 +2105,7 @@ export function MarkdownEditor({
                       }}
                       className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                     >
-                      <ImagePlus className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                      <ImagePlus className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                       图片
                     </button>
                   )}
@@ -2130,7 +2117,7 @@ export function MarkdownEditor({
                     }}
                     className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                   >
-                    <FileVideo className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                    <FileVideo className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                     视频
                   </button>
                   <button
@@ -2141,7 +2128,7 @@ export function MarkdownEditor({
                     }}
                     className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                   >
-                    <Paperclip className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                    <Paperclip className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                     文件
                   </button>
                   <button
@@ -2149,7 +2136,7 @@ export function MarkdownEditor({
                     onClick={() => insertSnippet('[[', 2)}
                     className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                   >
-                    <Link2 className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                    <Link2 className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                     双向链接
                   </button>
                   <button
@@ -2161,7 +2148,7 @@ export function MarkdownEditor({
                     }
                     className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                   >
-                    <TableIcon className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                    <TableIcon className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                     表格
                   </button>
                   <button
@@ -2169,7 +2156,7 @@ export function MarkdownEditor({
                     onClick={() => insertSnippet('\n```\n\n```\n', 5)}
                     className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                   >
-                    <Code2 className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                    <Code2 className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                     代码块
                   </button>
                   <button
@@ -2177,7 +2164,7 @@ export function MarkdownEditor({
                     onClick={() => insertSnippet('\n---\n')}
                     className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                   >
-                    <Minus className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                    <Minus className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                     分割线
                   </button>
                   <button
@@ -2185,7 +2172,7 @@ export function MarkdownEditor({
                     onClick={() => insertSnippet('$E = mc^2$', 9)}
                     className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                   >
-                    <Sigma className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                    <Sigma className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                     数学公式
                   </button>
                   <button
@@ -2193,7 +2180,7 @@ export function MarkdownEditor({
                     onClick={() => insertSnippet('\n> [!NOTE] 提示\n> 在此输入提示内容\n')}
                     className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                   >
-                    <Info className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                    <Info className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                     提示框
                   </button>
                 </div>
@@ -2210,7 +2197,7 @@ export function MarkdownEditor({
                 onClick={() => setActiveSubmenu((v) => (v === 'convert' ? null : 'convert'))}
                 className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
               >
-                <Repeat2 className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                <Repeat2 className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                 <span className="flex-1">转换为</span>
                 <ChevronRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
               </button>
@@ -2223,7 +2210,7 @@ export function MarkdownEditor({
                     onClick={() => convertCurrentBlock('paragraph')}
                     className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                   >
-                    <Pilcrow className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                    <Pilcrow className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                     正文段落
                   </button>
                   <button
@@ -2231,7 +2218,7 @@ export function MarkdownEditor({
                     onClick={() => convertCurrentBlock('h1')}
                     className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                   >
-                    <Heading1 className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                    <Heading1 className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                     一级标题
                   </button>
                   <button
@@ -2239,7 +2226,7 @@ export function MarkdownEditor({
                     onClick={() => convertCurrentBlock('h2')}
                     className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                   >
-                    <Heading2 className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                    <Heading2 className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                     二级标题
                   </button>
                   <button
@@ -2247,7 +2234,7 @@ export function MarkdownEditor({
                     onClick={() => convertCurrentBlock('h3')}
                     className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                   >
-                    <Heading3 className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                    <Heading3 className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                     三级标题
                   </button>
                   <div className="my-1 h-px bg-[var(--border-subtle)]" />
@@ -2256,7 +2243,7 @@ export function MarkdownEditor({
                     onClick={() => convertCurrentBlock('bullet')}
                     className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                   >
-                    <List className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                    <List className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                     无序列表
                   </button>
                   <button
@@ -2264,7 +2251,7 @@ export function MarkdownEditor({
                     onClick={() => convertCurrentBlock('ordered')}
                     className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                   >
-                    <ListOrdered className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                    <ListOrdered className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                     有序列表
                   </button>
                   <button
@@ -2272,7 +2259,7 @@ export function MarkdownEditor({
                     onClick={() => convertCurrentBlock('task')}
                     className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                   >
-                    <CheckSquare className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                    <CheckSquare className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                     待办清单
                   </button>
                   <button
@@ -2280,7 +2267,7 @@ export function MarkdownEditor({
                     onClick={() => convertCurrentBlock('quote')}
                     className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                   >
-                    <Quote className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                    <Quote className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                     引用块
                   </button>
                   <button
@@ -2288,7 +2275,7 @@ export function MarkdownEditor({
                     onClick={() => convertCurrentBlock('code')}
                     className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                   >
-                    <Code2 className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                    <Code2 className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                     代码块
                   </button>
                 </div>
@@ -2305,7 +2292,7 @@ export function MarkdownEditor({
                 onClick={() => setActiveSubmenu((v) => (v === 'align' ? null : 'align'))}
                 className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
               >
-                <AlignLeft className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                <AlignLeft className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                 <span className="flex-1">对齐</span>
                 <ChevronRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
               </button>
@@ -2318,7 +2305,7 @@ export function MarkdownEditor({
                     onClick={() => alignCurrentBlock('left')}
                     className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                   >
-                    <AlignLeft className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                    <AlignLeft className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                     左对齐
                   </button>
                   <button
@@ -2326,7 +2313,7 @@ export function MarkdownEditor({
                     onClick={() => alignCurrentBlock('center')}
                     className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                   >
-                    <AlignCenter className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                    <AlignCenter className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                     居中对齐
                   </button>
                   <button
@@ -2334,8 +2321,16 @@ export function MarkdownEditor({
                     onClick={() => alignCurrentBlock('right')}
                     className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                   >
-                    <AlignRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                    <AlignRight className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                     右对齐
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => alignCurrentBlock('justify')}
+                    className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                  >
+                    <AlignJustify className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                    两端对齐
                   </button>
                 </div>
               )}
@@ -2349,7 +2344,7 @@ export function MarkdownEditor({
               onClick={() => moveCurrentLine(-1)}
               className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] disabled:opacity-40 cursor-pointer"
             >
-              <ArrowUp className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+              <ArrowUp className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
               上移块
             </button>
             <button
@@ -2358,7 +2353,7 @@ export function MarkdownEditor({
               onClick={() => moveCurrentLine(1)}
               className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] disabled:opacity-40 cursor-pointer"
             >
-              <ArrowDown className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+              <ArrowDown className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
               下移块
             </button>
           </div>

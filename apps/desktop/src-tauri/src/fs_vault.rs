@@ -159,6 +159,43 @@ pub fn notes_root(vault_root: &Path) -> PathBuf {
     vault_root.join(NOTES_DIR)
 }
 
+/// 在基准目录下安全解析相对路径，拒绝符号链接/Junction 与路径逃逸
+pub fn safe_resolve_under(base: &Path, rel: &str) -> Result<PathBuf, String> {
+    let clean = normalize_non_empty_rel_path(rel)?;
+    let target = base.join(&clean);
+
+    // 逐段检查已存在路径是否为符号链接（防 symlink/junction 逃逸）
+    let mut cur = base.to_path_buf();
+    for seg in clean.split('/') {
+        cur.push(seg);
+        if let Ok(meta) = fs::symlink_metadata(&cur) {
+            if meta.file_type().is_symlink() {
+                return Err(format!("安全校验失败：拒绝访问符号链接路径 ({})", clean));
+            }
+        }
+    }
+
+    // 若 base 已存在，核验目标或其最近已存在父目录的 canonicalize 前缀是否严格落在 base 内
+    if let Ok(base_canon) = fs::canonicalize(base) {
+        let mut probe = target.as_path();
+        while !probe.exists() {
+            match probe.parent() {
+                Some(p) => probe = p,
+                None => break,
+            }
+        }
+        if probe.exists() {
+            if let Ok(probe_canon) = fs::canonicalize(probe) {
+                if !probe_canon.starts_with(&base_canon) {
+                    return Err(format!("安全校验失败：路径超出工作空间根目录 ({})", clean));
+                }
+            }
+        }
+    }
+
+    Ok(target)
+}
+
 pub fn config_root(vault_root: &Path) -> PathBuf {
     vault_root.join(WORKSPACE_SYS_DIR).join("config")
 }
@@ -509,7 +546,7 @@ fn build_tree_recursive(notes_base: &Path, dir: &Path) -> Result<Vec<WorkspaceNo
 
 pub fn read_document_text(root_path: &Path, relative_path: &str) -> Result<String, String> {
     let clean = normalize_non_empty_rel_path(relative_path)?;
-    let full = notes_root(root_path).join(&clean);
+    let full = safe_resolve_under(&notes_root(root_path), &clean)?;
     if clean.to_lowercase().ends_with(".table") {
         let schema_path = full.join("schema.json");
         let schema_raw = fs::read_to_string(&schema_path)
@@ -529,13 +566,35 @@ pub fn read_document_text(root_path: &Path, relative_path: &str) -> Result<Strin
     fs::read_to_string(&full).map_err(|e| format!("读取文件失败 ({}): {}", clean, e))
 }
 
+pub(crate) fn compute_content_sha256(content: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(content.as_bytes());
+    let digest = hasher.finalize();
+    let mut hex = String::with_capacity(digest.len() * 2);
+    for byte in digest {
+        use std::fmt::Write;
+        let _ = write!(&mut hex, "{:02x}", byte);
+    }
+    hex
+}
+
 pub fn write_document_text(
     root_path: &Path,
     relative_path: &str,
     content: &str,
 ) -> Result<WriteDocumentResult, String> {
+    write_document_text_checked(root_path, relative_path, content, None)
+}
+
+pub fn write_document_text_checked(
+    root_path: &Path,
+    relative_path: &str,
+    content: &str,
+    expected_hash: Option<&str>,
+) -> Result<WriteDocumentResult, String> {
     let clean = normalize_non_empty_rel_path(relative_path)?;
-    let full = notes_root(root_path).join(&clean);
+    let full = safe_resolve_under(&notes_root(root_path), &clean)?;
 
     if clean.to_lowercase().ends_with(".table") {
         let parsed = serde_json::from_str::<serde_json::Value>(content)
@@ -560,12 +619,30 @@ pub fn write_document_text(
         }
         return Ok(WriteDocumentResult {
             updated_at_ms: now_ms(),
+            content_hash: Some(compute_content_sha256(content)),
         });
+    }
+
+    // 乐观并发校验：调用方提供 expected_hash 时，先核对当前磁盘文件哈希防止静默覆盖外部修改
+    if let Some(expected) = expected_hash {
+        let expected_trimmed = expected.trim();
+        if !expected_trimmed.is_empty() && full.exists() && full.is_file() {
+            let current_disk = fs::read_to_string(&full)
+                .map_err(|e| format!("保存前校验磁盘文件失败 ({}): {}", clean, e))?;
+            let current_hash = compute_content_sha256(&current_disk);
+            if !current_hash.eq_ignore_ascii_case(expected_trimmed) {
+                return Err(format!(
+                    "CONFLICT: 文件「{}」已在外部被修改，为防止覆盖已拒绝自动保存",
+                    clean
+                ));
+            }
+        }
     }
 
     write_atomic(&full, content.as_bytes())?;
     Ok(WriteDocumentResult {
         updated_at_ms: now_ms(),
+        content_hash: Some(compute_content_sha256(content)),
     })
 }
 
@@ -981,8 +1058,78 @@ where
     let mut out = String::with_capacity(content.len());
     let bytes = content.as_bytes();
     let mut i = 0usize;
+    let mut at_line_start = true;
+    let mut fence_marker: Option<(u8, usize)> = None;
+    let mut inline_code_ticks: usize = 0;
+
     while i < bytes.len() {
-        if bytes[i] == b'[' {
+        // 识别行首围栏代码块（``` 或 ~~~）
+        if at_line_start {
+            let mut probe = i;
+            let mut spaces = 0;
+            while probe < bytes.len() && bytes[probe] == b' ' && spaces < 3 {
+                probe += 1;
+                spaces += 1;
+            }
+            if probe < bytes.len() && (bytes[probe] == b'`' || bytes[probe] == b'~') {
+                let marker = bytes[probe];
+                let mut count = 0;
+                while probe + count < bytes.len() && bytes[probe + count] == marker {
+                    count += 1;
+                }
+                if count >= 3 {
+                    match fence_marker {
+                        None => {
+                            fence_marker = Some((marker, count));
+                            inline_code_ticks = 0;
+                        }
+                        Some((m, c)) if m == marker && count >= c => {
+                            fence_marker = None;
+                        }
+                        _ => {}
+                    }
+                    let line_end = content[i..]
+                        .find('\n')
+                        .map(|rel| i + rel + 1)
+                        .unwrap_or(bytes.len());
+                    out.push_str(&content[i..line_end]);
+                    i = line_end;
+                    at_line_start = true;
+                    continue;
+                }
+            }
+        }
+
+        // 围栏代码块内直接透传
+        if fence_marker.is_some() {
+            let line_end = content[i..]
+                .find('\n')
+                .map(|rel| i + rel + 1)
+                .unwrap_or(bytes.len());
+            out.push_str(&content[i..line_end]);
+            i = line_end;
+            at_line_start = true;
+            continue;
+        }
+
+        // 识别行内代码反引号边界
+        if bytes[i] == b'`' {
+            let mut count = 0;
+            while i + count < bytes.len() && bytes[i + count] == b'`' {
+                count += 1;
+            }
+            if inline_code_ticks == 0 {
+                inline_code_ticks = count;
+            } else if inline_code_ticks == count {
+                inline_code_ticks = 0;
+            }
+            out.push_str(&content[i..i + count]);
+            i += count;
+            at_line_start = false;
+            continue;
+        }
+
+        if inline_code_ticks == 0 && bytes[i] == b'[' {
             let is_image = i > 0 && bytes[i - 1] == b'!';
             let is_wikilink = i + 1 < bytes.len() && bytes[i + 1] == b'[';
             if !is_image && !is_wikilink {
@@ -998,6 +1145,7 @@ where
                                     out.push_str(&new_href);
                                     out.push(')');
                                     i = close_paren + 1;
+                                    at_line_start = false;
                                     continue;
                                 }
                             }
@@ -1010,6 +1158,7 @@ where
             break;
         };
         out.push(ch);
+        at_line_start = ch == '\n';
         i += ch.len_utf8();
     }
     out
@@ -1133,12 +1282,19 @@ pub fn move_to_trash(root_path: &Path, relative_path: &str) -> Result<TrashItem,
     fs::create_dir_all(trash_root(root_path)).map_err(|e| e.to_string())?;
     fs::rename(&source, &dest).map_err(|e| format!("移入回收站失败: {}", e))?;
 
+    let icon = if content_kind.as_deref() == Some("document") {
+        read_doc_icon_from_file(&dest)
+    } else {
+        None
+    };
+
     let item = TrashItem {
         trash_id,
         original_relative_path: clean,
         file_name,
         node_type,
         content_kind,
+        icon,
         deleted_at_ms: now_ms(),
     };
 
@@ -1148,13 +1304,35 @@ pub fn move_to_trash(root_path: &Path, relative_path: &str) -> Result<TrashItem,
     Ok(item)
 }
 
+fn read_doc_icon_from_file(path: &Path) -> Option<String> {
+    if !path.is_file() {
+        return None;
+    }
+    let raw = fs::read_to_string(path).ok()?;
+    let val = serde_json::from_str::<serde_json::Value>(&raw).ok()?;
+    val.get("icon")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
 pub fn list_trash(root_path: &Path) -> Result<Vec<TrashItem>, String> {
     let idx_path = trash_root(root_path).join("trash-index.json");
     if !idx_path.exists() {
         return Ok(vec![]);
     }
     let raw = fs::read_to_string(&idx_path).map_err(|e| e.to_string())?;
-    serde_json::from_str(&raw).map_err(|e| format!("读取回收站索引失败: {}", e))
+    let mut items: Vec<TrashItem> =
+        serde_json::from_str(&raw).map_err(|e| format!("读取回收站索引失败: {}", e))?;
+    let root = trash_root(root_path);
+    for item in &mut items {
+        if item.icon.is_none() && item.content_kind.as_deref() == Some("document") {
+            if let Ok(safe_id) = validate_single_segment_id(&item.trash_id) {
+                item.icon = read_doc_icon_from_file(&root.join(safe_id));
+            }
+        }
+    }
+    Ok(items)
 }
 
 fn save_trash_index(root_path: &Path, items: &[TrashItem]) -> Result<(), String> {

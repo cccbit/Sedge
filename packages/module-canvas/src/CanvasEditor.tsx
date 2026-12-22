@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+﻿import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Arrow,
   Circle,
@@ -18,6 +18,7 @@ import {
   ArrowUpRight,
   BringToFront,
   Diamond,
+  Download,
   FileText,
   Frame,
   Grid3x3,
@@ -123,82 +124,10 @@ interface DraftConnectorState {
   startBinding?: { elementId: string; anchor: 'auto' };
   startPoint: CanvasPoint;
   currentPoint: CanvasPoint;
+  hoverTargetId?: string;
 }
 
-function useCanvasAssetImage(
-  assetPath: string,
-  resolveAssetUrl?: (assetSubPath: string) => Promise<string | null>
-): HTMLImageElement | null {
-  const [image, setImage] = useState<HTMLImageElement | null>(null);
-
-  useEffect(() => {
-    let active = true;
-    const subPath = extractAssetSubPathFromRef(assetPath);
-    if (!subPath || !resolveAssetUrl) {
-      setImage(null);
-      return;
-    }
-    void resolveAssetUrl(subPath).then((url) => {
-      if (!active || !url) return;
-      const img = new window.Image();
-      img.crossOrigin = 'anonymous';
-      img.onload = () => {
-        if (active) setImage(img);
-      };
-      img.src = url;
-    });
-    return () => {
-      active = false;
-    };
-  }, [assetPath, resolveAssetUrl]);
-
-  return image;
-}
-
-interface CanvasImageNodeProps {
-  element: Extract<CanvasElement, { type: 'image' }>;
-  resolveAssetUrl?: (assetSubPath: string) => Promise<string | null>;
-  isDark: boolean;
-}
-
-const CanvasImageNode: React.FC<CanvasImageNodeProps> = React.memo(
-  ({ element, resolveAssetUrl, isDark }) => {
-    const img = useCanvasAssetImage(element.assetPath, resolveAssetUrl);
-    if (img) {
-      return (
-        <KonvaImage
-          image={img}
-          width={element.width}
-          height={element.height}
-          cornerRadius={8}
-        />
-      );
-    }
-    return (
-      <Group>
-        <Rect
-          width={element.width}
-          height={element.height}
-          fill={isDark ? '#1E293B' : '#F1F5F9'}
-          stroke={isDark ? '#334155' : '#CBD5E1'}
-          strokeWidth={1.5}
-          cornerRadius={8}
-          dash={[6, 4]}
-        />
-        <KonvaText
-          text={element.fileName ? `图片：${element.fileName}` : '正在加载附件图片…'}
-          width={element.width}
-          height={element.height}
-          align="center"
-          verticalAlign="middle"
-          fontSize={12}
-          fill={isDark ? '#94A3B8' : '#64748B'}
-        />
-      </Group>
-    );
-  }
-);
-CanvasImageNode.displayName = 'CanvasImageNode';
+import { CanvasImageNode } from './CanvasImageNode';
 
 export const CanvasEditor: React.FC<CanvasEditorProps> = ({
   relativePath,
@@ -215,6 +144,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
   const isDark = colorScheme === 'dark';
   const containerRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<Konva.Stage | null>(null);
+  const clipboardRef = useRef<CanvasElement[]>([]);
   const transformerRef = useRef<Konva.Transformer | null>(null);
   const historyRef = useRef<CanvasHistoryStack>(new CanvasHistoryStack(150));
   const lastEmittedRef = useRef<string>('');
@@ -281,12 +211,17 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     return () => ro.disconnect();
   }, []);
 
-  // 同步构建 rbush 空间索引，彻底解决首帧与切换画板后空间索引为空导致画面空白的问题
+  // 同步构建 rbush 空间索引；拖拽期间暂停全量重建，避免每帧卡顿（dragEnd 后自动更新）
+  const spatialIndexRef = useRef<CanvasSpatialIndex | null>(null);
   const spatialIndex = useMemo(() => {
+    if (draggingIds.size > 0 && spatialIndexRef.current) {
+      return spatialIndexRef.current;
+    }
     const idx = new CanvasSpatialIndex();
     idx.rebuild(doc.elements);
+    spatialIndexRef.current = idx;
     return idx;
-  }, [doc.elements]);
+  }, [doc.elements, draggingIds.size]);
 
   const emitDocChange = useCallback(
     (nextDoc: CanvasDocumentV1) => {
@@ -380,7 +315,26 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
             if (changed) nextElements[el.id] = copy;
           }
         }
-        return { ...prev, elements: nextElements };
+        // 同步清理已删除元素对应的 groups，并在成员数 <= 1 时自动解组
+        let nextGroups = prev.groups;
+        if (prev.groups) {
+          nextGroups = { ...prev.groups };
+          for (const [groupId, group] of Object.entries(prev.groups)) {
+            const remaining = group.memberIds.filter((id) => !toDelete.has(id) && nextElements[id]);
+            if (remaining.length <= 1) {
+              delete nextGroups[groupId];
+              for (const remId of remaining) {
+                const remEl = nextElements[remId];
+                if (remEl && remEl.groupId === groupId) {
+                  nextElements[remId] = { ...remEl, groupId: undefined };
+                }
+              }
+            } else if (remaining.length !== group.memberIds.length) {
+              nextGroups[groupId] = { ...group, memberIds: remaining };
+            }
+          }
+        }
+        return { ...prev, elements: nextElements, groups: nextGroups };
       },
       undefined,
       true
@@ -388,7 +342,47 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     setSelectedIds([]);
   }, [commitElementsChange, readOnlyReason, selectedIds]);
 
-  // 键盘快捷键（空格临时平移、Undo/Redo、Delete、Escape）
+  const duplicateElements = useCallback(
+    (source: CanvasElement[]) => {
+      if (readOnlyReason || source.length === 0) return;
+      const clonable = source.filter((el) => el.type !== 'connector' && !el.locked);
+      if (clonable.length === 0) return;
+      let newIds: string[] = [];
+      commitElementsChange('duplicate', (prev) => {
+        let nextZ = getNextZIndex(prev.elements);
+        const nextElements: Record<string, CanvasElement> = { ...prev.elements };
+        newIds = [];
+        for (const el of clonable) {
+          const cloned = structuredClone(el);
+          const newId = createCanvasId('el');
+          cloned.id = newId;
+          cloned.x += 24;
+          cloned.y += 24;
+          cloned.zIndex = nextZ++;
+          delete cloned.groupId;
+          nextElements[newId] = cloned;
+          newIds.push(newId);
+        }
+        return { ...prev, elements: nextElements };
+      });
+      if (newIds.length > 0) setSelectedIds(newIds);
+    },
+    [commitElementsChange, readOnlyReason]
+  );
+
+  const handleExportPng = useCallback(() => {
+    const stage = stageRef.current;
+    if (!stage) return;
+    const dataUrl = stage.toDataURL({ pixelRatio: 2 });
+    const a = document.createElement('a');
+    a.href = dataUrl;
+    a.download = `${docRef.current.title || 'canvas'}.png`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+  }, []);
+
+  // 键盘快捷键（空格临时平移、Undo/Redo、全选、复制/粘贴/创建副本、方向键微调、Delete、Escape）
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (textEdit) return;
@@ -403,17 +397,72 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
         return;
       }
 
+      const mod = e.metaKey || e.ctrlKey;
+      const key = e.key.toLowerCase();
+
       if (e.code === 'Space' && !e.repeat) {
         setSpacePressed(true);
-      } else if (e.key.toLowerCase() === 'v' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      } else if (key === 'v' && !mod && !e.altKey) {
         setTool('select');
-      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
+      } else if (mod && key === 'z') {
         e.preventDefault();
         if (e.shiftKey) handleRedo();
         else handleUndo();
-      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'y') {
+      } else if (mod && key === 'y') {
         e.preventDefault();
         handleRedo();
+      } else if (mod && key === 'a') {
+        e.preventDefault();
+        const allIds = Object.values(docRef.current.elements)
+          .filter((el) => !el.locked)
+          .map((el) => el.id);
+        setSelectedIds(allIds);
+      } else if (mod && key === 'c') {
+        if (selectedIds.length > 0) {
+          clipboardRef.current = selectedIds
+            .map((id) => docRef.current.elements[id])
+            .filter((el): el is CanvasElement => Boolean(el && el.type !== 'connector'))
+            .map((el) => structuredClone(el));
+        }
+      } else if (mod && key === 'v') {
+        if (clipboardRef.current.length > 0) {
+          e.preventDefault();
+          duplicateElements(clipboardRef.current);
+        }
+      } else if (mod && key === 'd') {
+        if (selectedIds.length > 0) {
+          e.preventDefault();
+          const currentSelected = selectedIds
+            .map((id) => docRef.current.elements[id])
+            .filter((el): el is CanvasElement => Boolean(el));
+          duplicateElements(currentSelected);
+        }
+      } else if (
+        (e.key === 'ArrowUp' ||
+          e.key === 'ArrowDown' ||
+          e.key === 'ArrowLeft' ||
+          e.key === 'ArrowRight') &&
+        selectedIds.length > 0 &&
+        !readOnlyReason
+      ) {
+        e.preventDefault();
+        const step = e.shiftKey ? 10 : 1;
+        const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0;
+        const dy = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0;
+        const nextElements: Record<string, CanvasElement> = { ...docRef.current.elements };
+        let moved = false;
+        for (const id of selectedIds) {
+          const el = nextElements[id];
+          if (!el || el.locked || el.type === 'connector') continue;
+          nextElements[id] = { ...el, x: el.x + dx, y: el.y + dy };
+          moved = true;
+        }
+        if (moved) {
+          commitElementsChange('nudge', (prev) => ({
+            ...prev,
+            elements: nextElements,
+          }));
+        }
       } else if (e.key === 'Delete' || e.key === 'Backspace') {
         if (selectedIds.length > 0) {
           e.preventDefault();
@@ -444,7 +493,16 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
       window.removeEventListener('blur', onWindowBlurOrMouseUp);
       window.removeEventListener('mouseup', onWindowBlurOrMouseUp);
     };
-  }, [handleDeleteSelected, handleRedo, handleUndo, selectedIds.length, textEdit]);
+  }, [
+    commitElementsChange,
+    duplicateElements,
+    handleDeleteSelected,
+    handleRedo,
+    handleUndo,
+    readOnlyReason,
+    selectedIds,
+    textEdit,
+  ]);
 
   // 屏幕坐标转世界坐标
   const screenToWorld = useCallback(
@@ -520,19 +578,22 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     tr.getLayer()?.batchDraw();
   }, [selectedIds, interactionElements, doc.elements, readOnlyReason]);
 
-  // 以光标为中心平滑缩放
+  // Ctrl/Cmd+滚轮（含触控板双指捏合）缩放；普通滚轮/双指滑动平移画布
   const handleWheel = (e: Konva.KonvaEventObject<WheelEvent>) => {
     e.evt.preventDefault();
     const stage = stageRef.current;
     if (!stage) return;
-    const pointer = stage.getPointerPosition();
-    if (!pointer) return;
 
-    if (e.evt.ctrlKey || e.evt.metaKey || Math.abs(e.evt.deltaY) >= 4) {
+    if (e.evt.ctrlKey || e.evt.metaKey) {
+      const pointer = stage.getPointerPosition();
+      if (!pointer) return;
       const scaleBy = 1.07;
       const oldZoom = doc.viewport.zoom;
       const direction = e.evt.deltaY > 0 ? -1 : 1;
-      const nextZoom = Math.min(3.5, Math.max(0.2, direction > 0 ? oldZoom * scaleBy : oldZoom / scaleBy));
+      const nextZoom = Math.min(
+        3.5,
+        Math.max(0.2, direction > 0 ? oldZoom * scaleBy : oldZoom / scaleBy)
+      );
       const mousePointTo = {
         x: (pointer.x - doc.viewport.x) / oldZoom,
         y: (pointer.y - doc.viewport.y) / oldZoom,
@@ -544,15 +605,52 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
         y: pointer.y - mousePointTo.y * nextZoom,
       };
       setDoc((prev) => ({ ...prev, viewport: nextViewport }));
+    } else {
+      setDoc((prev) => ({
+        ...prev,
+        viewport: {
+          ...prev.viewport,
+          x: prev.viewport.x - e.evt.deltaX,
+          y: prev.viewport.y - e.evt.deltaY,
+        },
+      }));
     }
   };
 
   const findElementAtPoint = (pt: CanvasPoint): CanvasElement | null => {
     const candidates = Object.values(doc.elements)
-      .filter((el) => el.type !== 'connector' && el.type !== 'section')
+      .filter((el) => el.type !== 'connector' && el.type !== 'section' && !el.locked)
       .sort((a, b) => b.zIndex - a.zIndex);
     for (const el of candidates) {
-      if (pt.x >= el.x && pt.x <= el.x + el.width && pt.y >= el.y && pt.y <= el.y + el.height) {
+      const rad = -((el.rotation ?? 0) * Math.PI) / 180;
+      const cos = Math.cos(rad);
+      const sin = Math.sin(rad);
+      const dx = pt.x - el.x;
+      const dy = pt.y - el.y;
+      const lx = dx * cos - dy * sin;
+      const ly = dx * sin + dy * cos;
+
+      if (el.type === 'shape' && el.shape === 'ellipse') {
+        const rx = el.width / 2;
+        const ry = el.height / 2;
+        if (rx > 0 && ry > 0) {
+          const nx = (lx - rx) / rx;
+          const ny = (ly - ry) / ry;
+          if (nx * nx + ny * ny <= 1) return el;
+        }
+        continue;
+      }
+
+      if (el.type === 'shape' && el.shape === 'diamond') {
+        const rx = el.width / 2;
+        const ry = el.height / 2;
+        if (rx > 0 && ry > 0) {
+          if (Math.abs(lx - rx) / rx + Math.abs(ly - ry) / ry <= 1) return el;
+        }
+        continue;
+      }
+
+      if (lx >= 0 && lx <= el.width && ly >= 0 && ly <= el.height) {
         return el;
       }
     }
@@ -630,7 +728,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     }
   };
 
-  const handleStageMouseMove = () => {
+  const handleStageMouseMove = (e: Konva.KonvaEventObject<MouseEvent>) => {
     const stage = stageRef.current;
     if (!stage) return;
     const pointer = stage.getPointerPosition();
@@ -649,7 +747,25 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
 
     const worldPt = screenToWorld(pointer);
     if (draftConnector) {
-      setDraftConnector((prev) => (prev ? { ...prev, currentPoint: worldPt } : null));
+      let currentPoint = worldPt;
+      if (e.evt.shiftKey) {
+        const dx = worldPt.x - draftConnector.startPoint.x;
+        const dy = worldPt.y - draftConnector.startPoint.y;
+        const len = Math.hypot(dx, dy);
+        if (len > 0) {
+          const snappedAngle = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4);
+          currentPoint = {
+            x: draftConnector.startPoint.x + Math.cos(snappedAngle) * len,
+            y: draftConnector.startPoint.y + Math.sin(snappedAngle) * len,
+          };
+        }
+      }
+      const hit = findElementAtPoint(currentPoint);
+      const hoverTargetId =
+        hit && hit.id !== draftConnector.startBinding?.elementId ? hit.id : undefined;
+      setDraftConnector((prev) =>
+        prev ? { ...prev, currentPoint, hoverTargetId } : null
+      );
       return;
     }
 
@@ -773,7 +889,8 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     const guideResult = computeSmartGuides(
       { x: rawX, y: rawY, width: el.width, height: el.height },
       exclude,
-      visibleCandidates
+      visibleCandidates,
+      6 / Math.max(doc.viewport.zoom, 0.2)
     );
 
     e.target.x(guideResult.x);
@@ -1009,31 +1126,41 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
 
     for (let i = 0; i < files.length; i += 1) {
       const file = files[i]!;
-      const buf = await file.arrayBuffer();
-      const bytes = new Uint8Array(buf);
-      let binary = '';
-      for (let b = 0; b < bytes.length; b += 1) {
-        binary += String.fromCharCode(bytes[b]!);
-      }
-      const bytesBase64 = btoa(binary);
+      const bytesBase64 = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const result = typeof reader.result === 'string' ? reader.result : '';
+          const commaIdx = result.indexOf(',');
+          resolve(commaIdx >= 0 ? result.slice(commaIdx + 1) : result);
+        };
+        reader.onerror = () => reject(reader.error ?? new Error('读取图片失败'));
+        reader.readAsDataURL(file);
+      });
       const assetSubPath = await onUploadAsset({
         fileName: file.name,
         mimeType: file.type || 'image/png',
         bytesBase64,
       });
       const relRef = computeAssetRelativePath(relativePath, assetSubPath);
-      const imgEl = createImageElement(
-        dropWorld.x + i * 24,
-        dropWorld.y + i * 24,
-        getNextZIndex(doc.elements) + i,
-        relRef,
-        file.name
-      );
+      const createdIdHolder: { id: string } = { id: '' };
       commitElementsChange(
         '拖入图片附件',
-        (prev) => ({ ...prev, elements: { ...prev.elements, [imgEl.id]: imgEl } }),
-        [imgEl.id]
+        (prev) => {
+          const imgEl = createImageElement(
+            dropWorld.x + i * 24,
+            dropWorld.y + i * 24,
+            getNextZIndex(prev.elements),
+            relRef,
+            file.name
+          );
+          createdIdHolder.id = imgEl.id;
+          return { ...prev, elements: { ...prev.elements, [imgEl.id]: imgEl } };
+        },
+        undefined
       );
+      if (createdIdHolder.id) {
+        setSelectedIds([createdIdHolder.id]);
+      }
     }
   };
 
@@ -1510,13 +1637,14 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
         </div>
       )}
 
-      {/* 右上角撤销/重做与成组控件 */}
+      {/* 右上角撤销/重做、成组与导出控件 */}
       <div className="absolute top-3 right-3 z-20 flex items-center gap-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/95 p-1 shadow-sm backdrop-blur-md">
         <button
           type="button"
           disabled={!historyRef.current.canUndo}
           onClick={handleUndo}
           title="撤销 (Ctrl+Z)"
+          aria-label="撤销"
           className="rounded-lg p-1.5 text-[var(--fg-secondary)] hover:bg-[var(--bg-muted)] disabled:opacity-35"
         >
           <Undo2 className="h-3.5 w-3.5" />
@@ -1526,15 +1654,26 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
           disabled={!historyRef.current.canRedo}
           onClick={handleRedo}
           title="重做 (Ctrl+Y)"
+          aria-label="重做"
           className="rounded-lg p-1.5 text-[var(--fg-secondary)] hover:bg-[var(--bg-muted)] disabled:opacity-35"
         >
           <Redo2 className="h-3.5 w-3.5" />
+        </button>
+        <button
+          type="button"
+          onClick={handleExportPng}
+          title="导出 PNG 图片"
+          aria-label="导出 PNG 图片"
+          className="rounded-lg p-1.5 text-[var(--fg-secondary)] hover:bg-[var(--bg-muted)]"
+        >
+          <Download className="h-3.5 w-3.5" />
         </button>
         {selectedIds.length >= 2 && (
           <button
             type="button"
             onClick={handleGroupSelected}
             title="成组"
+            aria-label="成组"
             className="rounded-lg p-1.5 text-[var(--fg-secondary)] hover:bg-[var(--bg-muted)]"
           >
             <GroupIcon className="h-3.5 w-3.5" />
@@ -1545,6 +1684,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
             type="button"
             onClick={handleUngroupSelected}
             title="解组"
+            aria-label="解组"
             className="rounded-lg p-1.5 text-[var(--fg-secondary)] hover:bg-[var(--bg-muted)]"
           >
             <Ungroup className="h-3.5 w-3.5" />
@@ -1621,24 +1761,67 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
         >
           {interactionElements.map((el) => renderElementNode(el))}
 
-          {/* 正在绘制中的临时连线预览 */}
-          {draftConnector && (
-            <Arrow
-              points={[
-                draftConnector.startPoint.x,
-                draftConnector.startPoint.y,
-                draftConnector.currentPoint.x,
-                draftConnector.currentPoint.y,
-              ]}
-              stroke="#2563EB"
-              fill="#2563EB"
-              strokeWidth={2}
-              dash={[6, 4]}
-              pointerLength={8}
-              pointerWidth={8}
-              listening={false}
-            />
-          )}
+          {/* 正在绘制中的临时连线预览及目标元素高亮/4向锚点 */}
+          {draftConnector && (() => {
+            const targetEl = draftConnector.hoverTargetId
+              ? doc.elements[draftConnector.hoverTargetId]
+              : undefined;
+            const anchorR = 5 / doc.viewport.zoom;
+            return (
+              <>
+                {targetEl && (
+                  <Group
+                    x={targetEl.x}
+                    y={targetEl.y}
+                    rotation={targetEl.rotation ?? 0}
+                    listening={false}
+                  >
+                    <Rect
+                      x={-3 / doc.viewport.zoom}
+                      y={-3 / doc.viewport.zoom}
+                      width={targetEl.width + 6 / doc.viewport.zoom}
+                      height={targetEl.height + 6 / doc.viewport.zoom}
+                      stroke="#2563EB"
+                      strokeWidth={2 / doc.viewport.zoom}
+                      dash={[4 / doc.viewport.zoom, 3 / doc.viewport.zoom]}
+                      cornerRadius={6}
+                    />
+                    {[
+                      { x: targetEl.width / 2, y: 0 },
+                      { x: targetEl.width, y: targetEl.height / 2 },
+                      { x: targetEl.width / 2, y: targetEl.height },
+                      { x: 0, y: targetEl.height / 2 },
+                    ].map((pt, i) => (
+                      <Circle
+                        key={i}
+                        x={pt.x}
+                        y={pt.y}
+                        radius={anchorR}
+                        fill="#FFFFFF"
+                        stroke="#2563EB"
+                        strokeWidth={2 / doc.viewport.zoom}
+                      />
+                    ))}
+                  </Group>
+                )}
+                <Arrow
+                  points={[
+                    draftConnector.startPoint.x,
+                    draftConnector.startPoint.y,
+                    draftConnector.currentPoint.x,
+                    draftConnector.currentPoint.y,
+                  ]}
+                  stroke="#2563EB"
+                  fill="#2563EB"
+                  strokeWidth={2}
+                  dash={[6, 4]}
+                  pointerLength={8}
+                  pointerWidth={8}
+                  listening={false}
+                />
+              </>
+            );
+          })()}
 
           {/* 拖拽对齐辅助线 */}
           {guides.map((g, idx) => (
@@ -1823,6 +2006,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
         <button
           type="button"
           title="缩小"
+          aria-label="缩小"
           onClick={() =>
             setDoc((prev) => ({
               ...prev,
@@ -1839,6 +2023,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
         <button
           type="button"
           title="放大"
+          aria-label="放大"
           onClick={() =>
             setDoc((prev) => ({
               ...prev,

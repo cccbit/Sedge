@@ -4,6 +4,10 @@
    Sedge Rich Document Module (Tiptap + ProseMirror MIT Extensions)
    ============================================================================ */
 
+.doc-theme-article.sedge-rt-editor {
+  padding-left: max(var(--doc-padding-x, 3rem), 3.75rem);
+}
+
 .sedge-rt-editor .ProseMirror {
   outline: none;
   min-height: 360px;
@@ -34,6 +38,24 @@
   box-shadow: -6px 0 0 0 color-mix(in srgb, var(--doc-accent, var(--accent)) 10%, transparent),
     6px 0 0 0 color-mix(in srgb, var(--doc-accent, var(--accent)) 10%, transparent);
   transition: background-color 120ms ease, box-shadow 120ms ease;
+}
+
+/* 查找与替换关键词高亮 */
+.sedge-rt-editor .ProseMirror .sedge-find-match {
+  background-color: rgba(250, 204, 21, 0.35);
+  border-radius: 2px;
+}
+.sedge-rt-editor .ProseMirror .sedge-find-match-active {
+  background-color: rgba(249, 115, 22, 0.45);
+  box-shadow: 0 0 0 1px rgba(249, 115, 22, 0.7);
+  border-radius: 2px;
+}
+:root[data-app-theme="dark"] .sedge-rt-editor .ProseMirror .sedge-find-match {
+  background-color: rgba(250, 204, 21, 0.28);
+}
+:root[data-app-theme="dark"] .sedge-rt-editor .ProseMirror .sedge-find-match-active {
+  background-color: rgba(251, 146, 60, 0.48);
+  box-shadow: 0 0 0 1px rgba(251, 146, 60, 0.75);
 }
 
 /* 普通有序 / 无序列表：顶层均无额外缩进，使用 block + 绝对定位符号，避免 Grid 在 contenteditable 中触发输入自动换行 */
@@ -330,11 +352,16 @@
 
 /* 数学公式块 */
 .sedge-rt-math {
-  margin: 1em 0;
-  border-radius: 9px;
-  border: 1px solid var(--border-subtle);
-  background: color-mix(in srgb, var(--doc-code-bg, var(--bg-muted)) 70%, transparent);
-  overflow: hidden;
+  position: relative;
+  display: inline;
+  margin: 0 1px;
+  vertical-align: baseline;
+  overflow: visible;
+}
+
+.sedge-rt-math .katex {
+  font-size: 1.05em;
+  line-height: 1;
 }
 
 /* 图片块 */

@@ -14,7 +14,8 @@
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test",
     "test:rust": "cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml",
-    "license:audit": "node tooling/license-audit/audit.mjs"
+    "license:audit": "node tooling/license-audit/audit.mjs",
+    "version:check": "node scripts/check-version.mjs"
   },
   "devDependencies": {
     "typescript": "^5.8.3",

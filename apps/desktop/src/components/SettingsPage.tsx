@@ -1,4 +1,4 @@
-import React, { memo, useCallback, useEffect, useMemo, useRef, useState, useTransition } from 'react';
+﻿import React, { memo, useCallback, useEffect, useMemo, useRef, useState, useTransition } from 'react';
 import {
   ArrowLeft,
   Cloud,
@@ -8,14 +8,17 @@ import {
   Pencil,
   RefreshCw,
   RotateCcw,
+  Search,
   SlidersHorizontal,
   Trash2,
+  X,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { getAllDocumentThemes } from '@sedge/core';
 import type { AppThemeMode, TrashItem } from '@sedge/shared-types';
 import { ContentKindIcon, FolderNodeIcon, Select } from '@sedge/ui';
 import {
+  clearAllDocVersions,
   getAutoLaunchEnabled,
   isTauriRuntime,
   setAppBehaviorSettings,
@@ -23,367 +26,71 @@ import {
 } from '../platform/tauri-adapter';
 import { useWorkspaceStore } from '../store/workspace-store';
 import { SyncBackupPanel } from './SyncBackupDialog';
+import { FontPicker } from './FontPicker';
+import {
+  BUILTIN_SHORTCUT_ITEMS,
+  SHORTCUT_DEFINITIONS,
+  eventToShortcutCombo,
+  formatShortcutParts,
+  getEffectiveShortcuts,
+  loadShortcutOverrides,
+  saveShortcutOverrides,
+  type ShortcutActionId,
+  type ShortcutOverrides,
+} from './shortcuts';
 
-export type UiFontPresetId = 'system' | 'pingfang' | 'noto-sans' | 'serif' | 'mono';
-export type DocFontPresetId = 'theme' | 'sans' | 'serif' | 'pingfang';
-export type CodeFontPresetId = 'theme' | 'jetbrains' | 'cascadia' | 'sfmono';
-export type EmojiStyleId = 'fluent' | 'system';
-export type DocFontSizePresetId = 'small' | 'standard' | 'large' | 'xlarge' | 'custom';
-export type DocLineHeightPresetId = 'compact' | 'standard' | 'relaxed' | 'custom';
-export type DocParagraphSpacingPresetId = 'compact' | 'standard' | 'relaxed' | 'custom';
-export type DocPageWidthId = 'standard' | 'wide' | 'full';
-export type DocTitleStyleId = 'standard' | 'small' | 'hidden';
-export type DocOutlinePositionId = 'left' | 'right' | 'off';
-export type StartupOpenModeId = 'last-doc' | 'folder' | 'new-doc';
-export type CloseBehaviorId = 'tray' | 'quit';
-
-export interface UiTypographySettings {
-  readonly fontPreset: UiFontPresetId;
-  readonly fontSize: number;
-  readonly windowTransparency?: boolean;
-  readonly emojiStyle?: EmojiStyleId;
-  readonly docFontPreset?: DocFontPresetId;
-  readonly codeFontPreset?: CodeFontPresetId;
-  readonly docFontSizePreset?: DocFontSizePresetId;
-  readonly docFontSizeCustom?: number;
-  readonly docLineHeightPreset?: DocLineHeightPresetId;
-  readonly docLineHeightCustom?: number;
-  readonly docParagraphSpacingPreset?: DocParagraphSpacingPresetId;
-  readonly docParagraphSpacingCustom?: number;
-  readonly docPageWidth?: DocPageWidthId;
-  readonly docTitleStyle?: DocTitleStyleId;
-  readonly showDocInfo?: boolean;
-  readonly docInfoShowCreated?: boolean;
-  readonly docInfoShowUpdated?: boolean;
-  readonly showDocProperties?: boolean;
-  readonly docOutlinePosition?: DocOutlinePositionId;
-  readonly startupOpenMode?: StartupOpenModeId;
-  readonly closeBehavior?: CloseBehaviorId;
-  readonly autoLaunch?: boolean;
-  readonly startMinimizedToTray?: boolean;
-}
-
-const UI_TYPOGRAPHY_STORAGE_KEY = 'sedge_ui_typography_v2';
-
-export const UI_FONT_PRESETS: Array<{
-  id: UiFontPresetId;
-  label: string;
-  desc: string;
-  stack: string;
-}> = [
-  {
-    id: 'system',
-    label: '跟随系统字体',
-    desc: '清晰现代无衬线',
-    stack:
-      '"Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei UI", "Noto Sans SC", sans-serif',
-  },
-  {
-    id: 'pingfang',
-    label: '苹方 / 微软雅黑',
-    desc: '经典中文桌面观感',
-    stack: '"PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif',
-  },
-  {
-    id: 'noto-sans',
-    label: '思源黑体 / 鸿蒙黑体',
-    desc: '柔和易读无衬线',
-    stack: '"Noto Sans SC", "HarmonyOS Sans SC", "Source Han Sans SC", sans-serif',
-  },
-  {
-    id: 'serif',
-    label: '优雅衬线',
-    desc: '偏纸感阅读气质',
-    stack: '"Source Han Serif SC", "Noto Serif SC", "Songti SC", Georgia, serif',
-  },
-  {
-    id: 'mono',
-    label: '等宽极客',
-    desc: '工整技术风格',
-    stack: '"JetBrains Mono", "Cascadia Code", "SF Mono", Consolas, monospace',
-  },
-];
-
-const DOC_FONT_PRESETS: Array<{ id: DocFontPresetId; label: string; stack: string }> = [
-  { id: 'theme', label: '跟随主题', stack: '' },
-  {
-    id: 'sans',
-    label: '清晰无衬线',
-    stack: '"Inter", "PingFang SC", "Microsoft YaHei UI", "Noto Sans SC", sans-serif',
-  },
-  {
-    id: 'serif',
-    label: '人文衬线',
-    stack: '"Source Han Serif SC", "Noto Serif SC", "Songti SC", Georgia, serif',
-  },
-  {
-    id: 'pingfang',
-    label: '苹方 / 微软雅黑',
-    stack: '"PingFang SC", "Microsoft YaHei UI", sans-serif',
-  },
-];
-
-const CODE_FONT_PRESETS: Array<{ id: CodeFontPresetId; label: string; stack: string }> = [
-  { id: 'theme', label: '跟随主题', stack: '' },
-  {
-    id: 'jetbrains',
-    label: 'JetBrains Mono',
-    stack: '"JetBrains Mono", "Cascadia Code", Consolas, monospace',
-  },
-  {
-    id: 'cascadia',
-    label: 'Cascadia Code',
-    stack: '"Cascadia Code", Consolas, monospace',
-  },
-  {
-    id: 'sfmono',
-    label: 'SF Mono / Consolas',
-    stack: '"SF Mono", Menlo, Consolas, monospace',
-  },
-];
-
-const UI_SIZE_OPTIONS: Array<{ label: string; value: number }> = [
-  { label: '小', value: 15 },
-  { label: '标准', value: 16 },
-  { label: '大', value: 18 },
-];
-
-const DEFAULT_UI_TYPOGRAPHY_SETTINGS: UiTypographySettings = {
-  fontPreset: 'system',
-  fontSize: 16,
-  windowTransparency: true,
-  emojiStyle: 'fluent',
-  docFontPreset: 'theme',
-  codeFontPreset: 'theme',
-  docFontSizePreset: 'standard',
-  docFontSizeCustom: 16,
-  docLineHeightPreset: 'standard',
-  docLineHeightCustom: 1.45,
-  docParagraphSpacingPreset: 'standard',
-  docParagraphSpacingCustom: 6,
-  docPageWidth: 'standard',
-  docTitleStyle: 'standard',
-  showDocInfo: false,
-  docInfoShowCreated: true,
-  docInfoShowUpdated: true,
-  showDocProperties: false,
-  docOutlinePosition: 'left',
-  startupOpenMode: 'last-doc',
-  closeBehavior: 'tray',
-  autoLaunch: false,
-  startMinimizedToTray: false,
+import {
+  loadUiTypographySettings,
+  applyUiTypographySettings,
+  UI_FONT_PRESETS,
+  DOC_FONT_PRESETS,
+  CODE_FONT_PRESETS,
+  UI_SIZE_OPTIONS,
+  type UiFontPresetId,
+  type DocFontPresetId,
+  type CodeFontPresetId,
+  type EmojiStyleId,
+  type DocFontSizePresetId,
+  type DocLineHeightPresetId,
+  type DocParagraphSpacingPresetId,
+  type DocPageWidthId,
+  type DocTitleStyleId,
+  type DocOutlinePositionId,
+  type StartupOpenModeId,
+  type CloseBehaviorId,
+  type UiTypographySettings,
+} from './settings-typography';
+export {
+  loadUiTypographySettings,
+  applyUiTypographySettings,
+  UI_FONT_PRESETS,
+  type UiFontPresetId,
+  type DocFontPresetId,
+  type CodeFontPresetId,
+  type EmojiStyleId,
+  type DocFontSizePresetId,
+  type DocLineHeightPresetId,
+  type DocParagraphSpacingPresetId,
+  type DocPageWidthId,
+  type DocTitleStyleId,
+  type DocOutlinePositionId,
+  type StartupOpenModeId,
+  type CloseBehaviorId,
+  type UiTypographySettings,
 };
-
-export function loadUiTypographySettings(): UiTypographySettings {
-  try {
-    const raw = window.localStorage.getItem(UI_TYPOGRAPHY_STORAGE_KEY);
-    if (!raw) {
-      return { ...DEFAULT_UI_TYPOGRAPHY_SETTINGS };
-    }
-    const parsed = JSON.parse(raw) as Partial<UiTypographySettings>;
-    const validPreset = UI_FONT_PRESETS.some((p) => p.id === parsed.fontPreset)
-      ? (parsed.fontPreset as UiFontPresetId)
-      : 'system';
-    const fontSize =
-      typeof parsed.fontSize === 'number' && parsed.fontSize >= 14 && parsed.fontSize <= 20
-        ? parsed.fontSize
-        : 16;
-    const emojiStyle: EmojiStyleId = parsed.emojiStyle === 'system' ? 'system' : 'fluent';
-    const docFontPreset = DOC_FONT_PRESETS.some((p) => p.id === parsed.docFontPreset)
-      ? (parsed.docFontPreset as DocFontPresetId)
-      : 'theme';
-    const codeFontPreset = CODE_FONT_PRESETS.some((p) => p.id === parsed.codeFontPreset)
-      ? (parsed.codeFontPreset as CodeFontPresetId)
-      : 'theme';
-    const docFontSizePreset: DocFontSizePresetId =
-      parsed.docFontSizePreset && ['small', 'standard', 'large', 'xlarge', 'custom'].includes(parsed.docFontSizePreset)
-        ? parsed.docFontSizePreset
-        : 'standard';
-    const docFontSizeCustom =
-      typeof parsed.docFontSizeCustom === 'number' && parsed.docFontSizeCustom >= 12 && parsed.docFontSizeCustom <= 28
-        ? parsed.docFontSizeCustom
-        : 16;
-    const docLineHeightPreset: DocLineHeightPresetId =
-      parsed.docLineHeightPreset && ['compact', 'standard', 'relaxed', 'custom'].includes(parsed.docLineHeightPreset)
-        ? parsed.docLineHeightPreset
-        : 'standard';
-    const docLineHeightCustom =
-      typeof parsed.docLineHeightCustom === 'number' && parsed.docLineHeightCustom >= 1.1 && parsed.docLineHeightCustom <= 2.8
-        ? parsed.docLineHeightCustom
-        : 1.45;
-    const docParagraphSpacingPreset: DocParagraphSpacingPresetId =
-      parsed.docParagraphSpacingPreset && ['compact', 'standard', 'relaxed', 'custom'].includes(parsed.docParagraphSpacingPreset)
-        ? parsed.docParagraphSpacingPreset
-        : 'standard';
-    const docParagraphSpacingCustom =
-      typeof parsed.docParagraphSpacingCustom === 'number' && parsed.docParagraphSpacingCustom >= 0 && parsed.docParagraphSpacingCustom <= 40
-        ? parsed.docParagraphSpacingCustom
-        : 6;
-    const docPageWidth: DocPageWidthId =
-      parsed.docPageWidth && ['standard', 'wide', 'full'].includes(parsed.docPageWidth)
-        ? parsed.docPageWidth
-        : 'standard';
-    const docTitleStyle: DocTitleStyleId =
-      parsed.docTitleStyle && ['standard', 'small', 'hidden'].includes(parsed.docTitleStyle)
-        ? parsed.docTitleStyle
-        : 'standard';
-    const docOutlinePosition: DocOutlinePositionId =
-      parsed.docOutlinePosition && ['left', 'right', 'off'].includes(parsed.docOutlinePosition)
-        ? parsed.docOutlinePosition
-        : 'left';
-    const startupOpenMode: StartupOpenModeId =
-      parsed.startupOpenMode && ['last-doc', 'folder', 'new-doc'].includes(parsed.startupOpenMode)
-        ? parsed.startupOpenMode
-        : 'last-doc';
-    const closeBehavior: CloseBehaviorId =
-      parsed.closeBehavior === 'quit' ? 'quit' : 'tray';
-    return {
-      fontPreset: validPreset,
-      fontSize,
-      windowTransparency: parsed.windowTransparency !== false,
-      emojiStyle,
-      docFontPreset,
-      codeFontPreset,
-      docFontSizePreset,
-      docFontSizeCustom,
-      docLineHeightPreset,
-      docLineHeightCustom,
-      docParagraphSpacingPreset,
-      docParagraphSpacingCustom,
-      docPageWidth,
-      docTitleStyle,
-      showDocInfo: parsed.showDocInfo === true,
-      docInfoShowCreated: parsed.docInfoShowCreated !== false,
-      docInfoShowUpdated: parsed.docInfoShowUpdated !== false,
-      showDocProperties: parsed.showDocProperties === true,
-      docOutlinePosition,
-      startupOpenMode,
-      closeBehavior,
-      autoLaunch: parsed.autoLaunch === true,
-      startMinimizedToTray: parsed.startMinimizedToTray === true,
-    };
-  } catch {
-    return { ...DEFAULT_UI_TYPOGRAPHY_SETTINGS };
-  }
-}
-
-export function applyUiTypographySettings(settings: UiTypographySettings): void {
-  const root = document.documentElement;
-  const preset = UI_FONT_PRESETS.find((p) => p.id === settings.fontPreset) ?? UI_FONT_PRESETS[0]!;
-  root.style.setProperty('--font-ui', preset.stack);
-  root.style.setProperty('--font-size-ui', `${settings.fontSize}px`);
-
-  const emojiStyle: EmojiStyleId = settings.emojiStyle === 'system' ? 'system' : 'fluent';
-  root.dataset.emojiStyle = emojiStyle;
-  window.dispatchEvent(new CustomEvent('sedge:emoji-style-changed', { detail: emojiStyle }));
-
-  if (settings.windowTransparency === false) {
-    root.dataset.opaqueWindow = 'true';
-  } else {
-    delete root.dataset.opaqueWindow;
-  }
-
-  const docPreset = DOC_FONT_PRESETS.find((p) => p.id === settings.docFontPreset);
-  if (docPreset && docPreset.stack) {
-    root.dataset.docFontOverride = 'true';
-    root.style.setProperty('--sedge-doc-font-override', docPreset.stack);
-  } else {
-    delete root.dataset.docFontOverride;
-    root.style.removeProperty('--sedge-doc-font-override');
-  }
-
-  const codePreset = CODE_FONT_PRESETS.find((p) => p.id === settings.codeFontPreset);
-  if (codePreset && codePreset.stack) {
-    root.dataset.codeFontOverride = 'true';
-    root.style.setProperty('--sedge-code-font-override', codePreset.stack);
-  } else {
-    delete root.dataset.codeFontOverride;
-    root.style.removeProperty('--sedge-code-font-override');
-  }
-
-  // 正文字号
-  const docFontSizePx =
-    settings.docFontSizePreset === 'small'
-      ? 14
-      : settings.docFontSizePreset === 'large'
-      ? 18
-      : settings.docFontSizePreset === 'xlarge'
-      ? 20
-      : settings.docFontSizePreset === 'custom'
-      ? Math.max(12, Math.min(28, settings.docFontSizeCustom ?? 16))
-      : 16;
-  root.dataset.docFontSize = String(docFontSizePx);
-  root.style.setProperty('--sedge-doc-font-size', `${docFontSizePx}px`);
-
-  // 行高
-  const docLineHeightVal =
-    settings.docLineHeightPreset === 'compact'
-      ? 1.25
-      : settings.docLineHeightPreset === 'relaxed'
-      ? 1.75
-      : settings.docLineHeightPreset === 'custom'
-      ? Math.max(1.1, Math.min(2.8, settings.docLineHeightCustom ?? 1.45))
-      : 1.45;
-  root.dataset.docLineHeight = String(docLineHeightVal);
-  root.style.setProperty('--sedge-doc-line-height', String(docLineHeightVal));
-
-  // 段间距
-  const docParaPx =
-    settings.docParagraphSpacingPreset === 'compact'
-      ? 2
-      : settings.docParagraphSpacingPreset === 'relaxed'
-      ? 12
-      : settings.docParagraphSpacingPreset === 'custom'
-      ? Math.max(0, Math.min(40, settings.docParagraphSpacingCustom ?? 6))
-      : 6;
-  root.dataset.docParagraphSpacing = String(docParaPx);
-  root.style.setProperty('--sedge-doc-paragraph-spacing', `${docParaPx}px`);
-  root.style.setProperty('--sedge-doc-list-spacing', `${Math.max(2, Math.round(docParaPx * 0.45))}px`);
-
-  // 默认页宽
-  const docPageWidth: DocPageWidthId = settings.docPageWidth ?? 'standard';
-  root.dataset.docPageWidth = docPageWidth;
-  root.style.setProperty(
-    '--sedge-doc-max-width',
-    docPageWidth === 'full' ? '100%' : docPageWidth === 'wide' ? '960px' : '760px'
-  );
-
-  // 标题样式 / 文档信息 / 文档属性 / 文档大纲
-  const docTitleStyle: DocTitleStyleId = settings.docTitleStyle ?? 'standard';
-  const showDocInfo = settings.showDocInfo === true;
-  const docInfoShowCreated = settings.docInfoShowCreated !== false;
-  const docInfoShowUpdated = settings.docInfoShowUpdated !== false;
-  const showDocProperties = settings.showDocProperties === true;
-  const docOutlinePosition: DocOutlinePositionId = settings.docOutlinePosition ?? 'left';
-
-  root.dataset.docTitleStyle = docTitleStyle;
-  root.dataset.showDocInfo = showDocInfo ? 'true' : 'false';
-  root.dataset.docInfoShowCreated = docInfoShowCreated ? 'true' : 'false';
-  root.dataset.docInfoShowUpdated = docInfoShowUpdated ? 'true' : 'false';
-  root.dataset.showDocProperties = showDocProperties ? 'true' : 'false';
-  root.dataset.docOutlinePosition = docOutlinePosition;
-
-  window.dispatchEvent(
-    new CustomEvent('sedge:doc-appearance-changed', {
-      detail: {
-        docPageWidth,
-        docTitleStyle,
-        showDocInfo,
-        docInfoShowCreated,
-        docInfoShowUpdated,
-        showDocProperties,
-        docOutlinePosition,
-      },
-    })
-  );
-
-  try {
-    window.localStorage.setItem(UI_TYPOGRAPHY_STORAGE_KEY, JSON.stringify(settings));
-  } catch {
-    // ignore storage errors
-  }
-}
-
+import {
+  SettingsCard,
+  SettingsRow,
+  SegmentedControl,
+  SettingsSelect,
+  SettingsSwitch,
+  SettingsActionButton,
+  TrashItemRow,
+  TRASH_DATE_FORMATTER,
+  TRASH_INITIAL_BATCH,
+  TRASH_LOAD_STEP,
+  type FormattedTrashItem,
+} from './settings-primitives';
 type SettingsSectionId =
   | 'general'
   | 'appearance'
@@ -413,217 +120,17 @@ const THEME_SEGMENT_OPTIONS: Array<{ value: AppThemeMode; label: string }> = [
   { value: 'dark', label: '深色' },
 ];
 
-const SHORTCUT_GROUPS: Array<{
-  title: string;
-  items: Array<{ label: string; desc: string; keys: string[] }>;
-}> = [
-  {
-    title: '通用与导航',
-    items: [
-      { label: '全局搜索 / 命令面板', desc: '快速检索标题、全文与跳转文档', keys: ['Ctrl', 'K'] },
-      { label: '关闭当前弹窗 / 退出设置', desc: '返回工作空间编辑视图', keys: ['Esc'] },
-    ],
-  },
-  {
-    title: '编辑与排版',
-    items: [
-      { label: '加粗文本', desc: '切换选中文字加粗样式', keys: ['Ctrl', 'B'] },
-      { label: '斜体文本', desc: '切换选中文字斜体样式', keys: ['Ctrl', 'I'] },
-      { label: '行内代码', desc: '将选中文本转为等宽代码片段', keys: ['Ctrl', 'E'] },
-      { label: '撤销 / 重做', desc: '按操作步骤回退或重做编辑内容', keys: ['Ctrl', 'Z'] },
-      { label: '斜杠快捷插入', desc: '在文档中插入标题、列表、表格等块', keys: ['/'] },
-      { label: '插入双向链接', desc: '联想并关联工作空间内的任意文档', keys: ['[['] },
-    ],
-  },
-];
+const CUSTOMIZABLE_SHORTCUT_GROUPS = Array.from(
+  SHORTCUT_DEFINITIONS.reduce((map, def) => {
+    const list = map.get(def.group) ?? [];
+    list.push(def);
+    map.set(def.group, list);
+    return map;
+  }, new Map<string, Array<(typeof SHORTCUT_DEFINITIONS)[number]>>()),
+).map(([title, items]) => ({ title, items }));
 
 /* ———— 统一卡片式设置原语 ———— */
 
-function SettingsCard({ children }: { children: React.ReactNode }) {
-  return (
-    <div className="divide-y divide-[var(--border-subtle)] rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
-      {children}
-    </div>
-  );
-}
-
-function SettingsRow({
-  title,
-  description,
-  children,
-}: {
-  title: React.ReactNode;
-  description?: React.ReactNode;
-  children: React.ReactNode;
-}) {
-  return (
-    <div className="flex items-center justify-between gap-6 px-5 py-4">
-      <div className="min-w-0 flex-1">
-        <div className="text-sm font-medium text-[var(--fg-primary)]">{title}</div>
-        {description && (
-          <div className="mt-1 text-[0.8125rem] leading-relaxed text-[var(--fg-muted)]">
-            {description}
-          </div>
-        )}
-      </div>
-      <div className="shrink-0">{children}</div>
-    </div>
-  );
-}
-
-function SegmentedControl<T extends string | number>({
-  value,
-  options,
-  onChange,
-}: {
-  value: T;
-  options: Array<{ value: T; label: string }>;
-  onChange: (next: T) => void;
-}) {
-  return (
-    <div className="inline-flex items-center rounded-lg bg-[var(--bg-muted)]/80 p-0.5 text-[0.8125rem]">
-      {options.map((opt) => {
-        const active = opt.value === value;
-        return (
-          <button
-            key={String(opt.value)}
-            type="button"
-            onClick={() => onChange(opt.value)}
-            className={`rounded-md px-3 py-1 transition-all cursor-pointer ${
-              active
-                ? 'bg-[var(--bg-elevated)] font-medium text-[var(--fg-primary)] shadow-[0_1px_2px_rgba(0,0,0,0.08)]'
-                : 'text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]'
-            }`}
-          >
-            {opt.label}
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
-function SettingsSelect<T extends string>({
-  value,
-  options,
-  onChange,
-}: {
-  value: T;
-  options: Array<{ value: T; label: string }>;
-  onChange: (next: T) => void;
-}) {
-  return <Select value={value} options={options} onChange={onChange} align="right" />;
-}
-
-function SettingsSwitch({
-  checked,
-  onChange,
-  ariaLabel,
-}: {
-  checked: boolean;
-  onChange: (next: boolean) => void;
-  ariaLabel: string;
-}) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      aria-label={ariaLabel}
-      onClick={() => onChange(!checked)}
-      className={`relative inline-flex h-[22px] w-[38px] shrink-0 items-center rounded-full transition-colors cursor-pointer ${
-        checked ? 'bg-[var(--accent)]' : 'bg-black/15 dark:bg-white/20'
-      }`}
-    >
-      <span
-        className={`inline-block h-[18px] w-[18px] rounded-full bg-white shadow-xs transition-transform ${
-          checked ? 'translate-x-[18px]' : 'translate-x-[2px]'
-        }`}
-      />
-    </button>
-  );
-}
-
-function SettingsActionButton({
-  onClick,
-  children,
-  danger = false,
-  disabled = false,
-}: {
-  onClick: () => void;
-  children: React.ReactNode;
-  danger?: boolean;
-  disabled?: boolean;
-}) {
-  return (
-    <button
-      type="button"
-      disabled={disabled}
-      onClick={onClick}
-      className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-3 text-[0.78125rem] font-medium transition-colors ${
-        disabled
-          ? 'cursor-not-allowed opacity-50'
-          : 'cursor-pointer'
-      } ${
-        danger
-          ? 'border-[var(--danger)]/30 bg-[var(--bg-surface)] text-[var(--danger)] hover:bg-[var(--danger-soft)]'
-          : 'border-[var(--border-default)] bg-[var(--bg-surface)] text-[var(--fg-primary)] hover:bg-[var(--bg-hover)]'
-      }`}
-    >
-      {children}
-    </button>
-  );
-}
-
-const TRASH_DATE_FORMATTER = new Intl.DateTimeFormat(undefined, {
-  year: 'numeric',
-  month: '2-digit',
-  day: '2-digit',
-});
-const TRASH_INITIAL_BATCH = 30;
-const TRASH_LOAD_STEP = 40;
-
-interface FormattedTrashItem {
-  readonly item: TrashItem;
-  readonly description: string;
-}
-
-const TrashItemRow = memo(function TrashItemRow({
-  entry,
-  onRestore,
-  onPermanentDelete,
-}: {
-  entry: FormattedTrashItem;
-  onRestore: (trashId: string) => void;
-  onPermanentDelete: (trashId: string) => void;
-}) {
-  const { item, description } = entry;
-  return (
-    <SettingsRow
-      title={
-        <span className="inline-flex items-center gap-2">
-          {item.nodeType === 'folder' ? (
-            <FolderNodeIcon expanded={false} />
-          ) : item.contentKind ? (
-            <ContentKindIcon kind={item.contentKind} />
-          ) : null}
-          <span className="truncate">{item.fileName}</span>
-        </span>
-      }
-      description={description}
-    >
-      <div className="flex items-center gap-2">
-        <SettingsActionButton onClick={() => onRestore(item.trashId)}>
-          <RotateCcw className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
-          还原
-        </SettingsActionButton>
-        <SettingsActionButton danger onClick={() => onPermanentDelete(item.trashId)}>
-          彻底删除
-        </SettingsActionButton>
-      </div>
-    </SettingsRow>
-  );
-});
 
 export interface SettingsPageProps {
   readonly open: boolean;
@@ -644,10 +151,90 @@ export function SettingsPage({
   onPreferredLinkFormatChanged,
   onDocumentThemeChanged,
 }: SettingsPageProps) {
-  const [activeSection, setActiveSection] = useState<SettingsSectionId>('appearance');
-  const [selectedSection, setSelectedSection] = useState<SettingsSectionId>('appearance');
+  const [activeSection, setActiveSection] = useState<SettingsSectionId>('general');
+  const [selectedSection, setSelectedSection] = useState<SettingsSectionId>('general');
   const [, startSectionTransition] = useTransition();
   const [uiTypo, setUiTypo] = useState<UiTypographySettings>(() => loadUiTypographySettings());
+  const [shortcutOverrides, setShortcutOverrides] = useState<ShortcutOverrides>(() =>
+    loadShortcutOverrides(),
+  );
+  const [recordingAction, setRecordingAction] = useState<ShortcutActionId | null>(null);
+  const [shortcutError, setShortcutError] = useState<string | null>(null);
+  const [confirmClearHistory, setConfirmClearHistory] = useState(false);
+  const [clearingHistory, setClearingHistory] = useState(false);
+
+  const effectiveShortcuts = useMemo(
+    () => getEffectiveShortcuts(shortcutOverrides),
+    [shortcutOverrides],
+  );
+  const hasCustomShortcuts = Object.keys(shortcutOverrides).length > 0;
+
+  useEffect(() => {
+    const win = window as unknown as { __sedgeRecordingShortcut?: boolean };
+    win.__sedgeRecordingShortcut = recordingAction !== null;
+    if (!recordingAction) return;
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key === 'Escape') {
+        setRecordingAction(null);
+        setShortcutError(null);
+        return;
+      }
+      const combo = eventToShortcutCombo(e);
+      if (!combo) {
+        setShortcutError('请配合 Ctrl / Alt / ⌘ 或使用 F1–F12 功能键');
+        return;
+      }
+      // 冲突检测
+      const conflictDef = SHORTCUT_DEFINITIONS.find(
+        (d) => d.id !== recordingAction && effectiveShortcuts[d.id] === combo,
+      );
+      if (conflictDef) {
+        setShortcutError(`与「${conflictDef.label}」冲突，请换一个组合键`);
+        return;
+      }
+      const targetDef = SHORTCUT_DEFINITIONS.find((d) => d.id === recordingAction);
+      const next: ShortcutOverrides = { ...shortcutOverrides };
+      if (targetDef && combo === targetDef.defaultCombo) {
+        delete next[recordingAction];
+      } else {
+        next[recordingAction] = combo;
+      }
+      setShortcutOverrides(next);
+      saveShortcutOverrides(next);
+      setRecordingAction(null);
+      setShortcutError(null);
+      toast.success('快捷键已更新');
+    };
+
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      win.__sedgeRecordingShortcut = false;
+      window.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [recordingAction, shortcutOverrides, effectiveShortcuts]);
+
+  const resetOneShortcut = useCallback(
+    (id: ShortcutActionId) => {
+      const next: ShortcutOverrides = { ...shortcutOverrides };
+      delete next[id];
+      setShortcutOverrides(next);
+      saveShortcutOverrides(next);
+      setShortcutError(null);
+      if (recordingAction === id) setRecordingAction(null);
+    },
+    [recordingAction, shortcutOverrides],
+  );
+
+  const resetAllShortcuts = useCallback(() => {
+    setShortcutOverrides({});
+    saveShortcutOverrides({});
+    setRecordingAction(null);
+    setShortcutError(null);
+    toast.success('已恢复全部默认快捷键');
+  }, []);
 
   const appThemeMode = useWorkspaceStore((s) => s.appThemeMode);
   const setAppThemeMode = useWorkspaceStore((s) => s.setAppThemeMode);
@@ -680,6 +267,7 @@ export function SettingsPage({
   const [customCleanupDraft, setCustomCleanupDraft] = useState(
     trashAutoCleanupDays > 0 ? String(trashAutoCleanupDays) : '30'
   );
+  const [trashQuery, setTrashQuery] = useState('');
 
   const handleSelectSection = useCallback((sectionId: SettingsSectionId) => {
     setSelectedSection(sectionId);
@@ -728,42 +316,59 @@ export function SettingsPage({
     }
   }, [trashItems.length, activeSection]);
 
+  const formattedTrashItems = useMemo<FormattedTrashItem[]>(() => {
+    if (activeSection !== 'trash' || trashItems.length === 0) return [];
+    const nowMs = Date.now();
+    const cleanupWindowMs = trashAutoCleanupDays * 24 * 60 * 60 * 1000;
+    const keyword = trashQuery.trim().toLowerCase();
+    return trashItems
+      .filter((item) => {
+        if (!keyword) return true;
+        return (
+          item.fileName.toLowerCase().includes(keyword) ||
+          item.originalRelativePath.toLowerCase().includes(keyword)
+        );
+      })
+      .map((item) => {
+        const remainingDays =
+          trashAutoCleanupDays > 0 && item.deletedAtMs
+            ? Math.max(
+                0,
+                Math.ceil((item.deletedAtMs + cleanupWindowMs - nowMs) / (24 * 60 * 60 * 1000))
+              )
+            : null;
+        const normalized = item.originalRelativePath.replace(/\\/g, '/');
+        const parts = normalized.split('/');
+        const folder = parts.length > 1 ? parts[parts.length - 2]! : '根目录';
+        const remainingLabel =
+          remainingDays !== null
+            ? remainingDays === 0
+              ? '即将清理'
+              : `${remainingDays} 天`
+            : '—';
+        return { item, folder, remainingLabel };
+      });
+  }, [activeSection, trashItems, trashAutoCleanupDays, trashQuery]);
+
   // 回收站列表分批渐进加载：滚动接近底部时自动追加，避免一次性挂载大量 DOM
   useEffect(() => {
     if (!open || activeSection !== 'trash') return;
-    if (visibleTrashCount >= trashItems.length) return;
+    if (visibleTrashCount >= formattedTrashItems.length) return;
     const sentinel = trashSentinelRef.current;
     if (!sentinel || typeof IntersectionObserver === 'undefined') return;
     const observer = new IntersectionObserver(
       (entries) => {
         if (entries.some((entry) => entry.isIntersecting)) {
-          setVisibleTrashCount((prev) => Math.min(trashItems.length, prev + TRASH_LOAD_STEP));
+          setVisibleTrashCount((prev) =>
+            Math.min(formattedTrashItems.length, prev + TRASH_LOAD_STEP)
+          );
         }
       },
       { rootMargin: '200px' }
     );
     observer.observe(sentinel);
     return () => observer.disconnect();
-  }, [open, activeSection, visibleTrashCount, trashItems.length]);
-
-  const formattedTrashItems = useMemo<FormattedTrashItem[]>(() => {
-    if (activeSection !== 'trash' || trashItems.length === 0) return [];
-    const nowMs = Date.now();
-    const cleanupWindowMs = trashAutoCleanupDays * 24 * 60 * 60 * 1000;
-    return trashItems.map((item) => {
-      const deletedDate = item.deletedAtMs ? TRASH_DATE_FORMATTER.format(item.deletedAtMs) : '';
-      const remainingDays =
-        trashAutoCleanupDays > 0 && item.deletedAtMs
-          ? Math.max(0, Math.ceil((item.deletedAtMs + cleanupWindowMs - nowMs) / (24 * 60 * 60 * 1000)))
-          : null;
-      const descParts = [`原路径：notes/${item.originalRelativePath}`];
-      if (deletedDate) descParts.push(`删除于 ${deletedDate}`);
-      if (remainingDays !== null) {
-        descParts.push(remainingDays === 0 ? '即将自动清理' : `剩余 ${remainingDays} 天自动清理`);
-      }
-      return { item, description: descParts.join(' · ') };
-    });
-  }, [activeSection, trashItems, trashAutoCleanupDays]);
+  }, [open, activeSection, visibleTrashCount, formattedTrashItems.length]);
 
   const handleRestoreTrash = useCallback(
     (trashId: string) => {
@@ -857,18 +462,27 @@ export function SettingsPage({
 
   return (
     <div className="sedge-settings-enter sedge-app-shell absolute inset-0 z-30 flex min-h-0 overflow-hidden">
-      {/* 左侧毛玻璃设置导航栏 */}
-      <aside className="sedge-sidebar-glass flex w-[228px] shrink-0 flex-col border-r border-[var(--border-subtle)] px-3 py-3">
-        <div className="mb-3 flex items-center gap-1.5 px-1">
+      {/* 左侧毛玻璃设置导航栏（与主侧栏统一默认宽度 244px，切换无跳动） */}
+      <aside className="sedge-sidebar-glass flex w-[244px] shrink-0 flex-col border-r border-[var(--border-subtle)] px-3 py-3">
+        <div
+          data-tauri-drag-region
+          className="mb-3 flex items-center gap-1.5 px-1"
+        >
           <button
             type="button"
             onClick={onClose}
             title="返回工作空间"
-            className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--sidebar-icon)] transition-colors hover:bg-black/[0.06] dark:hover:bg-white/[0.08] cursor-pointer"
+            aria-label="返回工作空间"
+            className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--sidebar-icon)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
           >
             <ArrowLeft className="h-4 w-4" />
           </button>
-          <span className="text-[0.9375rem] font-semibold text-[var(--fg-primary)]">设置</span>
+          <span
+            data-tauri-drag-region
+            className="select-none text-[0.9375rem] font-semibold text-[var(--fg-primary)]"
+          >
+            设置
+          </span>
         </div>
 
         <nav className="space-y-0.5">
@@ -882,14 +496,14 @@ export function SettingsPage({
                 onClick={() => handleSelectSection(item.id)}
                 className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm transition-colors cursor-pointer ${
                   active
-                    ? 'bg-black/[0.07] font-medium text-[var(--fg-primary)] dark:bg-white/[0.1]'
-                    : 'text-[var(--fg-secondary)] hover:bg-black/[0.04] hover:text-[var(--fg-primary)] dark:hover:bg-white/[0.05]'
+                    ? 'bg-[var(--bg-active)] font-medium text-[var(--fg-primary)]'
+                    : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
                 }`}
               >
                 <Icon className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
                 <span className="flex-1">{item.label}</span>
                 {item.id === 'trash' && trashItems.length > 0 && (
-                  <span className="rounded-full bg-black/[0.06] px-1.5 py-0.5 text-xs font-medium text-[var(--fg-muted)] dark:bg-white/[0.1]">
+                  <span className="rounded-full bg-[var(--bg-active)] px-1.5 py-0.5 text-xs font-medium text-[var(--fg-muted)]">
                     {trashItems.length}
                   </span>
                 )}
@@ -899,9 +513,11 @@ export function SettingsPage({
         </nav>
       </aside>
 
-      {/* 右侧大留白卡片式设置详情区 */}
-      <div className="sedge-scroll flex-1 overflow-y-auto bg-[var(--bg-surface)] px-10 py-8">
-        <div className="mx-auto max-w-[680px]">
+      {/* 右侧大留白卡片式设置详情区（顶部保留可拖动区域，使用 bg-app 底板衬托 surface 卡片层次） */}
+      <div className="flex min-w-0 flex-1 flex-col bg-[var(--bg-app)]">
+        <div data-tauri-drag-region className="h-10 shrink-0" />
+        <div className="sedge-scroll flex-1 overflow-y-auto px-10 pb-8 pt-2">
+          <div className="mx-auto max-w-[680px]">
           {/* 1. 通用 */}
           {activeSection === 'general' && (
             <>
@@ -1104,10 +720,23 @@ export function SettingsPage({
                   title="界面字体"
                   description="侧栏、菜单和设置页用这个字体；文档用下面的「文档字体」。"
                 >
-                  <SettingsSelect
-                    value={uiTypo.fontPreset}
-                    options={UI_FONT_PRESETS.map((p) => ({ value: p.id, label: p.label }))}
-                    onChange={(fontPreset) => updateUiTypo({ fontPreset })}
+                  <FontPicker
+                    sampleKind="ui"
+                    presets={UI_FONT_PRESETS.map((p) => ({
+                      id: p.id,
+                      label: p.label,
+                      stack: p.stack,
+                    }))}
+                    value={{
+                      presetId: uiTypo.fontPreset,
+                      customFamily: uiTypo.fontFamilyCustom,
+                    }}
+                    onChange={(next) =>
+                      updateUiTypo({
+                        fontPreset: next.presetId as UiFontPresetId,
+                        fontFamilyCustom: next.customFamily ?? '',
+                      })
+                    }
                   />
                 </SettingsRow>
 
@@ -1172,10 +801,23 @@ export function SettingsPage({
                   title="文档字体"
                   description="正文和标题用这个字体；代码用下面的「代码字体」。"
                 >
-                  <SettingsSelect
-                    value={uiTypo.docFontPreset ?? 'theme'}
-                    options={DOC_FONT_PRESETS.map((p) => ({ value: p.id, label: p.label }))}
-                    onChange={(docFontPreset) => updateUiTypo({ docFontPreset })}
+                  <FontPicker
+                    sampleKind="doc"
+                    presets={DOC_FONT_PRESETS.map((p) => ({
+                      id: p.id,
+                      label: p.label,
+                      stack: p.stack,
+                    }))}
+                    value={{
+                      presetId: uiTypo.docFontPreset ?? 'theme',
+                      customFamily: uiTypo.docFontFamilyCustom,
+                    }}
+                    onChange={(next) =>
+                      updateUiTypo({
+                        docFontPreset: next.presetId as DocFontPresetId,
+                        docFontFamilyCustom: next.customFamily ?? '',
+                      })
+                    }
                   />
                 </SettingsRow>
 
@@ -1183,10 +825,23 @@ export function SettingsPage({
                   title="代码字体"
                   description="代码块与行内代码使用的等宽字体。"
                 >
-                  <SettingsSelect
-                    value={uiTypo.codeFontPreset ?? 'theme'}
-                    options={CODE_FONT_PRESETS.map((p) => ({ value: p.id, label: p.label }))}
-                    onChange={(codeFontPreset) => updateUiTypo({ codeFontPreset })}
+                  <FontPicker
+                    sampleKind="code"
+                    presets={CODE_FONT_PRESETS.map((p) => ({
+                      id: p.id,
+                      label: p.label,
+                      stack: p.stack,
+                    }))}
+                    value={{
+                      presetId: uiTypo.codeFontPreset ?? 'theme',
+                      customFamily: uiTypo.codeFontFamilyCustom,
+                    }}
+                    onChange={(next) =>
+                      updateUiTypo({
+                        codeFontPreset: next.presetId as CodeFontPresetId,
+                        codeFontFamilyCustom: next.customFamily ?? '',
+                      })
+                    }
                   />
                 </SettingsRow>
 
@@ -1244,7 +899,7 @@ export function SettingsPage({
                         min={1.1}
                         max={2.8}
                         step={0.05}
-                        value={uiTypo.docLineHeightCustom ?? 1.45}
+                        value={uiTypo.docLineHeightCustom ?? 1.75}
                         onChange={(e) => {
                           const v = Number(e.target.value);
                           if (!Number.isNaN(v)) updateUiTypo({ docLineHeightCustom: v });
@@ -1404,39 +1059,275 @@ export function SettingsPage({
                   </span>
                 </SettingsRow>
               </SettingsCard>
+
+              <h2 className="mb-2.5 mt-7 text-[0.8125rem] font-semibold text-[var(--fg-primary)]">
+                版本历史
+              </h2>
+              <SettingsCard>
+                <SettingsRow
+                  title="自动保存历史版本"
+                  description="文档有实际内容改动时，自动留存本地历史快照。"
+                >
+                  <SettingsSwitch
+                    checked={uiTypo.docHistoryAutoSave !== false}
+                    ariaLabel="自动保存历史版本"
+                    onChange={(docHistoryAutoSave) => updateUiTypo({ docHistoryAutoSave })}
+                  />
+                </SettingsRow>
+                <SettingsRow
+                  title="自动保存间隔"
+                  description="两次自动快照之间的最小间隔时间（范围 1–60 分钟）。"
+                >
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      aria-label="减少自动保存间隔"
+                      disabled={(uiTypo.docHistoryIntervalMinutes ?? 3) <= 1}
+                      onClick={() =>
+                        updateUiTypo({
+                          docHistoryIntervalMinutes: Math.max(
+                            1,
+                            (uiTypo.docHistoryIntervalMinutes ?? 3) - 1
+                          ),
+                        })
+                      }
+                      className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] text-sm text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      −
+                    </button>
+                    <input
+                      type="number"
+                      min={1}
+                      max={60}
+                      value={uiTypo.docHistoryIntervalMinutes ?? 3}
+                      onChange={(e) => {
+                        const raw = Number(e.target.value);
+                        if (!Number.isNaN(raw)) {
+                          updateUiTypo({
+                            docHistoryIntervalMinutes: Math.max(1, Math.min(60, Math.floor(raw))),
+                          });
+                        }
+                      }}
+                      className="h-7 w-12 rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] text-center text-[0.8125rem] tabular-nums text-[var(--fg-primary)] outline-none focus:border-[var(--accent)]"
+                    />
+                    <span className="text-xs text-[var(--fg-muted)]">分钟</span>
+                    <button
+                      type="button"
+                      aria-label="增加自动保存间隔"
+                      disabled={(uiTypo.docHistoryIntervalMinutes ?? 3) >= 60}
+                      onClick={() =>
+                        updateUiTypo({
+                          docHistoryIntervalMinutes: Math.min(
+                            60,
+                            (uiTypo.docHistoryIntervalMinutes ?? 3) + 1
+                          ),
+                        })
+                      }
+                      className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] text-sm text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      +
+                    </button>
+                  </div>
+                </SettingsRow>
+                <SettingsRow
+                  title="保留数量"
+                  description="每篇文档最多保留的历史版本数（范围 1–30）。"
+                >
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      aria-label="减少保留数量"
+                      disabled={(uiTypo.docHistoryMaxCount ?? 20) <= 1}
+                      onClick={() =>
+                        updateUiTypo({
+                          docHistoryMaxCount: Math.max(1, (uiTypo.docHistoryMaxCount ?? 20) - 1),
+                        })
+                      }
+                      className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] text-sm text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      −
+                    </button>
+                    <input
+                      type="number"
+                      min={1}
+                      max={30}
+                      value={uiTypo.docHistoryMaxCount ?? 20}
+                      onChange={(e) => {
+                        const raw = Number(e.target.value);
+                        if (!Number.isNaN(raw)) {
+                          updateUiTypo({
+                            docHistoryMaxCount: Math.max(1, Math.min(30, Math.floor(raw))),
+                          });
+                        }
+                      }}
+                      className="h-7 w-12 rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] text-center text-[0.8125rem] tabular-nums text-[var(--fg-primary)] outline-none focus:border-[var(--accent)]"
+                    />
+                    <button
+                      type="button"
+                      aria-label="增加保留数量"
+                      disabled={(uiTypo.docHistoryMaxCount ?? 20) >= 30}
+                      onClick={() =>
+                        updateUiTypo({
+                          docHistoryMaxCount: Math.min(30, (uiTypo.docHistoryMaxCount ?? 20) + 1),
+                        })
+                      }
+                      className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] text-sm text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      +
+                    </button>
+                  </div>
+                </SettingsRow>
+                <SettingsRow
+                  title="清除本机历史版本记录"
+                  description="清空当前知识库在本地缓存的所有文档历史快照，不影响当前正文。"
+                >
+                  {confirmClearHistory ? (
+                    <div className="flex items-center gap-1.5">
+                      <SettingsActionButton
+                        danger
+                        disabled={clearingHistory || !rootPath}
+                        onClick={() => {
+                          if (!rootPath) return;
+                          setClearingHistory(true);
+                          void clearAllDocVersions(rootPath)
+                            .then((count) => {
+                              setConfirmClearHistory(false);
+                              toast.success(
+                                count > 0
+                                  ? `已清除 ${count} 篇文档的历史版本记录`
+                                  : '当前没有可清除的历史版本记录'
+                              );
+                            })
+                            .catch((err) => toast.error(`清除失败：${String(err)}`))
+                            .finally(() => setClearingHistory(false));
+                        }}
+                      >
+                        {clearingHistory ? '清除中…' : '确认清除'}
+                      </SettingsActionButton>
+                      <SettingsActionButton
+                        disabled={clearingHistory}
+                        onClick={() => setConfirmClearHistory(false)}
+                      >
+                        取消
+                      </SettingsActionButton>
+                    </div>
+                  ) : (
+                    <SettingsActionButton
+                      danger
+                      disabled={!isTauriRuntime() || !rootPath}
+                      onClick={() => setConfirmClearHistory(true)}
+                    >
+                      清除记录
+                    </SettingsActionButton>
+                  )}
+                </SettingsRow>
+              </SettingsCard>
             </>
           )}
 
           {/* 4. 快捷键 */}
           {activeSection === 'shortcuts' && (
             <>
-              <h1 className="mb-6 text-[1.375rem] font-bold tracking-tight text-[var(--fg-primary)]">
-                快捷键
-              </h1>
+              <div className="mb-6 flex items-center justify-between gap-4">
+                <h1 className="text-[1.375rem] font-bold tracking-tight text-[var(--fg-primary)]">
+                  快捷键
+                </h1>
+                {hasCustomShortcuts && (
+                  <SettingsActionButton onClick={resetAllShortcuts}>
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    <span>恢复默认</span>
+                  </SettingsActionButton>
+                )}
+              </div>
 
-              {SHORTCUT_GROUPS.map((group, idx) => (
+              {shortcutError && (
+                <div className="mb-4 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[12.5px] text-[var(--warning)]">
+                  {shortcutError}
+                </div>
+              )}
+
+              {CUSTOMIZABLE_SHORTCUT_GROUPS.map((group, idx) => (
                 <div key={group.title} className={idx > 0 ? 'mt-7' : ''}>
                   <h2 className="mb-2.5 text-[0.8125rem] font-semibold text-[var(--fg-primary)]">
                     {group.title}
                   </h2>
                   <SettingsCard>
-                    {group.items.map((item) => (
-                      <SettingsRow key={item.label} title={item.label} description={item.desc}>
-                        <div className="flex items-center gap-1">
-                          {item.keys.map((k) => (
-                            <kbd
-                              key={k}
-                              className="inline-flex min-w-[26px] items-center justify-center rounded-md border border-[var(--border-default)] bg-[var(--bg-muted)]/70 px-2 py-0.5 font-mono text-[11.5px] font-medium text-[var(--fg-primary)]"
+                    {group.items.map((def) => {
+                      const isRecording = recordingAction === def.id;
+                      const currentCombo = effectiveShortcuts[def.id];
+                      const isModified = currentCombo !== def.defaultCombo;
+                      const parts = formatShortcutParts(currentCombo);
+                      return (
+                        <SettingsRow key={def.id} title={def.label} description={def.desc}>
+                          <div className="flex items-center gap-1.5">
+                            {isModified && !isRecording && (
+                              <button
+                                type="button"
+                                title="恢复默认"
+                                onClick={() => resetOneShortcut(def.id)}
+                                className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--fg-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
+                              >
+                                <RotateCcw className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setShortcutError(null);
+                                setRecordingAction(isRecording ? null : def.id);
+                              }}
+                              className={`inline-flex h-8 min-w-[96px] items-center justify-center gap-1 rounded-lg border px-2.5 transition-colors cursor-pointer ${
+                                isRecording
+                                  ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                                  : isModified
+                                  ? 'border-[var(--accent)]/40 bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)]'
+                                  : 'border-[var(--border-default)] bg-[var(--bg-surface)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)]'
+                              }`}
                             >
-                              {k}
-                            </kbd>
-                          ))}
-                        </div>
-                      </SettingsRow>
-                    ))}
+                              {isRecording ? (
+                                <span className="text-[12px] font-medium whitespace-nowrap">
+                                  请按下快捷键…
+                                </span>
+                              ) : (
+                                parts.map((k, kIdx) => (
+                                  <kbd
+                                    key={`${def.id}-${k}-${kIdx}`}
+                                    className="inline-flex min-w-[22px] items-center justify-center rounded border border-[var(--border-subtle)] bg-[var(--bg-muted)]/75 px-1.5 py-0.5 font-mono text-[11.5px] font-medium text-[var(--fg-primary)]"
+                                  >
+                                    {k}
+                                  </kbd>
+                                ))
+                              )}
+                            </button>
+                          </div>
+                        </SettingsRow>
+                      );
+                    })}
                   </SettingsCard>
                 </div>
               ))}
+
+              <div className="mt-7">
+                <h2 className="mb-2.5 text-[0.8125rem] font-semibold text-[var(--fg-primary)]">
+                  编辑与排版（内置）
+                </h2>
+                <SettingsCard>
+                  {BUILTIN_SHORTCUT_ITEMS.map((item) => (
+                    <SettingsRow key={item.label} title={item.label} description={item.desc}>
+                      <div className="flex items-center gap-1">
+                        {item.keys.map((k) => (
+                          <kbd
+                            key={k}
+                            className="inline-flex min-w-[26px] items-center justify-center rounded-md border border-[var(--border-default)] bg-[var(--bg-muted)]/70 px-2 py-0.5 font-mono text-[11.5px] font-medium text-[var(--fg-primary)]"
+                          >
+                            {k}
+                          </kbd>
+                        ))}
+                      </div>
+                    </SettingsRow>
+                  ))}
+                </SettingsCard>
+              </div>
             </>
           )}
 
@@ -1583,9 +1474,39 @@ export function SettingsPage({
                 </SettingsRow>
               </SettingsCard>
 
-              <h2 className="mb-2.5 mt-7 text-[0.8125rem] font-semibold text-[var(--fg-primary)]">
-                已删除项目{trashItems.length > 0 ? `（${trashItems.length}）` : ''}
-              </h2>
+              <div className="mb-2.5 mt-7 flex items-center justify-between gap-3">
+                <h2 className="text-[0.8125rem] font-semibold text-[var(--fg-primary)]">
+                  已删除项目{trashItems.length > 0 ? `（${trashItems.length}）` : ''}
+                </h2>
+                {trashItems.length > 0 && (
+                  <div className="relative flex w-56 items-center">
+                    <Search className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                    <input
+                      type="text"
+                      value={trashQuery}
+                      onChange={(e) => {
+                        setTrashQuery(e.target.value);
+                        setVisibleTrashCount(TRASH_INITIAL_BATCH);
+                      }}
+                      placeholder="搜索回收站…"
+                      className="h-8 w-full rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] pl-8 pr-7 text-[12.5px] text-[var(--fg-primary)] placeholder:text-[var(--fg-muted)]/75 outline-none transition-colors focus:border-[var(--accent)]"
+                    />
+                    {trashQuery && (
+                      <button
+                        type="button"
+                        aria-label="清空搜索"
+                        onClick={() => {
+                          setTrashQuery('');
+                          setVisibleTrashCount(TRASH_INITIAL_BATCH);
+                        }}
+                        className="absolute right-1.5 flex h-5 w-5 cursor-pointer items-center justify-center rounded text-[var(--fg-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
               <SettingsCard>
                 {trashItems.length === 0 ? (
                   <div className="flex flex-col items-center justify-center px-6 py-12 text-center">
@@ -1597,8 +1518,18 @@ export function SettingsPage({
                       删除的文档与文件夹会暂存在本地 .sedge/trash/，可随时一键还原。
                     </div>
                   </div>
+                ) : formattedTrashItems.length === 0 ? (
+                  <div className="flex flex-col items-center justify-center px-6 py-10 text-center text-xs text-[var(--fg-muted)]">
+                    未找到匹配「{trashQuery.trim()}」的项目
+                  </div>
                 ) : (
                   <>
+                    <div className="grid grid-cols-[minmax(0,1fr)_120px_72px_156px] items-center gap-3 px-4 py-2.5 text-[11.5px] font-medium text-[var(--fg-muted)]">
+                      <span>名称</span>
+                      <span>位置</span>
+                      <span>剩余</span>
+                      <span className="text-right">操作</span>
+                    </div>
                     {formattedTrashItems.slice(0, visibleTrashCount).map((entry) => (
                       <TrashItemRow
                         key={entry.item.trashId}
@@ -1671,6 +1602,7 @@ export function SettingsPage({
               </SettingsCard>
             </>
           )}
+        </div>
         </div>
       </div>
     </div>

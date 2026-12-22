@@ -267,18 +267,14 @@ export function parseDatabaseBundle(
 }
 
 export function serializeDatabaseBundle(bundle: DatabaseBundle): string {
-  return JSON.stringify(
-    {
-      schema: {
-        ...bundle.schema,
-        format: 'sedge-database-schema',
-        updatedAt: new Date().toISOString(),
-      },
-      records: bundle.records,
+  return JSON.stringify({
+    schema: {
+      ...bundle.schema,
+      format: 'sedge-database-schema',
+      updatedAt: new Date().toISOString(),
     },
-    null,
-    2
-  );
+    records: bundle.records,
+  });
 }
 
 export function resolveOptionLabel(col: DatabaseColumn, value: unknown): string {

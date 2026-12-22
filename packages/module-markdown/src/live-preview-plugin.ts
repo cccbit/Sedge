@@ -6,7 +6,9 @@ import {
   type ViewUpdate,
   WidgetType,
 } from '@codemirror/view';
-import type { Range } from '@codemirror/state';
+import { syntaxTree } from '@codemirror/language';
+import { type EditorState, type Range, StateField } from '@codemirror/state';
+import DOMPurify from 'dompurify';
 import katex from 'katex';
 
 export interface LivePreviewCallbacks {
@@ -127,14 +129,185 @@ class InlineMathWidget extends WidgetType {
     const span = document.createElement('span');
     span.className = 'cm-live-math';
     try {
-      span.innerHTML = katex.renderToString(this.latex, {
+      const rendered = katex.renderToString(this.latex, {
         throwOnError: false,
         displayMode: false,
       });
+      span.innerHTML = DOMPurify.sanitize(rendered);
     } catch {
       span.textContent = `$${this.latex}$`;
     }
     return span;
+  }
+}
+
+class BlockMathWidget extends WidgetType {
+  constructor(
+    private readonly latex: string,
+    private readonly sourceFrom: number
+  ) {
+    super();
+  }
+
+  override eq(other: BlockMathWidget) {
+    return other.latex === this.latex && other.sourceFrom === this.sourceFrom;
+  }
+
+  toDOM(view: EditorView): HTMLElement {
+    const wrap = document.createElement('div');
+    wrap.className = 'cm-live-math-block';
+    wrap.title = '点击编辑公式源码';
+    try {
+      const rendered = katex.renderToString(this.latex, {
+        throwOnError: false,
+        displayMode: true,
+      });
+      wrap.innerHTML = DOMPurify.sanitize(rendered);
+    } catch {
+      wrap.textContent = `$$\n${this.latex}\n$$`;
+    }
+    wrap.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      view.dispatch({
+        selection: { anchor: this.sourceFrom },
+        scrollIntoView: true,
+      });
+      view.focus();
+    });
+    return wrap;
+  }
+
+  override ignoreEvent() {
+    return false;
+  }
+}
+
+class ExternalLinkWidget extends WidgetType {
+  constructor(
+    private readonly label: string,
+    private readonly url: string
+  ) {
+    super();
+  }
+
+  override eq(other: ExternalLinkWidget) {
+    return other.label === this.label && other.url === this.url;
+  }
+
+  toDOM(): HTMLElement {
+    const a = document.createElement('a');
+    a.className = 'cm-live-link';
+    a.textContent = this.label;
+    a.title = `${this.url}（点击打开）`;
+    const safeHref = /^(?:https?:|mailto:|\/|#)/i.test(this.url.trim())
+      ? this.url.trim()
+      : '#';
+    a.href = safeHref;
+    a.target = /^https?:/i.test(safeHref) ? '_blank' : '';
+    a.rel = 'noopener noreferrer';
+    a.addEventListener('mousedown', (e) => {
+      if (e.button === 0 && safeHref !== '#') {
+        e.stopPropagation();
+      }
+    });
+    return a;
+  }
+
+  override ignoreEvent() {
+    return false;
+  }
+}
+
+function splitMarkdownTableRow(rowText: string): string[] {
+  const trimmed = rowText.trim().replace(/^\|/, '').replace(/\|$/, '');
+  return trimmed.split('|').map((cell) => cell.trim());
+}
+
+function parseTableAlignments(delimiterRow: string): Array<'left' | 'center' | 'right'> {
+  return splitMarkdownTableRow(delimiterRow).map((cell) => {
+    const c = cell.trim();
+    if (c.startsWith(':') && c.endsWith(':')) return 'center';
+    if (c.endsWith(':')) return 'right';
+    return 'left';
+  });
+}
+
+class TablePreviewWidget extends WidgetType {
+  constructor(
+    private readonly rawMarkdown: string,
+    private readonly sourceFrom: number
+  ) {
+    super();
+  }
+
+  override eq(other: TablePreviewWidget) {
+    return other.rawMarkdown === this.rawMarkdown && other.sourceFrom === this.sourceFrom;
+  }
+
+  toDOM(view: EditorView): HTMLElement {
+    const wrap = document.createElement('div');
+    wrap.className = 'cm-live-table-wrap';
+    wrap.title = '点击编辑表格源码';
+
+    const lines = this.rawMarkdown
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => l.length > 0);
+
+    if (lines.length < 2) {
+      wrap.textContent = this.rawMarkdown;
+      return wrap;
+    }
+
+    const headers = splitMarkdownTableRow(lines[0]!);
+    const aligns = parseTableAlignments(lines[1]!);
+    const bodyRows = lines.slice(2).map(splitMarkdownTableRow);
+
+    const table = document.createElement('table');
+    table.className = 'cm-live-table';
+
+    const thead = document.createElement('thead');
+    const headTr = document.createElement('tr');
+    headers.forEach((h, idx) => {
+      const th = document.createElement('th');
+      th.style.textAlign = aligns[idx] ?? 'left';
+      th.textContent = h;
+      headTr.appendChild(th);
+    });
+    thead.appendChild(headTr);
+    table.appendChild(thead);
+
+    if (bodyRows.length > 0) {
+      const tbody = document.createElement('tbody');
+      bodyRows.forEach((cells) => {
+        const tr = document.createElement('tr');
+        headers.forEach((_, idx) => {
+          const td = document.createElement('td');
+          td.style.textAlign = aligns[idx] ?? 'left';
+          td.textContent = cells[idx] ?? '';
+          tr.appendChild(td);
+        });
+        tbody.appendChild(tr);
+      });
+      table.appendChild(tbody);
+    }
+
+    wrap.appendChild(table);
+    wrap.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      view.dispatch({
+        selection: { anchor: this.sourceFrom },
+        scrollIntoView: true,
+      });
+      view.focus();
+    });
+    return wrap;
+  }
+
+  override ignoreEvent() {
+    return false;
   }
 }
 
@@ -553,6 +726,37 @@ function buildLiveDecorations(
   const minVisibleLine = doc.lineAt(visibleRanges[0]!.from).number;
   const maxVisibleLine = doc.lineAt(visibleRanges[visibleRanges.length - 1]!.to).number;
 
+  // 当前光标/选区范围，用于对光标所在语法回显源码（方便键盘编辑、避免退格误删）
+  const selectionRanges = view.state.selection.ranges;
+  const selectionTouches = (from: number, to: number) =>
+    selectionRanges.some((r) => r.from <= to && r.to >= from);
+
+  // 使用 Lezer AST 在可视范围内精确识别 InlineCode / Link / Table，避免误渲染行内代码与重复扫描
+  const tree = syntaxTree(view.state);
+  const astInlineCodeRanges: Array<[number, number]> = [];
+  const astLinkNodes: Array<{ from: number; to: number }> = [];
+  const astTableRanges: Array<[number, number]> = [];
+  for (const vr of visibleRanges) {
+    tree.iterate({
+      from: vr.from,
+      to: vr.to,
+      enter(node) {
+        if (node.name === 'InlineCode') {
+          astInlineCodeRanges.push([node.from, node.to]);
+          return false;
+        }
+        if (node.name === 'Link') {
+          astLinkNodes.push({ from: node.from, to: node.to });
+        } else if (node.name === 'Table') {
+          astTableRanges.push([node.from, node.to]);
+          return false;
+        }
+      },
+    });
+  }
+  const inTableRange = (pos: number) =>
+    astTableRanges.some(([a, b]) => pos >= a && pos <= b);
+
   let fenceChar: string | null = null;
   let fenceLen = 0;
   let inFrontmatter = false;
@@ -604,6 +808,51 @@ function buildLiveDecorations(
     const overlaps = (from: number, to: number) =>
       occupied.some(([a, b]) => from < b && to > a);
 
+    // 优先将 Lezer AST 识别出的行内代码加入 occupied，彻底阻止其内部误渲染双链/图片/强调/公式
+    for (const [icFrom, icTo] of astInlineCodeRanges) {
+      if (icFrom < line.to && icTo > line.from) {
+        const start = Math.max(icFrom, line.from);
+        const end = Math.min(icTo, line.to);
+        if (end - start >= 2 && doc.sliceString(start, start + 1) === '`' && doc.sliceString(end - 1, end) === '`') {
+          if (selectionTouches(start, end)) {
+            decos.push(Decoration.mark({ class: 'cm-live-marker-muted' }).range(start, start + 1));
+            decos.push(Decoration.mark({ class: 'cm-live-inline-code' }).range(start + 1, end - 1));
+            decos.push(Decoration.mark({ class: 'cm-live-marker-muted' }).range(end - 1, end));
+          } else {
+            decos.push(Decoration.replace({}).range(start, start + 1));
+            decos.push(Decoration.mark({ class: 'cm-live-inline-code' }).range(start + 1, end - 1));
+            decos.push(Decoration.replace({}).range(end - 1, end));
+          }
+        } else {
+          decos.push(Decoration.mark({ class: 'cm-live-inline-code' }).range(start, end));
+        }
+        occupied.push([start, end]);
+      }
+    }
+
+    // 如果当前行位于非激活表格内（已由 StateField 渲染为块级表格），跳过行内正则装饰
+    if (inTableRange(line.from)) {
+      const tableRange = astTableRanges.find(([a, b]) => line.from >= a && line.from <= b);
+      if (tableRange && !selectionTouches(tableRange[0], tableRange[1])) {
+        continue;
+      }
+    }
+
+    // 单行块级公式 $$expr$$（失焦时渲染为居中公式）
+    const singleBlockMath = /^\s*\$\$(.+?)\$\$\s*$/.exec(line.text);
+    if (singleBlockMath && singleBlockMath[1]?.trim()) {
+      if (selectionTouches(line.from, line.to)) {
+        decos.push(Decoration.mark({ class: 'cm-live-source-reveal' }).range(line.from, line.to));
+      } else {
+        decos.push(
+          Decoration.replace({
+            widget: new BlockMathWidget(singleBlockMath[1].trim(), line.from),
+          }).range(line.from, line.to)
+        );
+      }
+      continue;
+    }
+
     // 块级对齐标签：<div align="center">内容</div> 或 <p align="right">内容</p>
     const alignMatch = /^<(div|p)\s+align="(left|center|right)">(.*)<\/\1>$/i.exec(line.text);
     if (alignMatch) {
@@ -615,29 +864,42 @@ function buildLiveDecorations(
       const openTo = line.from + openTagLen;
       const closeFrom = line.to - closeTagLen;
       const closeTo = line.to;
-      decos.push(Decoration.replace({}).range(openFrom, openTo));
+      if (selectionTouches(line.from, line.to)) {
+        decos.push(Decoration.mark({ class: 'cm-live-marker-muted' }).range(openFrom, openTo));
+        decos.push(Decoration.mark({ class: 'cm-live-marker-muted' }).range(closeFrom, closeTo));
+      } else {
+        decos.push(Decoration.replace({}).range(openFrom, openTo));
+        decos.push(Decoration.replace({}).range(closeFrom, closeTo));
+      }
       occupied.push([openFrom, openTo]);
-      decos.push(Decoration.replace({}).range(closeFrom, closeTo));
       occupied.push([closeFrom, closeTo]);
     }
 
     // 分割线 --- / *** / ___
     if (/^\s*(?:---+|\*\*\*+|___+)\s*$/.test(line.text)) {
-      decos.push(
-        Decoration.replace({
-          widget: new HorizontalRuleWidget(),
-        }).range(line.from, line.to)
-      );
+      if (selectionTouches(line.from, line.to)) {
+        decos.push(Decoration.mark({ class: 'cm-live-marker-muted' }).range(line.from, line.to));
+      } else {
+        decos.push(
+          Decoration.replace({
+            widget: new HorizontalRuleWidget(),
+          }).range(line.from, line.to)
+        );
+      }
       continue;
     }
 
-    // 标题行：始终渲染为标题字号并隐藏 "# " 前缀
-    const headingMatch = /^(#{1,5})\s+/.exec(line.text);
+    // 标题行：始终渲染为标题字号，光标所在行回显弱化的 "# " 前缀
+    const headingMatch = /^(#{1,6})\s+/.exec(line.text);
     if (headingMatch) {
       const level = headingMatch[1]!.length;
       const prefixEnd = line.from + headingMatch[0].length;
       decos.push(Decoration.line({ class: `cm-live-h${level}` }).range(line.from));
-      decos.push(Decoration.replace({}).range(line.from, prefixEnd));
+      if (selectionTouches(line.from, line.to)) {
+        decos.push(Decoration.mark({ class: 'cm-live-marker-muted' }).range(line.from, prefixEnd));
+      } else {
+        decos.push(Decoration.replace({}).range(line.from, prefixEnd));
+      }
       occupied.push([line.from, prefixEnd]);
       if (line.text.slice(headingMatch[0].length).length === 0) {
         decos.push(
@@ -654,22 +916,32 @@ function buildLiveDecorations(
       line.text
     );
     if (calloutMatch) {
-      const kind = calloutMatch[1]!.toLowerCase();
-      const title = calloutMatch[2]?.trim() || CALLOUT_TITLES[kind] || kind.toUpperCase();
-      decos.push(
-        Decoration.replace({
-          widget: new CalloutBadgeWidget(kind, title),
-        }).range(line.from, line.to)
-      );
+      if (selectionTouches(line.from, line.to)) {
+        decos.push(
+          Decoration.mark({ class: 'cm-live-source-reveal' }).range(line.from, line.to)
+        );
+      } else {
+        const kind = calloutMatch[1]!.toLowerCase();
+        const title = calloutMatch[2]?.trim() || CALLOUT_TITLES[kind] || kind.toUpperCase();
+        decos.push(
+          Decoration.replace({
+            widget: new CalloutBadgeWidget(kind, title),
+          }).range(line.from, line.to)
+        );
+      }
       continue;
     }
 
-    // 引用行 > ：始终呈现引用样式并隐藏 "> "
+    // 引用行 > ：始终呈现引用样式，光标所在行回显弱化的 "> "
     const quoteMatch = /^>\s?/.exec(line.text);
     if (quoteMatch) {
       const prefixEnd = line.from + quoteMatch[0].length;
       decos.push(Decoration.line({ class: 'cm-live-quote-line' }).range(line.from));
-      decos.push(Decoration.replace({}).range(line.from, prefixEnd));
+      if (selectionTouches(line.from, line.to)) {
+        decos.push(Decoration.mark({ class: 'cm-live-marker-muted' }).range(line.from, prefixEnd));
+      } else {
+        decos.push(Decoration.replace({}).range(line.from, prefixEnd));
+      }
       occupied.push([line.from, prefixEnd]);
       if (line.text.slice(quoteMatch[0].length).length === 0) {
         decos.push(
@@ -681,18 +953,22 @@ function buildLiveDecorations(
       }
     }
 
-    // 任务列表复选框：- [ ] / - [x] 始终渲染为可勾选复选框
+    // 任务列表复选框：- [ ] / - [x] 失焦渲染复选框，光标落在前缀内回显源码
     const taskMatch = /^(\s*)([-*+]\s+)(\[[ xX]\])(\s?)/.exec(line.text);
     if (taskMatch) {
       const markerStart = line.from + taskMatch[1]!.length;
       const boxStart = markerStart + taskMatch[2]!.length;
       const boxEnd = boxStart + 3;
       const checked = taskMatch[3]!.toLowerCase() === '[x]';
-      decos.push(
-        Decoration.replace({
-          widget: new CheckboxWidget(checked, boxStart),
-        }).range(markerStart, boxEnd)
-      );
+      if (selectionTouches(markerStart, boxEnd)) {
+        decos.push(Decoration.mark({ class: 'cm-live-marker-muted' }).range(markerStart, boxEnd));
+      } else {
+        decos.push(
+          Decoration.replace({
+            widget: new CheckboxWidget(checked, boxStart),
+          }).range(markerStart, boxEnd)
+        );
+      }
       occupied.push([markerStart, boxEnd]);
       if (line.text.slice(taskMatch[0].length).length === 0) {
         decos.push(
@@ -703,16 +979,22 @@ function buildLiveDecorations(
         );
       }
     } else {
-      // 无序列表：始终显示圆点（不额外缩进）
+      // 无序列表：失焦显示圆点，光标落在标记上回显源码
       const bulletMatch = /^(\s*)([-*+])(\s+)/.exec(line.text);
       if (bulletMatch) {
         const markerStart = line.from + bulletMatch[1]!.length;
         const markerEnd = markerStart + bulletMatch[2]!.length;
-        decos.push(
-          Decoration.replace({
-            widget: new BulletMarkerWidget(),
-          }).range(markerStart, markerEnd)
-        );
+        if (selectionTouches(markerStart, markerEnd)) {
+          decos.push(
+            Decoration.mark({ class: 'cm-live-marker-muted' }).range(markerStart, markerEnd)
+          );
+        } else {
+          decos.push(
+            Decoration.replace({
+              widget: new BulletMarkerWidget(),
+            }).range(markerStart, markerEnd)
+          );
+        }
         occupied.push([markerStart, markerEnd]);
         if (line.text.slice(bulletMatch[0].length).length === 0) {
           decos.push(
@@ -743,37 +1025,66 @@ function buildLiveDecorations(
       }
     }
 
-    // 图片行预览：![alt](src)（隐藏源码与路径文本，直接渲染为默认100%可调大小图片）
-    const imgMatch = /!\[([^\]]*)\]\(([^)\s]+)\)/.exec(line.text);
-    if (imgMatch) {
-      const start = line.from + imgMatch.index;
+    // 图片行预览：![alt](src)（支持同一行多张图片，失焦渲染图片，光标重叠时回显源码便于修改）
+    for (const imgMatch of line.text.matchAll(/!\[([^\]]*)\]\(([^)\s]+)\)/g)) {
+      const start = line.from + (imgMatch.index ?? 0);
       const end = start + imgMatch[0].length;
-      decos.push(
-        Decoration.replace({
-          widget: new InlineImagePreviewWidget(
-            imgMatch[2]!,
-            imgMatch[1]!,
-            start,
-            end,
-            callbacks.resolveAssetUrl
-          ),
-        }).range(start, end)
-      );
+      if (overlaps(start, end)) continue;
+      if (selectionTouches(start, end)) {
+        decos.push(Decoration.mark({ class: 'cm-live-source-reveal' }).range(start, end));
+      } else {
+        decos.push(
+          Decoration.replace({
+            widget: new InlineImagePreviewWidget(
+              imgMatch[2]!,
+              imgMatch[1]!,
+              start,
+              end,
+              callbacks.resolveAssetUrl
+            ),
+          }).range(start, end)
+        );
+      }
       occupied.push([start, end]);
     }
 
-    // 双向链接 [[target|alias]]（始终以链接样式展示）
+    // 普通 Markdown 链接 [text](url)（基于 Lezer AST Link 节点）
+    for (const linkNode of astLinkNodes) {
+      if (linkNode.from < line.from || linkNode.to > line.to) continue;
+      if (overlaps(linkNode.from, linkNode.to)) continue;
+      const rawLink = doc.sliceString(linkNode.from, linkNode.to);
+      const parsedLink = /^\[([^\]]+)\]\(([^)\s]+)\)$/.exec(rawLink);
+      if (!parsedLink) continue;
+      if (selectionTouches(linkNode.from, linkNode.to)) {
+        decos.push(
+          Decoration.mark({ class: 'cm-live-source-reveal' }).range(linkNode.from, linkNode.to)
+        );
+      } else {
+        decos.push(
+          Decoration.replace({
+            widget: new ExternalLinkWidget(parsedLink[1]!, parsedLink[2]!),
+          }).range(linkNode.from, linkNode.to)
+        );
+      }
+      occupied.push([linkNode.from, linkNode.to]);
+    }
+
+    // 双向链接 [[target|alias]]（失焦以链接样式展示，光标重叠时回显源码）
     for (const m of line.text.matchAll(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g)) {
       const start = line.from + (m.index ?? 0);
       const end = start + m[0].length;
       if (overlaps(start, end)) continue;
-      const target = m[1]!.trim();
-      const label = m[2]?.trim() || target;
-      decos.push(
-        Decoration.replace({
-          widget: new WikiLinkWidget(target, label, callbacks.onOpenLink),
-        }).range(start, end)
-      );
+      if (selectionTouches(start, end)) {
+        decos.push(Decoration.mark({ class: 'cm-live-source-reveal' }).range(start, end));
+      } else {
+        const target = m[1]!.trim();
+        const label = m[2]?.trim() || target;
+        decos.push(
+          Decoration.replace({
+            widget: new WikiLinkWidget(target, label, callbacks.onOpenLink),
+          }).range(start, end)
+        );
+      }
       occupied.push([start, end]);
     }
 
@@ -782,9 +1093,15 @@ function buildLiveDecorations(
       const start = line.from + (m.index ?? 0);
       const end = start + m[0].length;
       if (overlaps(start, end)) continue;
-      decos.push(Decoration.replace({}).range(start, start + 1));
-      decos.push(Decoration.mark({ class: 'cm-live-inline-code' }).range(start + 1, end - 1));
-      decos.push(Decoration.replace({}).range(end - 1, end));
+      if (selectionTouches(start, end)) {
+        decos.push(Decoration.mark({ class: 'cm-live-marker-muted' }).range(start, start + 1));
+        decos.push(Decoration.mark({ class: 'cm-live-inline-code' }).range(start + 1, end - 1));
+        decos.push(Decoration.mark({ class: 'cm-live-marker-muted' }).range(end - 1, end));
+      } else {
+        decos.push(Decoration.replace({}).range(start, start + 1));
+        decos.push(Decoration.mark({ class: 'cm-live-inline-code' }).range(start + 1, end - 1));
+        decos.push(Decoration.replace({}).range(end - 1, end));
+      }
       occupied.push([start, end]);
     }
 
@@ -793,9 +1110,15 @@ function buildLiveDecorations(
       const start = line.from + (m.index ?? 0);
       const end = start + m[0].length;
       if (overlaps(start, end)) continue;
-      decos.push(Decoration.replace({}).range(start, start + 2));
-      decos.push(Decoration.mark({ class: 'cm-live-strong' }).range(start + 2, end - 2));
-      decos.push(Decoration.replace({}).range(end - 2, end));
+      if (selectionTouches(start, end)) {
+        decos.push(Decoration.mark({ class: 'cm-live-marker-muted' }).range(start, start + 2));
+        decos.push(Decoration.mark({ class: 'cm-live-strong' }).range(start + 2, end - 2));
+        decos.push(Decoration.mark({ class: 'cm-live-marker-muted' }).range(end - 2, end));
+      } else {
+        decos.push(Decoration.replace({}).range(start, start + 2));
+        decos.push(Decoration.mark({ class: 'cm-live-strong' }).range(start + 2, end - 2));
+        decos.push(Decoration.replace({}).range(end - 2, end));
+      }
       occupied.push([start, end]);
     }
 
@@ -804,9 +1127,15 @@ function buildLiveDecorations(
       const start = line.from + (m.index ?? 0);
       const end = start + m[0].length;
       if (overlaps(start, end)) continue;
-      decos.push(Decoration.replace({}).range(start, start + 1));
-      decos.push(Decoration.mark({ class: 'cm-live-italic' }).range(start + 1, end - 1));
-      decos.push(Decoration.replace({}).range(end - 1, end));
+      if (selectionTouches(start, end)) {
+        decos.push(Decoration.mark({ class: 'cm-live-marker-muted' }).range(start, start + 1));
+        decos.push(Decoration.mark({ class: 'cm-live-italic' }).range(start + 1, end - 1));
+        decos.push(Decoration.mark({ class: 'cm-live-marker-muted' }).range(end - 1, end));
+      } else {
+        decos.push(Decoration.replace({}).range(start, start + 1));
+        decos.push(Decoration.mark({ class: 'cm-live-italic' }).range(start + 1, end - 1));
+        decos.push(Decoration.replace({}).range(end - 1, end));
+      }
       occupied.push([start, end]);
     }
 
@@ -815,22 +1144,32 @@ function buildLiveDecorations(
       const start = line.from + (m.index ?? 0);
       const end = start + m[0].length;
       if (overlaps(start, end)) continue;
-      decos.push(Decoration.replace({}).range(start, start + 2));
-      decos.push(Decoration.mark({ class: 'cm-live-strike' }).range(start + 2, end - 2));
-      decos.push(Decoration.replace({}).range(end - 2, end));
+      if (selectionTouches(start, end)) {
+        decos.push(Decoration.mark({ class: 'cm-live-marker-muted' }).range(start, start + 2));
+        decos.push(Decoration.mark({ class: 'cm-live-strike' }).range(start + 2, end - 2));
+        decos.push(Decoration.mark({ class: 'cm-live-marker-muted' }).range(end - 2, end));
+      } else {
+        decos.push(Decoration.replace({}).range(start, start + 2));
+        decos.push(Decoration.mark({ class: 'cm-live-strike' }).range(start + 2, end - 2));
+        decos.push(Decoration.replace({}).range(end - 2, end));
+      }
       occupied.push([start, end]);
     }
 
-    // 行内公式 $...$
+    // 行内公式 $...$（失焦渲染公式，光标重叠时回显源码）
     for (const m of line.text.matchAll(/(?<!\$)\$(?!\$)([^$\n]+?)\$(?!\$)/g)) {
       const start = line.from + (m.index ?? 0);
       const end = start + m[0].length;
       if (overlaps(start, end)) continue;
-      decos.push(
-        Decoration.replace({
-          widget: new InlineMathWidget(m[1]!.trim()),
-        }).range(start, end)
-      );
+      if (selectionTouches(start, end)) {
+        decos.push(Decoration.mark({ class: 'cm-live-source-reveal' }).range(start, end));
+      } else {
+        decos.push(
+          Decoration.replace({
+            widget: new InlineMathWidget(m[1]!.trim()),
+          }).range(start, end)
+        );
+      }
       occupied.push([start, end]);
     }
   }
@@ -846,7 +1185,7 @@ export function createMarkdownLivePreviewPlugin(callbacks: LivePreviewCallbacks)
         this.decorations = buildLiveDecorations(view, callbacks);
       }
       update(update: ViewUpdate) {
-        if (update.docChanged || update.viewportChanged) {
+        if (update.docChanged || update.viewportChanged || update.selectionSet) {
           this.decorations = buildLiveDecorations(update.view, callbacks);
         }
       }
@@ -855,4 +1194,103 @@ export function createMarkdownLivePreviewPlugin(callbacks: LivePreviewCallbacks)
       decorations: (v) => v.decorations,
     }
   );
+}
+
+/**
+ * 构建跨行块级预览装饰（GFM 表格 & 多行 $$...$$ 块级公式）
+ * CodeMirror 6 要求跨行 replace({ block: true }) 必须通过 StateField 提供。
+ */
+function buildBlockDecorations(state: EditorState): DecorationSet {
+  const decos: Range<Decoration>[] = [];
+  const doc = state.doc;
+  const selectionRanges = state.selection.ranges;
+  const selectionTouches = (from: number, to: number) =>
+    selectionRanges.some((r) => r.from <= to && r.to >= from);
+
+  const tree = syntaxTree(state);
+  const codeBlockRanges: Array<[number, number]> = [];
+  const occupied: Array<[number, number]> = [];
+
+  tree.iterate({
+    enter(node) {
+      if (node.name === 'FencedCode' || node.name === 'CodeBlock') {
+        codeBlockRanges.push([node.from, node.to]);
+        return false;
+      }
+      if (node.name === 'Table') {
+        const from = node.from;
+        const to = node.to;
+        if (!selectionTouches(from, to)) {
+          const raw = doc.sliceString(from, to);
+          decos.push(
+            Decoration.replace({
+              widget: new TablePreviewWidget(raw, from),
+              block: true,
+            }).range(from, to)
+          );
+          occupied.push([from, to]);
+        }
+        return false;
+      }
+    },
+  });
+
+  const inCodeBlock = (pos: number) =>
+    codeBlockRanges.some(([a, b]) => pos >= a && pos <= b);
+  const overlapsOccupied = (from: number, to: number) =>
+    occupied.some(([a, b]) => from < b && to > a);
+
+  // 扫描多行块级公式 $$\n...\n$$
+  let mathStartLine: number | null = null;
+  for (let lineNo = 1; lineNo <= doc.lines; lineNo += 1) {
+    const line = doc.line(lineNo);
+    if (inCodeBlock(line.from)) {
+      mathStartLine = null;
+      continue;
+    }
+    if (line.text.trim() === '$$') {
+      if (mathStartLine === null) {
+        mathStartLine = lineNo;
+      } else {
+        const startLine = doc.line(mathStartLine);
+        const from = startLine.from;
+        const to = line.to;
+        if (!overlapsOccupied(from, to) && !selectionTouches(from, to) && lineNo > mathStartLine + 1) {
+          const bodyFrom = doc.line(mathStartLine + 1).from;
+          const bodyTo = doc.line(lineNo - 1).to;
+          const expr = doc.sliceString(bodyFrom, bodyTo).trim();
+          if (expr) {
+            decos.push(
+              Decoration.replace({
+                widget: new BlockMathWidget(expr, from),
+                block: true,
+              }).range(from, to)
+            );
+          }
+        }
+        mathStartLine = null;
+      }
+    }
+  }
+
+  return Decoration.set(decos, true);
+}
+
+export function createMarkdownBlockPreviewField() {
+  return StateField.define<DecorationSet>({
+    create(state) {
+      return buildBlockDecorations(state);
+    },
+    update(value, tr) {
+      if (
+        tr.docChanged ||
+        tr.selection ||
+        syntaxTree(tr.startState) !== syntaxTree(tr.state)
+      ) {
+        return buildBlockDecorations(tr.state);
+      }
+      return value;
+    },
+    provide: (f) => EditorView.decorations.from(f),
+  });
 }

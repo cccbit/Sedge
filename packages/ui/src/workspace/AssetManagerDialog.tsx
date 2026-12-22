@@ -1,16 +1,21 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  CheckSquare,
-  FileImage,
+  Check,
+  FileArchive,
+  FileAudio,
+  FileSpreadsheet,
+  FileText,
+  FileVideo,
   FolderOpen,
+  Paperclip,
+  Play,
   Search,
-  Sparkles,
   Trash2,
   Upload,
 } from 'lucide-react';
 import type { AssetEntry } from '@sedge/shared-types';
 import { Button } from '../primitives/Button';
-import { Badge, EmptyState, Input } from '../primitives/Input';
+import { EmptyState, Input } from '../primitives/Input';
 import { Dialog, DialogContent } from '../primitives/Overlay';
 
 export interface AssetManagerDialogProps {
@@ -26,24 +31,66 @@ export interface AssetManagerDialogProps {
   readonly onRefresh: () => Promise<void>;
 }
 
+type AssetFilterTab = 'all' | 'image' | 'video' | 'file' | 'orphan';
+type AssetCategory = 'image' | 'video' | 'file';
+
+const VIDEO_EXTS = new Set(['mp4', 'webm', 'mov', 'mkv', 'm4v', 'avi', 'wmv']);
+const IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'avif']);
+const AUDIO_EXTS = new Set(['mp3', 'wav', 'ogg', 'm4a', 'flac', 'aac']);
+const ARCHIVE_EXTS = new Set(['zip', '7z', 'rar', 'tar', 'gz']);
+const SHEET_EXTS = new Set(['xls', 'xlsx', 'csv', 'ods']);
+const DOC_EXTS = new Set(['pdf', 'doc', 'docx', 'txt', 'md', 'ppt', 'pptx']);
+
+function getFileExtension(fileName: string): string {
+  const parts = fileName.split('.');
+  return parts.length > 1 ? parts.pop()!.toLowerCase() : '';
+}
+
+function getAssetCategory(asset: AssetEntry): AssetCategory {
+  const ext = getFileExtension(asset.fileName);
+  if (asset.mimeType.startsWith('image/') || IMAGE_EXTS.has(ext)) return 'image';
+  if (asset.mimeType.startsWith('video/') || VIDEO_EXTS.has(ext)) return 'video';
+  return 'file';
+}
+
+function formatDisplayFileName(fileName: string): string {
+  return fileName.replace(/^ast_[a-z0-9]{6,12}_/i, '');
+}
+
+function formatDocTitle(relativePath: string): string {
+  const base = relativePath.split('/').pop() ?? relativePath;
+  return base.replace(/\.(doc\.json|canvas\.json|mindmap\.json|table|md)$/i, '');
+}
+
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
+function pickFileIcon(asset: AssetEntry) {
+  const ext = getFileExtension(asset.fileName);
+  if (asset.mimeType.startsWith('audio/') || AUDIO_EXTS.has(ext)) return FileAudio;
+  if (ARCHIVE_EXTS.has(ext)) return FileArchive;
+  if (SHEET_EXTS.has(ext)) return FileSpreadsheet;
+  if (DOC_EXTS.has(ext)) return FileText;
+  return Paperclip;
+}
+
 function AssetThumbnail({
   asset,
+  category,
   resolveAssetUrl,
 }: {
   asset: AssetEntry;
+  category: AssetCategory;
   resolveAssetUrl: (assetPath: string) => Promise<string | null>;
 }) {
   const [url, setUrl] = useState<string | null>(null);
-  const isImage = asset.mimeType.startsWith('image/');
+  const extLabel = getFileExtension(asset.fileName).toUpperCase() || 'FILE';
 
   useEffect(() => {
-    if (!isImage) return;
+    if (category !== 'image') return;
     let cancelled = false;
     void resolveAssetUrl(asset.assetPath).then((res) => {
       if (!cancelled && res) setUrl(res);
@@ -51,23 +98,43 @@ function AssetThumbnail({
     return () => {
       cancelled = true;
     };
-  }, [asset.assetPath, isImage, resolveAssetUrl]);
+  }, [asset.assetPath, category, resolveAssetUrl]);
 
-  if (!isImage || !url) {
+  if (category === 'image' && url) {
     return (
-      <div className="flex h-24 w-full items-center justify-center rounded-md bg-[var(--bg-muted)]/60 text-[var(--fg-muted)]">
-        <FileImage className="h-7 w-7 opacity-60" />
+      <img
+        src={url}
+        alt={formatDisplayFileName(asset.fileName)}
+        className="h-28 w-full rounded-lg bg-[var(--bg-muted)]/60 object-cover"
+        loading="lazy"
+      />
+    );
+  }
+
+  if (category === 'video') {
+    return (
+      <div className="relative flex h-28 w-full flex-col items-center justify-center rounded-lg bg-[var(--bg-muted)]/80 text-[var(--fg-secondary)]">
+        <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[var(--bg-surface)]/90 shadow-xs">
+          <Play className="ml-0.5 h-4 w-4 fill-current text-[var(--fg-primary)]" />
+        </div>
+        <span className="mt-2 inline-flex items-center gap-1 rounded bg-[var(--bg-surface)]/80 px-1.5 py-0.5 font-mono text-[10px] font-medium text-[var(--fg-muted)]">
+          <FileVideo className="h-3 w-3" />
+          {extLabel}
+        </span>
       </div>
     );
   }
 
+  const FileIcon = pickFileIcon(asset);
   return (
-    <img
-      src={url}
-      alt={asset.fileName}
-      className="h-24 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-app)] object-cover"
-      loading="lazy"
-    />
+    <div className="flex h-28 w-full flex-col items-center justify-center rounded-lg bg-[var(--bg-muted)]/55 text-[var(--fg-secondary)]">
+      <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-xs">
+        <FileIcon className="h-5 w-5 text-[var(--sidebar-icon)]" />
+      </div>
+      <span className="mt-2 rounded bg-[var(--bg-surface)]/80 px-1.5 py-0.5 font-mono text-[10px] font-medium text-[var(--fg-muted)]">
+        {extLabel}
+      </span>
+    </div>
   );
 }
 
@@ -84,33 +151,61 @@ export function AssetManagerDialog({
   onRefresh,
 }: AssetManagerDialogProps) {
   const [search, setSearch] = useState('');
-  const [onlyOrphans, setOnlyOrphans] = useState(mode === 'manager');
+  const [activeTab, setActiveTab] = useState<AssetFilterTab>(mode === 'picker' ? 'image' : 'all');
   const [selectedOrphans, setSelectedOrphans] = useState<Set<string>>(new Set());
   const [importing, setImporting] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
   useEffect(() => {
     if (open) {
-      setOnlyOrphans(false);
+      setActiveTab(mode === 'picker' ? 'image' : 'all');
       setSelectedOrphans(new Set());
+      setSearch('');
       void onRefresh();
     }
-  }, [open, onRefresh]);
+  }, [open, mode, onRefresh]);
 
-  const orphanCount = useMemo(() => assets.filter((a) => a.isOrphan).length, [assets]);
+  const counts = useMemo(() => {
+    let image = 0;
+    let video = 0;
+    let file = 0;
+    let orphan = 0;
+    let totalBytes = 0;
+    for (const a of assets) {
+      totalBytes += a.sizeBytes;
+      if (a.isOrphan) orphan += 1;
+      const cat = getAssetCategory(a);
+      if (cat === 'image') image += 1;
+      else if (cat === 'video') video += 1;
+      else file += 1;
+    }
+    return { all: assets.length, image, video, file, orphan, totalBytes };
+  }, [assets]);
+
+  const selectedBytes = useMemo(() => {
+    let bytes = 0;
+    for (const a of assets) {
+      if (selectedOrphans.has(a.assetPath)) bytes += a.sizeBytes;
+    }
+    return bytes;
+  }, [assets, selectedOrphans]);
 
   const filteredAssets = useMemo(() => {
     const kw = search.trim().toLowerCase();
     return assets.filter((a) => {
-      if (onlyOrphans && !a.isOrphan) return false;
+      const cat = getAssetCategory(a);
+      if (activeTab === 'orphan' && !a.isOrphan) return false;
+      if (activeTab === 'image' && cat !== 'image') return false;
+      if (activeTab === 'video' && cat !== 'video') return false;
+      if (activeTab === 'file' && cat !== 'file') return false;
       if (!kw) return true;
       return (
         a.fileName.toLowerCase().includes(kw) ||
-        a.assetPath.toLowerCase().includes(kw) ||
+        formatDisplayFileName(a.fileName).toLowerCase().includes(kw) ||
         a.referencedBy.some((r) => r.toLowerCase().includes(kw))
       );
     });
-  }, [assets, onlyOrphans, search]);
+  }, [assets, activeTab, search]);
 
   const toggleSelect = (assetPath: string) => {
     setSelectedOrphans((prev) => {
@@ -121,8 +216,13 @@ export function AssetManagerDialog({
     });
   };
 
-  const selectAllOrphans = () => {
-    setSelectedOrphans(new Set(assets.filter((a) => a.isOrphan).map((a) => a.assetPath)));
+  const selectAllVisibleOrphans = () => {
+    const targetOrphans = filteredAssets.filter((a) => a.isOrphan).map((a) => a.assetPath);
+    if (targetOrphans.length > 0 && targetOrphans.every((p) => selectedOrphans.has(p))) {
+      setSelectedOrphans(new Set());
+    } else {
+      setSelectedOrphans(new Set(targetOrphans));
+    }
   };
 
   const handleImport = async () => {
@@ -149,35 +249,67 @@ export function AssetManagerDialog({
     }
   };
 
+  const tabs: Array<{ id: AssetFilterTab; label: string; count: number }> = [
+    { id: 'all', label: '全部', count: counts.all },
+    { id: 'image', label: '图片', count: counts.image },
+    { id: 'video', label: '视频', count: counts.video },
+    { id: 'file', label: '附件', count: counts.file },
+    ...(counts.orphan > 0 || activeTab === 'orphan'
+      ? [{ id: 'orphan' as const, label: '未引用', count: counts.orphan }]
+      : []),
+  ];
+
+  const descriptionText =
+    counts.all > 0
+      ? `共 ${counts.all} 项资源 · 占用 ${formatBytes(counts.totalBytes)}${
+          counts.orphan > 0 ? ` · ${counts.orphan} 项未引用` : ''
+        }`
+      : '统一管理工作空间中的图片、视频与附件文件';
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
-        title={mode === 'picker' ? '工作空间附件库（选择或导入图片）' : '附件管理与孤立资源清理'}
-        description="所有图片与附件统一存放在工作空间 assets/ 目录，正文仅保存相对路径（绝不内联 Base64）。"
+        title={mode === 'picker' ? '选择资源' : '附件管理'}
+        description={descriptionText}
         className="max-w-3xl"
       >
-        <div className="space-y-3">
-          {/* 顶部检索与操作栏 */}
+        <div className="space-y-3.5">
+          {/* 顶部：分类分段标签 + 搜索 + 导入 */}
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="relative min-w-[200px] flex-1">
-              <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-[var(--fg-muted)]" />
-              <Input
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="搜索附件文件名或引用文档…"
-                className="pl-8"
-              />
+            <div className="inline-flex items-center gap-0.5 rounded-lg bg-[var(--bg-muted)]/70 p-0.5">
+              {tabs.map((tab) => {
+                const active = activeTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => {
+                      setActiveTab(tab.id);
+                      setSelectedOrphans(new Set());
+                    }}
+                    className={`inline-flex h-7 items-center gap-1 rounded-md px-2.5 text-xs transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-[var(--bg-surface)] font-medium text-[var(--fg-primary)] shadow-[var(--shadow-xs)]'
+                        : 'text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]'
+                    }`}
+                  >
+                    <span>{tab.label}</span>
+                    <span className="text-[11px] text-[var(--fg-muted)]">{tab.count}</span>
+                  </button>
+                );
+              })}
             </div>
 
-            <div className="flex items-center gap-1.5">
-              <Button
-                variant={onlyOrphans ? 'primary' : 'secondary'}
-                size="sm"
-                onClick={() => setOnlyOrphans((v) => !v)}
-              >
-                <Sparkles className="h-3.5 w-3.5" />
-                仅看未引用孤立附件 ({orphanCount})
-              </Button>
+            <div className="flex items-center gap-2">
+              <div className="relative w-48 sm:w-56">
+                <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                <Input
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="搜索文件名或文档…"
+                  className="h-8 pl-8 text-xs"
+                />
+              </div>
               <Button
                 variant="secondary"
                 size="sm"
@@ -185,21 +317,32 @@ export function AssetManagerDialog({
                 onClick={() => void handleImport()}
               >
                 <Upload className="h-3.5 w-3.5" />
-                {importing ? '导入中…' : '导入本地图片'}
+                {importing ? '导入中…' : '导入文件'}
               </Button>
             </div>
           </div>
 
-          {/* 孤立附件批量清理操作条 */}
-          {orphanCount > 0 && (
-            <div className="flex items-center justify-between rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-muted)]/45 px-3 py-2 text-xs">
-              <div className="text-[var(--fg-secondary)]">
-                检测到 <strong>{orphanCount}</strong> 个未被任何笔记引用的孤立附件（单次删除正文不会自动销毁附件，以保障撤销安全）。
-              </div>
+          {/* 未引用清理工具栏（仅在“未引用”标签下或已勾选项目时清爽显示） */}
+          {mode === 'manager' && (activeTab === 'orphan' || selectedOrphans.size > 0) && counts.orphan > 0 && (
+            <div className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-app)] px-3 py-2 text-xs">
+              <span className="text-[var(--fg-secondary)]">
+                {selectedOrphans.size > 0 ? (
+                  <>
+                    已选 <strong className="text-[var(--fg-primary)]">{selectedOrphans.size}</strong> 项
+                    （可释放 {formatBytes(selectedBytes)}）
+                  </>
+                ) : (
+                  <>未引用文件不会自动删除，勾选后可手动清理</>
+                )}
+              </span>
               <div className="flex shrink-0 items-center gap-1.5">
-                <Button variant="ghost" size="xs" onClick={selectAllOrphans}>
-                  <CheckSquare className="h-3 w-3" />
-                  全选孤立项
+                <Button variant="ghost" size="xs" onClick={selectAllVisibleOrphans}>
+                  {filteredAssets.filter((a) => a.isOrphan).length > 0 &&
+                  filteredAssets
+                    .filter((a) => a.isOrphan)
+                    .every((a) => selectedOrphans.has(a.assetPath))
+                    ? '取消全选'
+                    : '全选未引用'}
                 </Button>
                 <Button
                   variant="danger"
@@ -208,92 +351,116 @@ export function AssetManagerDialog({
                   onClick={() => void handleConfirmDelete()}
                 >
                   <Trash2 className="h-3 w-3" />
-                  {deleting ? '清理中…' : `确认清理 (${selectedOrphans.size})`}
+                  {deleting ? '清理中…' : `删除 (${selectedOrphans.size})`}
                 </Button>
               </div>
             </div>
           )}
 
-          {/* 附件网格列表 */}
-          <div className="sedge-scroll max-h-[380px] overflow-y-auto pr-1">
+          {/* 资源网格 */}
+          <div className="sedge-scroll max-h-[400px] overflow-y-auto pr-1">
             {loading ? (
-              <div className="py-12 text-center text-xs text-[var(--fg-muted)]">
-                正在扫描工作空间 assets/ 目录…
-              </div>
+              <div className="py-14 text-center text-xs text-[var(--fg-muted)]">正在加载资源…</div>
             ) : filteredAssets.length === 0 ? (
               <EmptyState
-                className="py-10"
+                className="py-12"
                 icon={<FolderOpen className="h-8 w-8 text-[var(--fg-muted)]" />}
-                title={onlyOrphans ? '当前没有未引用的孤立附件' : '附件库为空'}
+                title={
+                  search.trim()
+                    ? '未找到匹配的资源'
+                    : activeTab === 'orphan'
+                      ? '没有未引用的文件'
+                      : activeTab === 'video'
+                        ? '暂无视频'
+                        : activeTab === 'file'
+                          ? '暂无附件'
+                          : activeTab === 'image'
+                            ? '暂无图片'
+                            : '资源库为空'
+                }
                 description={
-                  onlyOrphans
-                    ? '所有本地附件均被至少一篇工作空间文档有效引用。'
-                    : '点击右上角「导入本地图片」，或在编辑器中直接粘贴截图、拖入图片文件。'
+                  search.trim()
+                    ? '尝试更换关键词或切换其他分类查看。'
+                    : '点击右上角「导入文件」，或在文档中直接拖入/粘贴即可添加。'
                 }
               />
             ) : (
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
                 {filteredAssets.map((asset) => {
+                  const category = getAssetCategory(asset);
+                  const displayName = formatDisplayFileName(asset.fileName);
                   const isChecked = selectedOrphans.has(asset.assetPath);
+                  const firstRef = asset.referencedBy[0]
+                    ? formatDocTitle(asset.referencedBy[0])
+                    : null;
+
                   return (
                     <div
                       key={asset.assetPath}
-                      className={`group flex flex-col rounded-lg border p-2 transition-colors ${
+                      onClick={() => {
+                        if (mode === 'picker' && onSelectAsset) {
+                          onSelectAsset(asset);
+                          onOpenChange(false);
+                        } else if (asset.isOrphan) {
+                          toggleSelect(asset.assetPath);
+                        }
+                      }}
+                      className={`group relative flex flex-col rounded-xl border p-2 transition-all ${
+                        mode === 'picker' || asset.isOrphan ? 'cursor-pointer' : ''
+                      } ${
                         isChecked
-                          ? 'border-[var(--danger)] bg-[var(--danger-soft)]/30'
+                          ? 'border-[var(--accent)] bg-[var(--accent-soft)]/35 ring-1 ring-[var(--accent)]/25'
                           : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--border-default)]'
                       }`}
                     >
-                      <AssetThumbnail asset={asset} resolveAssetUrl={resolveAssetUrl} />
-                      <div className="mt-2 min-w-0">
-                        <div
-                          className="truncate text-xs font-medium text-[var(--fg-primary)]"
-                          title={asset.fileName}
+                      {/* 未引用项右上角极简圆形勾选按钮 */}
+                      {mode === 'manager' && asset.isOrphan && (
+                        <button
+                          type="button"
+                          aria-label={isChecked ? '取消选中' : '选中清理'}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            toggleSelect(asset.assetPath);
+                          }}
+                          className={`absolute right-3.5 top-3.5 z-10 flex h-5 w-5 items-center justify-center rounded-full border transition-all cursor-pointer ${
+                            isChecked
+                              ? 'border-[var(--accent)] bg-[var(--accent)] text-white shadow-xs'
+                              : 'border-white/80 bg-black/30 text-transparent opacity-0 group-hover:opacity-100'
+                          }`}
                         >
-                          {asset.fileName}
+                          <Check className="h-3 w-3" strokeWidth={2.5} />
+                        </button>
+                      )}
+
+                      <AssetThumbnail
+                        asset={asset}
+                        category={category}
+                        resolveAssetUrl={resolveAssetUrl}
+                      />
+
+                      <div className="mt-2 min-w-0 px-0.5">
+                        <div
+                          className="truncate text-[12.5px] font-medium text-[var(--fg-primary)]"
+                          title={displayName}
+                        >
+                          {displayName}
                         </div>
-                        <div className="mt-0.5 flex items-center justify-between text-[10.5px] text-[var(--fg-muted)]">
-                          <span>{formatBytes(asset.sizeBytes)}</span>
+                        <div className="mt-0.5 flex items-center justify-between gap-2 text-[11px] text-[var(--fg-muted)]">
+                          <span className="shrink-0">{formatBytes(asset.sizeBytes)}</span>
                           {asset.isOrphan ? (
-                            <Badge tone="warning">未引用</Badge>
+                            <span className="truncate text-[var(--warning)]">未引用</span>
                           ) : (
-                            <Badge tone="success">引用 {asset.referencedBy.length} 处</Badge>
+                            <span
+                              className="truncate"
+                              title={asset.referencedBy.map(formatDocTitle).join('、')}
+                            >
+                              {firstRef}
+                              {asset.referencedBy.length > 1
+                                ? ` 等 ${asset.referencedBy.length} 篇`
+                                : ''}
+                            </span>
                           )}
                         </div>
-                      </div>
-
-                      <div className="mt-2 flex items-center justify-between gap-1 pt-1 border-t border-[var(--border-subtle)]">
-                        {mode === 'picker' && onSelectAsset ? (
-                          <Button
-                            variant="primary"
-                            size="xs"
-                            className="flex-1"
-                            onClick={() => {
-                              onSelectAsset(asset);
-                              onOpenChange(false);
-                            }}
-                          >
-                            插入文档
-                          </Button>
-                        ) : (
-                          <span
-                            className="truncate text-[10.5px] text-[var(--fg-muted)]"
-                            title={asset.referencedBy.join(', ')}
-                          >
-                            {asset.referencedBy[0] ?? '无引用文档'}
-                          </span>
-                        )}
-
-                        {asset.isOrphan && (
-                          <label className="inline-flex items-center gap-1 text-[11px] text-[var(--fg-secondary)] cursor-pointer">
-                            <input
-                              type="checkbox"
-                              checked={isChecked}
-                              onChange={() => toggleSelect(asset.assetPath)}
-                            />
-                            清理
-                          </label>
-                        )}
                       </div>
                     </div>
                   );

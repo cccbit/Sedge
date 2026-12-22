@@ -87,6 +87,9 @@ importers:
       vite:
         specifier: ^6.3.5
         version: 6.4.6(@types/node@22.20.8)(jiti@2.7.0)(lightningcss@1.33.0)
+      vitest:
+        specifier: ^3.1.4
+        version: 3.2.7(@types/debug@4.1.13)(@types/node@22.20.8)(jiti@2.7.0)(lightningcss@1.33.0)
 
   apps/mobile:
     dependencies:
@@ -378,6 +381,9 @@ importers:
       '@tiptap/starter-kit':
         specifier: ^2.11.7
         version: 2.27.3
+      dompurify:
+        specifier: ^3.2.5
+        version: 3.5.1
       katex:
         specifier: ^0.16.22
         version: 0.16.47
@@ -388,6 +394,9 @@ importers:
         specifier: ^3.4.2
         version: 3.23.0
     devDependencies:
+      '@types/dompurify':
+        specifier: ^3.0.5
+        version: 3.2.0
       '@types/katex':
         specifier: ^0.16.7
         version: 0.16.8

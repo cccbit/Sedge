@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { toast } from 'sonner';
 import {
   buildFileNameForKind,
   getParentFolder,
@@ -27,21 +28,157 @@ import type {
 } from '@sedge/shared-types';
 import type { OpenTabItem } from '@sedge/ui';
 import { getPlatformAdapter } from '../platform';
+import { saveDocVersion } from '../platform/tauri-adapter';
+import { extractReadableTextForDiff } from '../components/doc-diff';
+import { loadUiTypographySettings } from '../components/settings-typography';
 
 const APP_THEME_KEY = 'sedge_app_theme_mode';
 const GLOBAL_DOC_THEME_KEY = 'sedge_global_doc_theme_id';
 const LAST_VAULT_KEY = 'sedge_last_vault_path';
 const TRASH_AUTO_CLEANUP_DAYS_KEY = 'sedge_trash_auto_cleanup_days';
+const WORKSPACE_SESSION_PREFIX = 'sedge_workspace_session_v1:';
+
+const diskContentHashes = new Map<string, string>();
+const saveQueues = new Map<string, Promise<boolean>>();
+const lastDocSnapshotTimes = new Map<string, number>();
+const lastDocSnapshotTexts = new Map<string, string>();
+const DOC_AUTO_SNAPSHOT_INTERVAL_MS = 3 * 60 * 1000;
+
+async function computeTextSha256(text: string): Promise<string | undefined> {
+  if (typeof globalThis.crypto?.subtle?.digest !== 'function') return undefined;
+  try {
+    const encoded = new TextEncoder().encode(text);
+    const digest = await globalThis.crypto.subtle.digest('SHA-256', encoded);
+    return Array.from(new Uint8Array(digest))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+  } catch {
+    return undefined;
+  }
+}
+
+interface PersistedWorkspaceSession {
+  tabs: Array<{ relativePath: string; isPinned?: boolean }>;
+  activeTabPath: string | null;
+  splitTabPath: string | null;
+}
+
+let isRestoringSession = false;
+
+function readWorkspaceSession(rootPath: string): PersistedWorkspaceSession | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(`${WORKSPACE_SESSION_PREFIX}${rootPath}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<PersistedWorkspaceSession>;
+    if (!parsed || !Array.isArray(parsed.tabs)) return null;
+    return {
+      tabs: parsed.tabs.filter(
+        (t): t is { relativePath: string; isPinned?: boolean } =>
+          Boolean(t && typeof t.relativePath === 'string')
+      ),
+      activeTabPath: typeof parsed.activeTabPath === 'string' ? parsed.activeTabPath : null,
+      splitTabPath: typeof parsed.splitTabPath === 'string' ? parsed.splitTabPath : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function writeWorkspaceSession(
+  rootPath: string,
+  tabs: OpenTabItem[],
+  activeTabPath: string | null,
+  splitTabPath: string | null
+): void {
+  if (typeof window === 'undefined' || !rootPath || isRestoringSession) return;
+  try {
+    const payload: PersistedWorkspaceSession = {
+      tabs: tabs.map((t) => ({
+        relativePath: t.relativePath,
+        ...(t.isPinned ? { isPinned: true } : {}),
+      })),
+      activeTabPath,
+      splitTabPath,
+    };
+    window.localStorage.setItem(
+      `${WORKSPACE_SESSION_PREFIX}${rootPath}`,
+      JSON.stringify(payload)
+    );
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function findFolderChildren(nodes: WorkspaceNode[], folder: string): WorkspaceNode[] | null {
+  if (!folder) return nodes;
+  for (const n of nodes) {
+    if (n.nodeType === 'folder') {
+      if (n.relativePath === folder) return n.children ?? [];
+      const sub = findFolderChildren(n.children ?? [], folder);
+      if (sub !== null) return sub;
+    }
+  }
+  return null;
+}
+
+function migrateDocLocalMetadata(
+  rootPath: string,
+  mapPath: (p: string) => string | null
+): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const lastKey = `sedge_last_open_doc_v1:${rootPath}`;
+    const prevLast = window.localStorage.getItem(lastKey);
+    if (prevLast) {
+      const mappedLast = mapPath(prevLast);
+      if (mappedLast === null) {
+        window.localStorage.removeItem(lastKey);
+      } else if (mappedLast !== prevLast) {
+        window.localStorage.setItem(lastKey, mappedLast);
+      }
+    }
+    const iconsKey = `sedge_doc_icons_v1:${rootPath || 'default'}`;
+    const rawIcons = window.localStorage.getItem(iconsKey);
+    if (rawIcons) {
+      const parsed = JSON.parse(rawIcons) as Record<string, string>;
+      if (parsed && typeof parsed === 'object') {
+        const nextIcons: Record<string, string> = {};
+        let changed = false;
+        for (const [k, v] of Object.entries(parsed)) {
+          const mapped = mapPath(k);
+          if (mapped === null) {
+            changed = true;
+            continue;
+          }
+          if (mapped !== k) changed = true;
+          nextIcons[mapped] = v;
+        }
+        if (changed) {
+          window.localStorage.setItem(iconsKey, JSON.stringify(nextIcons));
+          window.dispatchEvent(
+            new CustomEvent('sedge:doc-icons-migrated', {
+              detail: { rootPath, icons: nextIcons },
+            })
+          );
+        }
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
 
 function loadTrashAutoCleanupDays(): number {
-  if (typeof localStorage === 'undefined') return 0;
+  if (typeof localStorage === 'undefined') return 30;
   try {
     const raw = localStorage.getItem(TRASH_AUTO_CLEANUP_DAYS_KEY);
-    if (!raw) return 0;
+    if (raw === null || raw === '') return 30;
     const parsed = Number(raw);
-    return Number.isFinite(parsed) && parsed > 0 ? Math.min(3650, Math.floor(parsed)) : 0;
+    if (parsed === 0) return 0;
+    return Number.isFinite(parsed) && parsed > 0 ? Math.min(3650, Math.floor(parsed)) : 30;
   } catch {
-    return 0;
+    return 30;
   }
 }
 
@@ -167,6 +304,7 @@ export interface WorkspaceState {
   readonly externalDiskSnapshots: Record<string, string>;
   readonly activeBacklinks: BacklinkItem[];
   readonly savingState: 'idle' | 'saving' | 'saved' | 'error';
+  readonly lastSaveError: { path: string; message: string } | null;
   readonly outlineJump: OutlineJumpRequest | null;
 
   // Actions
@@ -195,8 +333,10 @@ export interface WorkspaceState {
   closeSplitPane(): void;
 
   updateDocumentDraft(relativePath: string, content: string): void;
-  saveDocumentNow(relativePath: string): Promise<void>;
-  flushAllDirtyDocuments(): Promise<void>;
+  replaceDocumentContent(relativePath: string, content: string): Promise<boolean>;
+  saveDocumentNow(relativePath: string): Promise<boolean>;
+  flushAllDirtyDocuments(): Promise<boolean>;
+  clearSaveError(): void;
   reloadExternalDocument(relativePath: string): Promise<void>;
   reloadAllOpenTabs(): Promise<void>;
   saveDirtyTabAsCopyAndReloadExternal(relativePath: string): Promise<string | null>;
@@ -279,6 +419,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
     externalDiskSnapshots: {},
     activeBacklinks: [],
     savingState: 'idle',
+    lastSaveError: null,
     outlineJump: null,
 
     initApp: async () => {
@@ -307,25 +448,20 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
         // ignore
       }
 
-      const [tree, docMetaStore, customThemes, indexStatus, trashItems, assets] = await Promise.all([
+      const [tree, docMetaStore, customThemes] = await Promise.all([
         adapter.listWorkspaceTree(info.rootPath),
         adapter.readDocumentMetadataStore(info.rootPath),
         adapter.listCustomDocumentThemes(info.rootPath),
-        adapter.getIndexStatus(info.rootPath),
-        adapter.listTrash(info.rootPath),
-        adapter.listAssets(info.rootPath),
       ]);
 
       set({
+        initialized: true,
         rootPath: info.rootPath,
         config: info.config,
         tree,
         expandedFolders: new Set(info.config.expandedFolders ?? ['开始使用']),
         docMetaStore,
         customThemes,
-        indexStatus,
-        trashItems,
-        assets,
         tabs: [],
         activeTabPath: null,
         splitTabPath: null,
@@ -337,8 +473,19 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
         outlineJump: null,
       });
 
-      // 打开工作空间后自动清理已超过保留天数的回收站项目
-      void get().purgeExpiredTrashItems();
+      // 非阻塞加载索引状态、回收站和附件列表，避免大仓库拖慢左侧目录树首屏显示
+      void Promise.all([
+        adapter.getIndexStatus(info.rootPath),
+        adapter.listTrash(info.rootPath),
+        adapter.listAssets(info.rootPath),
+      ])
+        .then(([indexStatus, trashItems, assets]) => {
+          if (get().rootPath !== info.rootPath) return;
+          set({ indexStatus, trashItems, assets });
+          // 加载完回收站后再执行超期自动清理
+          void get().purgeExpiredTrashItems();
+        })
+        .catch(() => undefined);
 
       const findDocByPath = (nodes: WorkspaceNode[], target: string): WorkspaceNode | null => {
         for (const n of nodes) {
@@ -383,10 +530,58 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
       } else if (startupOpenMode === 'new-doc') {
         await get().createDocument('', 'document');
       } else {
-        const rememberedDoc = lastOpenDocPath ? findDocByPath(tree, lastOpenDocPath) : null;
-        const targetDoc = rememberedDoc ?? findFirstDoc(tree);
-        if (targetDoc) {
-          await get().openDocument(targetDoc.relativePath);
+        const savedSession = readWorkspaceSession(info.rootPath);
+        const validSessionTabs = savedSession
+          ? savedSession.tabs.filter((t) => Boolean(findDocByPath(tree, t.relativePath)))
+          : [];
+
+        if (savedSession && validSessionTabs.length > 0) {
+          isRestoringSession = true;
+          try {
+            const pinnedSet = new Set(
+              validSessionTabs.filter((t) => t.isPinned).map((t) => t.relativePath)
+            );
+            for (const item of validSessionTabs) {
+              try {
+                await get().openDocument(item.relativePath);
+              } catch {
+                // 单篇历史标签页读取失败时跳过，不阻塞工作空间启动
+              }
+            }
+            const validActive =
+              savedSession.activeTabPath &&
+              validSessionTabs.some((t) => t.relativePath === savedSession.activeTabPath)
+                ? savedSession.activeTabPath
+                : validSessionTabs[0]!.relativePath;
+            const validSplit =
+              savedSession.splitTabPath &&
+              savedSession.splitTabPath !== validActive &&
+              validSessionTabs.some((t) => t.relativePath === savedSession.splitTabPath)
+                ? savedSession.splitTabPath
+                : null;
+            set((s) => ({
+              tabs: s.tabs.map((t) =>
+                pinnedSet.has(t.relativePath) ? { ...t, isPinned: true } : t
+              ),
+              activeTabPath: validActive,
+              splitTabPath: validSplit,
+            }));
+          } finally {
+            isRestoringSession = false;
+          }
+          const finalState = get();
+          writeWorkspaceSession(
+            info.rootPath,
+            finalState.tabs,
+            finalState.activeTabPath,
+            finalState.splitTabPath
+          );
+        } else {
+          const rememberedDoc = lastOpenDocPath ? findDocByPath(tree, lastOpenDocPath) : null;
+          const targetDoc = rememberedDoc ?? findFirstDoc(tree);
+          if (targetDoc) {
+            await get().openDocument(targetDoc.relativePath);
+          }
         }
       }
 
@@ -501,7 +696,14 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
       await getPlatformAdapter().saveWorkspaceConfig(rootPath, nextCfg);
     },
 
-    toggleSidebar: () => set((s) => ({ sidebarOpen: !s.sidebarOpen })),
+    toggleSidebar: () =>
+      set((s) => {
+        const nextSidebarOpen = !s.sidebarOpen;
+        return {
+          sidebarOpen: nextSidebarOpen,
+          ...(nextSidebarOpen ? { focusMode: false } : {}),
+        };
+      }),
     toggleInspector: () => set((s) => ({ inspectorOpen: !s.inspectorOpen })),
     toggleFocusMode: () =>
       set((s) => ({
@@ -569,6 +771,8 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
       let content = documentContents[relativePath];
       if (content === undefined) {
         content = await adapter.readDocumentText(rootPath, relativePath);
+        const hash = await computeTextSha256(content);
+        if (hash) diskContentHashes.set(relativePath, hash);
       }
 
       const fileName = relativePath.split('/').pop() ?? relativePath;
@@ -645,115 +849,127 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
     closeTab: (relativePath) => {
       const { tabs, activeTabPath, splitTabPath, rootPath } = get();
       const targetTab = tabs.find((t) => t.relativePath === relativePath);
-      const needsSave = Boolean(targetTab?.isDirty);
-      const savePromise = needsSave ? get().saveDocumentNow(relativePath) : Promise.resolve();
       const idx = tabs.findIndex((t) => t.relativePath === relativePath);
       if (idx === -1) return;
-      const nextTabs = tabs.filter((t) => t.relativePath !== relativePath);
-      const nextSplit = splitTabPath === relativePath ? null : splitTabPath;
-      let nextActive = activeTabPath;
-      if (activeTabPath === relativePath) {
-        nextActive = nextTabs[Math.max(0, idx - 1)]?.relativePath ?? nextTabs[0]?.relativePath ?? null;
-      }
-      set((s) => {
-        const nextExt = { ...s.externalModifiedPaths };
-        const nextSnaps = { ...s.externalDiskSnapshots };
-        delete nextExt[relativePath];
-        delete nextSnaps[relativePath];
-        return {
-          tabs: nextTabs,
-          activeTabPath: nextActive,
-          splitTabPath: nextSplit,
-          externalModifiedPaths: nextExt,
-          externalDiskSnapshots: nextSnaps,
-          ...(nextActive === null ? { activeBacklinks: [] } : {}),
-        };
-      });
 
-      // 待落盘完毕后再释放已关闭标签的内存草稿，避免内存泄漏或丢失保存
-      void savePromise.finally(() => {
+      const performClose = () => {
         const cur = get();
-        const stillOpen =
-          cur.tabs.some((t) => t.relativePath === relativePath) || cur.splitTabPath === relativePath;
-        if (!stillOpen) {
-          set((s) => {
-            if (!(relativePath in s.documentContents)) return s;
-            const nextContents = { ...s.documentContents };
-            delete nextContents[relativePath];
-            return { documentContents: nextContents };
-          });
+        const curIdx = cur.tabs.findIndex((t) => t.relativePath === relativePath);
+        if (curIdx === -1) return;
+        const nextTabs = cur.tabs.filter((t) => t.relativePath !== relativePath);
+        const nextSplit = cur.splitTabPath === relativePath ? null : cur.splitTabPath;
+        let nextActive = cur.activeTabPath;
+        if (cur.activeTabPath === relativePath) {
+          nextActive = nextTabs[Math.max(0, curIdx - 1)]?.relativePath ?? nextTabs[0]?.relativePath ?? null;
         }
-      });
+        set((s) => {
+          const nextExt = { ...s.externalModifiedPaths };
+          const nextSnaps = { ...s.externalDiskSnapshots };
+          const nextContents = { ...s.documentContents };
+          delete nextExt[relativePath];
+          delete nextSnaps[relativePath];
+          delete nextContents[relativePath];
+          return {
+            tabs: nextTabs,
+            activeTabPath: nextActive,
+            splitTabPath: nextSplit,
+            documentContents: nextContents,
+            externalModifiedPaths: nextExt,
+            externalDiskSnapshots: nextSnaps,
+            ...(nextActive === null ? { activeBacklinks: [] } : {}),
+          };
+        });
 
-      if (activeTabPath === relativePath && nextActive && rootPath) {
-        void getPlatformAdapter()
-          .getBacklinks(rootPath, nextActive)
-          .then((backlinks) => {
-            if (get().activeTabPath === nextActive && get().rootPath === rootPath) {
-              set({ activeBacklinks: backlinks });
+        if (activeTabPath === relativePath && nextActive && rootPath) {
+          void getPlatformAdapter()
+            .getBacklinks(rootPath, nextActive)
+            .then((backlinks) => {
+              if (get().activeTabPath === nextActive && get().rootPath === rootPath) {
+                set({ activeBacklinks: backlinks });
+              }
+            })
+            .catch(() => {});
+        }
+      };
+
+      if (targetTab?.isDirty) {
+        void get()
+          .saveDocumentNow(relativePath)
+          .then((ok) => {
+            if (ok) {
+              performClose();
+            } else {
+              toast.error(`无法关闭「${targetTab.title}」：保存失败，已保留标签页与未保存草稿`);
             }
-          })
-          .catch(() => {});
+          });
+        return;
       }
+
+      performClose();
     },
 
     closeOtherTabs: (keepPath) => {
       const { tabs, rootPath } = get();
-      const closingPaths: string[] = [];
-      for (const tab of tabs) {
-        if (tab.relativePath !== keepPath && !tab.isPinned) {
-          closingPaths.push(tab.relativePath);
+      const candidates = tabs.filter((t) => t.relativePath !== keepPath && !t.isPinned);
+
+      void (async () => {
+        const failedPaths = new Set<string>();
+        for (const tab of candidates) {
           if (tab.isDirty) {
-            void get().saveDocumentNow(tab.relativePath);
+            const ok = await get().saveDocumentNow(tab.relativePath);
+            if (!ok) {
+              failedPaths.add(tab.relativePath);
+            }
           }
         }
-      }
-      set((s) => {
-        const kept = s.tabs.filter((t) => t.relativePath === keepPath || t.isPinned);
-        const keptSet = new Set(kept.map((t) => t.relativePath));
-        const nextSplit = s.splitTabPath && keptSet.has(s.splitTabPath) && s.splitTabPath !== keepPath
-          ? s.splitTabPath
-          : null;
-        return {
-          tabs: kept,
-          activeTabPath: keepPath,
-          splitTabPath: nextSplit,
-        };
-      });
-      if (rootPath) {
-        void getPlatformAdapter()
-          .getBacklinks(rootPath, keepPath)
-          .then((backlinks) => {
-            if (get().activeTabPath === keepPath && get().rootPath === rootPath) {
-              set({ activeBacklinks: backlinks });
-            }
-          })
-          .catch(() => {});
-      }
-      // 稍后清理已关闭标签不再使用的缓存草稿
-      setTimeout(() => {
-        const cur = get();
-        const openSet = new Set(cur.tabs.map((t) => t.relativePath));
-        if (cur.splitTabPath) openSet.add(cur.splitTabPath);
-        const removable = closingPaths.filter((p) => !openSet.has(p) && !saveTimers.has(p));
-        if (removable.length > 0) {
-          set((s) => {
-            const nextContents = { ...s.documentContents };
-            const nextExt = { ...s.externalModifiedPaths };
-            const nextSnaps = { ...s.externalDiskSnapshots };
-            for (const p of removable) {
+        const closingSet = new Set(
+          candidates
+            .map((t) => t.relativePath)
+            .filter((p) => !failedPaths.has(p))
+        );
+
+        set((s) => {
+          const kept = s.tabs.filter((t) => !closingSet.has(t.relativePath));
+          const keptSet = new Set(kept.map((t) => t.relativePath));
+          const nextSplit =
+            s.splitTabPath && keptSet.has(s.splitTabPath) && s.splitTabPath !== keepPath
+              ? s.splitTabPath
+              : null;
+          const nextContents = { ...s.documentContents };
+          const nextExt = { ...s.externalModifiedPaths };
+          const nextSnaps = { ...s.externalDiskSnapshots };
+          for (const p of closingSet) {
+            if (!keptSet.has(p) && p !== nextSplit && !saveTimers.has(p)) {
               delete nextContents[p];
               delete nextExt[p];
               delete nextSnaps[p];
             }
-            return {
-              documentContents: nextContents,
-              externalModifiedPaths: nextExt,
-              externalDiskSnapshots: nextSnaps,
-            };
-          });
+          }
+          return {
+            tabs: kept,
+            activeTabPath: keptSet.has(keepPath) ? keepPath : kept[0]?.relativePath ?? null,
+            splitTabPath: nextSplit,
+            documentContents: nextContents,
+            externalModifiedPaths: nextExt,
+            externalDiskSnapshots: nextSnaps,
+          };
+        });
+
+        if (failedPaths.size > 0) {
+          toast.error(`有 ${failedPaths.size} 个标签页保存失败，已保留以免丢失修改`);
         }
-      }, 1500);
+
+        if (rootPath) {
+          void getPlatformAdapter()
+            .getBacklinks(rootPath, keepPath)
+            .then((backlinks) => {
+              if (get().activeTabPath === keepPath && get().rootPath === rootPath) {
+                set({ activeBacklinks: backlinks });
+              }
+            })
+            .catch(() => {});
+        }
+      })();
     },
 
     togglePinTab: (relativePath) => {
@@ -767,6 +983,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
     closeSplitPane: () => set({ splitTabPath: null }),
 
     updateDocumentDraft: (relativePath, content) => {
+      if (get().documentContents[relativePath] === content) return;
       set((s) => ({
         documentContents: { ...s.documentContents, [relativePath]: content },
         tabs: s.tabs.map((t) =>
@@ -782,58 +999,188 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
       saveTimers.set(relativePath, timer);
     },
 
+    replaceDocumentContent: async (relativePath, content) => {
+      set((s) => ({
+        documentContents: { ...s.documentContents, [relativePath]: content },
+        contentRevisions: {
+          ...s.contentRevisions,
+          [relativePath]: (s.contentRevisions[relativePath] ?? 0) + 1,
+        },
+        tabs: s.tabs.map((t) =>
+          t.relativePath === relativePath ? { ...t, isDirty: true } : t
+        ),
+      }));
+      return get().saveDocumentNow(relativePath);
+    },
+
+    clearSaveError: () => set({ lastSaveError: null }),
+
     saveDocumentNow: async (relativePath) => {
       clearSaveTimer(relativePath);
-      const { rootPath, documentContents } = get();
-      const content = documentContents[relativePath];
-      if (!rootPath || content === undefined) return;
+      const prevInFlight = saveQueues.get(relativePath);
+      const run = async (): Promise<boolean> => {
+        if (prevInFlight) {
+          await prevInFlight.catch(() => false);
+        }
+        const { rootPath, documentContents } = get();
+        const content = documentContents[relativePath];
+        if (!rootPath || content === undefined) return true;
 
-      set({ savingState: 'saving' });
-      try {
-        const adapter = getPlatformAdapter();
-        await adapter.writeDocumentText(rootPath, relativePath, content);
-        if (get().rootPath !== rootPath) return;
-        set((s) => {
-          // 若异步落盘期间用户又产生了新的草稿输入，则保留 isDirty = true，防止脏状态丢失
-          const stillMatches = s.documentContents[relativePath] === content;
-          return {
-            savingState: 'saved',
-            tabs: s.tabs.map((t) =>
-              t.relativePath === relativePath && stillMatches ? { ...t, isDirty: false } : t
-            ),
-          };
-        });
-        const currentActive = get().activeTabPath;
-        const [status, backlinks] = await Promise.all([
-          adapter.getIndexStatus(rootPath),
-          currentActive ? adapter.getBacklinks(rootPath, currentActive) : Promise.resolve([]),
-        ]);
-        if (get().rootPath === rootPath) {
-          set({
-            indexStatus: status,
-            ...(get().activeTabPath === currentActive ? { activeBacklinks: backlinks } : {}),
+        set({ savingState: 'saving' });
+        try {
+          const adapter = getPlatformAdapter();
+          const expectedHash = diskContentHashes.get(relativePath);
+          const writeRes = await adapter.writeDocumentText(
+            rootPath,
+            relativePath,
+            content,
+            expectedHash
+          );
+          const nextHash = writeRes.contentHash ?? (await computeTextSha256(content));
+          if (nextHash) {
+            diskContentHashes.set(relativePath, nextHash);
+          }
+          // 仅当开启自动保存历史版本且正文可读内容确有改动时，才按节流间隔留存快照
+          const hasRealChange = Boolean(expectedHash && nextHash && expectedHash !== nextHash);
+          if (hasRealChange) {
+            const prefs = loadUiTypographySettings();
+            if (prefs.docHistoryAutoSave !== false) {
+              const contentKind = inferContentKindFromPath(relativePath) ?? 'markdown';
+              const readableText = extractReadableTextForDiff(content, contentKind);
+              const prevSnapshotText = lastDocSnapshotTexts.get(relativePath);
+              if (prevSnapshotText === undefined || prevSnapshotText !== readableText) {
+                const nowMs = Date.now();
+                const lastSnapMs = lastDocSnapshotTimes.get(relativePath) ?? 0;
+                const intervalMs =
+                  Math.max(1, Math.min(60, Math.floor(prefs.docHistoryIntervalMinutes ?? 3))) *
+                  60 *
+                  1000;
+                if (nowMs - lastSnapMs >= intervalMs) {
+                  lastDocSnapshotTimes.set(relativePath, nowMs);
+                  lastDocSnapshotTexts.set(relativePath, readableText);
+                  void saveDocVersion({
+                    rootPath,
+                    relativePath,
+                    content,
+                    reason: '变更快照',
+                    source: 'auto',
+                    force: false,
+                    maxVersions: prefs.docHistoryMaxCount ?? 20,
+                  }).catch(() => undefined);
+                }
+              }
+            }
+          }
+          if (get().rootPath !== rootPath) return false;
+          set((s) => {
+            // 若异步落盘期间用户又产生了新的草稿输入，则保留 isDirty = true，防止脏状态丢失
+            const stillMatches = s.documentContents[relativePath] === content;
+            const nextError =
+              s.lastSaveError?.path === relativePath ? null : s.lastSaveError;
+            return {
+              savingState: nextError ? 'error' : 'saved',
+              lastSaveError: nextError,
+              tabs: s.tabs.map((t) =>
+                t.relativePath === relativePath && stillMatches ? { ...t, isDirty: false } : t
+              ),
+            };
           });
+          const currentActive = get().activeTabPath;
+          const [status, backlinks] = await Promise.all([
+            adapter.getIndexStatus(rootPath),
+            currentActive ? adapter.getBacklinks(rootPath, currentActive) : Promise.resolve([]),
+          ]);
+          if (get().rootPath === rootPath) {
+            set({
+              indexStatus: status,
+              ...(get().activeTabPath === currentActive ? { activeBacklinks: backlinks } : {}),
+            });
+          }
+          return true;
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err);
+          if (get().rootPath === rootPath) {
+            if (message.includes('CONFLICT:')) {
+              try {
+                const diskLatest = await getPlatformAdapter().readDocumentText(
+                  rootPath,
+                  relativePath
+                );
+                const diskHash = await computeTextSha256(diskLatest);
+                if (diskHash) diskContentHashes.set(relativePath, diskHash);
+                set((s) => ({
+                  savingState: 'error',
+                  lastSaveError: { path: relativePath, message },
+                  externalModifiedPaths: {
+                    ...s.externalModifiedPaths,
+                    [relativePath]: true,
+                  },
+                  externalDiskSnapshots: {
+                    ...s.externalDiskSnapshots,
+                    [relativePath]: diskLatest,
+                  },
+                }));
+              } catch {
+                set({
+                  savingState: 'error',
+                  lastSaveError: { path: relativePath, message },
+                });
+              }
+              toast.warning('检测到外部修改冲突，已保留本地草稿，请对比差异后再决定', {
+                id: `save-conflict:${relativePath}`,
+                duration: 10000,
+              });
+              return false;
+            }
+
+            set({
+              savingState: 'error',
+              lastSaveError: { path: relativePath, message },
+            });
+            toast.error(`保存失败：${message}`, {
+              id: `save-error:${relativePath}`,
+              duration: 8000,
+              action: {
+                label: '重试',
+                onClick: () => {
+                  void get().saveDocumentNow(relativePath).then((ok) => {
+                    if (ok) toast.success('已保存');
+                  });
+                },
+              },
+            });
+          }
+          return false;
         }
-      } catch {
-        if (get().rootPath === rootPath) {
-          set({ savingState: 'error' });
+      };
+
+      const task = run().finally(() => {
+        if (saveQueues.get(relativePath) === task) {
+          saveQueues.delete(relativePath);
         }
-      }
+      });
+      saveQueues.set(relativePath, task);
+      return task;
     },
 
     flushAllDirtyDocuments: async () => {
       const dirtyPaths = get()
         .tabs.filter((t) => t.isDirty)
         .map((t) => t.relativePath);
+      let allOk = true;
       for (const path of dirtyPaths) {
-        await get().saveDocumentNow(path);
+        const ok = await get().saveDocumentNow(path);
+        if (!ok) allOk = false;
       }
+      return allOk;
     },
 
     reloadExternalDocument: async (relativePath) => {
       const { rootPath } = get();
       if (!rootPath) return;
       const fresh = await getPlatformAdapter().readDocumentText(rootPath, relativePath);
+      const hash = await computeTextSha256(fresh);
+      if (hash) diskContentHashes.set(relativePath, hash);
       set((s) => {
         const nextExt = { ...s.externalModifiedPaths };
         const nextSnaps = { ...s.externalDiskSnapshots };
@@ -867,7 +1214,10 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
       await Promise.all(
         Array.from(openPaths).map(async (p) => {
           try {
-            reloaded[p] = await adapter.readDocumentText(rootPath, p);
+            const text = await adapter.readDocumentText(rootPath, p);
+            reloaded[p] = text;
+            const hash = await computeTextSha256(text);
+            if (hash) diskContentHashes.set(p, hash);
           } catch {
             missing.add(p);
           }
@@ -942,6 +1292,8 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
     },
 
     dismissExternalNotice: (relativePath) => {
+      // 用户选择保留本地内容后清除旧基准哈希，确保下次主动保存可顺利覆盖
+      diskContentHashes.delete(relativePath);
       set((s) => {
         const nextExt = { ...s.externalModifiedPaths };
         const nextSnaps = { ...s.externalDiskSnapshots };
@@ -963,18 +1315,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
       let base = customName?.trim() || defaultTitleMap[kind];
       if (!customName?.trim()) {
         // 检查同目录已有文件，不重名时直接用干净的默认名（不带随机数字），仅重名时按 (2)、(3) 递增
-        const findChildren = (nodes: WorkspaceNode[], folder: string): WorkspaceNode[] => {
-          if (!folder) return nodes;
-          for (const n of nodes) {
-            if (n.nodeType === 'folder') {
-              if (n.relativePath === folder) return n.children ?? [];
-              const sub = findChildren(n.children ?? [], folder);
-              if (sub.length > 0) return sub;
-            }
-          }
-          return [];
-        };
-        const siblings = findChildren(tree, parentFolder);
+        const siblings = findFolderChildren(tree, parentFolder) ?? [];
         const existingNames = new Set(
           siblings.map((n) => n.relativePath.split('/').pop()?.toLowerCase() ?? '')
         );
@@ -1026,18 +1367,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
       if (!rawTitle) return;
 
       // 检查同目录其他节点是否重名（排除自身），冲突时在用户输入的名称后追加 (2)、(3)...
-      const findChildren = (nodes: WorkspaceNode[], folder: string): WorkspaceNode[] => {
-        if (!folder) return nodes;
-        for (const n of nodes) {
-          if (n.nodeType === 'folder') {
-            if (n.relativePath === folder) return n.children ?? [];
-            const sub = findChildren(n.children ?? [], folder);
-            if (sub.length > 0) return sub;
-          }
-        }
-        return [];
-      };
-      const siblings = findChildren(tree, parent);
+      const siblings = findFolderChildren(tree, parent) ?? [];
       const existingNames = new Set(
         siblings
           .filter((n) => n.relativePath !== node.relativePath)
@@ -1082,6 +1412,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
         }
         return p;
       };
+      migrateDocLocalMetadata(rootPath, mapPath);
 
       // 重新读取已打开标签的内容以同步自动重写的反向链接与附件路径
       const openPathsToRefresh = new Set<string>();
@@ -1156,6 +1487,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
         }
         return p;
       };
+      migrateDocLocalMetadata(rootPath, mapPath);
 
       const refreshedContents: Record<string, string> = {};
       const nextRevisions = { ...get().contentRevisions };
@@ -1205,6 +1537,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
       const matchesDeleted = (p: string) =>
         p === node.relativePath ||
         (node.nodeType === 'folder' && p.startsWith(`${node.relativePath}/`));
+      migrateDocLocalMetadata(rootPath, (p) => (matchesDeleted(p) ? null : p));
 
       set((s) => {
         const nextTabs = s.tabs.filter((t) => !matchesDeleted(t.relativePath));
@@ -1496,3 +1829,36 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
     },
   };
 });
+
+// 自动持久化工作空间标签页会话（标签列表、固定状态、激活标签与分屏路径）
+if (typeof window !== 'undefined') {
+  let prevSessionSig = '';
+  let sessionSaveTimer: ReturnType<typeof setTimeout> | null = null;
+  useWorkspaceStore.subscribe((state) => {
+    if (!state.rootPath || isRestoringSession) return;
+    const sig = JSON.stringify([
+      state.rootPath,
+      state.tabs.map((t) => [t.relativePath, Boolean(t.isPinned)]),
+      state.activeTabPath,
+      state.splitTabPath,
+    ]);
+    if (sig === prevSessionSig) return;
+    prevSessionSig = sig;
+    if (sessionSaveTimer) clearTimeout(sessionSaveTimer);
+    const snapshot = {
+      rootPath: state.rootPath,
+      tabs: state.tabs,
+      activeTabPath: state.activeTabPath,
+      splitTabPath: state.splitTabPath,
+    };
+    sessionSaveTimer = setTimeout(() => {
+      sessionSaveTimer = null;
+      writeWorkspaceSession(
+        snapshot.rootPath,
+        snapshot.tabs,
+        snapshot.activeTabPath,
+        snapshot.splitTabPath
+      );
+    }, 200);
+  });
+}

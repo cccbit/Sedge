@@ -86,6 +86,7 @@ export interface TrashItem {
   readonly fileName: string;
   readonly nodeType: WorkspaceNodeType;
   readonly contentKind?: ContentKind;
+  readonly icon?: string;
   readonly deletedAtMs: number;
 }
 

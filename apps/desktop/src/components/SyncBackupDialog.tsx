@@ -50,8 +50,39 @@ function deriveOriginalPathFromConflict(conflictPath: string): string {
   return conflictPath.replace(/\.conflict-[^./]+-\d{8}-\d{4}/, '');
 }
 
+function stripSensitiveSyncConfig(cfg: SyncRemoteConfig): Partial<SyncRemoteConfig> {
+  if (cfg.provider === 'webdav') {
+    const { password: _ignored, ...rest } = cfg;
+    return rest;
+  }
+  const { secretAccessKey: _ignored, ...rest } = cfg;
+  return rest;
+}
+
 const SYNC_MANIFEST_KEY_PREFIX = 'sedge_sync_manifest_v1:';
+const SYNC_SNAPSHOT_KEY_PREFIX = 'sedge_sync_snapshot_v1:';
+const SYNC_DEVICE_ID_KEY = 'sedge_sync_device_id_v1';
 const SYNC_CONFIG_KEY = 'sedge_sync_remote_config_v1';
+
+function getOrCreateSyncDeviceIdentity(): { deviceId: string; deviceName: string } {
+  try {
+    let deviceId = localStorage.getItem(SYNC_DEVICE_ID_KEY);
+    if (!deviceId) {
+      const rand =
+        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID().slice(0, 8)
+          : Math.random().toString(36).slice(2, 10);
+      deviceId = `desktop-${rand}`;
+      localStorage.setItem(SYNC_DEVICE_ID_KEY, deviceId);
+    }
+    const platform =
+      typeof navigator !== 'undefined' ? navigator.platform || 'Desktop' : 'Desktop';
+    const shortId = deviceId.split('-').pop() ?? 'local';
+    return { deviceId, deviceName: `${platform}-${shortId}` };
+  } catch {
+    return { deviceId: 'desktop-local', deviceName: 'Desktop-local' };
+  }
+}
 
 export interface SyncBackupPanelProps {
   readonly active?: boolean;
@@ -117,19 +148,29 @@ export const SyncBackupPanel: React.FC<SyncBackupPanelProps> = ({
       const saved = localStorage.getItem(SYNC_CONFIG_KEY);
       if (saved) {
         const parsed = JSON.parse(saved) as Partial<SyncRemoteConfig>;
+        const hadLegacySecret =
+          ('password' in parsed && Boolean(parsed.password)) ||
+          ('secretAccessKey' in parsed && Boolean(parsed.secretAccessKey));
         if (parsed.provider === 'webdav') {
           setProviderType('webdav');
           setEndpointUrl(parsed.endpointUrl ?? '');
           setUsername(parsed.username ?? '');
-          setPassword(parsed.password ?? '');
           setRemoteBasePath(parsed.remoteBasePath ?? '/sedge-vault');
+          if (parsed.password) setPassword(parsed.password);
         } else if (parsed.provider === 's3') {
           setProviderType('s3');
           setEndpointUrl(parsed.endpointUrl ?? '');
           setS3Region(parsed.region ?? 'auto');
           setS3Bucket(parsed.bucket ?? '');
           setS3AccessKey(parsed.accessKeyId ?? '');
-          setS3SecretKey(parsed.secretAccessKey ?? '');
+          if (parsed.secretAccessKey) setS3SecretKey(parsed.secretAccessKey);
+        }
+        // 自动抹除旧版本残留的明文密码 / SecretKey
+        if (hadLegacySecret) {
+          localStorage.setItem(
+            SYNC_CONFIG_KEY,
+            JSON.stringify(stripSensitiveSyncConfig(parsed as SyncRemoteConfig))
+          );
         }
       }
     } catch {
@@ -267,7 +308,7 @@ export const SyncBackupPanel: React.FC<SyncBackupPanelProps> = ({
       toast.error('请填写远端服务地址');
       return;
     }
-    localStorage.setItem(SYNC_CONFIG_KEY, JSON.stringify(cfg));
+    localStorage.setItem(SYNC_CONFIG_KEY, JSON.stringify(stripSensitiveSyncConfig(cfg)));
     setBusy(true);
     try {
       const provider = createSyncRemoteProvider(cfg);
@@ -286,13 +327,15 @@ export const SyncBackupPanel: React.FC<SyncBackupPanelProps> = ({
       toast.error('请先配置 WebDAV 或 S3 远端地址');
       return;
     }
-    localStorage.setItem(SYNC_CONFIG_KEY, JSON.stringify(cfg));
+    localStorage.setItem(SYNC_CONFIG_KEY, JSON.stringify(stripSensitiveSyncConfig(cfg)));
     setBusy(true);
     try {
       const manifestKey = `${SYNC_MANIFEST_KEY_PREFIX}${rootPath}`;
+      const snapshotPrefix = `${SYNC_SNAPSHOT_KEY_PREFIX}${rootPath}:`;
+      const { deviceId, deviceName } = getOrCreateSyncDeviceIdentity();
       const localStore: SyncLocalStore = {
-        deviceId: 'desktop-local',
-        deviceName: 'DesktopPC',
+        deviceId,
+        deviceName,
         listSyncablePaths: async () => collectAllDocPaths(await adapter.listWorkspaceTree(rootPath)),
         readFile: async (relPath) => {
           try {
@@ -313,6 +356,24 @@ export const SyncBackupPanel: React.FC<SyncBackupPanelProps> = ({
         },
         writeBaseManifest: async (manifest) => {
           localStorage.setItem(manifestKey, JSON.stringify(manifest));
+        },
+        readBaseSnapshot: async (relPath) => {
+          try {
+            return localStorage.getItem(`${snapshotPrefix}${relPath}`);
+          } catch {
+            return null;
+          }
+        },
+        writeBaseSnapshot: async (relPath, content) => {
+          try {
+            if (content === null) {
+              localStorage.removeItem(`${snapshotPrefix}${relPath}`);
+            } else {
+              localStorage.setItem(`${snapshotPrefix}${relPath}`, content);
+            }
+          } catch {
+            // 忽略 localStorage 配额超限，不影响主同步流程
+          }
         },
       };
 

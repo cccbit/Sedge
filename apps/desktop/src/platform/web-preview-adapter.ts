@@ -80,36 +80,37 @@ function buildSeedVault(): StoredVault {
         updatedAtMs: now,
         content: `# 欢迎使用 Sedge 个人知识工作空间
 
-Sedge 是一款**本地优先、数据开放、简洁克制**的现代个人知识工作空间。
+Sedge 是一款**本地优先、数据开放、简洁克制**的个人知识工作空间。
 
-> 你当前看到的每一篇笔记、画板、思维导图与数据库，都以清晰开放的格式保存在工作空间目录中。切换右侧「文档外观」主题时，原文件内容一字节都不会被修改。
+> 你创建的每一篇笔记、文档、画板、思维导图与数据库，都保存在本地工作空间目录中。切换外观主题时，不会改动你的任何正文内容。
 
-## 核心设计原则
+## 你可以在这里做什么
 
-- **双层本地优先架构**：开放文件是唯一数据真值，本地 SQLite + 中文混合分词索引可随时删除重建。
-- **应用主题与文档主题分离**：外壳浅/深色与正文排版主题完全解耦，支持在深色应用外壳下保留「人文书卷」暖白纸张阅读体验。
-- **五种内容独立演进**：Markdown、富文本文档、Konva 现代办公画板、思维导图与多视图数据库表格。
+- **自由写作**：使用 Markdown 笔记或块级富文本文档记录想法、纪要与长文。
+- **可视化思考**：在无限画板绘制流程图与架构草图，用思维导图梳理知识结构。
+- **结构化管理**：用多视图数据库管理项目、阅读清单与灵感库。
+- **外观解耦**：应用外壳的浅色/深色外观与正文阅读主题相互独立，深色模式下也能保留暖白纸张阅读体验。
 
 ## 代码与表格排版预览
 
 \`\`\`typescript
-export interface WorkspaceConfig {
-  schemaVersion: number;
-  defaultDocumentThemeId: string;
+export interface NoteMeta {
+  title: string;
+  tags: string[];
 }
 \`\`\`
 
-| 模块类型 | 开放存储格式 | 所属演进阶段 |
+| 内容类型 | 适用场景 | 快捷方式 |
 | :--- | :--- | :--- |
-| Markdown 笔记 | 标准 \`.md\` | 第二阶段接入 CodeMirror 6 |
-| 富文本文档 | 版本化 \`.doc.json\` | 第二阶段接入 Tiptap |
-| 无限画板 | 独立模型 \`.canvas.json\` | 第三阶段接入 Konva.js |
-| 思维导图 | 树形结构 \`.mindmap.json\` | 第三阶段接入布局与交互引擎 |
-| 数据库表格 | 容器 \`.table/\` | 第三阶段接入 TanStack 多视图 |
+| Markdown 笔记 | 极速写作、代码笔记、技术沉淀 | 支持即时预览与双链 |
+| 富文本文档 | 图文混排、方案撰写、会议纪要 | 输入 \`/\` 插入任意内容块 |
+| 无限画板 | 流程草图、白板头脑风暴 | 支持平移、缩放与图形连线 |
+| 思维导图 | 知识拆解、读书笔记、大纲规划 | \`Tab\` 子节点 / \`Enter\` 同级 |
+| 多维数据库 | 任务追踪、资料归档、台账管理 | 表格 / 看板 / 画廊多视图 |
 
-试试按 \`Ctrl / Cmd + K\` 搜索中文双字词如 **画板**、**导图** 或 **主题**，也可关联查看 [[开始使用/产品研发规划]]。
+试试按 \`Ctrl / Cmd + K\` 或 \`Ctrl / Cmd + P\` 快速搜索与跳转，如搜索 **画板**、**导图** 或 **主题**，也可点击查看 [[开始使用/产品研发规划]]。
 
-#入门指南 #本地优先 #架构设计`,
+#入门指南 #本地优先 #使用技巧`,
       },
       '开始使用/产品研发规划.doc.json': {
         createdAtMs: now - 3000,
@@ -669,14 +670,14 @@ export function createWebPreviewPlatformAdapter(): PlatformAdapter {
       indexedDocumentCount: Object.keys(loadVault().files).length,
       lastIndexedAtMs: Date.now(),
       isRebuilding: false,
-      tokenizerName: 'web-preview-memory-index',
+      tokenizerName: '本地预览索引',
     }),
 
     rebuildSearchIndex: async () => ({
       indexedDocumentCount: Object.keys(loadVault().files).length,
       lastIndexedAtMs: Date.now(),
       isRebuilding: false,
-      tokenizerName: 'web-preview-memory-index',
+      tokenizerName: '本地预览索引',
     }),
 
     saveAsset: async (_root, req: SaveAssetRequest): Promise<SaveAssetResult> => {

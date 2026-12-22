@@ -253,5 +253,5 @@ export function serializeRichDocument(
     ...(cleanProps && cleanProps.length > 0 ? { properties: cleanProps } : {}),
     doc,
   };
-  return JSON.stringify(payload, null, 2);
+  return JSON.stringify(payload);
 }

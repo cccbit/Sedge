@@ -104,7 +104,8 @@ pub fn create_snapshot(vault_root: &Path, reason: Option<String>) -> Result<Snap
         }
         let bytes = fs::read(src_path).map_err(|e| format!("读取源文件失败: {}", e))?;
         total_bytes += bytes.len() as u64;
-        fs::write(&dest, &bytes).map_err(|e| format!("写入快照文件失败: {}", e))?;
+        crate::fs_vault::write_atomic(&dest, &bytes)
+            .map_err(|e| format!("原子写入快照文件失败: {}", e))?;
     }
 
     let meta = SnapshotMeta {
@@ -117,8 +118,8 @@ pub fn create_snapshot(vault_root: &Path, reason: Option<String>) -> Result<Snap
 
     let meta_json =
         serde_json::to_string_pretty(&meta).map_err(|e| format!("序列化快照元数据失败: {}", e))?;
-    fs::write(snap_dir.join("snapshot.json"), meta_json)
-        .map_err(|e| format!("写入快照元数据失败: {}", e))?;
+    crate::fs_vault::write_atomic(&snap_dir.join("snapshot.json"), meta_json.as_bytes())
+        .map_err(|e| format!("原子写入快照元数据失败: {}", e))?;
 
     Ok(SnapshotEntry {
         id: meta.id,
@@ -189,11 +190,10 @@ pub fn restore_snapshot(
         } else {
             rel_str
         };
-        let target = vault_root.join(&mapped_rel);
-        if let Some(parent) = target.parent() {
-            fs::create_dir_all(parent).map_err(|e| format!("创建恢复目录失败: {}", e))?;
-        }
-        fs::copy(entry.path(), &target).map_err(|e| format!("恢复文件失败: {}", e))?;
+        let target = crate::fs_vault::safe_resolve_under(vault_root, &mapped_rel)?;
+        let bytes = fs::read(entry.path()).map_err(|e| format!("读取快照文件失败: {}", e))?;
+        crate::fs_vault::write_atomic(&target, &bytes)
+            .map_err(|e| format!("原子恢复文件失败: {}", e))?;
         restored_files += 1;
     }
 
@@ -389,7 +389,8 @@ pub fn export_vault_zip(
     if let Some(parent) = output_path.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("创建导出目标目录失败: {}", e))?;
     }
-    fs::write(&output_path, &zip_bytes).map_err(|e| format!("写入 ZIP 备份文件失败: {}", e))?;
+    crate::fs_vault::write_atomic(&output_path, &zip_bytes)
+        .map_err(|e| format!("原子写入 ZIP 备份文件失败: {}", e))?;
 
     Ok(ZipBackupResult {
         output_path: output_path.to_string_lossy().to_string(),
@@ -491,11 +492,9 @@ pub fn validate_and_restore_vault_zip(
         } else {
             name
         };
-        let dest = vault_root.join(&mapped_name);
-        if let Some(parent) = dest.parent() {
-            fs::create_dir_all(parent).map_err(|e| format!("创建恢复目标目录失败: {}", e))?;
-        }
-        fs::write(&dest, data).map_err(|e| format!("写入恢复文件失败: {}", e))?;
+        let dest = crate::fs_vault::safe_resolve_under(vault_root, &mapped_name)?;
+        crate::fs_vault::write_atomic(&dest, data)
+            .map_err(|e| format!("原子写入恢复文件失败: {}", e))?;
         restored_files += 1;
     }
 
@@ -511,6 +510,170 @@ pub fn validate_and_restore_vault_zip(
         errors,
         restored_files: Some(restored_files),
     })
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DocVersionEntry {
+    pub id: String,
+    pub created_at_ms: i64,
+    pub reason: String,
+    pub source: String,
+    pub size_bytes: u64,
+    pub content_hash: String,
+}
+
+const DEFAULT_MAX_DOC_VERSIONS: usize = 20;
+
+fn doc_history_dir(vault_root: &Path, relative_path: &str) -> PathBuf {
+    let normalized = relative_path.replace('\\', "/").trim_start_matches('/').to_string();
+    let key = crate::fs_vault::compute_content_sha256(&normalized);
+    vault_root.join(".sedge").join("doc-history").join(&key[..24])
+}
+
+fn read_doc_history_manifest(dir: &Path) -> Vec<DocVersionEntry> {
+    let manifest_path = dir.join("manifest.json");
+    if !manifest_path.exists() {
+        return Vec::new();
+    }
+    fs::read_to_string(&manifest_path)
+        .ok()
+        .and_then(|s| serde_json::from_str::<Vec<DocVersionEntry>>(&s).ok())
+        .unwrap_or_default()
+}
+
+fn write_doc_history_manifest(dir: &Path, entries: &[DocVersionEntry]) -> Result<(), String> {
+    let bytes = serde_json::to_vec_pretty(entries).map_err(|e| e.to_string())?;
+    crate::fs_vault::write_atomic(&dir.join("manifest.json"), &bytes)
+        .map_err(|e| format!("写入版本清单失败: {}", e))
+}
+
+pub fn save_doc_version(
+    vault_root: &Path,
+    relative_path: &str,
+    content: &str,
+    reason: Option<String>,
+    source: Option<String>,
+    force: bool,
+    max_versions: Option<usize>,
+) -> Result<DocVersionEntry, String> {
+    if !is_safe_relative_path(relative_path) {
+        return Err("无效的文档路径".to_string());
+    }
+    let dir = doc_history_dir(vault_root, relative_path);
+    fs::create_dir_all(&dir).map_err(|e| format!("创建版本目录失败: {}", e))?;
+
+    let content_hash = crate::fs_vault::compute_content_sha256(content);
+    let mut entries = read_doc_history_manifest(&dir);
+
+    if !force {
+        if let Some(latest) = entries.first() {
+            if latest.content_hash.eq_ignore_ascii_case(&content_hash) {
+                return Ok(latest.clone());
+            }
+        }
+    }
+
+    let ts = now_ms();
+    let short_hash = &content_hash[..6];
+    let id = format!("v{}-{}", ts, short_hash);
+    let entry = DocVersionEntry {
+        id: id.clone(),
+        created_at_ms: ts,
+        reason: reason
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "自动保存快照".to_string()),
+        source: source
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "auto".to_string()),
+        size_bytes: content.as_bytes().len() as u64,
+        content_hash,
+    };
+
+    let content_path = dir.join(format!("{}.content", id));
+    crate::fs_vault::write_atomic(&content_path, content.as_bytes())
+        .map_err(|e| format!("写入版本内容失败: {}", e))?;
+
+    entries.insert(0, entry.clone());
+    let limit = max_versions.unwrap_or(DEFAULT_MAX_DOC_VERSIONS).clamp(1, 30);
+    if entries.len() > limit {
+        let removed = entries.split_off(limit);
+        for old in removed {
+            let _ = fs::remove_file(dir.join(format!("{}.content", old.id)));
+        }
+    }
+    write_doc_history_manifest(&dir, &entries)?;
+    Ok(entry)
+}
+
+pub fn clear_all_doc_versions(vault_root: &Path) -> Result<usize, String> {
+    let root = vault_root.join(".sedge").join("doc-history");
+    if !root.exists() {
+        return Ok(0);
+    }
+    let mut removed = 0usize;
+    for entry in fs::read_dir(&root).map_err(|e| format!("读取历史版本目录失败: {}", e))? {
+        if let Ok(ent) = entry {
+            let p = ent.path();
+            let ok = if p.is_dir() {
+                fs::remove_dir_all(&p).is_ok()
+            } else {
+                fs::remove_file(&p).is_ok()
+            };
+            if ok {
+                removed += 1;
+            }
+        }
+    }
+    Ok(removed)
+}
+
+pub fn list_doc_versions(
+    vault_root: &Path,
+    relative_path: &str,
+) -> Result<Vec<DocVersionEntry>, String> {
+    if !is_safe_relative_path(relative_path) {
+        return Err("无效的文档路径".to_string());
+    }
+    let dir = doc_history_dir(vault_root, relative_path);
+    let mut entries = read_doc_history_manifest(&dir);
+    entries.retain(|e| dir.join(format!("{}.content", e.id)).exists());
+    entries.sort_by(|a, b| b.created_at_ms.cmp(&a.created_at_ms));
+    Ok(entries)
+}
+
+pub fn read_doc_version(
+    vault_root: &Path,
+    relative_path: &str,
+    version_id: &str,
+) -> Result<String, String> {
+    if !is_safe_relative_path(relative_path) {
+        return Err("无效的文档路径".to_string());
+    }
+    validate_single_segment_id(version_id)?;
+    let path = doc_history_dir(vault_root, relative_path).join(format!("{}.content", version_id));
+    if !path.exists() {
+        return Err("未找到指定历史版本".to_string());
+    }
+    fs::read_to_string(&path).map_err(|e| format!("读取历史版本失败: {}", e))
+}
+
+pub fn delete_doc_version(
+    vault_root: &Path,
+    relative_path: &str,
+    version_id: &str,
+) -> Result<(), String> {
+    if !is_safe_relative_path(relative_path) {
+        return Err("无效的文档路径".to_string());
+    }
+    validate_single_segment_id(version_id)?;
+    let dir = doc_history_dir(vault_root, relative_path);
+    let _ = fs::remove_file(dir.join(format!("{}.content", version_id)));
+    let mut entries = read_doc_history_manifest(&dir);
+    entries.retain(|e| e.id != version_id);
+    write_doc_history_manifest(&dir, &entries)
 }
 
 #[cfg(test)]

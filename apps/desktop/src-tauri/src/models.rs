@@ -46,6 +46,8 @@ pub struct TrashItem {
     pub node_type: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub content_kind: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
     pub deleted_at_ms: i64,
 }
 
@@ -70,6 +72,8 @@ pub struct RenameOrMoveResult {
 #[serde(rename_all = "camelCase")]
 pub struct WriteDocumentResult {
     pub updated_at_ms: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub content_hash: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

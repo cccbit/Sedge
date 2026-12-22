@@ -30,6 +30,65 @@ export function isTauriRuntime(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 }
 
+export interface DocVersionEntry {
+  readonly id: string;
+  readonly createdAtMs: number;
+  readonly reason: string;
+  readonly source: string;
+  readonly sizeBytes: number;
+  readonly contentHash: string;
+}
+
+export async function saveDocVersion(params: {
+  rootPath: string;
+  relativePath: string;
+  content: string;
+  reason?: string;
+  source?: 'auto' | 'manual' | 'restore';
+  force?: boolean;
+  maxVersions?: number;
+}): Promise<DocVersionEntry | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<DocVersionEntry>('save_doc_version', {
+    rootPath: params.rootPath,
+    relativePath: params.relativePath,
+    content: params.content,
+    reason: params.reason,
+    source: params.source,
+    force: params.force ?? false,
+    maxVersions: params.maxVersions,
+  });
+}
+
+export async function clearAllDocVersions(rootPath: string): Promise<number> {
+  if (!isTauriRuntime()) return 0;
+  return invoke<number>('clear_all_doc_versions', { rootPath });
+}
+
+export async function listDocVersions(
+  rootPath: string,
+  relativePath: string
+): Promise<DocVersionEntry[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<DocVersionEntry[]>('list_doc_versions', { rootPath, relativePath });
+}
+
+export async function readDocVersion(
+  rootPath: string,
+  relativePath: string,
+  versionId: string
+): Promise<string> {
+  return invoke<string>('read_doc_version', { rootPath, relativePath, versionId });
+}
+
+export async function deleteDocVersion(
+  rootPath: string,
+  relativePath: string,
+  versionId: string
+): Promise<void> {
+  await invoke<void>('delete_doc_version', { rootPath, relativePath, versionId });
+}
+
 export async function revealNodeInExplorer(rootPath: string, relativePath: string): Promise<void> {
   await invoke<void>('reveal_in_explorer', { rootPath, relativePath });
 }
@@ -41,6 +100,22 @@ export async function pickSaveZipDialog(defaultFileName: string): Promise<string
     filters: [{ name: 'ZIP 压缩包', extensions: ['zip'] }],
   });
   return typeof selected === 'string' ? selected : null;
+}
+
+export async function exportMarkdownWithDialog(
+  defaultFileName: string,
+  content: string
+): Promise<string | null> {
+  const selected = await saveDialog({
+    title: '导出为 Markdown',
+    defaultPath: defaultFileName,
+    filters: [{ name: 'Markdown 文件', extensions: ['md'] }],
+  });
+  if (typeof selected !== 'string' || !selected) return null;
+  return invoke<string>('write_exported_text_file', {
+    targetPath: selected,
+    content,
+  });
 }
 
 export async function setAppBehaviorSettings(settings: {
@@ -56,6 +131,15 @@ export async function getAutoLaunchEnabled(): Promise<boolean> {
 
 export async function setAutoLaunchEnabled(enabled: boolean): Promise<void> {
   await invoke<void>('set_auto_launch_enabled', { enabled });
+}
+
+export async function listSystemFonts(): Promise<string[]> {
+  if (!isTauriRuntime()) return [];
+  try {
+    return await invoke<string[]>('list_system_fonts');
+  } catch {
+    return [];
+  }
 }
 
 export function createTauriPlatformAdapter(): PlatformAdapter {
@@ -85,11 +169,12 @@ export function createTauriPlatformAdapter(): PlatformAdapter {
     readDocumentText: (rootPath, relativePath) =>
       invoke<string>('read_document_text', { rootPath, relativePath }),
 
-    writeDocumentText: (rootPath, relativePath, content) =>
-      invoke<{ updatedAtMs: number }>('write_document_text', {
+    writeDocumentText: (rootPath, relativePath, content, expectedHash) =>
+      invoke<{ updatedAtMs: number; contentHash?: string }>('write_document_text', {
         rootPath,
         relativePath,
         content,
+        expectedHash: expectedHash ?? null,
       }),
 
     createFolder: (rootPath, parentFolderPath, folderName) =>
@@ -157,40 +242,8 @@ export function createTauriPlatformAdapter(): PlatformAdapter {
     deleteAssets: (rootPath, assetPaths) =>
       invoke<{ deletedCount: number }>('delete_assets', { rootPath, assetPaths }),
 
-    pickAssetFilesDialog: async () => {
-      const selected = await openDialog({
-        multiple: true,
-        directory: false,
-        title: '选择要导入工作空间的图片、视频或文件',
-        filters: [
-          {
-            name: '所有文件',
-            extensions: ['*'],
-          },
-          {
-            name: '图片',
-            extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'avif', 'bmp'],
-          },
-          {
-            name: '视频',
-            extensions: ['mp4', 'webm', 'mov', 'mkv', 'm4v', 'ogv', 'avi'],
-          },
-          {
-            name: '文档与压缩包',
-            extensions: ['pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'txt', 'md', 'csv', 'zip', '7z', 'rar'],
-          },
-        ],
-      });
-      if (!selected) return [];
-      const paths = Array.isArray(selected) ? selected : [selected];
-      const results: PickedLocalAsset[] = [];
-      for (const filePath of paths) {
-        if (typeof filePath === 'string') {
-          results.push(await invoke<PickedLocalAsset>('read_local_file_as_asset', { filePath }));
-        }
-      }
-      return results;
-    },
+    pickAssetFilesDialog: async () =>
+      invoke<PickedLocalAsset[]>('pick_and_read_asset_files'),
 
     subscribeExternalChanges: async (_rootPath, onEvent) => {
       const unlisten = await listen<ExternalChangeEvent>(

@@ -4,6 +4,7 @@ import {
   BackgroundVariant,
   Controls,
   Handle,
+  MiniMap,
   Position,
   ReactFlow,
   ReactFlowProvider,
@@ -45,6 +46,7 @@ import {
   addSiblingNode,
   countHiddenDescendants,
   deleteSubtree,
+  findParentId,
   getMindmapColorPreset,
   isDescendantOf,
   parseMindmapDocument,
@@ -76,6 +78,7 @@ interface CustomNodeData extends Record<string, unknown> {
   isSelected: boolean;
   isEditing: boolean;
   isDropTarget: boolean;
+  dropZone?: 'before' | 'child' | 'after';
   hiddenCount: number;
   rootBg: string;
   rootFg: string;
@@ -95,6 +98,7 @@ const MindmapNodeCard: React.FC<NodeProps<Node<CustomNodeData>>> = React.memo(({
     isSelected,
     isEditing,
     isDropTarget,
+    dropZone,
     hiddenCount,
     rootBg,
     rootFg,
@@ -166,9 +170,15 @@ const MindmapNodeCard: React.FC<NodeProps<Node<CustomNodeData>>> = React.memo(({
             ? 'font-medium shadow-sm text-[13.5px]'
             : 'text-[13px]'
       } ${isSelected ? 'ring-2 ring-blue-500/40' : ''} ${
-        isDropTarget ? 'ring-2 ring-emerald-500 scale-[1.03]' : ''
+        isDropTarget && dropZone === 'child' ? 'ring-2 ring-emerald-500 scale-[1.03]' : ''
       }`}
     >
+      {isDropTarget && dropZone === 'before' && (
+        <div className="pointer-events-none absolute -top-1.5 left-1 right-1 h-0.5 rounded-full bg-blue-500 shadow-[0_0_4px_rgba(59,130,246,0.7)]" />
+      )}
+      {isDropTarget && dropZone === 'after' && (
+        <div className="pointer-events-none absolute -bottom-1.5 left-1 right-1 h-0.5 rounded-full bg-blue-500 shadow-[0_0_4px_rgba(59,130,246,0.7)]" />
+      )}
       <Handle type="target" position={targetPos} className="!opacity-0 !w-1 !h-1" />
       {layoutMode === 'balanced' && isRoot ? (
         <>
@@ -188,6 +198,7 @@ const MindmapNodeCard: React.FC<NodeProps<Node<CustomNodeData>>> = React.memo(({
           onBlur={() => onCommitEdit(node.id, draft)}
           onKeyDown={(e) => {
             e.stopPropagation();
+            if (e.nativeEvent.isComposing || e.keyCode === 229) return;
             if (e.key === 'Enter' && !e.shiftKey) {
               e.preventDefault();
               onCommitEdit(node.id, draft);
@@ -290,13 +301,22 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
   );
   const [selectedId, setSelectedId] = useState<string>(() => initialParsed.document.rootId);
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [dropTargetId, setDropTargetId] = useState<string | null>(null);
+  const [dropIntent, setDropIntent] = useState<{
+    targetId: string;
+    zone: 'before' | 'child' | 'after';
+  } | null>(null);
   const [showNotePanel, setShowNotePanel] = useState(false);
+  const [noteDraft, setNoteDraft] = useState('');
+  const noteTimerRef = useRef<number | null>(null);
+  const notePendingRef = useRef<{ nodeId: string; note: string } | null>(null);
   const [ioModal, setIoModal] = useState<{
     open: boolean;
     mode: 'export-md' | 'export-opml' | 'import';
     text: string;
   }>({ open: false, mode: 'export-opml', text: '' });
+  const [confirmOverwrite, setConfirmOverwrite] = useState(false);
+  const [copiedIo, setCopiedIo] = useState(false);
+  const ioFileInputRef = useRef<HTMLInputElement | null>(null);
   const [historyTick, setHistoryTick] = useState(0);
 
   useEffect(() => {
@@ -426,6 +446,7 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
 
   // 键盘驱动核心交互流（Tab 子节点 / Enter 同级 / Space|F2 编辑 / Delete 删除 / Ctrl+/ 折叠 / 方向键漫游）
   const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
     if (editingId || ioModal.open) return;
     const target = e.target as HTMLElement | null;
     if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
@@ -490,7 +511,8 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
         isRoot: ln.id === doc.rootId,
         isSelected: ln.id === selectedId,
         isEditing: ln.id === editingId,
-        isDropTarget: ln.id === dropTargetId,
+        isDropTarget: ln.id === dropIntent?.targetId,
+        dropZone: ln.id === dropIntent?.targetId ? dropIntent.zone : undefined,
         hiddenCount: ln.node.collapsed ? countHiddenDescendants(doc, ln.id) : 0,
         rootBg: preset.rootBg,
         rootFg: preset.rootFg,
@@ -513,7 +535,7 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
     doc,
     selectedId,
     editingId,
-    dropTargetId,
+    dropIntent,
     preset,
     isDark,
     readOnlyReason,
@@ -545,42 +567,123 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
     return [...treeEdges, ...crossEdges];
   }, [layoutResult.edges, doc.layout, doc.rootId, doc.relations]);
 
-  // 拖拽节点接近其他节点时计算目标父节点并高亮投放指示
-  const findNearestDropTarget = useCallback(
-    (draggedNode: Node): string | null => {
-      const cx = draggedNode.position.x + 80;
-      const cy = draggedNode.position.y + 20;
-      let bestId: string | null = null;
-      let bestDist = 130;
+  // 拖拽节点接近其他节点时使用真实节点尺寸计算投放目标与意图（同级前/后排序 或 子节点重挂载）
+  const findDropIntent = useCallback(
+    (draggedNode: Node): { targetId: string; zone: 'before' | 'child' | 'after' } | null => {
+      const draggedLayout = layoutResult.nodes.find((ln) => ln.id === draggedNode.id);
+      const dw = draggedLayout?.width ?? draggedNode.width ?? 120;
+      const dh = draggedLayout?.height ?? draggedNode.height ?? 40;
+      const cx = draggedNode.position.x + dw / 2;
+      const cy = draggedNode.position.y + dh / 2;
+      let best: { ln: LayoutedMindmapNode; dist: number } | null = null;
 
       for (const ln of layoutResult.nodes) {
         if (ln.id === draggedNode.id) continue;
         if (isDescendantOf(doc, ln.id, draggedNode.id)) continue;
         const tx = ln.x + ln.width / 2;
         const ty = ln.y + ln.height / 2;
+        if (Math.abs(cx - tx) > ln.width / 2 + 90 || Math.abs(cy - ty) > ln.height / 2 + 52) {
+          continue;
+        }
         const dist = Math.hypot(cx - tx, cy - ty);
-        if (dist < bestDist) {
-          bestDist = dist;
-          bestId = ln.id;
+        if (!best || dist < best.dist) {
+          best = { ln, dist };
         }
       }
-      return bestId;
+      if (!best) return null;
+      const { ln } = best;
+      if (ln.id === doc.rootId) {
+        return { targetId: ln.id, zone: 'child' };
+      }
+      const relY = (cy - ln.y) / Math.max(1, ln.height);
+      const zone: 'before' | 'child' | 'after' =
+        relY < 0.25 ? 'before' : relY > 0.75 ? 'after' : 'child';
+      return { targetId: ln.id, zone };
     },
     [doc, layoutResult.nodes]
   );
 
+  const flushPendingNote = useCallback(() => {
+    if (noteTimerRef.current !== null) {
+      window.clearTimeout(noteTimerRef.current);
+      noteTimerRef.current = null;
+    }
+    const pending = notePendingRef.current;
+    if (!pending) return;
+    notePendingRef.current = null;
+    if (docRef.current.nodes[pending.nodeId]?.note === pending.note) return;
+    applyMutation((prev) => updateNode(prev, pending.nodeId, { note: pending.note }));
+  }, [applyMutation]);
+
+  useEffect(() => {
+    flushPendingNote();
+    setNoteDraft(docRef.current.nodes[selectedId]?.note ?? '');
+    return () => {
+      flushPendingNote();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedId]);
+
   const selectedNode = doc.nodes[selectedId];
 
-  const handleImportSubmit = () => {
+  const handleImportSubmit = (strategy: 'replace' | 'append') => {
     const raw = ioModal.text.trim();
     if (!raw) return;
     const imported = raw.includes('<opml')
       ? opmlToMindmap(raw, doc.title)
       : markdownOutlineToMindmap(raw, doc.title);
-    applyMutation(() => imported);
-    setSelectedId(imported.rootId);
+
+    if (strategy === 'replace') {
+      applyMutation(() => imported);
+      setSelectedId(imported.rootId);
+      setConfirmOverwrite(false);
+      setIoModal((s) => ({ ...s, open: false }));
+      setTimeout(() => void fitView({ padding: 0.25 }), 60);
+      return;
+    }
+
+    // 作为新分支追加到当前选中节点（或根节点）下，避免覆盖已有导图
+    const targetParentId = doc.nodes[selectedId] ? selectedId : doc.rootId;
+    const idMap = new Map<string, string>();
+    for (const oldId of Object.keys(imported.nodes)) {
+      idMap.set(oldId, `node_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`);
+    }
+    const newRootId = idMap.get(imported.rootId)!;
+    applyMutation((prev) => {
+      const parent = prev.nodes[targetParentId] ?? prev.nodes[prev.rootId]!;
+      const nextNodes = { ...prev.nodes };
+      for (const [oldId, n] of Object.entries(imported.nodes)) {
+        const mappedId = idMap.get(oldId)!;
+        nextNodes[mappedId] = {
+          ...n,
+          id: mappedId,
+          childrenIds: n.childrenIds.map((cid) => idMap.get(cid)!).filter(Boolean),
+        };
+      }
+      nextNodes[parent.id] = {
+        ...parent,
+        childrenIds: [...parent.childrenIds, newRootId],
+      };
+      return { ...prev, nodes: nextNodes };
+    });
+    setSelectedId(newRootId);
+    setConfirmOverwrite(false);
     setIoModal((s) => ({ ...s, open: false }));
     setTimeout(() => void fitView({ padding: 0.25 }), 60);
+  };
+
+  const handleDownloadIoExport = () => {
+    const ext = ioModal.mode === 'export-opml' ? 'opml' : 'md';
+    const mime =
+      ioModal.mode === 'export-opml' ? 'text/xml;charset=utf-8' : 'text/markdown;charset=utf-8';
+    const safeTitle = (doc.title || 'mindmap').replace(/[\\/:*?"<>|]/g, '_');
+    const blob = new Blob([ioModal.text], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${safeTitle}.${ext}`;
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   void historyTick;
@@ -593,8 +696,8 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
       className="relative flex h-full w-full flex-1 flex-col overflow-hidden bg-[var(--bg-app)] outline-none"
     >
       {/* 顶部轻量布局、配色与导入导出控制条 */}
-      <div className="z-20 flex h-10 shrink-0 items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 px-3 text-xs backdrop-blur-sm">
-        <div className="flex items-center gap-1">
+      <div className="sedge-scroll z-20 flex h-10 shrink-0 items-center justify-between gap-2 overflow-x-auto border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 px-3 text-xs whitespace-nowrap backdrop-blur-sm">
+        <div className="flex shrink-0 items-center gap-1">
           {(
             [
               { id: 'logic-right', label: '向右逻辑图', icon: GitBranch },
@@ -612,7 +715,7 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
                   applyMutation((prev) => ({ ...prev, layout: item.id }));
                   setTimeout(() => void fitView({ padding: 0.25 }), 50);
                 }}
-                className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 transition-colors ${
+                className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 whitespace-nowrap transition-colors ${
                   doc.layout === item.id
                     ? 'bg-[var(--accent)] text-white'
                     : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-muted)]'
@@ -644,13 +747,14 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center gap-1">
+        <div className="flex shrink-0 items-center gap-1">
           <button
             type="button"
             disabled={!historyRef.current.canUndo}
             onClick={handleUndo}
             title="撤销 (Ctrl+Z)"
-            className="rounded-lg p-1.5 text-[var(--fg-secondary)] hover:bg-[var(--bg-muted)] disabled:opacity-35"
+            aria-label="撤销"
+            className="shrink-0 rounded-lg p-1.5 text-[var(--fg-secondary)] hover:bg-[var(--bg-muted)] disabled:opacity-35"
           >
             <Undo2 className="h-3.5 w-3.5" />
           </button>
@@ -659,16 +763,17 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
             disabled={!historyRef.current.canRedo}
             onClick={handleRedo}
             title="重做 (Ctrl+Y)"
-            className="rounded-lg p-1.5 text-[var(--fg-secondary)] hover:bg-[var(--bg-muted)] disabled:opacity-35"
+            aria-label="重做"
+            className="shrink-0 rounded-lg p-1.5 text-[var(--fg-secondary)] hover:bg-[var(--bg-muted)] disabled:opacity-35"
           >
             <Redo2 className="h-3.5 w-3.5" />
           </button>
-          <div className="mx-1 h-4 w-px bg-[var(--border-subtle)]" />
+          <div className="mx-1 h-4 w-px shrink-0 bg-[var(--border-subtle)]" />
           <button
             type="button"
             disabled={Boolean(readOnlyReason)}
             onClick={() => handleAddChild(selectedId)}
-            className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[var(--fg-secondary)] hover:bg-[var(--bg-muted)]"
+            className="inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 whitespace-nowrap text-[var(--fg-secondary)] hover:bg-[var(--bg-muted)]"
           >
             <Plus className="h-3.5 w-3.5" />
             子节点
@@ -677,7 +782,7 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
             type="button"
             disabled={Boolean(readOnlyReason) || !selectedNode}
             onClick={() => setShowNotePanel((v) => !v)}
-            className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 ${
+            className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 whitespace-nowrap ${
               showNotePanel
                 ? 'bg-[var(--bg-muted)] text-[var(--fg-primary)]'
                 : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-muted)]'
@@ -691,27 +796,28 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
               type="button"
               onClick={() => handleDeleteNode(selectedId)}
               title="删除选中分支 (Delete)"
-              className="rounded-lg p-1.5 text-red-500 hover:bg-red-500/10"
+              aria-label="删除选中分支"
+              className="shrink-0 rounded-lg p-1.5 text-red-500 hover:bg-red-500/10"
             >
               <Trash2 className="h-3.5 w-3.5" />
             </button>
           )}
-          <div className="mx-1 h-4 w-px bg-[var(--border-subtle)]" />
+          <div className="mx-1 h-4 w-px shrink-0 bg-[var(--border-subtle)]" />
           <button
             type="button"
             onClick={() =>
               setIoModal({ open: true, mode: 'export-opml', text: mindmapToOpml(doc) })
             }
-            className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[var(--fg-secondary)] hover:bg-[var(--bg-muted)]"
+            className="inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 whitespace-nowrap text-[var(--fg-secondary)] hover:bg-[var(--bg-muted)]"
           >
             <Download className="h-3.5 w-3.5" />
-            导出 OPML/MD
+            导出
           </button>
           {!readOnlyReason && (
             <button
               type="button"
               onClick={() => setIoModal({ open: true, mode: 'import', text: '' })}
-              className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[var(--fg-secondary)] hover:bg-[var(--bg-muted)]"
+              className="inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 whitespace-nowrap text-[var(--fg-secondary)] hover:bg-[var(--bg-muted)]"
             >
               <Upload className="h-3.5 w-3.5" />
               导入
@@ -744,14 +850,32 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
             containerRef.current?.focus();
           }}
           onNodeDrag={(_, node) => {
-            setDropTargetId(findNearestDropTarget(node));
+            setDropIntent(findDropIntent(node));
           }}
           onNodeDragStop={(_, node) => {
-            const target = findNearestDropTarget(node);
-            setDropTargetId(null);
-            if (target && target !== node.id) {
-              applyMutation((prev) => reparentNode(prev, node.id, target));
-            }
+            const intent = findDropIntent(node);
+            setDropIntent(null);
+            if (!intent || intent.targetId === node.id) return;
+            applyMutation((prev) => {
+              if (intent.zone === 'child') {
+                return reparentNode(prev, node.id, intent.targetId);
+              }
+              const targetParentId = findParentId(prev, intent.targetId);
+              if (!targetParentId) return prev;
+              const parent = prev.nodes[targetParentId];
+              if (!parent) return prev;
+              const targetIdx = parent.childrenIds.indexOf(intent.targetId);
+              if (targetIdx === -1) return prev;
+              let insertIndex = intent.zone === 'before' ? targetIdx : targetIdx + 1;
+              const oldParentId = findParentId(prev, node.id);
+              if (oldParentId === targetParentId) {
+                const oldIdx = parent.childrenIds.indexOf(node.id);
+                if (oldIdx !== -1 && oldIdx < insertIndex) {
+                  insertIndex -= 1;
+                }
+              }
+              return reparentNode(prev, node.id, targetParentId, insertIndex);
+            });
           }}
           proOptions={{ hideAttribution: true }}
         >
@@ -761,7 +885,17 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
             size={1}
             color={isDark ? '#334155' : '#CBD5E1'}
           />
-          <Controls showInteractive={false} />
+          <Controls
+            showInteractive={false}
+            className="!overflow-hidden !rounded-xl !border !border-[var(--border-subtle)] !bg-[var(--bg-elevated)] !shadow-md [&>button]:!border-[var(--border-subtle)] [&>button]:!bg-[var(--bg-elevated)] [&>button]:!text-[var(--fg-primary)] [&>button:hover]:!bg-[var(--bg-muted)] [&>button>svg]:!fill-current"
+          />
+          <MiniMap
+            pannable
+            zoomable
+            className="!bottom-11 !right-3 !overflow-hidden !rounded-xl !border !border-[var(--border-subtle)] !bg-[var(--bg-elevated)]/90 !shadow-md"
+            maskColor={isDark ? 'rgba(15, 23, 42, 0.55)' : 'rgba(241, 245, 249, 0.55)'}
+            nodeColor={isDark ? '#475569' : '#94A3B8'}
+          />
         </ReactFlow>
 
         {/* 选中节点备注与文档关联浮窗 */}
@@ -782,11 +916,20 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
             <label className="block text-[11px] font-medium text-[var(--fg-muted)]">节点备注</label>
             <textarea
               rows={3}
-              value={selectedNode.note ?? ''}
+              value={noteDraft}
               placeholder="补充详细说明（导出 OPML 时保留为 _note）"
-              onChange={(e) =>
-                applyMutation((prev) => updateNode(prev, selectedNode.id, { note: e.target.value }))
-              }
+              onChange={(e) => {
+                const nextNote = e.target.value;
+                setNoteDraft(nextNote);
+                notePendingRef.current = { nodeId: selectedNode.id, note: nextNote };
+                if (noteTimerRef.current !== null) {
+                  window.clearTimeout(noteTimerRef.current);
+                }
+                noteTimerRef.current = window.setTimeout(() => {
+                  flushPendingNote();
+                }, 400);
+              }}
+              onBlur={flushPendingNote}
               className="selectable-text mt-1 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-app)] p-2 text-xs text-[var(--fg-primary)] outline-none focus:border-[var(--accent)]"
             />
             <label className="mt-2.5 block text-[11px] font-medium text-[var(--fg-muted)]">
@@ -828,7 +971,16 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
 
       {/* OPML 2.0 / Markdown 大纲导入导出弹窗 */}
       {ioModal.open && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-xs">
+        <div
+          tabIndex={-1}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') {
+              e.stopPropagation();
+              setIoModal((s) => ({ ...s, open: false }));
+            }
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-xs"
+        >
           <div className="flex w-full max-w-2xl flex-col rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-5 shadow-2xl">
             <div className="mb-3 flex items-center justify-between">
               <div className="flex items-center gap-2">
@@ -883,34 +1035,113 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
               </div>
             )}
 
+            <input
+              ref={ioFileInputRef}
+              type="file"
+              accept=".opml,.xml,.md,.markdown,.txt"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                e.target.value = '';
+                if (!file) return;
+                void file.text().then((text) => {
+                  setConfirmOverwrite(false);
+                  setIoModal((s) => ({ ...s, text }));
+                });
+              }}
+            />
+
+            {ioModal.mode === 'import' && (
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <span className="text-xs text-[var(--fg-muted)]">
+                  可粘贴大纲文本，或选择本地 .opml / .md 文件导入
+                </span>
+                <button
+                  type="button"
+                  onClick={() => ioFileInputRef.current?.click()}
+                  className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-app)] px-2.5 py-1 text-xs text-[var(--fg-secondary)] hover:bg-[var(--bg-muted)]"
+                >
+                  选择本地文件…
+                </button>
+              </div>
+            )}
+
             <textarea
               rows={12}
               value={ioModal.text}
               readOnly={ioModal.mode !== 'import'}
               placeholder="粘贴 OPML 2.0 XML 内容或 Markdown 标题/缩进列表大纲…"
-              onChange={(e) => setIoModal((s) => ({ ...s, text: e.target.value }))}
+              onChange={(e) => {
+                setConfirmOverwrite(false);
+                setIoModal((s) => ({ ...s, text: e.target.value }));
+              }}
               className="sedge-scroll selectable-text w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-app)] p-3 font-[var(--font-mono)] text-xs text-[var(--fg-primary)] outline-none focus:border-[var(--accent)]"
             />
 
-            <div className="mt-3 flex items-center justify-between text-xs text-[var(--fg-muted)]">
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--fg-muted)]">
               <span>提示：OPML 与 Markdown 大纲保留层级文本与备注，跨分支关联虚线与局部配色将被忽略。</span>
               <div className="flex items-center gap-2">
                 {ioModal.mode === 'import' ? (
-                  <button
-                    type="button"
-                    onClick={handleImportSubmit}
-                    className="rounded-lg bg-[var(--accent)] px-3.5 py-1.5 font-medium text-white hover:opacity-90"
-                  >
-                    确认导入覆盖
-                  </button>
+                  confirmOverwrite ? (
+                    <>
+                      <span className="text-[var(--danger)]">将覆盖当前整张导图？</span>
+                      <button
+                        type="button"
+                        onClick={() => handleImportSubmit('replace')}
+                        className="rounded-lg bg-[var(--danger)] px-3 py-1.5 font-medium text-white hover:opacity-90"
+                      >
+                        确认覆盖
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmOverwrite(false)}
+                        className="rounded-lg border border-[var(--border-subtle)] px-2.5 py-1.5 text-[var(--fg-secondary)] hover:bg-[var(--bg-muted)]"
+                      >
+                        取消
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        disabled={!ioModal.text.trim()}
+                        onClick={() => handleImportSubmit('append')}
+                        className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-app)] px-3 py-1.5 font-medium text-[var(--fg-primary)] hover:bg-[var(--bg-muted)] disabled:opacity-40"
+                      >
+                        作为新分支追加
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!ioModal.text.trim()}
+                        onClick={() => setConfirmOverwrite(true)}
+                        className="rounded-lg bg-[var(--accent)] px-3.5 py-1.5 font-medium text-white hover:opacity-90 disabled:opacity-40"
+                      >
+                        导入覆盖…
+                      </button>
+                    </>
+                  )
                 ) : (
-                  <button
-                    type="button"
-                    onClick={() => void navigator.clipboard?.writeText(ioModal.text)}
-                    className="rounded-lg bg-[var(--accent)] px-3.5 py-1.5 font-medium text-white hover:opacity-90"
-                  >
-                    复制全部内容
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      onClick={handleDownloadIoExport}
+                      className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-app)] px-3 py-1.5 font-medium text-[var(--fg-primary)] hover:bg-[var(--bg-muted)]"
+                    >
+                      下载文件
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void navigator.clipboard?.writeText(ioModal.text).then(() => {
+                          setCopiedIo(true);
+                          window.setTimeout(() => setCopiedIo(false), 2000);
+                        });
+                      }}
+                      className="rounded-lg bg-[var(--accent)] px-3.5 py-1.5 font-medium text-white hover:opacity-90"
+                    >
+                      {copiedIo ? '已复制' : '复制全部内容'}
+                    </button>
+                  </>
                 )}
               </div>
             </div>

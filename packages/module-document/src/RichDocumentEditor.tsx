@@ -1,6 +1,7 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+﻿import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Extension, type JSONContent } from '@tiptap/core';
 import { Plugin, PluginKey } from '@tiptap/pm/state';
+import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import { EditorContent, useEditor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import Placeholder from '@tiptap/extension-placeholder';
@@ -18,6 +19,7 @@ import Color from '@tiptap/extension-color';
 import {
   AlertTriangle,
   AlignCenter,
+  AlignJustify,
   AlignLeft,
   AlignRight,
   ArrowDown,
@@ -41,6 +43,8 @@ import {
   Heading1,
   Heading2,
   Heading3,
+  Heading4,
+  Heading5,
   Highlighter,
   Image as ImageIcon,
   ImagePlus,
@@ -51,6 +55,7 @@ import {
   ListOrdered,
   Minus,
   MoreHorizontal,
+  Paintbrush,
   Palette,
   Paperclip,
   Pilcrow,
@@ -100,6 +105,7 @@ import {
   type RichDocumentProperty,
 } from './schema';
 import katex from 'katex';
+import DOMPurify from 'dompurify';
 import './document-editor.css';
 
 export interface RichDocumentEditorProps {
@@ -120,6 +126,7 @@ export interface RichDocumentEditorProps {
     bytesBase64: string;
   }) => Promise<string>;
   readonly resolveAssetUrl: (assetSubPath: string) => Promise<string | null>;
+  readonly onRevealAsset?: (assetSubPath: string) => void;
   readonly onOpenAssetPicker?: (onSelectAsset: (assetSubPath: string, fileName: string) => void) => void;
   readonly onRequestConvertToMarkdown?: (currentJson: string) => void;
   /** 上报标题行中心相对编辑区顶部的垂直位置，用于对齐大纲展开/收起按钮 */
@@ -143,7 +150,7 @@ interface SlashCommandItem {
   readonly group: 'basic' | 'common';
   readonly title: string;
   readonly keywords: string[];
-  readonly icon: React.ComponentType<{ className?: string }>;
+  readonly icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
   readonly run: () => void;
 }
 
@@ -154,12 +161,15 @@ interface TriggerPopupState {
   readonly query: string;
   readonly top: number;
   readonly left: number;
+  readonly placement: 'bottom' | 'top';
+  readonly maxHeight: number;
 }
 
 interface HoveredBlockState {
   readonly index: number;
   readonly pos: number;
   readonly top: number;
+  readonly left: number;
 }
 
 async function fileToBase64(file: File): Promise<string> {
@@ -198,6 +208,13 @@ function normalizeStandaloneTaskListsDoc(doc: JSONContent): JSONContent {
           ...(baseAttrs ? { attrs: baseAttrs } : {}),
           content: [item],
         });
+      });
+    } else if (node && node.type === 'mathBlock') {
+      // 兼容旧文档中作为块级节点保存的 mathBlock，加载时自动包裹进段落以支持行内混排
+      changed = true;
+      nextContent.push({
+        type: 'paragraph',
+        content: [node],
       });
     } else {
       nextContent.push(node);
@@ -292,6 +309,56 @@ function formatDocTimestamp(raw?: string | number): string {
 }
 
 /** 轻量块级对齐扩展（支持段落与标题左/中/右对齐，无需额外依赖） */
+interface FindHighlightMeta {
+  readonly matches: ReadonlyArray<{ readonly from: number; readonly to: number }>;
+  readonly activeIndex: number;
+}
+
+const findHighlightPluginKey = new PluginKey<DecorationSet>('sedgeFindHighlight');
+
+const FindHighlightExtension = Extension.create({
+  name: 'sedgeFindHighlight',
+  addProseMirrorPlugins() {
+    return [
+      new Plugin<DecorationSet>({
+        key: findHighlightPluginKey,
+        state: {
+          init: () => DecorationSet.empty,
+          apply(tr, old) {
+            const meta = tr.getMeta(findHighlightPluginKey) as FindHighlightMeta | undefined;
+            if (!meta) {
+              return tr.docChanged ? old.map(tr.mapping, tr.doc) : old;
+            }
+            if (meta.matches.length === 0) {
+              return DecorationSet.empty;
+            }
+            const docSize = tr.doc.content.size;
+            const decorations: Decoration[] = [];
+            for (let i = 0; i < meta.matches.length; i += 1) {
+              const m = meta.matches[i]!;
+              if (m.from < 0 || m.to > docSize || m.from >= m.to) continue;
+              decorations.push(
+                Decoration.inline(m.from, m.to, {
+                  class:
+                    i === meta.activeIndex
+                      ? 'sedge-find-match sedge-find-match-active'
+                      : 'sedge-find-match',
+                })
+              );
+            }
+            return DecorationSet.create(tr.doc, decorations);
+          },
+        },
+        props: {
+          decorations(state) {
+            return findHighlightPluginKey.getState(state) ?? DecorationSet.empty;
+          },
+        },
+      }),
+    ];
+  },
+});
+
 const BlockTextAlign = Extension.create({
   name: 'blockTextAlign',
   addGlobalAttributes() {
@@ -314,507 +381,15 @@ const BlockTextAlign = Extension.create({
   },
 });
 
-const TEXT_COLORS = [
-  { label: '默认', value: '' },
-  { label: '灰', value: '#8f959e' },
-  { label: '红', value: '#d83931' },
-  { label: '橙', value: '#de7802' },
-  { label: '黄', value: '#dc9b04' },
-  { label: '绿', value: '#2ea121' },
-  { label: '蓝', value: '#245bdb' },
-  { label: '紫', value: '#6425d0' },
-];
-
-const BG_COLOR_ROWS: Array<Array<{ label: string; value: string }>> = [
-  [
-    { label: '无背景', value: '' },
-    { label: '浅灰', value: '#f2f3f5' },
-    { label: '浅粉', value: '#fbbfbc' },
-    { label: '浅橙', value: '#fed4a4' },
-    { label: '浅黄', value: '#fff67a' },
-    { label: '浅绿', value: '#b7edb1' },
-    { label: '浅蓝', value: '#bacefd' },
-    { label: '浅紫', value: '#cdb2fa' },
-  ],
-  [
-    { label: '中灰', value: '#dee0e3' },
-    { label: '深灰', value: '#bbbfc4' },
-    { label: '红', value: '#f76964' },
-    { label: '橙', value: '#ffa53d' },
-    { label: '黄', value: '#ffe928' },
-    { label: '绿', value: '#62d256' },
-    { label: '蓝', value: '#4e83fd' },
-    { label: '紫', value: '#935af6' },
-  ],
-];
-
-interface TextColorPickerPanelProps {
-  readonly activeTextColor: string;
-  readonly activeBgColor: string;
-  readonly onPickTextColor: (value: string) => void;
-  readonly onPickBgColor: (value: string) => void;
-  readonly onReset: () => void;
-}
-
-/** 飞书风格字体颜色 + 背景颜色选择面板 */
-function TextColorPickerPanel({
-  activeTextColor,
-  activeBgColor,
-  onPickTextColor,
-  onPickBgColor,
-  onReset,
-}: TextColorPickerPanelProps) {
-  const normText = activeTextColor.trim().toLowerCase();
-  const normBg = activeBgColor.trim().toLowerCase();
-
-  return (
-    <div
-      onMouseDown={(e) => e.preventDefault()}
-      className="w-[264px] rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-3 font-[family-name:var(--font-ui)] text-[var(--fg-primary)] shadow-[var(--shadow-xl)]"
-    >
-      <div className="mb-2 text-[12px] font-medium text-[var(--fg-secondary)]">字体颜色</div>
-      <div className="grid grid-cols-8 gap-1.5">
-        {TEXT_COLORS.map((c) => {
-          const isActive = normText === c.value.toLowerCase();
-          return (
-            <button
-              key={c.label}
-              type="button"
-              title={`字体颜色：${c.label}`}
-              onClick={() => onPickTextColor(c.value)}
-              className={`flex h-7 w-7 items-center justify-center rounded-md border bg-[var(--bg-surface)] text-[14px] font-medium transition-colors cursor-pointer ${
-                isActive
-                  ? 'border-[var(--accent)] ring-1 ring-[var(--accent)]/40'
-                  : 'border-[var(--border-default)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)]'
-              }`}
-              style={{ color: c.value || 'var(--fg-primary)' }}
-            >
-              A
-            </button>
-          );
-        })}
-      </div>
-
-      <div className="mb-2 mt-3 text-[12px] font-medium text-[var(--fg-secondary)]">背景颜色</div>
-      <div className="space-y-1.5">
-        {BG_COLOR_ROWS.map((row, rowIdx) => (
-          <div key={rowIdx} className="grid grid-cols-8 gap-1.5">
-            {row.map((c) => {
-              const isActive = normBg === c.value.toLowerCase();
-              const isNone = !c.value;
-              return (
-                <button
-                  key={c.label}
-                  type="button"
-                  title={`背景颜色：${c.label}`}
-                  onClick={() => onPickBgColor(c.value)}
-                  className={`relative flex h-7 w-7 items-center justify-center rounded-md border transition-transform cursor-pointer hover:scale-[1.04] ${
-                    isActive
-                      ? 'border-[var(--accent)] ring-1 ring-[var(--accent)]/40'
-                      : isNone
-                      ? 'border-[var(--border-default)] bg-[var(--bg-surface)] hover:border-[var(--border-strong)]'
-                      : 'border-transparent hover:border-[var(--border-strong)]'
-                  }`}
-                  style={isNone ? undefined : { backgroundColor: c.value }}
-                >
-                  {isNone && (
-                    <svg viewBox="0 0 20 20" className="h-4 w-4 text-[var(--fg-muted)]" aria-hidden="true">
-                      <line x1="3" y1="17" x2="17" y2="3" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-                    </svg>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-        ))}
-      </div>
-
-      <button
-        type="button"
-        onClick={onReset}
-        className="mt-3 flex h-8 w-full items-center justify-center rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] text-[12.5px] font-medium text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
-      >
-        恢复默认
-      </button>
-    </div>
-  );
-}
-
-const DOC_COVER_PRESETS: Array<{ label: string; value: string }> = [
-  { label: '雾蓝晨光', value: 'linear-gradient(135deg, #dce8ff 0%, #eef2ff 50%, #f5f3ff 100%)' },
-  { label: '暖杏云霞', value: 'linear-gradient(135deg, #fde6d2 0%, #fce7f3 52%, #f5f3ff 100%)' },
-  { label: '青岚薄雾', value: 'linear-gradient(135deg, #d1fae5 0%, #e0f2fe 55%, #eef2ff 100%)' },
-  { label: '深海静谧', value: 'linear-gradient(135deg, #1e3a5f 0%, #2b4c7e 50%, #3b66f5 100%)' },
-  { label: '暮色石墨', value: 'linear-gradient(135deg, #1f242d 0%, #313846 55%, #475569 100%)' },
-  { label: '琥珀晚照', value: 'linear-gradient(135deg, #f59e0b 0%, #f97316 55%, #fb7185 100%)' },
-  { label: '素纸暖灰', value: '#ecebe6' },
-  { label: '云母冷灰', value: '#e8ecf2' },
-];
-
-type HighlightPasteColor = 'amber' | 'blue' | 'green' | 'red' | 'purple' | 'gray';
-
-/** 将飞书高亮块 CSS 变量、hex 或 rgb 颜色映射到 Sedge 高亮块配色键 */
-function mapFeishuCalloutColor(styleText: string): HighlightPasteColor {
-  const s = styleText.toLowerCase();
-  if (!s) return 'amber';
-  if (
-    s.includes('blue') ||
-    s.includes('#f0f4ff') ||
-    s.includes('#bacefd') ||
-    s.includes('240, 244, 255') ||
-    s.includes('186, 206, 253')
-  ) {
-    return 'blue';
-  }
-  if (
-    s.includes('green') ||
-    s.includes('#f0fbef') ||
-    s.includes('#b7edb1') ||
-    s.includes('240, 251, 239') ||
-    s.includes('183, 237, 177')
-  ) {
-    return 'green';
-  }
-  if (
-    s.includes('purple') ||
-    s.includes('#f6f1fe') ||
-    s.includes('#cdb2fa') ||
-    s.includes('246, 241, 254') ||
-    s.includes('205, 178, 250')
-  ) {
-    return 'purple';
-  }
-  if (
-    s.includes('red') ||
-    s.includes('#fef1f1') ||
-    s.includes('#fbbfbc') ||
-    s.includes('254, 241, 241') ||
-    s.includes('251, 191, 188')
-  ) {
-    return 'red';
-  }
-  if (
-    s.includes('gray') ||
-    s.includes('grey') ||
-    s.includes('neutral') ||
-    s.includes('#f5f6f7') ||
-    s.includes('#bbbfc4') ||
-    s.includes('245, 246, 247') ||
-    s.includes('187, 191, 196')
-  ) {
-    return 'gray';
-  }
-  if (
-    s.includes('orange') ||
-    s.includes('yellow') ||
-    s.includes('sunflower') ||
-    s.includes('#fff5eb') ||
-    s.includes('#fed4a4') ||
-    s.includes('#fefff0') ||
-    s.includes('#fffca3') ||
-    s.includes('255, 245, 235') ||
-    s.includes('254, 212, 164')
-  ) {
-    return 'amber';
-  }
-  return 'amber';
-}
-
-/** 清理飞书剪贴板 HTML 里的零宽占位与回车占位 span，保留纯文本与内联格式 */
-function extractFeishuCalloutParagraphs(doc: Document, childrenHost: Element): HTMLElement[] {
-  const aceLines = Array.from(childrenHost.querySelectorAll('.ace-line'));
-  const result: HTMLElement[] = [];
-
-  if (aceLines.length > 0) {
-    for (const line of aceLines) {
-      const clone = line.cloneNode(true) as HTMLElement;
-      clone.querySelectorAll('[data-zero-space], [data-enter]').forEach((el) => el.remove());
-      const p = doc.createElement('p');
-      p.innerHTML = clone.innerHTML.replace(/\u200B|\uFEFF/g, '');
-      result.push(p);
-    }
-    return result;
-  }
-
-  const blockEls = Array.from(childrenHost.children).filter(
-    (el) => !el.classList.contains('callout-emoji-container') && !el.hasAttribute('data-zero-space')
-  );
-  if (blockEls.length > 0) {
-    for (const el of blockEls) {
-      const tag = el.tagName.toLowerCase();
-      if (tag === 'p' || tag === 'ul' || tag === 'ol' || tag === 'blockquote' || tag === 'pre') {
-        const clone = el.cloneNode(true) as HTMLElement;
-        clone.querySelectorAll('[data-zero-space], [data-enter]').forEach((n) => n.remove());
-        result.push(clone);
-      } else {
-        const clone = el.cloneNode(true) as HTMLElement;
-        clone.querySelectorAll('[data-zero-space], [data-enter]').forEach((n) => n.remove());
-        const text = (clone.textContent ?? '').replace(/\u200B|\uFEFF/g, '').trim();
-        if (text) {
-          const p = doc.createElement('p');
-          p.textContent = text;
-          result.push(p);
-        }
-      }
-    }
-  }
-
-  if (result.length === 0) {
-    const p = doc.createElement('p');
-    p.textContent = (childrenHost.textContent ?? '').replace(/\u200B|\uFEFF/g, '').trim();
-    result.push(p);
-  }
-  return result;
-}
-
-/**
- * 识别并转换飞书云文档复制过来的高亮块（Callout）HTML 为 Sedge 的 highlightBlock 节点结构。
- * 支持外层 `.docx-callout-block` / `[data-block-type="callout"]` 以及直接复制的内层 `.callout-block`。
- */
-function normalizeFeishuPastedHtml(html: string): string {
-  if (
-    !html ||
-    (!html.includes('callout-block') && !html.includes('data-block-type="callout"'))
-  ) {
-    return html;
-  }
-  try {
-    const parser = new DOMParser();
-    const doc = parser.parseFromString(html, 'text/html');
-    const candidates = Array.from(
-      doc.body.querySelectorAll('[data-block-type="callout"], .docx-callout-block, .callout-block')
-    );
-    // 仅处理最外层高亮块容器，避免同一高亮块的外/内层被重复替换
-    const outerBlocks = candidates.filter(
-      (el) => !candidates.some((other) => other !== el && other.contains(el))
-    );
-    if (outerBlocks.length === 0) return html;
-
-    let changed = false;
-    for (const block of outerBlocks) {
-      const cardEl = block.classList.contains('callout-block')
-        ? block
-        : (block.querySelector('.callout-block') ?? block);
-
-      const emojiContainer =
-        cardEl.querySelector('.callout-emoji-container, .callout-block-emoji, .emoji-mart-emoji') ??
-        block.querySelector('.callout-emoji-container, .callout-block-emoji, .emoji-mart-emoji');
-      const rawEmoji = (emojiContainer?.textContent ?? block.getAttribute('data-emoji') ?? '')
-        .replace(/\u200B|\uFEFF/g, '')
-        .trim();
-      const emoji = rawEmoji || '🐵';
-
-      const styleText = [
-        cardEl.getAttribute('style') ?? '',
-        block.getAttribute('style') ?? '',
-        cardEl.className ?? '',
-        block.className ?? '',
-      ].join(' ');
-      const color = mapFeishuCalloutColor(styleText);
-
-      const childrenHost =
-        cardEl.querySelector('.callout-block-children') ??
-        block.querySelector('.callout-block-children') ??
-        cardEl;
-
-      const wrapper = doc.createElement('div');
-      wrapper.setAttribute('data-sedge-highlight-block', '');
-      wrapper.setAttribute('data-emoji', emoji);
-      wrapper.setAttribute('data-color', color);
-
-      const paragraphs = extractFeishuCalloutParagraphs(doc, childrenHost);
-      for (const p of paragraphs) {
-        wrapper.appendChild(p);
-      }
-
-      block.replaceWith(wrapper);
-      changed = true;
-    }
-
-    return changed ? doc.body.innerHTML : html;
-  } catch {
-    return html;
-  }
-}
-
-const PASTE_PRESERVED_MEDIA_SELECTOR =
-  'img, video, audio, table, hr, svg, canvas, iframe, input, figure, pre, code, [data-sedge-image], [data-sedge-video], [data-sedge-file], [data-sedge-highlight-block], [data-sedge-callout], [data-sedge-math], [data-sedge-doc-ref]';
-
-const PASTE_BLOCK_TAGS = new Set([
-  'ADDRESS',
-  'ARTICLE',
-  'ASIDE',
-  'BLOCKQUOTE',
-  'DD',
-  'DETAILS',
-  'DIV',
-  'DL',
-  'DT',
-  'FIGCAPTION',
-  'FIGURE',
-  'FOOTER',
-  'H1',
-  'H2',
-  'H3',
-  'H4',
-  'H5',
-  'H6',
-  'HEADER',
-  'HR',
-  'LI',
-  'MAIN',
-  'NAV',
-  'OL',
-  'P',
-  'PRE',
-  'SECTION',
-  'TABLE',
-  'UL',
-]);
-
-function isMeaninglessPasteText(raw: string | null | undefined): boolean {
-  if (!raw) return true;
-  return raw.replace(/[\s\u00A0\u200B\uFEFF]+/g, '').length === 0;
-}
-
-function isEmptyPasteBlockElement(el: Element): boolean {
-  if (el.matches(PASTE_PRESERVED_MEDIA_SELECTOR)) return false;
-  if (el.querySelector(PASTE_PRESERVED_MEDIA_SELECTOR)) return false;
-  return isMeaninglessPasteText(el.textContent);
-}
-
-/**
- * 清理从 AI 聊天页面（ChatGPT / Claude / DeepSeek / Gemini / 豆包等）复制 HTML 时
- * 夹带的空段落、空容器、块间多余 `<br>` 与连续 `<br>`，避免粘贴后出现大量多余空行。
- * `<pre>` / `<code>` 内部格式保持原样不动。
- */
-export function normalizePastedHtml(rawHtml: string): string {
-  const html = normalizeFeishuPastedHtml(rawHtml);
-  if (!html) return html;
-  try {
-    const parser = new DOMParser();
-    const doc = parser.parseFromString(html, 'text/html');
-    const body = doc.body;
-
-    // 1. 清除块容器间或块元素首尾的多余 <br>，并折叠同一段落内的连续 <br>
-    const allBrs = Array.from(body.querySelectorAll('br'));
-    for (const br of allBrs) {
-      if (!br.parentElement || br.closest('pre, code')) continue;
-      const parent = br.parentElement;
-
-      // 直接位于列表、引用或外层布局容器中且相邻有块级兄弟节点的孤立 <br>
-      const prevEl = br.previousElementSibling;
-      const nextEl = br.nextElementSibling;
-      const isBetweenBlocks =
-        (prevEl && PASTE_BLOCK_TAGS.has(prevEl.tagName)) ||
-        (nextEl && PASTE_BLOCK_TAGS.has(nextEl.tagName));
-      if (isBetweenBlocks || parent.tagName === 'UL' || parent.tagName === 'OL') {
-        br.remove();
-        continue;
-      }
-
-      // 折叠同一块内连续的 <br>（中间仅隔空白文本节点也视为连续）
-      let cursor: globalThis.Node | null = br.previousSibling;
-      while (cursor && cursor.nodeType === 3 && isMeaninglessPasteText(cursor.textContent)) {
-        cursor = cursor.previousSibling;
-      }
-      if (cursor && cursor.nodeType === 1 && (cursor as Element).tagName === 'BR') {
-        br.remove();
-      }
-    }
-
-    // 2. 自底向上移除无实质内容的空块（如 <p><br></p>、<p>&nbsp;</p>、空 <div>、空 <li>）
-    const emptyCandidates = Array.from(
-      body.querySelectorAll('p, div, section, article, header, footer, li')
-    ).reverse();
-    for (const el of emptyCandidates) {
-      if (!el.parentElement || el.closest('pre, code')) continue;
-      if (isEmptyPasteBlockElement(el)) {
-        el.remove();
-      }
-    }
-
-    // 3. 剥离段落、标题、列表项首尾残留的 <br>
-    const textBlocks = Array.from(body.querySelectorAll('p, h1, h2, h3, h4, h5, h6, li, blockquote, div'));
-    for (const block of textBlocks) {
-      if (block.closest('pre, code')) continue;
-      while (block.firstChild) {
-        const first = block.firstChild;
-        if (first.nodeType === 3 && isMeaninglessPasteText(first.textContent)) {
-          first.remove();
-          continue;
-        }
-        if (first.nodeType === 1 && (first as Element).tagName === 'BR') {
-          first.remove();
-          continue;
-        }
-        break;
-      }
-      while (block.lastChild) {
-        const last = block.lastChild;
-        if (last.nodeType === 3 && isMeaninglessPasteText(last.textContent)) {
-          last.remove();
-          continue;
-        }
-        if (last.nodeType === 1 && (last as Element).tagName === 'BR') {
-          last.remove();
-          continue;
-        }
-        break;
-      }
-    }
-
-    return body.innerHTML;
-  } catch {
-    return html;
-  }
-}
-
-/**
- * 清理纯文本粘贴（如 AI 回复点击“复制”得到的 Markdown 文本）中的多余空行：
- * 保留围栏代码块（``` / ~~~）内部原样，代码块外过滤仅含空白的行并合并连续空行，
- * 避免 ProseMirror 按行拆分为大量空段落。
- */
-export function normalizePastedText(rawText: string): string {
-  if (!rawText) return rawText;
-  const normalized = rawText.replace(/\r\n?/g, '\n');
-  const lines = normalized.split('\n');
-  const out: string[] = [];
-  let inFence = false;
-  let fenceChar = '';
-  let fenceLen = 0;
-
-  for (const line of lines) {
-    const trimmed = line.replace(/[\u00A0\u200B\uFEFF]/g, '').trim();
-    const fenceMatch = /^(`{3,}|~{3,})/.exec(trimmed);
-    if (!inFence && fenceMatch) {
-      inFence = true;
-      fenceChar = fenceMatch[1]![0] ?? '`';
-      fenceLen = fenceMatch[1]!.length;
-      out.push(line);
-      continue;
-    }
-    if (inFence) {
-      out.push(line);
-      if (
-        trimmed.length >= fenceLen &&
-        trimmed.startsWith(fenceChar.repeat(fenceLen)) &&
-        /^[`~]+$/.test(trimmed)
-      ) {
-        inFence = false;
-      }
-      continue;
-    }
-    // 代码块外跳过纯空白行（包括仅含空格、Tab、NBSP、零宽空格的行）
-    if (trimmed.length === 0) {
-      continue;
-    }
-    out.push(line.replace(/[\u200B\uFEFF]/g, ''));
-  }
-
-  return out.join('\n');
-}
-
+import {
+  TextColorPickerPanel,
+  DOC_COVER_PRESETS,
+} from './color-picker-panel';
+import {
+  normalizePastedHtml,
+  normalizePastedText,
+} from './paste-normalize';
+export { normalizePastedHtml, normalizePastedText };
 export function RichDocumentEditor({
   relativePath,
   documentTitle,
@@ -828,6 +403,7 @@ export function RichDocumentEditor({
   onOpenLink,
   onUploadAsset,
   resolveAssetUrl,
+  onRevealAsset,
   onOpenAssetPicker,
   onRequestConvertToMarkdown,
   onOutlineAnchorChange,
@@ -874,6 +450,26 @@ export function RichDocumentEditor({
   const [triggerPopup, setTriggerPopup] = useState<TriggerPopupState | null>(null);
   const [bubblePos, setBubblePos] = useState<BubbleToolbarPos | null>(null);
   const [bubbleColorOpen, setBubbleColorOpen] = useState(false);
+  const [bubbleAlignOpen, setBubbleAlignOpen] = useState(false);
+  const [formatPainterStyle, setFormatPainterStyle] = useState<{
+    bold: boolean;
+    italic: boolean;
+    underline: boolean;
+    strike: boolean;
+    code: boolean;
+    color: string | null;
+    highlight: string | null;
+    textAlign: 'left' | 'center' | 'right' | 'justify' | null;
+  } | null>(null);
+  const formatPainterRef = useRef<typeof formatPainterStyle>(null);
+  formatPainterRef.current = formatPainterStyle;
+  const [linkPopoverOpen, setLinkPopoverOpen] = useState(false);
+  const [linkDraft, setLinkDraft] = useState('');
+  const [linkError, setLinkError] = useState<string | null>(null);
+  const linkPopoverOpenRef = useRef(false);
+  useEffect(() => {
+    linkPopoverOpenRef.current = linkPopoverOpen;
+  }, [linkPopoverOpen]);
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [mathDialogOpen, setMathDialogOpen] = useState(false);
   const [mathInputValue, setMathInputValue] = useState('');
@@ -903,6 +499,8 @@ export function RichDocumentEditor({
     height: number;
   } | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<{ current: number; total: number; fileName: string } | null>(null);
+  const [uploadError, setUploadError] = useState<string | null>(null);
   const [ctxMenu, setCtxMenu] = useState<RichContextMenuState | null>(null);
   const [activeSubmenu, setActiveSubmenu] = useState<RichSubmenuKey>(null);
 
@@ -986,6 +584,9 @@ export function RichDocumentEditor({
   const blockMenuRef = useRef<HTMLDivElement | null>(null);
   const editorRef = useRef<ReturnType<typeof useEditor>>(null);
   const lastSerializedRef = useRef<string>(rawContent);
+  const serializeTimerRef = useRef<number | null>(null);
+  const pendingSerializeRef = useRef<boolean>(false);
+  const flushSerializeRef = useRef<() => void>(() => {});
   const readOnlyRef = useRef<boolean>(parsedInitial.readOnly);
   readOnlyRef.current = parsedInitial.readOnly;
   const callbacksRef = useRef({
@@ -1000,6 +601,7 @@ export function RichDocumentEditor({
     onOpenLink,
     onUploadAsset,
     resolveAssetUrl,
+    onRevealAsset,
     onOpenAssetPicker,
   });
   callbacksRef.current = {
@@ -1014,6 +616,7 @@ export function RichDocumentEditor({
     onOpenLink,
     onUploadAsset,
     resolveAssetUrl,
+    onRevealAsset,
     onOpenAssetPicker,
   };
 
@@ -1296,11 +899,35 @@ export function RichDocumentEditor({
   ) => {
     const ed = editorRef.current;
     if (!ed || ed.isDestroyed || readOnlyRef.current) return;
+    const MAX_UPLOAD_BYTES = 200 * 1024 * 1024;
+    const rejected: string[] = [];
+    const validFiles: File[] = [];
+    for (const file of files) {
+      if (file.size <= 0) {
+        rejected.push(`「${file.name || '未命名文件'}」为空文件（0 字节）`);
+      } else if (file.size > MAX_UPLOAD_BYTES) {
+        rejected.push(`「${file.name || '未命名文件'}」超过 200MB 上限`);
+      } else {
+        validFiles.push(file);
+      }
+    }
+    if (rejected.length > 0) {
+      setUploadError(rejected.join('；'));
+    } else {
+      setUploadError(null);
+    }
+    if (validFiles.length === 0) return;
+
     const originPath = callbacksRef.current.relativePath;
     setUploading(true);
     try {
-      for (const file of files) {
-        if (file.size <= 0 || file.size > 200 * 1024 * 1024) continue;
+      for (let i = 0; i < validFiles.length; i += 1) {
+        const file = validFiles[i]!;
+        setUploadProgress({
+          current: i + 1,
+          total: validFiles.length,
+          fileName: file.name || `file_${Date.now()}`,
+        });
         const bytesBase64 = await fileToBase64(file);
         const assetSubPath = await callbacksRef.current.onUploadAsset({
           fileName: file.name || `file_${Date.now()}`,
@@ -1323,10 +950,11 @@ export function RichDocumentEditor({
           insertFileBlock(assetSubPath, file.name || '附件文件', file.type || '', file.size);
         }
       }
-    } catch {
-      // ignore failed upload without leaving uploading stuck
+    } catch (err) {
+      setUploadError(`附件上传失败：${err instanceof Error ? err.message : String(err)}`);
     } finally {
       setUploading(false);
+      setUploadProgress(null);
     }
   };
   const uploadHandlerRef = useRef(handleUploadAndInsertMedia);
@@ -1393,10 +1021,12 @@ export function RichDocumentEditor({
         }),
         SedgeFileNode.configure({
           resolveAssetUrl: (subPath) => callbacksRef.current.resolveAssetUrl(subPath),
+          onRevealAsset: (subPath) => callbacksRef.current.onRevealAsset?.(subPath),
         }),
         DocRefNode.configure({
           onOpenLink: (target) => callbacksRef.current.onOpenLink(target),
         }),
+        FindHighlightExtension,
       ],
       editorProps: {
         transformPastedHTML(html) {
@@ -1432,18 +1062,29 @@ export function RichDocumentEditor({
       },
       onUpdate({ editor: ed }) {
         if (readOnlyRef.current) return;
-        const now = new Date().toISOString();
-        setDocUpdatedAt(now);
-        const json = serializeRichDocument(ed.getJSON(), {
-          format: callbacksRef.current.format,
-          title: callbacksRef.current.title,
-          icon: callbacksRef.current.icon || undefined,
-          cover: callbacksRef.current.cover || undefined,
-          createdAt: callbacksRef.current.createdAt ?? now,
-          properties: callbacksRef.current.properties,
-        });
-        lastSerializedRef.current = json;
-        callbacksRef.current.onChange(json);
+        pendingSerializeRef.current = true;
+        if (serializeTimerRef.current !== null) {
+          window.clearTimeout(serializeTimerRef.current);
+        }
+        const runSerialize = () => {
+          serializeTimerRef.current = null;
+          if (!pendingSerializeRef.current || ed.isDestroyed || readOnlyRef.current) return;
+          pendingSerializeRef.current = false;
+          const now = new Date().toISOString();
+          setDocUpdatedAt(now);
+          const json = serializeRichDocument(ed.getJSON(), {
+            format: callbacksRef.current.format,
+            title: callbacksRef.current.title,
+            icon: callbacksRef.current.icon || undefined,
+            cover: callbacksRef.current.cover || undefined,
+            createdAt: callbacksRef.current.createdAt ?? now,
+            properties: callbacksRef.current.properties,
+          });
+          lastSerializedRef.current = json;
+          callbacksRef.current.onChange(json);
+        };
+        flushSerializeRef.current = runSerialize;
+        serializeTimerRef.current = window.setTimeout(runSerialize, 350);
       },
     },
     [relativePath, contentRevision]
@@ -1474,11 +1115,15 @@ export function RichDocumentEditor({
     }
   }, [insertMediaRequest, effectiveReadOnly]);
 
-  // 快捷键 Ctrl/Cmd+F 查找、Ctrl/Cmd+H 查找替换
+  // 快捷键 Ctrl/Cmd+F 查找、Ctrl/Cmd+H 查找替换、Ctrl/Cmd+S 立即刷新序列化
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (!(e.ctrlKey || e.metaKey)) return;
       const key = e.key.toLowerCase();
+      if (key === 's') {
+        flushSerializeRef.current();
+        return;
+      }
       if (key === 'f' || key === 'h') {
         const viewport = scrollViewportRef.current;
         if (!viewport || !viewport.offsetParent) return;
@@ -1492,7 +1137,10 @@ export function RichDocumentEditor({
       }
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      flushSerializeRef.current();
+    };
   }, []);
 
   const computeRichMatches = (query: string, caseSensitive: boolean): Array<{ from: number; to: number }> => {
@@ -1518,7 +1166,33 @@ export function RichDocumentEditor({
     const safeIdx = ((idx % hits.length) + hits.length) % hits.length;
     const target = hits[safeIdx]!;
     setFindMatchIndex(safeIdx);
-    editor.chain().setTextSelection({ from: target.from, to: target.to }).scrollIntoView().run();
+    const meta: FindHighlightMeta = { matches: hits, activeIndex: safeIdx };
+    const tr = editor.state.tr
+      .setMeta(findHighlightPluginKey, meta)
+      .setMeta('addToHistory', false)
+      .setMeta('preventUpdate', true);
+    editor.view.dispatch(tr);
+    editor.chain().setTextSelection({ from: target.from, to: target.to }).run();
+    window.requestAnimationFrame(() => {
+      if (editor.isDestroyed) return;
+      const activeEl = containerRef.current?.querySelector(
+        '.sedge-find-match-active'
+      ) as HTMLElement | null;
+      if (activeEl) {
+        activeEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        return;
+      }
+      const viewport = scrollViewportRef.current;
+      if (!viewport) return;
+      try {
+        const coords = editor.view.coordsAtPos(target.from);
+        const vpRect = viewport.getBoundingClientRect();
+        const nextTop = viewport.scrollTop + (coords.top - vpRect.top) - vpRect.height / 2;
+        viewport.scrollTo({ top: Math.max(0, nextTop), behavior: 'smooth' });
+      } catch {
+        // ignore invalid pos
+      }
+    });
   };
 
   useEffect(() => {
@@ -1532,6 +1206,20 @@ export function RichDocumentEditor({
     setFindMatchIndex((prev) => (hits.length === 0 ? 0 : Math.min(prev, hits.length - 1)));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [findBarOpen, findQuery, findCaseSensitive, rawContent, editor]);
+
+  // 将查找匹配项同步到 ProseMirror 装饰层，高亮所有匹配项与当前激活项
+  useEffect(() => {
+    if (!editor || editor.isDestroyed) return;
+    const meta: FindHighlightMeta = {
+      matches: findBarOpen ? findMatches : [],
+      activeIndex: findMatchIndex,
+    };
+    const tr = editor.state.tr
+      .setMeta(findHighlightPluginKey, meta)
+      .setMeta('addToHistory', false)
+      .setMeta('preventUpdate', true);
+    editor.view.dispatch(tr);
+  }, [editor, findBarOpen, findMatches, findMatchIndex]);
 
   const handleReplaceCurrent = () => {
     if (!editor || effectiveReadOnly || findMatches.length === 0) return;
@@ -1571,17 +1259,30 @@ export function RichDocumentEditor({
     if (rawContent === lastSerializedRef.current) return;
     const nextParsed = parseAndMigrateRichDocument(rawContent, title);
     lastSerializedRef.current = rawContent;
-    readOnlyRef.current = nextParsed.readOnly;
+    const nextReadOnly = nextParsed.readOnly || locked;
+    readOnlyRef.current = nextReadOnly;
     setDocIcon(nextParsed.payload.icon ?? '');
     setDocCover(nextParsed.payload.cover ?? '');
-    editor.setEditable(!nextParsed.readOnly);
-    editor.commands.setContent(normalizeStandaloneTaskListsDoc(nextParsed.payload.doc), false);
-  }, [editor, rawContent, title]);
+    editor.setEditable(!nextReadOnly);
+    const normalizedDoc = normalizeStandaloneTaskListsDoc(nextParsed.payload.doc);
+    try {
+      const nextNode = editor.schema.nodeFromJSON(normalizedDoc);
+      const tr = editor.state.tr
+        .replaceWith(0, editor.state.doc.content.size, nextNode.content)
+        .setMeta('addToHistory', false)
+        .setMeta('preventUpdate', true);
+      editor.view.dispatch(tr);
+    } catch {
+      editor.commands.setContent(normalizedDoc, false);
+    }
+  }, [editor, rawContent, title, locked]);
 
   // 检测段内 "/" 斜杠命令或 "[[" 文档双链联想触发器
-  const detectTriggerPopup = (ed: NonNullable<typeof editor>) => {
-    if (ed.isDestroyed || !ed.isEditable) {
-      setTriggerPopup((prev) => (prev === null ? prev : null));
+  const detectTriggerPopup = (ed: NonNullable<typeof editor>, ignoreComposing = false) => {
+    if (ed.isDestroyed || !ed.isEditable || (!ignoreComposing && ed.view.composing)) {
+      if (ed.isDestroyed || !ed.isEditable) {
+        setTriggerPopup((prev) => (prev === null ? prev : null));
+      }
       return;
     }
     const { state } = ed;
@@ -1605,12 +1306,30 @@ export function RichDocumentEditor({
     const hostRect = containerRef.current?.getBoundingClientRect();
     if (!hostRect) return;
 
-    let coords: { left: number; bottom: number };
+    let coords: { left: number; top: number; bottom: number };
     try {
       coords = ed.view.coordsAtPos(from);
     } catch {
       return;
     }
+
+    const vpRect = scrollViewportRef.current?.getBoundingClientRect() ?? hostRect;
+    const spaceBelow = vpRect.bottom - coords.bottom - 12;
+    const spaceAbove = coords.top - vpRect.top - 12;
+    const placement: 'bottom' | 'top' =
+      spaceBelow < 292 && spaceAbove > spaceBelow ? 'top' : 'bottom';
+    const maxHeight = Math.max(
+      120,
+      Math.min(288, Math.floor(placement === 'top' ? spaceAbove : spaceBelow))
+    );
+    const popupTop =
+      placement === 'top'
+        ? coords.top - hostRect.top - 6
+        : coords.bottom - hostRect.top + 6;
+    const popupLeft = Math.max(
+      12,
+      Math.min(coords.left - hostRect.left, Math.max(12, hostRect.width - 292))
+    );
 
     if (wikiMatch) {
       const triggerLen = wikiMatch[0].length;
@@ -1619,8 +1338,10 @@ export function RichDocumentEditor({
         from: from - triggerLen,
         to: from,
         query: wikiMatch[1]!.trim().toLowerCase(),
-        top: coords.bottom - hostRect.top + 6,
-        left: Math.max(12, Math.min(coords.left - hostRect.left, hostRect.width - 280)),
+        top: popupTop,
+        left: popupLeft,
+        placement,
+        maxHeight,
       });
       setSelectedIndex(0);
       return;
@@ -1633,8 +1354,10 @@ export function RichDocumentEditor({
         from: from - slashOffset,
         to: from,
         query: slashMatch[1]!.trim().toLowerCase(),
-        top: coords.bottom - hostRect.top + 6,
-        left: Math.max(12, Math.min(coords.left - hostRect.left, hostRect.width - 280)),
+        top: popupTop,
+        left: popupLeft,
+        placement,
+        maxHeight,
       });
       setSelectedIndex(0);
     }
@@ -1681,21 +1404,21 @@ export function RichDocumentEditor({
             if (r.top < minTop) minTop = r.top;
           }
           centerX = (minLeft + maxRight) / 2 - hostRect.left;
-          topY = minTop - hostRect.top - 44;
+          topY = minTop - hostRect.top - 56;
         } else {
           const start = ed.view.coordsAtPos(from);
           const end = ed.view.coordsAtPos(to);
           centerX = (start.left + end.right) / 2 - hostRect.left;
-          topY = Math.min(start.top, end.top) - hostRect.top - 42;
+          topY = Math.min(start.top, end.top) - hostRect.top - 54;
         }
       } else {
         const start = ed.view.coordsAtPos(from);
         const end = ed.view.coordsAtPos(to);
         centerX = (start.left + end.right) / 2 - hostRect.left;
-        topY = Math.min(start.top, end.top) - hostRect.top - 42;
+        topY = Math.min(start.top, end.top) - hostRect.top - 54;
       }
       const nextTop = Math.max(8, Math.round(topY));
-      const nextLeft = Math.max(12, Math.min(Math.round(centerX - 150), Math.max(12, hostRect.width - 312)));
+      const nextLeft = Math.max(12, Math.min(Math.round(centerX - 216), Math.max(12, hostRect.width - 444)));
       setBubblePos((prev) =>
         prev && prev.top === nextTop && prev.left === nextLeft
           ? prev
@@ -1713,17 +1436,30 @@ export function RichDocumentEditor({
       detectTriggerPopup(editor);
       updateBubbleToolbar(editor);
     };
+    const handleCompositionEnd = () => {
+      requestAnimationFrame(() => {
+        if (!editor.isDestroyed) {
+          detectTriggerPopup(editor, true);
+        }
+      });
+    };
     const handleBlur = () => {
+      flushSerializeRef.current();
+      if (linkPopoverOpenRef.current) return;
       setBubblePos(null);
       setBubbleColorOpen(false);
+      setBubbleAlignOpen(false);
     };
+    const dom = editor.view.dom;
     editor.on('transaction', handleTx);
     editor.on('selectionUpdate', handleTx);
     editor.on('blur', handleBlur);
+    dom.addEventListener('compositionend', handleCompositionEnd);
     return () => {
       editor.off('transaction', handleTx);
       editor.off('selectionUpdate', handleTx);
       editor.off('blur', handleBlur);
+      dom.removeEventListener('compositionend', handleCompositionEnd);
     };
   }, [editor]);
 
@@ -1837,6 +1573,28 @@ export function RichDocumentEditor({
         },
       },
       {
+        id: 'h4',
+        group: 'basic',
+        title: '四级标题',
+        keywords: ['h4', 'heading', '标题', '四级'],
+        icon: Heading4,
+        run: () => {
+          clearTrigger();
+          editor.chain().focus().toggleHeading({ level: 4 }).run();
+        },
+      },
+      {
+        id: 'h5',
+        group: 'basic',
+        title: '五级标题',
+        keywords: ['h5', 'heading', '标题', '五级'],
+        icon: Heading5,
+        run: () => {
+          clearTrigger();
+          editor.chain().focus().toggleHeading({ level: 5 }).run();
+        },
+      },
+      {
         id: 'bullet',
         group: 'basic',
         title: '无序列表',
@@ -1909,10 +1667,9 @@ export function RichDocumentEditor({
           editor.chain().focus().setHorizontalRule().run();
         },
       },
-      // 常用（图标 + 文字）
       {
         id: 'highlightBlock',
-        group: 'common',
+        group: 'basic',
         title: '高亮块',
         keywords: ['highlight', 'callout', 'emoji', '高亮', '高亮块', '卡片'],
         icon: Highlighter,
@@ -1929,6 +1686,29 @@ export function RichDocumentEditor({
             .run();
         },
       },
+      {
+        id: 'link',
+        group: 'basic',
+        title: '超链接',
+        keywords: ['link', 'url', 'href', '链接', '超链接'],
+        icon: Link2,
+        run: () => {
+          const fromPos = triggerPopup ? triggerPopup.from : editor.state.selection.from;
+          clearTrigger();
+          const label = '链接文本';
+          editor
+            .chain()
+            .focus()
+            .insertContent({
+              type: 'text',
+              text: label,
+              marks: [{ type: 'link', attrs: { href: 'https://' } }],
+            })
+            .setTextSelection({ from: fromPos, to: fromPos + label.length })
+            .run();
+        },
+      },
+      // 常用（图标 + 文字）
       {
         id: 'code',
         group: 'common',
@@ -2087,7 +1867,7 @@ export function RichDocumentEditor({
     setTriggerPopup(null);
   };
 
-const SLASH_GRID_COLS = 4;
+const SLASH_GRID_COLS = 6;
 
 /**
  * `/` 快速插入面板二维方向导航：
@@ -2155,6 +1935,7 @@ function navigateSlashMenuIndex(
       triggerPopup.kind === 'slash' ? filteredSlashItems.length : filteredWikiItems.length;
 
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return;
       if (e.key === 'Escape') {
         e.preventDefault();
         setTriggerPopup(null);
@@ -2742,7 +2523,80 @@ function navigateSlashMenuIndex(
     editor?.chain().focus().selectAll().run();
   };
 
-  const setBlockAlignment = (align: 'left' | 'center' | 'right') => {
+  // 格式刷：采集当前格式、在目标选区鼠标抬起时一键套用，Esc 取消
+  const captureCurrentFormat = () => {
+    if (!editor || !editor.isEditable) return;
+    if (formatPainterRef.current) {
+      setFormatPainterStyle(null);
+      return;
+    }
+    const rawColor = editor.getAttributes('textStyle').color;
+    const rawHighlight = editor.getAttributes('highlight').color;
+    const rawAlign = editor.isActive('heading')
+      ? editor.getAttributes('heading').textAlign
+      : editor.getAttributes('paragraph').textAlign;
+    const textAlign: 'left' | 'center' | 'right' | 'justify' | null =
+      rawAlign === 'center' || rawAlign === 'right' || rawAlign === 'justify' ? rawAlign : null;
+    setFormatPainterStyle({
+      bold: editor.isActive('bold'),
+      italic: editor.isActive('italic'),
+      underline: editor.isActive('underline'),
+      strike: editor.isActive('strike'),
+      code: editor.isActive('code'),
+      color: typeof rawColor === 'string' && rawColor ? rawColor : null,
+      highlight: typeof rawHighlight === 'string' && rawHighlight ? rawHighlight : null,
+      textAlign,
+    });
+  };
+
+  useEffect(() => {
+    if (!editor || !formatPainterStyle) return;
+    const dom = editor.view.dom;
+    const prevCursor = dom.style.cursor;
+    dom.style.cursor = 'copy';
+
+    const onMouseUp = () => {
+      const style = formatPainterRef.current;
+      if (!style || editor.isDestroyed || !editor.isEditable) return;
+      const { from, to, empty } = editor.state.selection;
+      if (empty || from === to) return;
+      window.requestAnimationFrame(() => {
+        if (editor.isDestroyed) return;
+        const chain = editor.chain().focus();
+        chain.unsetBold().unsetItalic().unsetUnderline().unsetStrike().unsetCode().unsetColor().unsetHighlight();
+        if (style.bold) chain.setBold();
+        if (style.italic) chain.setItalic();
+        if (style.underline) chain.setUnderline();
+        if (style.strike) chain.setStrike();
+        if (style.code) chain.setCode();
+        if (style.color) chain.setColor(style.color);
+        if (style.highlight) chain.setHighlight({ color: style.highlight });
+        if (editor.isActive('heading')) {
+          chain.updateAttributes('heading', { textAlign: style.textAlign });
+        } else {
+          chain.updateAttributes('paragraph', { textAlign: style.textAlign });
+        }
+        chain.run();
+        setFormatPainterStyle(null);
+      });
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setFormatPainterStyle(null);
+      }
+    };
+
+    dom.addEventListener('mouseup', onMouseUp);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      dom.style.cursor = prevCursor;
+      dom.removeEventListener('mouseup', onMouseUp);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [editor, formatPainterStyle]);
+
+  const setBlockAlignment = (align: 'left' | 'center' | 'right' | 'justify') => {
     closeCtxMenu();
     if (!editor || !editor.isEditable) return;
     const attrValue = align === 'left' ? null : align;
@@ -2769,14 +2623,22 @@ function navigateSlashMenuIndex(
         for (let k = 0; k < i && k < editor.state.doc.childCount; k += 1) {
           pos += editor.state.doc.child(k).nodeSize;
         }
-        const nextTop =
-          child.tagName === 'HR'
-            ? Math.round(rect.top + rect.height / 2 - hostRect.top - 12)
-            : Math.round(rect.top - hostRect.top + 3);
+        const handleHeight = 24;
+        const computedLineHeight = parseFloat(window.getComputedStyle(child).lineHeight);
+        const centerY =
+          child.tagName === 'HR' || !Number.isFinite(computedLineHeight) || computedLineHeight <= 0
+            ? rect.top + rect.height / 2
+            : rect.top + Math.min(rect.height, computedLineHeight) / 2;
+        const nextTop = Math.round(centerY - hostRect.top - handleHeight / 2);
+        const nextLeft = Math.round(rect.left - hostRect.left - 12);
         setHoveredBlock((prev) =>
-          prev && prev.index === i && prev.pos === pos && prev.top === nextTop
+          prev &&
+          prev.index === i &&
+          prev.pos === pos &&
+          prev.top === nextTop &&
+          prev.left === nextLeft
             ? prev
-            : { index: i, pos, top: nextTop }
+            : { index: i, pos, top: nextTop, left: nextLeft }
         );
         return;
       }
@@ -2788,6 +2650,33 @@ function navigateSlashMenuIndex(
   return (
     <RichDocColorSchemeContext.Provider value={colorScheme}>
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+      {(uploading || uploadError) && (
+        <div
+          className={`flex shrink-0 items-center justify-between gap-2 border-b px-4 py-1.5 text-[12px] ${
+            uploadError
+              ? 'border-[var(--danger)]/30 bg-[var(--danger)]/10 text-[var(--danger)]'
+              : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--fg-secondary)]'
+          }`}
+          role={uploadError ? 'alert' : 'status'}
+        >
+          <span className="truncate">
+            {uploadError
+              ? uploadError
+              : uploadProgress
+              ? `正在上传附件 (${uploadProgress.current}/${uploadProgress.total})：${uploadProgress.fileName}`
+              : '正在上传附件…'}
+          </span>
+          {uploadError && (
+            <button
+              type="button"
+              onClick={() => setUploadError(null)}
+              className="shrink-0 rounded px-1.5 py-0.5 text-[11px] hover:bg-black/5 dark:hover:bg-white/10"
+            >
+              关闭
+            </button>
+          )}
+        </div>
+      )}
       {/* 高版本或损坏文件只读保护警告横幅 */}
       {parsedInitial.readOnly && (
         <div className="flex items-center gap-2 border-b border-amber-500/30 bg-amber-500/12 px-4 py-2 text-xs text-[var(--fg-primary)]">
@@ -2837,103 +2726,134 @@ function navigateSlashMenuIndex(
       {/* 页内查找与替换浮层 */}
       {findBarOpen && (
         <div
+          role="dialog"
+          aria-label="查找与替换"
           onKeyDown={(e) => {
             if (e.key === 'Escape') {
               e.stopPropagation();
               setFindBarOpen(false);
             }
           }}
-          className="absolute right-12 top-2.5 z-40 w-[340px] rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-2 font-[family-name:var(--font-ui)] text-[12.5px] shadow-[var(--shadow-xl)]"
+          className="absolute right-6 top-3 z-40 w-[372px] rounded-[10px] border border-[var(--border-default)] bg-[var(--bg-elevated)]/95 p-2 font-[family-name:var(--font-ui)] shadow-[var(--shadow-lg)] backdrop-blur-md"
         >
           <div className="flex items-center gap-1.5">
             <button
               type="button"
+              aria-label={showReplaceRow ? '收起替换' : '展开替换'}
               title={showReplaceRow ? '收起替换' : '展开替换'}
               onClick={() => setShowReplaceRow((v) => !v)}
-              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--fg-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
+              className="flex h-[30px] w-6 shrink-0 items-center justify-center rounded-md text-[var(--fg-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
             >
-              {showReplaceRow ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+              {showReplaceRow ? (
+                <ChevronDown className="h-3.5 w-3.5" />
+              ) : (
+                <ChevronRight className="h-3.5 w-3.5" />
+              )}
             </button>
             <div className="relative flex min-w-0 flex-1 items-center">
-              <Search className="pointer-events-none absolute left-2 h-3.5 w-3.5 text-[var(--fg-muted)]" />
+              <Search className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
               <input
                 ref={findInputRef}
                 type="text"
                 value={findQuery}
                 onChange={(e) => setFindQuery(e.target.value)}
                 onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                   if (e.key === 'Enter') {
                     e.preventDefault();
-                    selectRichMatch(findMatches, e.shiftKey ? findMatchIndex - 1 : findMatchIndex + 1);
+                    selectRichMatch(
+                      findMatches,
+                      e.shiftKey ? findMatchIndex - 1 : findMatchIndex + 1
+                    );
                   }
                 }}
-                placeholder="查找当前页面…"
-                className="h-7 w-full rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] pl-7 pr-14 text-[12.5px] text-[var(--fg-primary)] outline-none focus:border-[var(--accent)]"
+                placeholder="查找"
+                className="h-[30px] w-full rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] pl-8 pr-[72px] text-[13px] leading-none text-[var(--fg-primary)] placeholder:text-[var(--fg-muted)]/75 outline-none transition-all focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/15"
               />
-              <span className="pointer-events-none absolute right-2 text-[11px] text-[var(--fg-muted)]">
-                {findQuery ? (findMatches.length > 0 ? `${findMatchIndex + 1}/${findMatches.length}` : '0/0') : ''}
-              </span>
+              <div className="absolute right-1 flex items-center gap-1">
+                {findQuery && (
+                  <span
+                    className={`pointer-events-none select-none px-1 text-[11px] font-medium tabular-nums leading-none ${
+                      findMatches.length === 0
+                        ? 'text-[var(--danger)]'
+                        : 'text-[var(--fg-muted)]'
+                    }`}
+                  >
+                    {findMatches.length > 0
+                      ? `${findMatchIndex + 1}/${findMatches.length}`
+                      : '0/0'}
+                  </span>
+                )}
+                <button
+                  type="button"
+                  aria-label="区分大小写"
+                  aria-pressed={findCaseSensitive}
+                  title="区分大小写"
+                  onClick={() => setFindCaseSensitive((v) => !v)}
+                  className={`flex h-5 w-5 shrink-0 items-center justify-center rounded transition-colors cursor-pointer ${
+                    findCaseSensitive
+                      ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                      : 'text-[var(--fg-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
+                  }`}
+                >
+                  <CaseSensitive className="h-3.5 w-3.5" />
+                </button>
+              </div>
             </div>
-            <button
-              type="button"
-              title="区分大小写"
-              onClick={() => setFindCaseSensitive((v) => !v)}
-              className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md cursor-pointer ${
-                findCaseSensitive
-                  ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-                  : 'text-[var(--fg-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
-              }`}
-            >
-              <CaseSensitive className="h-3.5 w-3.5" />
-            </button>
-            <button
-              type="button"
-              title="上一处 (Shift+Enter)"
-              disabled={findMatches.length === 0}
-              onClick={() => selectRichMatch(findMatches, findMatchIndex - 1)}
-              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--fg-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] disabled:opacity-40 cursor-pointer"
-            >
-              <ChevronUp className="h-3.5 w-3.5" />
-            </button>
-            <button
-              type="button"
-              title="下一处 (Enter)"
-              disabled={findMatches.length === 0}
-              onClick={() => selectRichMatch(findMatches, findMatchIndex + 1)}
-              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--fg-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] disabled:opacity-40 cursor-pointer"
-            >
-              <ChevronDown className="h-3.5 w-3.5" />
-            </button>
-            <button
-              type="button"
-              title="关闭 (Esc)"
-              onClick={() => setFindBarOpen(false)}
-              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--fg-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
+            <div className="flex shrink-0 items-center gap-0.5 border-l border-[var(--border-subtle)] pl-1">
+              <button
+                type="button"
+                aria-label="上一处"
+                title="上一处 (Shift+Enter)"
+                disabled={findMatches.length === 0}
+                onClick={() => selectRichMatch(findMatches, findMatchIndex - 1)}
+                className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--fg-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:bg-transparent cursor-pointer"
+              >
+                <ChevronUp className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                aria-label="下一处"
+                title="下一处 (Enter)"
+                disabled={findMatches.length === 0}
+                onClick={() => selectRichMatch(findMatches, findMatchIndex + 1)}
+                className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--fg-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:bg-transparent cursor-pointer"
+              >
+                <ChevronDown className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                aria-label="关闭查找"
+                title="关闭 (Esc)"
+                onClick={() => setFindBarOpen(false)}
+                className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--fg-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
           </div>
           {showReplaceRow && (
-            <div className="mt-1.5 flex items-center gap-1.5 pl-7">
+            <div className="mt-1.5 flex items-center gap-1.5 pl-[30px]">
               <input
                 type="text"
                 value={replaceQuery}
                 disabled={effectiveReadOnly}
                 onChange={(e) => setReplaceQuery(e.target.value)}
                 onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                   if (e.key === 'Enter') {
                     e.preventDefault();
                     handleReplaceCurrent();
                   }
                 }}
-                placeholder={effectiveReadOnly ? '页面已锁定，无法替换' : '替换为…'}
-                className="h-7 min-w-0 flex-1 rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] px-2 text-[12.5px] text-[var(--fg-primary)] outline-none focus:border-[var(--accent)] disabled:opacity-50"
+                placeholder={effectiveReadOnly ? '页面已锁定，无法替换' : '替换为'}
+                className="h-[30px] min-w-0 flex-1 rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 text-[13px] leading-none text-[var(--fg-primary)] placeholder:text-[var(--fg-muted)]/75 outline-none transition-all focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/15 disabled:cursor-not-allowed disabled:opacity-50"
               />
               <button
                 type="button"
                 disabled={effectiveReadOnly || findMatches.length === 0}
                 onClick={handleReplaceCurrent}
-                className="h-7 shrink-0 rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] px-2 text-[11.5px] text-[var(--fg-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-40 cursor-pointer"
+                className="h-[30px] shrink-0 rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 text-[12px] font-medium text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-[var(--bg-surface)] cursor-pointer"
               >
                 替换
               </button>
@@ -2941,7 +2861,7 @@ function navigateSlashMenuIndex(
                 type="button"
                 disabled={effectiveReadOnly || findMatches.length === 0}
                 onClick={handleReplaceAll}
-                className="h-7 shrink-0 rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] px-2 text-[11.5px] text-[var(--fg-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-40 cursor-pointer"
+                className="h-[30px] shrink-0 rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 text-[12px] font-medium text-[var(--fg-primary)] transition-colors hover:border-[var(--accent)]/40 hover:bg-[var(--accent-soft)] hover:text-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-[var(--border-default)] disabled:hover:bg-[var(--bg-surface)] disabled:hover:text-[var(--fg-primary)] cursor-pointer"
               >
                 全部
               </button>
@@ -3169,9 +3089,13 @@ function navigateSlashMenuIndex(
               <div
                 ref={blockMenuRef}
                 data-block-menu-root="true"
-                style={{ top: `${hoveredBlock.top}px` }}
-                className="absolute left-1.5 z-30 flex flex-col items-start select-none"
+                style={{ top: `${hoveredBlock.top}px`, left: 0 }}
+                className="pointer-events-none absolute z-30 flex flex-col items-start select-none"
               >
+                <div
+                  style={{ width: `${Math.max(40, hoveredBlock.left)}px` }}
+                  className="flex justify-end"
+                >
                 <button
                   type="button"
                   draggable
@@ -3221,7 +3145,7 @@ function navigateSlashMenuIndex(
                     setBlockMenuOpen((v) => !v);
                   }}
                   title={`当前块：${currentMeta.label}（点击切换样式与常用操作，拖拽排序）`}
-                  className={`flex h-6 items-center gap-0.5 rounded-md border px-1 transition-colors cursor-grab active:cursor-grabbing ${
+                  className={`pointer-events-auto flex h-6 items-center gap-0.5 rounded-md border px-1 transition-colors cursor-grab active:cursor-grabbing ${
                     blockMenuOpen
                       ? 'border-[var(--border-default)] bg-[var(--bg-elevated)] text-[var(--fg-primary)] shadow-[var(--shadow-xs)]'
                       : 'border-transparent text-[var(--fg-muted)] hover:border-[var(--border-subtle)] hover:bg-[var(--bg-elevated)] hover:text-[var(--fg-primary)]'
@@ -3230,11 +3154,12 @@ function navigateSlashMenuIndex(
                   <span className="min-w-[14px] text-center text-[11px] font-semibold leading-none text-[var(--accent)]">
                     {currentMeta.badge}
                   </span>
-                  <GripVertical className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                  <GripVertical className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                 </button>
+                </div>
 
                 {blockMenuOpen && (
-                  <div className="mt-1.5 w-[236px] rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 font-[family-name:var(--font-ui)] text-[13px] leading-normal text-[var(--fg-primary)] shadow-[var(--shadow-xl)]">
+                  <div className="pointer-events-auto ml-1.5 mt-1.5 w-[236px] rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 font-[family-name:var(--font-ui)] text-[13px] leading-normal text-[var(--fg-primary)] shadow-[var(--shadow-xl)]">
                     {/* 第一行：正文 + H1-H5 快速切换 */}
                     <div className="grid grid-cols-6 gap-0.5">
                       {row1Items.map((item) => {
@@ -3292,7 +3217,7 @@ function navigateSlashMenuIndex(
                         onClick={() => setBlockSubmenu((v) => (v === 'align' ? null : 'align'))}
                         className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                       >
-                        <AlignLeft className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                        <AlignLeft className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                         <span className="flex-1">缩进和对齐</span>
                         <ChevronRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
                       </button>
@@ -3307,7 +3232,7 @@ function navigateSlashMenuIndex(
                             }}
                             className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                           >
-                            <AlignLeft className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                            <AlignLeft className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                             左对齐
                           </button>
                           <button
@@ -3319,7 +3244,7 @@ function navigateSlashMenuIndex(
                             }}
                             className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                           >
-                            <AlignCenter className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                            <AlignCenter className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                             居中对齐
                           </button>
                           <button
@@ -3331,8 +3256,20 @@ function navigateSlashMenuIndex(
                             }}
                             className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                           >
-                            <AlignRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                            <AlignRight className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                             右对齐
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              focusTopLevelBlock(hoveredBlock.index);
+                              setBlockAlignment('justify');
+                              closeBlockMenu();
+                            }}
+                            className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                          >
+                            <AlignJustify className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                            两端对齐
                           </button>
                           <div className="my-1 h-px bg-[var(--border-subtle)]" />
                           <button
@@ -3341,7 +3278,7 @@ function navigateSlashMenuIndex(
                             onClick={() => moveTopLevelBlock(hoveredBlock.index, hoveredBlock.index - 1)}
                             className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)] disabled:opacity-40 cursor-pointer"
                           >
-                            <ArrowUp className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                            <ArrowUp className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                             上移一块
                           </button>
                           <button
@@ -3350,7 +3287,7 @@ function navigateSlashMenuIndex(
                             onClick={() => moveTopLevelBlock(hoveredBlock.index, hoveredBlock.index + 1)}
                             className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)] disabled:opacity-40 cursor-pointer"
                           >
-                            <ArrowDown className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                            <ArrowDown className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                             下移一块
                           </button>
                         </div>
@@ -3367,7 +3304,7 @@ function navigateSlashMenuIndex(
                         onClick={() => setBlockSubmenu((v) => (v === 'color' ? null : 'color'))}
                         className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                       >
-                        <Palette className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                        <Palette className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                         <span className="flex-1">颜色</span>
                         <ChevronRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
                       </button>
@@ -3393,7 +3330,7 @@ function navigateSlashMenuIndex(
                       onClick={() => cutHoveredBlock(hoveredBlock.index)}
                       className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                     >
-                      <Scissors className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                      <Scissors className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                       剪切
                     </button>
                     <button
@@ -3402,8 +3339,21 @@ function navigateSlashMenuIndex(
                       onClick={() => copyHoveredBlock(hoveredBlock.index)}
                       className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                     >
-                      <Copy className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                      <Copy className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                       复制
+                    </button>
+                    <button
+                      type="button"
+                      onMouseEnter={() => setBlockSubmenu(null)}
+                      onClick={() => {
+                        focusTopLevelBlock(hoveredBlock.index);
+                        captureCurrentFormat();
+                        closeBlockMenu();
+                      }}
+                      className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                    >
+                      <Paintbrush className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                      {formatPainterStyle ? '取消格式刷' : '格式刷'}
                     </button>
                     <button
                       type="button"
@@ -3411,7 +3361,7 @@ function navigateSlashMenuIndex(
                       onClick={() => duplicateTopLevelBlock(hoveredBlock.index)}
                       className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                     >
-                      <Repeat2 className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                      <Repeat2 className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                       创建副本
                     </button>
                     <button
@@ -3438,7 +3388,7 @@ function navigateSlashMenuIndex(
                         }
                         className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                       >
-                        <PlusSquare className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                        <PlusSquare className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                         <span className="flex-1">在下方添加</span>
                         <ChevronRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
                       </button>
@@ -3449,7 +3399,7 @@ function navigateSlashMenuIndex(
                             onClick={() => insertBlockBelow(hoveredBlock.index, 'paragraph')}
                             className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                           >
-                            <Pilcrow className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                            <Pilcrow className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                             正文段落
                           </button>
                           <button
@@ -3457,7 +3407,7 @@ function navigateSlashMenuIndex(
                             onClick={() => insertBlockBelow(hoveredBlock.index, 'h2')}
                             className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                           >
-                            <Heading2 className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                            <Heading2 className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                             二级标题
                           </button>
                           <button
@@ -3465,7 +3415,7 @@ function navigateSlashMenuIndex(
                             onClick={() => insertBlockBelow(hoveredBlock.index, 'bulletList')}
                             className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                           >
-                            <List className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                            <List className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                             无序列表
                           </button>
                           <button
@@ -3473,7 +3423,7 @@ function navigateSlashMenuIndex(
                             onClick={() => insertBlockBelow(hoveredBlock.index, 'taskList')}
                             className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                           >
-                            <CheckSquare className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                            <CheckSquare className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                             待办清单
                           </button>
                           <button
@@ -3481,7 +3431,7 @@ function navigateSlashMenuIndex(
                             onClick={() => insertBlockBelow(hoveredBlock.index, 'codeBlock')}
                             className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                           >
-                            <Code2 className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                            <Code2 className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                             代码块
                           </button>
                           <button
@@ -3489,7 +3439,7 @@ function navigateSlashMenuIndex(
                             onClick={() => insertBlockBelow(hoveredBlock.index, 'table')}
                             className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                           >
-                            <TableIcon className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                            <TableIcon className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                             表格
                           </button>
                           <button
@@ -3497,7 +3447,7 @@ function navigateSlashMenuIndex(
                             onClick={() => insertBlockBelow(hoveredBlock.index, 'highlightBlock')}
                             className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                           >
-                            <Highlighter className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                            <Highlighter className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                             高亮块
                           </button>
                           <button
@@ -3505,7 +3455,7 @@ function navigateSlashMenuIndex(
                             onClick={() => insertBlockBelow(hoveredBlock.index, 'callout')}
                             className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                           >
-                            <Info className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                            <Info className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                             提示框
                           </button>
                           <button
@@ -3513,7 +3463,7 @@ function navigateSlashMenuIndex(
                             onClick={() => insertBlockBelow(hoveredBlock.index, 'hr')}
                             className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                           >
-                            <Minus className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                            <Minus className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                             分割线
                           </button>
                         </div>
@@ -3530,57 +3480,57 @@ function navigateSlashMenuIndex(
             <div
               style={{ top: `${bubblePos.top}px`, left: `${bubblePos.left}px` }}
               onMouseDown={(e) => e.preventDefault()}
-              className="absolute z-30 flex items-center gap-0.5 rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1 text-[var(--fg-primary)] shadow-[var(--shadow-md)]"
+              className="absolute z-30 flex items-center gap-1 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 text-[var(--fg-primary)] shadow-[var(--shadow-lg)]"
             >
               <button
                 type="button"
                 onClick={() => editor.chain().focus().toggleBold().run()}
-                className={`flex h-6 w-6 items-center justify-center rounded cursor-pointer ${
+                className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors cursor-pointer ${
                   editor.isActive('bold') ? 'bg-[var(--accent-soft)] text-[var(--accent)]' : 'hover:bg-[var(--bg-hover)]'
                 }`}
                 title="粗体"
               >
-                <Bold className="h-3.5 w-3.5" />
+                <Bold className="h-[18px] w-[18px]" />
               </button>
               <button
                 type="button"
                 onClick={() => editor.chain().focus().toggleItalic().run()}
-                className={`flex h-6 w-6 items-center justify-center rounded cursor-pointer ${
+                className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors cursor-pointer ${
                   editor.isActive('italic') ? 'bg-[var(--accent-soft)] text-[var(--accent)]' : 'hover:bg-[var(--bg-hover)]'
                 }`}
                 title="斜体"
               >
-                <Italic className="h-3.5 w-3.5" />
+                <Italic className="h-[18px] w-[18px]" />
               </button>
               <button
                 type="button"
                 onClick={() => editor.chain().focus().toggleUnderline().run()}
-                className={`flex h-6 w-6 items-center justify-center rounded cursor-pointer ${
+                className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors cursor-pointer ${
                   editor.isActive('underline') ? 'bg-[var(--accent-soft)] text-[var(--accent)]' : 'hover:bg-[var(--bg-hover)]'
                 }`}
                 title="下划线"
               >
-                <UnderlineIcon className="h-3.5 w-3.5" />
+                <UnderlineIcon className="h-[18px] w-[18px]" />
               </button>
               <button
                 type="button"
                 onClick={() => editor.chain().focus().toggleStrike().run()}
-                className={`flex h-6 w-6 items-center justify-center rounded cursor-pointer ${
+                className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors cursor-pointer ${
                   editor.isActive('strike') ? 'bg-[var(--accent-soft)] text-[var(--accent)]' : 'hover:bg-[var(--bg-hover)]'
                 }`}
                 title="删除线"
               >
-                <Strikethrough className="h-3.5 w-3.5" />
+                <Strikethrough className="h-[18px] w-[18px]" />
               </button>
               <button
                 type="button"
                 onClick={() => editor.chain().focus().toggleCode().run()}
-                className={`flex h-6 w-6 items-center justify-center rounded cursor-pointer ${
+                className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors cursor-pointer ${
                   editor.isActive('code') ? 'bg-[var(--accent-soft)] text-[var(--accent)]' : 'hover:bg-[var(--bg-hover)]'
                 }`}
                 title="行内代码"
               >
-                <Code className="h-3.5 w-3.5" />
+                <Code className="h-[18px] w-[18px]" />
               </button>
               {(() => {
                 const activeTextColor = String(editor.getAttributes('textStyle').color ?? '');
@@ -3589,16 +3539,19 @@ function navigateSlashMenuIndex(
                   <div className="relative">
                     <button
                       type="button"
-                      onClick={() => setBubbleColorOpen((v) => !v)}
+                      onClick={() => {
+                        setBubbleAlignOpen(false);
+                        setBubbleColorOpen((v) => !v);
+                      }}
                       title="字体与背景颜色"
-                      className={`flex h-6 items-center overflow-hidden rounded border transition-colors cursor-pointer ${
+                      className={`flex h-8 items-center overflow-hidden rounded-lg border transition-colors cursor-pointer ${
                         bubbleColorOpen
                           ? 'border-[var(--border-strong)] bg-[var(--bg-hover)]'
                           : 'border-transparent hover:bg-[var(--bg-hover)]'
                       }`}
                     >
                       <span
-                        className="flex h-full w-6 items-center justify-center text-[13px] font-semibold leading-none"
+                        className="flex h-full w-8 items-center justify-center text-[15px] font-semibold leading-none"
                         style={{
                           color: activeTextColor || 'var(--fg-primary)',
                           backgroundColor: activeBgColor || 'transparent',
@@ -3606,11 +3559,11 @@ function navigateSlashMenuIndex(
                       >
                         A
                       </span>
-                      <span className="flex h-full w-4 items-center justify-center text-[var(--fg-muted)]">
+                      <span className="flex h-full w-5 items-center justify-center text-[var(--fg-muted)]">
                         {bubbleColorOpen ? (
-                          <ChevronUp className="h-3 w-3" />
+                          <ChevronUp className="h-3.5 w-3.5" />
                         ) : (
-                          <ChevronDown className="h-3 w-3" />
+                          <ChevronDown className="h-3.5 w-3.5" />
                         )}
                       </span>
                     </button>
@@ -3642,27 +3595,213 @@ function navigateSlashMenuIndex(
                   </div>
                 );
               })()}
-              <span className="mx-0.5 h-4 w-px bg-[var(--border-subtle)]" />
+              <span className="mx-1 h-5 w-px bg-[var(--border-subtle)]" />
+              {(() => {
+                const rawAlign = String(
+                  (editor.isActive('heading')
+                    ? editor.getAttributes('heading').textAlign
+                    : editor.getAttributes('paragraph').textAlign) ?? 'left'
+                );
+                const currentAlign: 'left' | 'center' | 'right' | 'justify' =
+                  rawAlign === 'center' || rawAlign === 'right' || rawAlign === 'justify'
+                    ? rawAlign
+                    : 'left';
+                const CurrentAlignIcon =
+                  currentAlign === 'center'
+                    ? AlignCenter
+                    : currentAlign === 'right'
+                      ? AlignRight
+                      : currentAlign === 'justify'
+                        ? AlignJustify
+                        : AlignLeft;
+                return (
+                  <div className="relative">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setBubbleColorOpen(false);
+                        setLinkPopoverOpen(false);
+                        setBubbleAlignOpen((v) => !v);
+                      }}
+                      title="对齐方式"
+                      className={`flex h-8 items-center gap-0.5 rounded-lg border px-1.5 transition-colors cursor-pointer ${
+                        bubbleAlignOpen
+                          ? 'border-[var(--border-strong)] bg-[var(--bg-hover)]'
+                          : 'border-transparent hover:bg-[var(--bg-hover)]'
+                      }`}
+                    >
+                      <CurrentAlignIcon className="h-[18px] w-[18px]" />
+                      <ChevronDown className="h-3 w-3 text-[var(--fg-muted)]" />
+                    </button>
+                    {bubbleAlignOpen && (
+                      <div className="absolute left-1/2 top-full z-40 mt-2 flex -translate-x-1/2 items-center gap-0.5 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1 shadow-[var(--shadow-lg)]">
+                        {(
+                          [
+                            { id: 'left', label: '左对齐', Icon: AlignLeft },
+                            { id: 'center', label: '居中对齐', Icon: AlignCenter },
+                            { id: 'right', label: '右对齐', Icon: AlignRight },
+                            { id: 'justify', label: '两端对齐', Icon: AlignJustify },
+                          ] as const
+                        ).map(({ id, label, Icon }) => (
+                          <button
+                            key={id}
+                            type="button"
+                            title={label}
+                            onClick={() => {
+                              setBlockAlignment(id);
+                              setBubbleAlignOpen(false);
+                            }}
+                            className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors cursor-pointer ${
+                              currentAlign === id
+                                ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                                : 'text-[var(--sidebar-icon)] hover:bg-[var(--bg-hover)]'
+                            }`}
+                          >
+                            <Icon className="h-[18px] w-[18px]" />
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+              <span className="mx-1 h-5 w-px bg-[var(--border-subtle)]" />
               <button
                 type="button"
-                onClick={() => {
-                  const prev = editor.getAttributes('link').href as string | undefined;
-                  const url = window.prompt('输入超链接 URL（留空清除链接）', prev ?? 'https://');
-                  if (url === null) return;
-                  const cleanedUrl = url.trim();
-                  if (!cleanedUrl) {
-                    editor.chain().focus().unsetLink().run();
-                  } else if (/^(?:https?:|mailto:|\/|#)/i.test(cleanedUrl)) {
-                    editor.chain().focus().setLink({ href: cleanedUrl }).run();
-                  }
-                }}
-                className={`flex h-6 w-6 items-center justify-center rounded cursor-pointer ${
-                  editor.isActive('link') ? 'bg-[var(--accent-soft)] text-[var(--accent)]' : 'hover:bg-[var(--bg-hover)]'
+                onClick={captureCurrentFormat}
+                aria-label={formatPainterStyle ? '取消格式刷' : '格式刷'}
+                aria-pressed={Boolean(formatPainterStyle)}
+                title={formatPainterStyle ? '格式刷已开启：选中目标文字即可套用（Esc 取消）' : '格式刷：复制当前文字格式'}
+                className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors cursor-pointer ${
+                  formatPainterStyle
+                    ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                    : 'hover:bg-[var(--bg-hover)]'
                 }`}
-                title="插入或编辑超链接"
               >
-                <Link2 className="h-3.5 w-3.5" />
+                <Paintbrush className="h-[18px] w-[18px]" />
               </button>
+              <span className="mx-1 h-5 w-px bg-[var(--border-subtle)]" />
+              <div className="relative">
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => {
+                    if (linkPopoverOpen) {
+                      setLinkPopoverOpen(false);
+                      setLinkError(null);
+                      return;
+                    }
+                    const prev = editor.getAttributes('link').href as string | undefined;
+                    setBubbleColorOpen(false);
+                    setBubbleAlignOpen(false);
+                    setLinkDraft(prev ?? 'https://');
+                    setLinkError(null);
+                    setLinkPopoverOpen(true);
+                  }}
+                  aria-label="插入或编辑超链接"
+                  className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors cursor-pointer ${
+                    editor.isActive('link') || linkPopoverOpen
+                      ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                      : 'hover:bg-[var(--bg-hover)]'
+                  }`}
+                  title="插入或编辑超链接"
+                >
+                  <Link2 className="h-[18px] w-[18px]" />
+                </button>
+                {linkPopoverOpen && (
+                  <div
+                    onMouseDown={(e) => e.stopPropagation()}
+                    className="absolute right-0 top-full z-50 mt-2 w-72 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-2.5 shadow-xl"
+                  >
+                    <input
+                      type="text"
+                      autoFocus
+                      value={linkDraft}
+                      onChange={(e) => {
+                        setLinkDraft(e.target.value);
+                        if (linkError) setLinkError(null);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape') {
+                          e.preventDefault();
+                          setLinkPopoverOpen(false);
+                          setLinkError(null);
+                          editor.chain().focus().run();
+                        } else if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                          e.preventDefault();
+                          const cleanedUrl = linkDraft.trim();
+                          if (!cleanedUrl) {
+                            editor.chain().focus().unsetLink().run();
+                            setLinkPopoverOpen(false);
+                            setLinkError(null);
+                          } else if (/^(?:https?:|mailto:|\/|#)/i.test(cleanedUrl)) {
+                            editor.chain().focus().setLink({ href: cleanedUrl }).run();
+                            setLinkPopoverOpen(false);
+                            setLinkError(null);
+                          } else {
+                            setLinkError('请输入以 https://、http://、mailto:、/ 或 # 开头的地址');
+                          }
+                        }
+                      }}
+                      placeholder="https://example.com"
+                      className="selectable-text w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-app)] px-2.5 py-1.5 text-xs text-[var(--fg-primary)] outline-none focus:border-[var(--accent)]"
+                    />
+                    {linkError && (
+                      <div className="mt-1 text-[11px] text-[var(--danger)]">{linkError}</div>
+                    )}
+                    <div className="mt-2 flex items-center justify-between gap-2">
+                      {editor.isActive('link') ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            editor.chain().focus().unsetLink().run();
+                            setLinkPopoverOpen(false);
+                            setLinkError(null);
+                          }}
+                          className="rounded px-2 py-1 text-[11px] text-[var(--danger)] hover:bg-[var(--danger)]/10 cursor-pointer"
+                        >
+                          移除链接
+                        </button>
+                      ) : (
+                        <span className="text-[11px] text-[var(--fg-muted)]">Enter 确认 · Esc 取消</span>
+                      )}
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setLinkPopoverOpen(false);
+                            setLinkError(null);
+                            editor.chain().focus().run();
+                          }}
+                          className="rounded-lg border border-[var(--border-subtle)] px-2.5 py-1 text-[11px] text-[var(--fg-secondary)] hover:bg-[var(--bg-muted)] cursor-pointer"
+                        >
+                          取消
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const cleanedUrl = linkDraft.trim();
+                            if (!cleanedUrl) {
+                              editor.chain().focus().unsetLink().run();
+                              setLinkPopoverOpen(false);
+                              setLinkError(null);
+                            } else if (/^(?:https?:|mailto:|\/|#)/i.test(cleanedUrl)) {
+                              editor.chain().focus().setLink({ href: cleanedUrl }).run();
+                              setLinkPopoverOpen(false);
+                              setLinkError(null);
+                            } else {
+                              setLinkError('请输入以 https://、http://、mailto:、/ 或 # 开头的地址');
+                            }
+                          }}
+                          className="rounded-lg bg-[var(--accent)] px-2.5 py-1 text-[11px] font-medium text-white hover:opacity-90 cursor-pointer"
+                        >
+                          应用
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
             </div>
           )}
 
@@ -3672,9 +3811,15 @@ function navigateSlashMenuIndex(
           {/* 添加图标 / 添加封面操作栏与标题输入区 */}
           <div ref={headerPickerRef} className="group/doc-header relative mb-3">
 
-            {/* 标题上方快捷操作栏：添加图标 / 添加封面 / 文档属性（仅在开启文档属性设置时显示） */}
+            {/* 标题上方快捷操作栏：添加图标 / 添加封面 / 文档属性（悬停标题区淡入，保持阅读画面纯净） */}
             {editor.isEditable && (!docIcon || !docCover || showDocProperties) && (
-              <div className="mb-1.5 flex items-center gap-2 text-[13px] text-[var(--fg-muted)]">
+              <div
+                className={`mb-1.5 flex items-center gap-2 text-[13px] text-[var(--fg-muted)] transition-opacity duration-150 ${
+                  iconPickerOpen || coverPickerOpen
+                    ? 'opacity-100'
+                    : 'opacity-0 group-hover/doc-header:opacity-100 focus-within:opacity-100'
+                }`}
+              >
                 {!docIcon && (
                   <button
                     type="button"
@@ -3835,6 +3980,7 @@ function navigateSlashMenuIndex(
                   onChange={(e) => setTitleDraft(e.target.value)}
                   onBlur={commitTitleRename}
                   onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                     if (e.key === 'Enter') {
                       e.preventDefault();
                       commitTitleRename();
@@ -4039,12 +4185,16 @@ function navigateSlashMenuIndex(
           {triggerPopup && (
             <div
               data-trigger-popup="true"
-              style={{ top: `${triggerPopup.top}px`, left: `${triggerPopup.left}px` }}
+              style={{
+                top: `${triggerPopup.top}px`,
+                left: `${triggerPopup.left}px`,
+                ...(triggerPopup.placement === 'top' ? { transform: 'translateY(-100%)' } : {}),
+              }}
               onMouseDown={(e) => {
                 e.preventDefault();
                 e.stopPropagation();
               }}
-              className="absolute z-30 w-56 overflow-hidden rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 font-[family-name:var(--font-ui)] text-xs text-[var(--fg-primary)] shadow-[var(--shadow-xl)]"
+              className="absolute z-30 w-[280px] overflow-hidden rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 font-[family-name:var(--font-ui)] text-xs text-[var(--fg-primary)] shadow-[var(--shadow-xl)]"
             >
               {triggerPopup.kind === 'slash' ? (() => {
                 const basicItems = filteredSlashItems
@@ -4055,7 +4205,10 @@ function navigateSlashMenuIndex(
                   .filter((entry) => entry.cmd.group === 'common');
 
                 return (
-                  <div className="sedge-scroll max-h-72 overflow-y-auto">
+                  <div
+                    style={{ maxHeight: `${triggerPopup.maxHeight}px` }}
+                    className="sedge-scroll overflow-y-auto"
+                  >
                     {filteredSlashItems.length === 0 ? (
                       <div className="px-2 py-3 text-center text-[var(--fg-muted)]">
                         无匹配的块命令
@@ -4067,7 +4220,7 @@ function navigateSlashMenuIndex(
                             <div className="px-1.5 pb-1 pt-0.5 text-[11px] font-medium text-[var(--fg-muted)]">
                               基础
                             </div>
-                            <div className="grid grid-cols-4 gap-1">
+                            <div className="grid grid-cols-6 gap-1">
                               {basicItems.map(({ cmd, flatIdx }) => {
                                 const Icon = cmd.icon;
                                 return (
@@ -4086,13 +4239,13 @@ function navigateSlashMenuIndex(
                                       e.preventDefault();
                                       cmd.run();
                                     }}
-                                    className={`flex h-8 w-full items-center justify-center rounded-md transition-colors cursor-pointer ${
+                                    className={`flex h-9 w-full items-center justify-center rounded-lg transition-colors cursor-pointer ${
                                       flatIdx === selectedIndex
                                         ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
                                         : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
                                     }`}
                                   >
-                                    <Icon className="h-4 w-4" />
+                                    <Icon className="h-[19px] w-[19px]" strokeWidth={2.2} />
                                   </button>
                                 );
                               })}
@@ -4213,7 +4366,7 @@ function navigateSlashMenuIndex(
                     onClick={handleCtxCopy}
                     className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                   >
-                    <Copy className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                    <Copy className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                     <span className="flex-1">复制</span>
                     <span className="text-[10.5px] text-[var(--fg-muted)]">Ctrl+C</span>
                   </button>
@@ -4223,7 +4376,7 @@ function navigateSlashMenuIndex(
                       onClick={handleCtxCut}
                       className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                     >
-                      <Scissors className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                      <Scissors className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                       <span className="flex-1">剪切</span>
                       <span className="text-[10.5px] text-[var(--fg-muted)]">Ctrl+X</span>
                     </button>
@@ -4237,7 +4390,7 @@ function navigateSlashMenuIndex(
                   onClick={() => void handleCtxPaste()}
                   className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                 >
-                  <ClipboardPaste className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                  <ClipboardPaste className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                   <span className="flex-1">粘贴</span>
                   <span className="text-[10.5px] text-[var(--fg-muted)]">Ctrl+V</span>
                 </button>
@@ -4248,7 +4401,7 @@ function navigateSlashMenuIndex(
                 onClick={handleCtxSelectAll}
                 className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
               >
-                <TextSelect className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                <TextSelect className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                 <span className="flex-1">全选</span>
                 <span className="text-[10.5px] text-[var(--fg-muted)]">Ctrl+A</span>
               </button>
@@ -4268,7 +4421,7 @@ function navigateSlashMenuIndex(
                           onClick={() => setActiveSubmenu((v) => (v === 'table' ? null : 'table'))}
                           className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
-                          <TableIcon className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                          <TableIcon className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                           <span className="flex-1">表格操作</span>
                           <ChevronRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
                         </button>
@@ -4402,7 +4555,7 @@ function navigateSlashMenuIndex(
                       onClick={() => setActiveSubmenu((v) => (v === 'insert' ? null : 'insert'))}
                       className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                     >
-                      <PlusSquare className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                      <PlusSquare className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                       <span className="flex-1">插入</span>
                       <ChevronRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
                     </button>
@@ -4423,7 +4576,7 @@ function navigateSlashMenuIndex(
                             }}
                             className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                           >
-                            <ImagePlus className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                            <ImagePlus className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                             图片
                           </button>
                         )}
@@ -4435,7 +4588,7 @@ function navigateSlashMenuIndex(
                           }}
                           className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
-                          <FileVideo className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                          <FileVideo className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                           视频
                         </button>
                         <button
@@ -4446,7 +4599,7 @@ function navigateSlashMenuIndex(
                           }}
                           className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
-                          <Paperclip className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                          <Paperclip className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                           文件
                         </button>
                         <button
@@ -4457,7 +4610,7 @@ function navigateSlashMenuIndex(
                           }}
                           className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
-                          <Link2 className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                          <Link2 className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                           双向链接
                         </button>
                         <button
@@ -4468,7 +4621,7 @@ function navigateSlashMenuIndex(
                           }}
                           className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
-                          <TableIcon className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                          <TableIcon className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                           表格
                         </button>
                         <button
@@ -4479,7 +4632,7 @@ function navigateSlashMenuIndex(
                           }}
                           className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
-                          <Code2 className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                          <Code2 className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                           代码块
                         </button>
                         <button
@@ -4490,7 +4643,7 @@ function navigateSlashMenuIndex(
                           }}
                           className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
-                          <Minus className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                          <Minus className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                           分割线
                         </button>
                         <button
@@ -4503,7 +4656,7 @@ function navigateSlashMenuIndex(
                           }}
                           className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
-                          <Sigma className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                          <Sigma className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                           数学公式
                         </button>
                         <button
@@ -4518,7 +4671,7 @@ function navigateSlashMenuIndex(
                           }}
                           className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
-                          <Info className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                          <Info className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                           提示框
                         </button>
                         <button
@@ -4550,7 +4703,7 @@ function navigateSlashMenuIndex(
                       onClick={() => setActiveSubmenu((v) => (v === 'convert' ? null : 'convert'))}
                       className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                     >
-                      <Repeat2 className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                      <Repeat2 className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                       <span className="flex-1">转换为</span>
                       <ChevronRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
                     </button>
@@ -4568,7 +4721,7 @@ function navigateSlashMenuIndex(
                           }}
                           className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
-                          <Pilcrow className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                          <Pilcrow className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                           正文段落
                         </button>
                         <button
@@ -4579,7 +4732,7 @@ function navigateSlashMenuIndex(
                           }}
                           className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
-                          <Heading1 className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                          <Heading1 className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                           一级标题
                         </button>
                         <button
@@ -4590,7 +4743,7 @@ function navigateSlashMenuIndex(
                           }}
                           className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
-                          <Heading2 className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                          <Heading2 className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                           二级标题
                         </button>
                         <button
@@ -4601,7 +4754,7 @@ function navigateSlashMenuIndex(
                           }}
                           className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
-                          <Heading3 className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                          <Heading3 className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                           三级标题
                         </button>
                         <div className="my-1 h-px bg-[var(--border-subtle)]" />
@@ -4613,7 +4766,7 @@ function navigateSlashMenuIndex(
                           }}
                           className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
-                          <List className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                          <List className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                           无序列表
                         </button>
                         <button
@@ -4624,7 +4777,7 @@ function navigateSlashMenuIndex(
                           }}
                           className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
-                          <ListOrdered className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                          <ListOrdered className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                           有序列表
                         </button>
                         <button
@@ -4635,7 +4788,7 @@ function navigateSlashMenuIndex(
                           }}
                           className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
-                          <CheckSquare className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                          <CheckSquare className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                           待办清单
                         </button>
                         <button
@@ -4646,7 +4799,7 @@ function navigateSlashMenuIndex(
                           }}
                           className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
-                          <Quote className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                          <Quote className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                           引用块
                         </button>
                         <button
@@ -4657,7 +4810,7 @@ function navigateSlashMenuIndex(
                           }}
                           className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
-                          <Code2 className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                          <Code2 className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                           代码块
                         </button>
                       </div>
@@ -4674,7 +4827,7 @@ function navigateSlashMenuIndex(
                       onClick={() => setActiveSubmenu((v) => (v === 'align' ? null : 'align'))}
                       className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                     >
-                      <AlignLeft className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                      <AlignLeft className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                       <span className="flex-1">对齐</span>
                       <ChevronRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
                     </button>
@@ -4689,7 +4842,7 @@ function navigateSlashMenuIndex(
                           onClick={() => setBlockAlignment('left')}
                           className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
-                          <AlignLeft className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                          <AlignLeft className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                           左对齐
                         </button>
                         <button
@@ -4697,7 +4850,7 @@ function navigateSlashMenuIndex(
                           onClick={() => setBlockAlignment('center')}
                           className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
-                          <AlignCenter className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                          <AlignCenter className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                           居中对齐
                         </button>
                         <button
@@ -4705,8 +4858,16 @@ function navigateSlashMenuIndex(
                           onClick={() => setBlockAlignment('right')}
                           className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
-                          <AlignRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                          <AlignRight className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                           右对齐
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setBlockAlignment('justify')}
+                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                        >
+                          <AlignJustify className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                          两端对齐
                         </button>
                       </div>
                     )}
@@ -4724,7 +4885,7 @@ function navigateSlashMenuIndex(
                     }}
                     className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] disabled:opacity-40 cursor-pointer"
                   >
-                    <ArrowUp className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                    <ArrowUp className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                     上移块
                   </button>
                   <button
@@ -4737,7 +4898,7 @@ function navigateSlashMenuIndex(
                     }}
                     className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] disabled:opacity-40 cursor-pointer"
                   >
-                    <ArrowDown className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                    <ArrowDown className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                     下移块
                   </button>
                 </>
@@ -4787,6 +4948,7 @@ function navigateSlashMenuIndex(
               value={mathInputValue}
               onChange={(e) => setMathInputValue(e.target.value)}
               onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                 if (e.key === 'Escape') {
                   e.preventDefault();
                   setMathDialogOpen(false);
@@ -4813,11 +4975,13 @@ function navigateSlashMenuIndex(
                   dangerouslySetInnerHTML={{
                     __html: (() => {
                       try {
-                        return katex.renderToString(mathInputValue.trim(), {
-                          throwOnError: false,
-                          displayMode: true,
-                          trust: false,
-                        });
+                        return DOMPurify.sanitize(
+                          katex.renderToString(mathInputValue.trim(), {
+                            throwOnError: false,
+                            displayMode: true,
+                            trust: false,
+                          })
+                        );
                       } catch {
                         return '';
                       }

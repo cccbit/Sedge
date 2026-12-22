@@ -1,4 +1,5 @@
 import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { toast } from 'sonner';
 import {
   AlertTriangle,
@@ -14,8 +15,11 @@ import {
   FileVideo,
   FolderOpen,
   GitCompare,
+  History,
+  Info,
   Lock,
   LockOpen,
+  Maximize2,
   MoreHorizontal,
   PanelLeftClose,
   PanelLeftOpen,
@@ -51,7 +55,10 @@ import {
   loadUiTypographySettings,
   type DocOutlinePositionId,
 } from './SettingsPage';
-import { isTauriRuntime, revealNodeInExplorer } from '../platform/tauri-adapter';
+import { exportMarkdownWithDialog, isTauriRuntime, revealNodeInExplorer } from '../platform/tauri-adapter';
+import { getPlatformAdapter } from '../platform';
+import { DocumentInfoDrawer } from './DocumentInfoDrawer';
+import { VersionHistoryDrawer } from './VersionHistoryDrawer';
 
 const LazyMarkdownEditor = lazy(() =>
   import('@sedge/module-markdown').then((m) => ({ default: m.MarkdownEditor }))
@@ -103,6 +110,8 @@ export function StageViewer({
   onOpenAssetPicker,
 }: StageViewerProps) {
   const [diffDialogOpen, setDiffDialogOpen] = useState(false);
+  const [docInfoOpen, setDocInfoOpen] = useState(false);
+  const [versionHistoryOpen, setVersionHistoryOpen] = useState(false);
   const [outlineCollapsed, setOutlineCollapsed] = useState(true);
   const [outlineAnchorTop, setOutlineAnchorTop] = useState<number>(42);
   const [outlinePosition, setOutlinePosition] = useState<'left' | 'right' | 'off'>(() => {
@@ -149,6 +158,7 @@ export function StageViewer({
   const docMetaEntry = useWorkspaceStore((s) => s.docMetaStore.entries[relativePath]);
 
   const updateDocumentDraft = useWorkspaceStore((s) => s.updateDocumentDraft);
+  const replaceDocumentContent = useWorkspaceStore((s) => s.replaceDocumentContent);
   const reloadExternalDocument = useWorkspaceStore((s) => s.reloadExternalDocument);
   const saveDirtyTabAsCopyAndReloadExternal = useWorkspaceStore(
     (s) => s.saveDirtyTabAsCopyAndReloadExternal
@@ -376,16 +386,23 @@ export function StageViewer({
         const { richDocumentToMarkdownWithReport } = await import('@sedge/module-document');
         markdownText = richDocumentToMarkdownWithReport(content).markdown;
       }
+      const fileName = `${title || 'document'}.md`;
+      if (isTauriRuntime()) {
+        const savedPath = await exportMarkdownWithDialog(fileName, markdownText);
+        if (!savedPath) return;
+        toast.success(`已导出至：${savedPath}`);
+        return;
+      }
       const blob = new Blob([markdownText], { type: 'text/markdown;charset=utf-8' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `${title || 'document'}.md`;
+      a.download = fileName;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
-      toast.success(`已导出为「${title || 'document'}.md」`);
+      toast.success(`已导出为「${fileName}」`);
     } catch (err) {
       toast.error(`导出 Markdown 失败：${String(err)}`);
     }
@@ -411,22 +428,21 @@ export function StageViewer({
     setPageMenuView('main');
   };
 
-  return (
-    <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--bg-surface)]">
-      {/* 右上角页面浮动控制区：锁定标识 + 更多设置菜单（...）+ 分屏关闭 */}
-      <div className="absolute right-3 top-2 z-30 flex items-center gap-1">
-        {isTextDocument && isPageLocked && (
-          <button
-            type="button"
-            onClick={handleToggleLockPage}
-            title="当前页面已锁定，点击解锁"
-            className="flex h-7 items-center gap-1 rounded-md border border-amber-500/30 bg-amber-500/10 px-2 text-[11px] font-medium text-amber-600 transition-colors hover:bg-amber-500/20 dark:text-amber-400 cursor-pointer"
-          >
-            <Lock className="h-3 w-3" />
-            <span>已锁定</span>
-          </button>
-        )}
+  const activeTabPath = useWorkspaceStore((s) => s.activeTabPath);
+  const focusMode = useWorkspaceStore((s) => s.focusMode);
+  const toggleFocusMode = useWorkspaceStore((s) => s.toggleFocusMode);
+  const [menuSlotEl, setMenuSlotEl] = useState<HTMLElement | null>(null);
+  const isActiveMainPane = !isSplitPane && activeTabPath === relativePath;
 
+  useEffect(() => {
+    if (!isActiveMainPane) {
+      setMenuSlotEl(null);
+      return;
+    }
+    setMenuSlotEl(document.getElementById('sedge-page-menu-slot'));
+  }, [isActiveMainPane]);
+
+  const pageMenuElement = (
         <div ref={pageMenuRef} className="relative">
           <button
             type="button"
@@ -457,7 +473,7 @@ export function StageViewer({
                         className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
                       >
                         <span className="flex items-center gap-2">
-                          <SlidersHorizontal className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                          <SlidersHorizontal className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                           <span>页面设置</span>
                         </span>
                         <ChevronRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
@@ -469,7 +485,7 @@ export function StageViewer({
                         className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
                       >
                         <span className="flex items-center gap-2">
-                          <Eye className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                          <Eye className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                           <span>视图</span>
                         </span>
                         <ChevronRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
@@ -487,7 +503,7 @@ export function StageViewer({
                         className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
                       >
                         <span className="flex items-center gap-2">
-                          <Search className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                          <Search className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                           <span>查找和替换</span>
                         </span>
                         <span className="text-[11px] text-[var(--fg-muted)]">Ctrl+H</span>
@@ -505,7 +521,7 @@ export function StageViewer({
                           {isPageLocked ? (
                             <LockOpen className="h-3.5 w-3.5 text-amber-500" />
                           ) : (
-                            <Lock className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                            <Lock className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                           )}
                           <span>{isPageLocked ? '解锁页面' : '锁定页面'}</span>
                         </span>
@@ -520,34 +536,6 @@ export function StageViewer({
                         </span>
                       </button>
 
-                      {!isPageLocked && (
-                        <>
-                          <div className="my-1 h-px bg-[var(--border-subtle)]" />
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setInsertMediaRequest({ kind: 'video', token: Date.now() });
-                              closePageMenu();
-                            }}
-                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
-                          >
-                            <FileVideo className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
-                            <span>插入视频</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setInsertMediaRequest({ kind: 'file', token: Date.now() });
-                              closePageMenu();
-                            }}
-                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
-                          >
-                            <Paperclip className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
-                            <span>插入文件</span>
-                          </button>
-                        </>
-                      )}
-
                       <div className="my-1 h-px bg-[var(--border-subtle)]" />
                     </>
                   )}
@@ -561,7 +549,7 @@ export function StageViewer({
                       }}
                       className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
                     >
-                      <Columns2 className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                      <Columns2 className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                       <span>向右分屏打开</span>
                     </button>
                   )}
@@ -576,7 +564,7 @@ export function StageViewer({
                         }}
                         className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
                       >
-                        <Download className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                        <Download className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                         <span>导出为 Markdown</span>
                       </button>
 
@@ -592,7 +580,7 @@ export function StageViewer({
                         }}
                         className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
                       >
-                        <FileOutput className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                        <FileOutput className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                         <span>
                           {contentKind === 'document'
                             ? '另存为 Markdown 副本'
@@ -600,6 +588,34 @@ export function StageViewer({
                         </span>
                       </button>
                     </>
+                  )}
+
+                  <div className="my-1 h-px bg-[var(--border-subtle)]" />
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDocInfoOpen(true);
+                      closePageMenu();
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                  >
+                    <Info className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                    <span>文档信息</span>
+                  </button>
+
+                  {isTauriRuntime() && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setVersionHistoryOpen(true);
+                        closePageMenu();
+                      }}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                    >
+                      <History className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                      <span>版本历史</span>
+                    </button>
                   )}
 
                   {isTauriRuntime() && rootPath && (
@@ -611,23 +627,20 @@ export function StageViewer({
                       }}
                       className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
                     >
-                      <FolderOpen className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                      <FolderOpen className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                       <span>在文件管理器中显示</span>
                     </button>
                   )}
 
                   {currentNode && (
-                    <>
-                      <div className="my-1 h-px bg-[var(--border-subtle)]" />
-                      <button
-                        type="button"
-                        onClick={handleMoveToTrash}
-                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-red-500 transition-colors hover:bg-red-500/10 cursor-pointer"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                        <span>移入回收站</span>
-                      </button>
-                    </>
+                    <button
+                      type="button"
+                      onClick={handleMoveToTrash}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-red-500 transition-colors hover:bg-red-500/10 cursor-pointer"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      <span>移入回收站</span>
+                    </button>
                   )}
 
                   {docStats && (
@@ -749,42 +762,6 @@ export function StageViewer({
                     </div>
                   </div>
 
-                  <div className="space-y-0.5 border-t border-[var(--border-subtle)] pt-1.5">
-                    <button
-                      type="button"
-                      onClick={() => updateGlobalAppearance({ showDocInfo: !showDocInfo })}
-                      className="flex w-full items-center justify-between rounded-md px-1.5 py-1.5 text-xs hover:bg-[var(--bg-hover)] cursor-pointer"
-                    >
-                      <span>显示文档信息（时间）</span>
-                      <span
-                        className={`rounded-full px-1.5 py-0.5 text-[10px] font-medium ${
-                          showDocInfo
-                            ? 'bg-[var(--accent)]/15 text-[var(--accent)]'
-                            : 'bg-[var(--bg-muted)] text-[var(--fg-muted)]'
-                        }`}
-                      >
-                        {showDocInfo ? '开' : '关'}
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        updateGlobalAppearance({ showDocProperties: !showDocProperties })
-                      }
-                      className="flex w-full items-center justify-between rounded-md px-1.5 py-1.5 text-xs hover:bg-[var(--bg-hover)] cursor-pointer"
-                    >
-                      <span>显示文档属性</span>
-                      <span
-                        className={`rounded-full px-1.5 py-0.5 text-[10px] font-medium ${
-                          showDocProperties
-                            ? 'bg-[var(--accent)]/15 text-[var(--accent)]'
-                            : 'bg-[var(--bg-muted)] text-[var(--fg-muted)]'
-                        }`}
-                      >
-                        {showDocProperties ? '开' : '关'}
-                      </span>
-                    </button>
-                  </div>
                 </div>
               )}
 
@@ -843,7 +820,7 @@ export function StageViewer({
                         className="flex w-full items-center justify-between rounded-md px-1.5 py-1.5 text-xs hover:bg-[var(--bg-hover)] cursor-pointer"
                       >
                         <span className="flex items-center gap-2">
-                          <AlignLeft className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                          <AlignLeft className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                           <span>{outlineCollapsed ? '展开文档大纲' : '收起文档大纲'}</span>
                         </span>
                       </button>
@@ -852,18 +829,14 @@ export function StageViewer({
                     <button
                       type="button"
                       onClick={() => {
-                        toggleSidebar();
+                        toggleFocusMode();
                         closePageMenu();
                       }}
                       className="flex w-full items-center justify-between rounded-md px-1.5 py-1.5 text-xs hover:bg-[var(--bg-hover)] cursor-pointer"
                     >
                       <span className="flex items-center gap-2">
-                        {sidebarOpen ? (
-                          <PanelLeftClose className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
-                        ) : (
-                          <PanelLeftOpen className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
-                        )}
-                        <span>{sidebarOpen ? '专注模式（隐藏侧边栏）' : '显示左侧边栏'}</span>
+                        <Maximize2 className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                        <span>{focusMode ? '退出专注模式' : '沉浸专注模式'}</span>
                       </span>
                     </button>
                   </div>
@@ -872,58 +845,59 @@ export function StageViewer({
             </div>
           )}
         </div>
+  );
 
-        {isSplitPane && onCloseSplit && (
-          <Button variant="ghost" size="icon" onClick={onCloseSplit} title="关闭分屏">
-            <X className="h-3.5 w-3.5" />
-          </Button>
-        )}
-      </div>
+  return (
+    <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--bg-surface)]">
+      {/* 通过 Portal 将当前活跃页 ... 菜单渲染到顶栏切换主题右边，分屏或未挂载插槽时回退原位 */}
+      {isActiveMainPane && menuSlotEl ? createPortal(pageMenuElement, menuSlotEl) : null}
 
-      {/* 外部编辑器并发修改安全提示条（查看差异 / 采纳外部版本 / 另存当前副本 / 保留当前） */}
+      {/* 右上角页面浮动控制区：锁定标识 +（非 Portal 情况下的）更多设置菜单 + 分屏关闭 */}
+      {( (isTextDocument && isPageLocked) || !(isActiveMainPane && menuSlotEl) || (isSplitPane && onCloseSplit) ) && (
+        <div className="absolute right-3 top-2 z-30 flex items-center gap-1">
+          {isTextDocument && isPageLocked && (
+            <button
+              type="button"
+              onClick={handleToggleLockPage}
+              title="当前页面已锁定，点击解锁"
+              className="flex h-7 items-center gap-1 rounded-md border border-amber-500/30 bg-amber-500/10 px-2 text-[11px] font-medium text-amber-600 transition-colors hover:bg-amber-500/20 cursor-pointer"
+            >
+              <Lock className="h-3 w-3" />
+              <span>已锁定</span>
+            </button>
+          )}
+          {!(isActiveMainPane && menuSlotEl) && pageMenuElement}
+          {isSplitPane && onCloseSplit && (
+            <Button variant="ghost" size="icon" onClick={onCloseSplit} title="关闭分屏">
+              <X className="h-3.5 w-3.5" />
+            </Button>
+          )}
+        </div>
+      )}
+
+      {/* 外部修改冲突提示卡片（无外层底带与分割线，悬浮在正文上方） */}
       {externalModified && (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-xs text-[var(--fg-primary)]">
-          <div className="flex items-center gap-2">
-            <AlertTriangle className="h-4 w-4 shrink-0 text-[var(--warning)]" />
-            <span>检测到该文件已被外部程序修改，且当前标签存在未落盘更改。</span>
-          </div>
-          <div className="flex flex-wrap items-center gap-1.5">
-            <Button size="xs" variant="secondary" onClick={() => setDiffDialogOpen(true)}>
-              <GitCompare className="h-3 w-3" />
-              查看差异
-            </Button>
-            <Button
-              size="xs"
-              variant="secondary"
-              onClick={() =>
-                void saveDirtyTabAsCopyAndReloadExternal(relativePath).then((copyPath) => {
-                  if (copyPath) {
-                    toast.success(`已将当前修改另存为「${copyPath}」并加载外部版本`);
-                  }
-                })
-              }
-            >
-              <CopyPlus className="h-3 w-3" />
-              另存当前修改
-            </Button>
-            <Button
-              size="xs"
-              variant="primary"
-              onClick={() =>
-                void reloadExternalDocument(relativePath).then(() =>
-                  toast.success('已采纳外部磁盘最新版本')
-                )
-              }
-            >
-              采纳外部版本
-            </Button>
-            <Button
-              size="xs"
-              variant="ghost"
-              onClick={() => dismissExternalNotice(relativePath)}
-            >
-              保留当前
-            </Button>
+        <div className="pointer-events-none relative z-20 flex justify-center px-4 pt-3 pb-1">
+          <div className="pointer-events-auto flex w-full max-w-[760px] flex-wrap items-center justify-between gap-2.5 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] px-3.5 py-2 text-xs shadow-[var(--shadow-md)]">
+            <div className="flex min-w-0 items-center gap-2 text-[var(--fg-primary)]">
+              <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-amber-500/15 text-[var(--warning)]">
+                <AlertTriangle className="h-3 w-3" />
+              </span>
+              <span className="truncate">文件已在外部更新，当前有未保存的修改</span>
+            </div>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <Button size="xs" variant="primary" onClick={() => setDiffDialogOpen(true)}>
+                <GitCompare className="h-3 w-3" />
+                查看差异
+              </Button>
+              <Button
+                size="xs"
+                variant="secondary"
+                onClick={() => dismissExternalNotice(relativePath)}
+              >
+                保留当前
+              </Button>
+            </div>
           </div>
         </div>
       )}
@@ -1081,6 +1055,15 @@ export function StageViewer({
                   onOpenLink={handleOpenLink}
                   onUploadAsset={uploadAsset}
                   resolveAssetUrl={resolveAssetUrl}
+                  onRevealAsset={
+                    isTauriRuntime() && rootPath
+                      ? (subPath) => {
+                          void revealNodeInExplorer(rootPath, `.assets/${subPath}`).catch((err) =>
+                            toast.error(`打开文件位置失败：${String(err)}`)
+                          );
+                        }
+                      : undefined
+                  }
                   onOpenAssetPicker={onOpenAssetPicker}
                   onRequestConvertToMarkdown={(json) => void handleRequestConvertDocToMd(json)}
                   onOutlineAnchorChange={setOutlineAnchorTop}
@@ -1181,6 +1164,54 @@ export function StageViewer({
         markdownPreview={convertDialogState.markdown}
         onOpenChange={(open) => setConvertDialogState((s) => ({ ...s, open }))}
         onConfirmSaveAsMarkdown={() => void handleConfirmSaveDocAsMarkdown()}
+      />
+
+      {/* 文档信息抽屉（概览 / 文档统计 / 存储位置） */}
+      <DocumentInfoDrawer
+        open={docInfoOpen}
+        onClose={() => setDocInfoOpen(false)}
+        title={title}
+        relativePath={relativePath}
+        rootPath={rootPath}
+        contentKind={contentKind}
+        content={content}
+        locked={isPageLocked}
+        createdAtMs={currentNode?.createdAtMs}
+        updatedAtMs={currentNode?.updatedAtMs}
+        wordCount={docStats?.wordCount}
+        charCount={docStats?.charCount}
+        readingMinutes={docStats?.readingMinutes}
+        canRevealInExplorer={Boolean(isTauriRuntime() && rootPath)}
+        onRevealInExplorer={handleRevealInExplorer}
+      />
+
+      {/* 版本历史抽屉（行级改动对比 / 恢复版本 / 留存副本） */}
+      <VersionHistoryDrawer
+        open={versionHistoryOpen}
+        onClose={() => setVersionHistoryOpen(false)}
+        rootPath={rootPath}
+        relativePath={relativePath}
+        title={title}
+        contentKind={contentKind}
+        currentContent={content}
+        locked={isPageLocked}
+        onRestoreVersion={async (restoredContent) => {
+          await replaceDocumentContent(relativePath, restoredContent);
+        }}
+        onSaveCopy={async (copyContent, versionLabel) => {
+          if (!rootPath) return;
+          const parentFolder = getParentFolder(relativePath);
+          const copyTitle = `${title || '未命名文档'}（历史副本-${versionLabel}）`;
+          const created = await createDocument(parentFolder, contentKind, copyTitle);
+          await getPlatformAdapter().writeDocumentText(
+            rootPath,
+            created.relativePath,
+            copyContent
+          );
+          await openDocument(created.relativePath);
+          toast.success(`已留存副本「${copyTitle}」`);
+          setVersionHistoryOpen(false);
+        }}
       />
     </div>
   );

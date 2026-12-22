@@ -1,93 +1,141 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
+import { toast } from 'sonner';
 import {
-  Maximize2,
+  AlertCircle,
+  Copy,
+  Loader2,
   Minus,
-  Monitor,
-  Moon,
   PanelLeft,
   Search,
   Square,
-  Sun,
   X,
 } from 'lucide-react';
-import type { AppThemeMode } from '@sedge/shared-types';
 import {
   Button,
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
   Tooltip,
 } from '@sedge/ui';
 import { getPlatformAdapter } from '../platform';
 import { isTauriRuntime } from '../platform/tauri-adapter';
 import { useWorkspaceStore } from '../store/workspace-store';
 
-export function TitleBar({ onOpenSearch }: { onOpenSearch: () => void }) {
+export function TitleBar({
+  onOpenSearch,
+  embedded = false,
+}: {
+  onOpenSearch: () => void;
+  embedded?: boolean;
+}) {
   const sidebarOpen = useWorkspaceStore((s) => s.sidebarOpen);
-  const focusMode = useWorkspaceStore((s) => s.focusMode);
-  const appThemeMode = useWorkspaceStore((s) => s.appThemeMode);
   const savingState = useWorkspaceStore((s) => s.savingState);
+  const lastSaveError = useWorkspaceStore((s) => s.lastSaveError);
+  const saveDocumentNow = useWorkspaceStore((s) => s.saveDocumentNow);
   const toggleSidebar = useWorkspaceStore((s) => s.toggleSidebar);
-  const toggleFocusMode = useWorkspaceStore((s) => s.toggleFocusMode);
-  const setAppThemeMode = useWorkspaceStore((s) => s.setAppThemeMode);
 
   const isTauri = isTauriRuntime();
   const isMacOS =
     typeof navigator !== 'undefined' &&
     /mac/i.test(navigator.platform || navigator.userAgent);
   const win = getPlatformAdapter().windowControls;
+  const [isMaximized, setIsMaximized] = useState(false);
 
-  const ThemeIcon =
-    appThemeMode === 'dark' ? Moon : appThemeMode === 'light' ? Sun : Monitor;
-
-  const themeOptions: Array<{ mode: AppThemeMode; label: string; icon: React.ReactNode }> = [
-    { mode: 'light', label: '浅色应用外壳', icon: <Sun className="h-3.5 w-3.5" /> },
-    { mode: 'dark', label: '深色应用外壳', icon: <Moon className="h-3.5 w-3.5" /> },
-    { mode: 'system', label: '跟随系统外观', icon: <Monitor className="h-3.5 w-3.5" /> },
-  ];
+  useEffect(() => {
+    if (!isTauri || isMacOS) return;
+    let disposed = false;
+    let unlistenResize: (() => void) | undefined;
+    void import('@tauri-apps/api/window').then(({ getCurrentWindow }) => {
+      if (disposed) return;
+      const appWin = getCurrentWindow();
+      const syncMax = () => {
+        void appWin.isMaximized().then((max) => {
+          if (!disposed) setIsMaximized(max);
+        }).catch(() => undefined);
+      };
+      syncMax();
+      void appWin
+        .onResized(() => {
+          syncMax();
+        })
+        .then((unlisten) => {
+          if (disposed) unlisten();
+          else unlistenResize = unlisten;
+        })
+        .catch(() => undefined);
+    });
+    return () => {
+      disposed = true;
+      if (unlistenResize) unlistenResize();
+    };
+  }, [isTauri, isMacOS]);
 
   return (
-    <header
+    <div
       data-tauri-drag-region
-      className={`flex h-10 shrink-0 items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-app)] pr-2.5 ${
-        isTauri && isMacOS ? 'pl-[88px]' : 'pl-2.5'
-      }`}
+      className={
+        embedded
+          ? 'flex h-10 shrink-0 items-center gap-1 pr-2'
+          : `flex h-10 shrink-0 items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-app)] pr-2.5 ${
+              isTauri && isMacOS ? 'pl-[88px]' : 'pl-2.5'
+            }`
+      }
     >
-      {/* 左侧品牌与侧栏控制 */}
-      <div className="flex items-center gap-1.5">
-        <div
-          data-tauri-drag-region
-          className="flex items-center gap-2 pr-1.5 text-[13px] font-semibold tracking-tight text-[var(--fg-primary)]"
-        >
-          <span className="flex h-5 w-5 items-center justify-center rounded-md bg-[var(--accent)] text-[11px] font-bold text-white shadow-xs">
-            S
-          </span>
-          <span>Sedge</span>
+      {/* 仅在非嵌入模式或侧栏收起时显示左侧展开按钮 */}
+      {!embedded && (
+        <div className="flex items-center gap-1.5">
+          <Tooltip content={sidebarOpen ? '收起侧边栏 (Ctrl+\\)' : '展开侧边栏 (Ctrl+\\)'}>
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label={sidebarOpen ? '收起侧边栏' : '展开侧边栏'}
+              onClick={toggleSidebar}
+              className={sidebarOpen ? 'text-[var(--fg-primary)]' : ''}
+            >
+              <PanelLeft className="h-4 w-4" strokeWidth={1.75} />
+            </Button>
+          </Tooltip>
         </div>
+      )}
 
-        <Tooltip content={sidebarOpen ? '收起侧边栏 (Ctrl+\\)' : '展开侧边栏 (Ctrl+\\)'}>
-          <Button
-            variant="ghost"
-            size="icon"
-            onClick={toggleSidebar}
-            className={sidebarOpen ? 'text-[var(--fg-primary)]' : ''}
-          >
-            <PanelLeft className="h-4 w-4" strokeWidth={1.75} />
-          </Button>
-        </Tooltip>
+      {!embedded && <div data-tauri-drag-region className="h-full min-w-6 flex-1" />}
 
+      {/* 保存状态固定宽度图标槽位：保存中转圈、完成后隐藏，绝不抖动左侧标签页 */}
+      <div className="flex h-7 w-7 shrink-0 items-center justify-center">
         {savingState === 'saving' && (
-          <span className="ml-1 text-[11px] text-[var(--fg-muted)]">正在保存…</span>
+          <Tooltip content="正在保存…">
+            <span className="inline-flex items-center justify-center text-[var(--fg-muted)]">
+              <Loader2 className="h-4 w-4 animate-spin" aria-label="正在保存" />
+            </span>
+          </Tooltip>
         )}
-        {savingState === 'error' && (
-          <span className="ml-1 text-[11px] text-[var(--danger)]">保存异常</span>
+        {savingState === 'error' && !lastSaveError?.message.includes('CONFLICT:') && (
+          <Tooltip
+            content={
+              lastSaveError
+                ? `保存失败：${lastSaveError.message}（点击重试）`
+                : '保存异常，点击重试'
+            }
+          >
+            <button
+              type="button"
+              aria-label="保存异常，点击重试"
+              onClick={() => {
+                const targetPath =
+                  lastSaveError?.path ?? useWorkspaceStore.getState().activeTabPath;
+                if (!targetPath) return;
+                void saveDocumentNow(targetPath).then((ok) => {
+                  if (ok) toast.success('已保存');
+                });
+              }}
+              className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-[var(--danger)] transition-colors hover:bg-[var(--danger)]/10"
+            >
+              <AlertCircle className="h-4 w-4" />
+            </button>
+          </Tooltip>
         )}
       </div>
 
-      {/* 右侧搜索、专注模式、应用主题与窗口控件 */}
-      <div className="flex items-center gap-1">
-        <Tooltip content="搜索知识库 (Ctrl+K)">
+      {/* 右侧搜索、页面菜单与窗口控件 */}
+      <div className="flex shrink-0 items-center gap-1">
+        <Tooltip content="快速搜索与跳转 (Ctrl+K / Ctrl+P)">
           <Button
             variant="ghost"
             size="icon"
@@ -98,56 +146,37 @@ export function TitleBar({ onOpenSearch }: { onOpenSearch: () => void }) {
           </Button>
         </Tooltip>
 
-        <Tooltip content={focusMode ? '退出专注模式' : '沉浸专注模式'}>
-          <Button
-            variant="ghost"
-            size="icon"
-            onClick={toggleFocusMode}
-            className={focusMode ? 'bg-[var(--accent-soft)] text-[var(--accent)]' : ''}
-          >
-            <Maximize2 className="h-3.5 w-3.5" strokeWidth={1.75} />
-          </Button>
-        </Tooltip>
-
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="icon" title="切换应用外壳主题">
-              <ThemeIcon className="h-4 w-4" strokeWidth={1.75} />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            {themeOptions.map((opt) => (
-              <DropdownMenuItem
-                key={opt.mode}
-                onSelect={() => setAppThemeMode(opt.mode)}
-              >
-                <span className="text-[var(--fg-muted)]">{opt.icon}</span>
-                <span className="flex-1">{opt.label}</span>
-                {appThemeMode === opt.mode && (
-                  <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent)]" />
-                )}
-              </DropdownMenuItem>
-            ))}
-          </DropdownMenuContent>
-        </DropdownMenu>
-
+        {/* 页面更多设置（...）插槽：由当前活跃 StageViewer 通过 Portal 渲染 */}
+        <div id="sedge-page-menu-slot" className="flex items-center" />
 
         {isTauri && !isMacOS && (
           <div className="ml-1 flex items-center border-l border-[var(--border-subtle)] pl-1">
-            <Button variant="ghost" size="icon" onClick={() => void win.minimize()} title="最小化">
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label="最小化"
+              onClick={() => void win.minimize()}
+              title="最小化"
+            >
               <Minus className="h-3.5 w-3.5" />
             </Button>
             <Button
               variant="ghost"
               size="icon"
+              aria-label={isMaximized ? '还原窗口' : '最大化窗口'}
               onClick={() => void win.toggleMaximize()}
-              title="最大化 / 还原"
+              title={isMaximized ? '还原' : '最大化'}
             >
-              <Square className="h-3 w-3" />
+              {isMaximized ? (
+                <Copy className="h-3 w-3 -scale-x-100" />
+              ) : (
+                <Square className="h-3 w-3" />
+              )}
             </Button>
             <Button
               variant="ghost"
               size="icon"
+              aria-label="关闭窗口"
               onClick={() => void win.close()}
               title="关闭窗口"
               className="hover:bg-[var(--danger)] hover:text-white"
@@ -157,6 +186,6 @@ export function TitleBar({ onOpenSearch }: { onOpenSearch: () => void }) {
           </div>
         )}
       </div>
-    </header>
+    </div>
   );
 }

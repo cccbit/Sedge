@@ -10,7 +10,7 @@
     "preview": "vite preview",
     "tauri": "tauri",
     "typecheck": "tsc --noEmit",
-    "test": "node -e \"console.log('desktop: verified via typecheck, vite build, and rust cargo test')\""
+    "test": "vitest run"
   },
   "dependencies": {
     "@sedge/core": "workspace:*",
@@ -37,6 +37,7 @@
     "@vitejs/plugin-react": "^4.5.0",
     "tailwindcss": "^4.1.8",
     "typescript": "^5.8.3",
-    "vite": "^6.3.5"
+    "vite": "^6.3.5",
+    "vitest": "^3.1.4"
   }
 }

@@ -69,6 +69,24 @@
   background-color: rgba(96, 165, 250, 0.3) !important;
 }
 
+/* 查找与替换关键词高亮 */
+.sedge-cm-host .sedge-find-match {
+  background-color: rgba(250, 204, 21, 0.35);
+  border-radius: 2px;
+}
+.sedge-cm-host .sedge-find-match-active {
+  background-color: rgba(249, 115, 22, 0.45);
+  box-shadow: 0 0 0 1px rgba(249, 115, 22, 0.7);
+  border-radius: 2px;
+}
+:root[data-app-theme="dark"] .sedge-cm-host .sedge-find-match {
+  background-color: rgba(250, 204, 21, 0.28);
+}
+:root[data-app-theme="dark"] .sedge-cm-host .sedge-find-match-active {
+  background-color: rgba(251, 146, 60, 0.48);
+  box-shadow: 0 0 0 1px rgba(251, 146, 60, 0.75);
+}
+
 /* Live Preview 行内与块级装饰 */
 .cm-live-h1 {
   font-family: var(--doc-font-heading, var(--doc-font-body));
@@ -496,4 +514,106 @@
 .cm-tooltip-autocomplete ul li[aria-selected] {
   background: var(--accent-soft) !important;
   color: var(--fg-primary) !important;
+}
+
+/* 光标所在行回显 Markdown 源码标记的弱化样式 */
+.cm-live-marker-muted {
+  color: var(--fg-muted);
+  opacity: 0.55;
+  font-family: var(--font-mono);
+  font-size: 0.88em;
+  font-weight: 400;
+}
+.cm-live-source-reveal {
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+  color: var(--fg-secondary);
+  background: color-mix(in srgb, var(--bg-muted) 65%, transparent);
+  border-radius: 3px;
+  padding: 0 2px;
+}
+
+/* Lezer AST 升级：普通链接、块级公式与 GFM 表格实时预览 */
+.cm-live-link {
+  color: var(--accent);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.cm-live-link:hover {
+  text-decoration-color: var(--accent);
+}
+
+.cm-live-math-block {
+  display: block;
+  margin: 0.75rem 0;
+  padding: 0.85rem 1rem;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  overflow-x: auto;
+  text-align: center;
+  cursor: pointer;
+}
+.cm-live-math-block:hover {
+  border-color: var(--border-default);
+}
+
+.cm-live-table-wrap {
+  display: block;
+  margin: 0.75rem 0;
+  overflow-x: auto;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  cursor: pointer;
+}
+.cm-live-table-wrap:hover {
+  border-color: var(--border-default);
+}
+.cm-live-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9em;
+}
+.cm-live-table th,
+.cm-live-table td {
+  padding: 0.45rem 0.75rem;
+  border-bottom: 1px solid var(--border-subtle);
+  border-right: 1px solid var(--border-subtle);
+}
+.cm-live-table th:last-child,
+.cm-live-table td:last-child {
+  border-right: none;
+}
+.cm-live-table tr:last-child td {
+  border-bottom: none;
+}
+.cm-live-table th {
+  font-weight: 600;
+  background: var(--bg-muted);
+  color: var(--fg-primary);
+}
+.cm-live-table td {
+  color: var(--fg-secondary);
+}
+
+/* 打印友好样式：导出 PDF 或打印时隐藏交互提示并解除滚动裁切 */
+@media print {
+  .cm-editor,
+  .cm-scroller {
+    overflow: visible !important;
+    height: auto !important;
+  }
+  .cm-cursor,
+  .cm-selectionBackground,
+  .cm-live-source-reveal {
+    display: none !important;
+  }
+  .cm-live-math-block,
+  .cm-live-table-wrap {
+    border-color: #cbd5e1 !important;
+    break-inside: avoid;
+  }
 }

@@ -47,7 +47,12 @@ export interface PlatformAdapter {
   // 文件与目录操作（所有路径均相对于 notes/）
   listWorkspaceTree(rootPath: string): Promise<WorkspaceNode[]>;
   readDocumentText(rootPath: string, relativePath: string): Promise<string>;
-  writeDocumentText(rootPath: string, relativePath: string, content: string): Promise<{ updatedAtMs: number }>;
+  writeDocumentText(
+    rootPath: string,
+    relativePath: string,
+    content: string,
+    expectedHash?: string
+  ): Promise<{ updatedAtMs: number; contentHash?: string }>;
   createFolder(rootPath: string, parentFolderPath: string, folderName: string): Promise<WorkspaceNode>;
   createDocument(rootPath: string, request: CreateDocumentRequest): Promise<WorkspaceNode>;
   renameOrMoveNode(

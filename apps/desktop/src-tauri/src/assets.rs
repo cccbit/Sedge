@@ -1,4 +1,6 @@
-use crate::fs_vault::{normalize_non_empty_rel_path, notes_root, write_atomic, ASSETS_DIR};
+use crate::fs_vault::{
+    normalize_non_empty_rel_path, notes_root, safe_resolve_under, write_atomic, ASSETS_DIR,
+};
 use crate::models::{AssetEntry, DeleteAssetsResult, PickedLocalAsset, SaveAssetRequest, SaveAssetResult};
 use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};
 use std::collections::{HashMap, HashSet};
@@ -138,7 +140,7 @@ pub fn read_asset_data_url(vault_root: &Path, asset_path: &str) -> Result<String
         .or_else(|| trimmed.strip_prefix("assets/"))
         .unwrap_or(&trimmed);
     let clean = normalize_non_empty_rel_path(stripped)?;
-    let full_path = assets_root(vault_root).join(&clean);
+    let full_path = safe_resolve_under(&assets_root(vault_root), &clean)?;
     if !full_path.exists() || !full_path.is_file() {
         return Err(format!("附件不存在: {}", clean));
     }
@@ -288,7 +290,7 @@ pub fn delete_assets(vault_root: &Path, asset_paths: &[String]) -> Result<Delete
                 .or_else(|| stripped.strip_prefix("assets/"))
                 .unwrap_or(&stripped),
         )?;
-        validated.push((clean.clone(), base.join(&clean)));
+        validated.push((clean.clone(), safe_resolve_under(&base, &clean)?));
     }
     let mut deleted_count = 0usize;
     for (clean, full) in validated {

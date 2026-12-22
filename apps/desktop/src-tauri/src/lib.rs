@@ -12,6 +12,7 @@ use crate::models::{
     WorkspaceInfo, WorkspaceNode, WriteDocumentResult, ZipBackupResult, ZipRestoreValidation,
 };
 use crate::watcher::VaultWatcherState;
+use std::io::Write;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -20,6 +21,7 @@ use tauri::{
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     AppHandle, Manager, State, WindowEvent,
 };
+use tauri_plugin_dialog::DialogExt;
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -79,6 +81,242 @@ fn load_app_behavior_from_disk(app: &AppHandle) -> AppBehaviorSettings {
     AppBehaviorSettings::default()
 }
 
+#[cfg(target_os = "windows")]
+fn apply_windows_acrylic(win: &tauri::WebviewWindow, is_dark: bool) {
+    use std::ffi::c_void;
+
+    #[repr(C)]
+    #[allow(non_snake_case)]
+    struct AccentPolicy {
+        AccentState: u32,
+        AccentFlags: u32,
+        GradientColor: u32,
+        AnimationId: u32,
+    }
+
+    #[repr(C)]
+    #[allow(non_snake_case)]
+    struct WindowCompositionAttribData {
+        Attrib: u32,
+        pvData: *mut c_void,
+        cbData: usize,
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetModuleHandleA(lp_module_name: *const u8) -> isize;
+        fn GetProcAddress(h_module: isize, lp_proc_name: *const u8) -> *const c_void;
+    }
+
+    #[link(name = "dwmapi")]
+    extern "system" {
+        fn DwmSetWindowAttribute(
+            hwnd: isize,
+            attribute: u32,
+            value: *const c_void,
+            size: u32,
+        ) -> i32;
+    }
+
+    type SetWindowCompositionAttributeFn =
+        unsafe extern "system" fn(isize, *mut WindowCompositionAttribData) -> i32;
+
+    const DWMWA_SYSTEMBACKDROP_TYPE: u32 = 38;
+    const DWMSBT_DISABLE: u32 = 1;
+    const WCA_ACCENT_POLICY: u32 = 0x13;
+    const ACCENT_ENABLE_ACRYLICBLURBEHIND: u32 = 4;
+
+    let Ok(hwnd) = win.hwnd() else {
+        return;
+    };
+    let hwnd_raw = hwnd.0 as isize;
+    let (r, g, b, a): (u8, u8, u8, u8) = if is_dark {
+        (18, 19, 22, 215)
+    } else {
+        (244, 245, 247, 210)
+    };
+    let gradient_color =
+        (r as u32) | ((g as u32) << 8) | ((b as u32) << 16) | ((a as u32) << 24);
+
+    unsafe {
+        // 关闭 Windows 11 默认失焦会退化为纯色的 DWMWA_SYSTEMBACKDROP_TYPE
+        let disable: u32 = DWMSBT_DISABLE;
+        let _ = DwmSetWindowAttribute(
+            hwnd_raw,
+            DWMWA_SYSTEMBACKDROP_TYPE,
+            &disable as *const _ as *const c_void,
+            std::mem::size_of::<u32>() as u32,
+        );
+
+        // 通过 GetProcAddress 动态获取 user32.dll!SetWindowCompositionAttribute（undocumented，不在 user32.lib 中）
+        let h_user32 = GetModuleHandleA(b"user32.dll\0".as_ptr());
+        if h_user32 != 0 {
+            let proc = GetProcAddress(h_user32, b"SetWindowCompositionAttribute\0".as_ptr());
+            if !proc.is_null() {
+                let swca: SetWindowCompositionAttributeFn = std::mem::transmute(proc);
+                let mut policy = AccentPolicy {
+                    AccentState: ACCENT_ENABLE_ACRYLICBLURBEHIND,
+                    AccentFlags: 0,
+                    GradientColor: gradient_color,
+                    AnimationId: 0,
+                };
+                let mut data = WindowCompositionAttribData {
+                    Attrib: WCA_ACCENT_POLICY,
+                    pvData: &mut policy as *mut _ as *mut c_void,
+                    cbData: std::mem::size_of::<AccentPolicy>(),
+                };
+                let _ = swca(hwnd_raw, &mut data);
+            }
+        }
+    }
+}
+
+#[tauri::command]
+fn set_window_vibrancy_theme(app: AppHandle, dark: bool) {
+    #[cfg(target_os = "windows")]
+    if let Some(win) = app.get_webview_window("main") {
+        apply_windows_acrylic(&win, dark);
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = (app, dark);
+}
+
+#[tauri::command]
+fn list_system_fonts() -> Vec<String> {
+    use std::collections::BTreeSet;
+    let mut families: BTreeSet<String> = BTreeSet::new();
+
+    #[cfg(target_os = "windows")]
+    {
+        #[repr(C)]
+        struct LogFontW {
+            lf_height: i32,
+            lf_width: i32,
+            lf_escapement: i32,
+            lf_orientation: i32,
+            lf_weight: i32,
+            lf_italic: u8,
+            lf_underline: u8,
+            lf_strike_out: u8,
+            lf_char_set: u8,
+            lf_out_precision: u8,
+            lf_clip_precision: u8,
+            lf_quality: u8,
+            lf_pitch_and_family: u8,
+            lf_face_name: [u16; 32],
+        }
+
+        #[repr(C)]
+        struct TextMetricW {
+            _buf: [u8; 60],
+        }
+
+        type FontEnumProcW = extern "system" fn(
+            lpelfe: *const LogFontW,
+            lpntme: *const TextMetricW,
+            font_type: u32,
+            lparam: isize,
+        ) -> i32;
+
+        #[link(name = "user32")]
+        extern "system" {
+            fn GetDC(hwnd: isize) -> isize;
+            fn ReleaseDC(hwnd: isize, hdc: isize) -> i32;
+        }
+
+        #[link(name = "gdi32")]
+        extern "system" {
+            fn EnumFontFamiliesExW(
+                hdc: isize,
+                lp_logfont: *const LogFontW,
+                lp_proc: FontEnumProcW,
+                lparam: isize,
+                dw_flags: u32,
+            ) -> i32;
+        }
+
+        extern "system" fn enum_proc(
+            lpelfe: *const LogFontW,
+            _lpntme: *const TextMetricW,
+            _font_type: u32,
+            lparam: isize,
+        ) -> i32 {
+            if lpelfe.is_null() || lparam == 0 {
+                return 1;
+            }
+            unsafe {
+                let lf = &*lpelfe;
+                let set = &mut *(lparam as *mut BTreeSet<String>);
+                let len = lf
+                    .lf_face_name
+                    .iter()
+                    .position(|&c| c == 0)
+                    .unwrap_or(lf.lf_face_name.len());
+                let name = String::from_utf16_lossy(&lf.lf_face_name[..len]);
+                let trimmed = name.trim();
+                // 跳过 @ 开头的竖排字体副本
+                if !trimmed.is_empty() && !trimmed.starts_with('@') {
+                    set.insert(trimmed.to_string());
+                }
+            }
+            1
+        }
+
+        let lf = LogFontW {
+            lf_height: 0,
+            lf_width: 0,
+            lf_escapement: 0,
+            lf_orientation: 0,
+            lf_weight: 0,
+            lf_italic: 0,
+            lf_underline: 0,
+            lf_strike_out: 0,
+            lf_char_set: 1, // DEFAULT_CHARSET
+            lf_out_precision: 0,
+            lf_clip_precision: 0,
+            lf_quality: 0,
+            lf_pitch_and_family: 0,
+            lf_face_name: [0u16; 32],
+        };
+
+        unsafe {
+            let hdc = GetDC(0);
+            if hdc != 0 {
+                EnumFontFamiliesExW(
+                    hdc,
+                    &lf,
+                    enum_proc,
+                    (&mut families as *mut BTreeSet<String>) as isize,
+                    0,
+                );
+                ReleaseDC(0, hdc);
+            }
+        }
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        if let Ok(output) = std::process::Command::new("fc-list")
+            .args([":", "family"])
+            .output()
+        {
+            if output.status.success() {
+                let text = String::from_utf8_lossy(&output.stdout);
+                for line in text.lines() {
+                    for part in line.split(',') {
+                        let trimmed = part.trim();
+                        if !trimmed.is_empty() && !trimmed.starts_with('.') {
+                            families.insert(trimmed.to_string());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    families.into_iter().collect()
+}
+
 #[tauri::command]
 fn get_app_behavior_settings(state: State<'_, AppBehaviorState>) -> AppBehaviorSettings {
     state
@@ -104,7 +342,8 @@ fn set_app_behavior_settings(
     };
     let path = behavior_config_path(&app)?;
     let raw = serde_json::to_string_pretty(&normalized).map_err(|e| e.to_string())?;
-    std::fs::write(path, raw).map_err(|e| format!("写入应用行为配置失败: {}", e))?;
+    fs_vault::write_atomic(&path, raw.as_bytes())
+        .map_err(|e| format!("写入应用行为配置失败: {}", e))?;
     if let Ok(mut guard) = state.settings.lock() {
         *guard = normalized;
     }
@@ -250,12 +489,18 @@ async fn write_document_text(
     root_path: String,
     relative_path: String,
     content: String,
+    expected_hash: Option<String>,
 ) -> Result<WriteDocumentResult, String> {
     watcher_state.mark_self_write(&relative_path);
     let rel_for_mark = relative_path.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
         let root = PathBuf::from(root_path);
-        let res = fs_vault::write_document_text(&root, &relative_path, &content)?;
+        let res = fs_vault::write_document_text_checked(
+            &root,
+            &relative_path,
+            &content,
+            expected_hash.as_deref(),
+        )?;
         let _ = index_db::index_single_document(&root, &relative_path);
         Ok::<WriteDocumentResult, String>(res)
     })
@@ -469,8 +714,33 @@ fn delete_assets(
 }
 
 #[tauri::command]
-fn read_local_file_as_asset(file_path: String) -> Result<PickedLocalAsset, String> {
-    assets::read_local_file_as_picked_asset(&PathBuf::from(file_path))
+async fn pick_and_read_asset_files(app: AppHandle) -> Result<Vec<PickedLocalAsset>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let picked = app
+            .dialog()
+            .file()
+            .set_title("选择要导入工作空间的图片、视频或文件")
+            .add_filter("所有文件", &["*"])
+            .add_filter("图片", &["png", "jpg", "jpeg", "gif", "webp", "svg", "avif", "bmp"])
+            .add_filter("视频", &["mp4", "webm", "mov", "mkv", "m4v", "ogv", "avi"])
+            .add_filter(
+                "文档与压缩包",
+                &["pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "md", "csv", "zip", "7z", "rar"],
+            )
+            .blocking_pick_files();
+        let Some(files) = picked else {
+            return Ok(vec![]);
+        };
+        let mut results = Vec::with_capacity(files.len());
+        for file_path in files {
+            if let Ok(path) = file_path.into_path() {
+                results.push(assets::read_local_file_as_picked_asset(&path)?);
+            }
+        }
+        Ok(results)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -515,6 +785,92 @@ async fn delete_snapshot(root_path: String, snapshot_id: String) -> Result<(), S
 }
 
 #[tauri::command]
+async fn write_exported_text_file(target_path: String, content: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = PathBuf::from(&target_path);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| format!("创建目标目录失败: {e}"))?;
+        }
+        std::fs::write(&path, content.as_bytes()).map_err(|e| format!("写入文件失败: {e}"))?;
+        Ok(target_path)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn save_doc_version(
+    root_path: String,
+    relative_path: String,
+    content: String,
+    reason: Option<String>,
+    source: Option<String>,
+    force: Option<bool>,
+    max_versions: Option<usize>,
+) -> Result<backup::DocVersionEntry, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        backup::save_doc_version(
+            &PathBuf::from(root_path),
+            &relative_path,
+            &content,
+            reason,
+            source,
+            force.unwrap_or(false),
+            max_versions,
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn clear_all_doc_versions(root_path: String) -> Result<usize, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        backup::clear_all_doc_versions(&PathBuf::from(root_path))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn list_doc_versions(
+    root_path: String,
+    relative_path: String,
+) -> Result<Vec<backup::DocVersionEntry>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        backup::list_doc_versions(&PathBuf::from(root_path), &relative_path)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn read_doc_version(
+    root_path: String,
+    relative_path: String,
+    version_id: String,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        backup::read_doc_version(&PathBuf::from(root_path), &relative_path, &version_id)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn delete_doc_version(
+    root_path: String,
+    relative_path: String,
+    version_id: String,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        backup::delete_doc_version(&PathBuf::from(root_path), &relative_path, &version_id)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 async fn export_vault_zip(
     root_path: String,
     target_zip_path: Option<String>,
@@ -550,11 +906,16 @@ async fn validate_and_restore_vault_zip(
 #[tauri::command]
 fn reveal_in_explorer(root_path: String, relative_path: String) -> Result<(), String> {
     let clean = fs_vault::normalize_rel_path(&relative_path)?;
-    let notes_dir = PathBuf::from(&root_path).join(fs_vault::NOTES_DIR);
-    let target = if clean.is_empty() {
-        notes_dir.clone()
+    let vault_root = PathBuf::from(&root_path);
+    let target = if clean.starts_with(".assets/") {
+        fs_vault::safe_resolve_under(&vault_root, &clean)?
     } else {
-        notes_dir.join(&clean)
+        let notes_dir = vault_root.join(fs_vault::NOTES_DIR);
+        if clean.is_empty() {
+            notes_dir.clone()
+        } else {
+            fs_vault::safe_resolve_under(&notes_dir, &clean)?
+        }
     };
     if !target.exists() {
         return Err(format!("目标文件或目录不存在: {}", target.display()));
@@ -605,6 +966,28 @@ fn reveal_in_explorer(root_path: String, relative_path: String) -> Result<(), St
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let ts = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let location = info
+            .location()
+            .map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()))
+            .unwrap_or_else(|| "unknown".to_string());
+        let line = format!("[{}] PANIC at {}: {}\n", ts, location, info);
+        let log_path = std::env::temp_dir().join("sedge-crash.log");
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(log_path)
+        {
+            let _ = f.write_all(line.as_bytes());
+        }
+        default_hook(info);
+    }));
+
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(VaultWatcherState::default())
@@ -682,6 +1065,17 @@ pub fn run() {
                     });
                 }
 
+                // Windows：使用 window-vibrancy apply_acrylic（SetWindowCompositionAttribute）
+                // 避免 Windows 11 DWMWA_SYSTEMBACKDROP_TYPE 在窗口失焦时自动退化为纯色
+                #[cfg(target_os = "windows")]
+                {
+                    let is_dark = win
+                        .theme()
+                        .map(|t| matches!(t, tauri::Theme::Dark))
+                        .unwrap_or(false);
+                    apply_windows_acrylic(&win, is_dark);
+                }
+
                 // macOS：显式挂载原生 NSVisualEffectMaterialSidebar 毛玻璃材质，避免窗口呈纯透明
                 #[cfg(target_os = "macos")]
                 {
@@ -722,6 +1116,8 @@ pub fn run() {
             get_default_workspace_path,
             get_app_behavior_settings,
             set_app_behavior_settings,
+            set_window_vibrancy_theme,
+            list_system_fonts,
             get_auto_launch_enabled,
             set_auto_launch_enabled,
             open_or_init_workspace,
@@ -749,12 +1145,18 @@ pub fn run() {
             read_asset_data_url,
             list_assets,
             delete_assets,
-            read_local_file_as_asset,
+            pick_and_read_asset_files,
             create_snapshot,
             list_snapshots,
             restore_snapshot,
             delete_snapshot,
             export_vault_zip,
+            write_exported_text_file,
+            save_doc_version,
+            list_doc_versions,
+            read_doc_version,
+            delete_doc_version,
+            clear_all_doc_versions,
             validate_and_restore_vault_zip,
             reveal_in_explorer,
         ])

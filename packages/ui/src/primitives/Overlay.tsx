@@ -16,6 +16,8 @@ export const DialogClose = DialogPrimitive.Close;
 
 export function DialogContent({
   className,
+  overlayClassName,
+  style,
   children,
   title,
   description,
@@ -23,6 +25,8 @@ export function DialogContent({
   hideClose,
 }: {
   className?: string;
+  overlayClassName?: string;
+  style?: React.CSSProperties;
   children: React.ReactNode;
   title?: string;
   description?: string;
@@ -31,12 +35,18 @@ export function DialogContent({
 }) {
   return (
     <DialogPrimitive.Portal>
-      <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/35 backdrop-blur-[2px]" />
+      <DialogPrimitive.Overlay
+        className={cn(
+          'fixed inset-0 z-50 bg-black/35 backdrop-blur-[2px] motion-safe:transition-opacity motion-safe:duration-150',
+          overlayClassName
+        )}
+      />
       <DialogPrimitive.Content
+        style={style}
         className={cn(
           'fixed left-1/2 top-1/2 z-50 w-full max-w-lg -translate-x-1/2 -translate-y-1/2',
           'rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-5 text-[var(--fg-primary)] shadow-[var(--shadow-xl)]',
-          'focus:outline-none',
+          'motion-safe:transition-all motion-safe:duration-150 focus:outline-none',
           className
         )}
       >
@@ -97,7 +107,7 @@ export function DropdownMenuContent({
       <DropdownMenuPrimitive.Content
         sideOffset={sideOffset}
         className={cn(
-          'z-50 min-w-[180px] rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1 text-[0.8125rem] text-[var(--fg-primary)] shadow-[var(--shadow-md)]',
+          'z-50 min-w-[180px] rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1 text-[0.8125rem] text-[var(--fg-primary)] shadow-[var(--shadow-md)] motion-safe:transition-opacity motion-safe:duration-120',
           className
         )}
         {...props}
