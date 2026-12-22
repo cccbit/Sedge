@@ -13,6 +13,7 @@ import {
   AlertTriangle,
   ChevronDown,
   ChevronRight,
+  ExternalLink,
   FileText,
   Flame,
   Info,
@@ -20,6 +21,8 @@ import {
   MessageSquareText,
   Sparkles,
   Sigma,
+  Table2,
+  Trash2,
 } from 'lucide-react';
 import { DocEmojiView, EmojiPickerPopover } from '../EmojiPickerPopover';
 import { RichDocColorSchemeContext } from './context';
@@ -51,6 +54,7 @@ const BLOCK_ID_TYPES = [
   'sedgeImage',
   'sedgeVideo',
   'sedgeFile',
+  'databaseEmbed',
   'table',
   'horizontalRule',
 ];
@@ -685,5 +689,122 @@ export const DocRefNode = Node.create<DocRefNodeOptions>({
 
   addNodeView() {
     return ReactNodeViewRenderer(DocRefNodeView);
+  },
+});
+
+/* ============================================================================
+   6. DatabaseEmbedNode 内嵌数据库块节点
+   ============================================================================ */
+export interface DatabaseEmbedNodeOptions {
+  onOpenLink?: (targetPath: string) => void;
+  renderEmbeddedDatabase?: (params: {
+    targetPath: string;
+    label: string;
+    onOpenFull: () => void;
+  }) => React.ReactNode;
+}
+
+function DatabaseEmbedNodeView({ node, extension, deleteNode }: NodeViewProps) {
+  const targetPath = String(node.attrs.targetPath ?? '');
+  const label = String(node.attrs.label ?? (targetPath.split('/').pop() || '数据库'));
+  const height = Number(node.attrs.height ?? 380);
+  const opts = extension.options as DatabaseEmbedNodeOptions;
+
+  const handleOpenFull = () => {
+    if (targetPath) opts.onOpenLink?.(targetPath);
+  };
+
+  return (
+    <NodeViewWrapper
+      as="div"
+      contentEditable={false}
+      className="my-4 overflow-hidden rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] shadow-xs"
+    >
+      <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-app)]/70 px-3 py-1.5 text-xs">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <Table2 className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+          <span className="truncate font-medium text-[var(--fg-primary)]">{label}</span>
+          <span className="truncate text-[10.5px] text-[var(--fg-muted)]">{targetPath}</span>
+        </div>
+        <div className="flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            onClick={handleOpenFull}
+            title="在新标签页打开完整数据库"
+            className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
+          >
+            <ExternalLink className="h-3 w-3 text-[var(--sidebar-icon)]" />
+            打开
+          </button>
+          <button
+            type="button"
+            onClick={() => deleteNode()}
+            title="移除嵌入（不会删除原数据库文件）"
+            className="rounded-md p-1 text-[var(--fg-muted)] hover:bg-red-500/10 hover:text-red-500 cursor-pointer"
+          >
+            <Trash2 className="h-3 w-3" />
+          </button>
+        </div>
+      </div>
+
+      <div
+        className="relative flex w-full flex-col overflow-hidden"
+        style={{ height: `${Math.max(220, Math.min(720, height))}px` }}
+      >
+        {opts.renderEmbeddedDatabase ? (
+          opts.renderEmbeddedDatabase({
+            targetPath,
+            label,
+            onOpenFull: handleOpenFull,
+          })
+        ) : (
+          <div className="flex flex-1 flex-col items-center justify-center gap-2 text-xs text-[var(--fg-muted)]">
+            <Table2 className="h-6 w-6 opacity-50" />
+            <span>{label}</span>
+            <button
+              type="button"
+              onClick={handleOpenFull}
+              className="rounded-md border border-[var(--border-subtle)] px-2.5 py-1 text-[11px] text-[var(--fg-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+            >
+              点击打开数据库
+            </button>
+          </div>
+        )}
+      </div>
+    </NodeViewWrapper>
+  );
+}
+
+export const DatabaseEmbedNode = Node.create<DatabaseEmbedNodeOptions>({
+  name: 'databaseEmbed',
+  group: 'block',
+  atom: true,
+  draggable: true,
+
+  addOptions() {
+    return {
+      onOpenLink: undefined,
+      renderEmbeddedDatabase: undefined,
+    };
+  },
+
+  addAttributes() {
+    return {
+      targetPath: { default: '' },
+      label: { default: '' },
+      height: { default: 380 },
+    };
+  },
+
+  parseHTML() {
+    return [{ tag: 'div[data-sedge-db-embed]' }];
+  },
+
+  renderHTML({ HTMLAttributes }) {
+    return ['div', mergeAttributes(HTMLAttributes, { 'data-sedge-db-embed': '' })];
+  },
+
+  addNodeView() {
+    return ReactNodeViewRenderer(DatabaseEmbedNodeView);
   },
 });

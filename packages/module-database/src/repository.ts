@@ -45,6 +45,11 @@ export const COLUMN_TYPE_LABELS: Record<DatabaseColumnType, string> = {
   date: '日期',
   checkbox: '复选框',
   url: '链接',
+  email: '邮箱',
+  phone: '电话',
+  rating: '评分',
+  created_time: '创建时间',
+  updated_time: '更新时间',
   attachment: '附件',
   relation: '关联文档',
 };
@@ -102,6 +107,20 @@ export function createEmptyDatabaseBundle(title = '未命名数据库'): Databas
   };
 }
 
+const VALID_AGGREGATIONS: readonly AggregationType[] = [
+  'none',
+  'count',
+  'count_all',
+  'count_empty',
+  'percent_filled',
+  'sum',
+  'avg',
+  'min',
+  'max',
+  'checked_count',
+  'checked_percent',
+];
+
 function normalizeColumn(raw: Record<string, unknown>): DatabaseColumn {
   const typeRaw = typeof raw.type === 'string' ? raw.type : 'text';
   const validTypes: DatabaseColumnType[] = [
@@ -114,6 +133,11 @@ function normalizeColumn(raw: Record<string, unknown>): DatabaseColumn {
     'date',
     'checkbox',
     'url',
+    'email',
+    'phone',
+    'rating',
+    'created_time',
+    'updated_time',
     'attachment',
     'relation',
   ];
@@ -146,13 +170,17 @@ function normalizeColumn(raw: Record<string, unknown>): DatabaseColumn {
     width: typeof raw.width === 'number' && raw.width >= 80 ? raw.width : 160,
     options,
     aggregation:
-      raw.aggregation === 'count' ||
-      raw.aggregation === 'sum' ||
-      raw.aggregation === 'avg' ||
-      raw.aggregation === 'min' ||
-      raw.aggregation === 'max'
-        ? raw.aggregation
+      typeof raw.aggregation === 'string' &&
+      VALID_AGGREGATIONS.includes(raw.aggregation as AggregationType)
+        ? (raw.aggregation as AggregationType)
         : 'none',
+    numberFormat:
+      raw.numberFormat === 'comma' ||
+      raw.numberFormat === 'cny' ||
+      raw.numberFormat === 'usd' ||
+      raw.numberFormat === 'percent'
+        ? raw.numberFormat
+        : 'plain',
   };
 }
 
@@ -193,16 +221,30 @@ export function parseDatabaseBundle(
             id: typeof v.id === 'string' && v.id ? v.id : `v_${idx + 1}`,
             name: typeof v.name === 'string' && v.name ? v.name : `视图 ${idx + 1}`,
             type:
-              v.type === 'kanban' || v.type === 'gallery' || v.type === 'table'
+              v.type === 'kanban' ||
+              v.type === 'gallery' ||
+              v.type === 'table' ||
+              v.type === 'calendar' ||
+              v.type === 'list'
                 ? v.type
                 : 'table',
             groupByColumnId:
               typeof v.groupByColumnId === 'string' ? v.groupByColumnId : undefined,
+            dateColumnId:
+              typeof v.dateColumnId === 'string' ? v.dateColumnId : undefined,
             hiddenColumnIds: Array.isArray(v.hiddenColumnIds)
               ? (v.hiddenColumnIds as string[])
               : [],
             filters: Array.isArray(v.filters) ? (v.filters as FilterCondition[]) : [],
+            filterMatchMode: v.filterMatchMode === 'or' ? 'or' : 'and',
             sorts: Array.isArray(v.sorts) ? (v.sorts as SortRule[]) : [],
+            wrapCells: v.wrapCells === true,
+            hideEmptyGroups: v.hideEmptyGroups === true,
+            galleryCoverColumnId:
+              typeof v.galleryCoverColumnId === 'string' ? v.galleryCoverColumnId : undefined,
+            galleryCoverFit: v.galleryCoverFit === 'contain' ? 'contain' : 'cover',
+            galleryCardSize:
+              v.galleryCardSize === 'sm' || v.galleryCardSize === 'lg' ? v.galleryCardSize : 'md',
           }))
         : [{ id: 'v_table', name: '全部记录', type: 'table' }];
 
@@ -213,6 +255,7 @@ export function parseDatabaseBundle(
       id: typeof r.id === 'string' && r.id ? r.id : createUlid('rec'),
       createdAt: typeof r.createdAt === 'number' ? r.createdAt : undefined,
       updatedAt: typeof r.updatedAt === 'number' ? r.updatedAt : undefined,
+      note: typeof r.note === 'string' ? r.note : undefined,
       values:
         r.values && typeof r.values === 'object'
           ? { ...(r.values as Record<string, CellValue>) }
@@ -245,6 +288,8 @@ export function parseDatabaseBundle(
             typeof rawSchema.title === 'string' && rawSchema.title.trim()
               ? rawSchema.title
               : fallbackTitle,
+          icon: typeof rawSchema.icon === 'string' ? rawSchema.icon : undefined,
+          description: typeof rawSchema.description === 'string' ? rawSchema.description : undefined,
           updatedAt:
             typeof rawSchema.updatedAt === 'string'
               ? rawSchema.updatedAt
@@ -283,9 +328,34 @@ export function resolveOptionLabel(col: DatabaseColumn, value: unknown): string 
   return found ? found.label : value;
 }
 
+export function formatNumberDisplay(
+  value: number,
+  format: DatabaseColumn['numberFormat'] = 'plain'
+): string {
+  if (!Number.isFinite(value)) return '';
+  switch (format) {
+    case 'comma':
+      return value.toLocaleString('zh-CN');
+    case 'cny':
+      return `¥${value.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    case 'usd':
+      return `$${value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    case 'percent':
+      return `${Number((value * 100).toFixed(2))}%`;
+    default:
+      return String(value);
+  }
+}
+
 export function formatCellToString(col: DatabaseColumn, val: CellValue): string {
   if (val === null || val === undefined) return '';
   if (col.type === 'checkbox') return val ? 'true' : 'false';
+  if (col.type === 'number' && typeof val === 'number') {
+    return formatNumberDisplay(val, col.numberFormat);
+  }
+  if (col.type === 'rating' && typeof val === 'number') {
+    return `${val} ★`;
+  }
   if (col.type === 'select' || col.type === 'status') {
     return resolveOptionLabel(col, val);
   }
@@ -412,7 +482,12 @@ export class JsonlDatabaseRepository implements DatabaseStorageRepository {
     }
 
     if (params.filters && params.filters.length > 0) {
-      list = list.filter((rec) => params.filters!.every((f) => matchesFilter(rec, f, colMap)));
+      const isOr = params.filterMatchMode === 'or';
+      list = list.filter((rec) =>
+        isOr
+          ? params.filters!.some((f) => matchesFilter(rec, f, colMap))
+          : params.filters!.every((f) => matchesFilter(rec, f, colMap))
+      );
     }
 
     if (params.sorts && params.sorts.length > 0) {
@@ -505,6 +580,79 @@ export class JsonlDatabaseRepository implements DatabaseStorageRepository {
     return this.bundle;
   }
 
+  deleteRecords(recordIds: ReadonlySet<string>): DatabaseBundle {
+    this.bundle = {
+      ...this.bundle,
+      records: this.bundle.records.filter((r) => !recordIds.has(r.id)),
+    };
+    return this.bundle;
+  }
+
+  insertRecordAt(
+    index: number,
+    initialValues: Record<string, CellValue> = {}
+  ): { bundle: DatabaseBundle; record: DatabaseRecord } {
+    const now = Date.now();
+    const record: DatabaseRecord = {
+      id: createUlid('rec'),
+      createdAt: now,
+      updatedAt: now,
+      values: { ...initialValues },
+    };
+    const next = [...this.bundle.records];
+    const clamped = Math.max(0, Math.min(next.length, index));
+    next.splice(clamped, 0, record);
+    this.bundle = { ...this.bundle, records: next };
+    return { bundle: this.bundle, record };
+  }
+
+  updateRecordNote(recordId: string, note: string): DatabaseBundle {
+    const now = Date.now();
+    this.bundle = {
+      ...this.bundle,
+      records: this.bundle.records.map((r) =>
+        r.id === recordId ? { ...r, updatedAt: now, note } : r
+      ),
+    };
+    return this.bundle;
+  }
+
+  duplicateRecord(recordId: string): { bundle: DatabaseBundle; record: DatabaseRecord | null } {
+    const idx = this.bundle.records.findIndex((r) => r.id === recordId);
+    if (idx === -1) return { bundle: this.bundle, record: null };
+    const source = this.bundle.records[idx]!;
+    const copiedValues: Record<string, CellValue> = {};
+    for (const [k, v] of Object.entries(source.values)) {
+      copiedValues[k] = Array.isArray(v) ? [...v] : v;
+    }
+    const inserted = this.insertRecordAt(idx + 1, copiedValues);
+    if (source.note) {
+      return {
+        bundle: this.updateRecordNote(inserted.record.id, source.note),
+        record: inserted.record,
+      };
+    }
+    return inserted;
+  }
+
+  updateOptionColor(
+    columnId: string,
+    optionId: string,
+    color: PillColorToken
+  ): DatabaseBundle {
+    return this.updateSchema((schema) => ({
+      ...schema,
+      columns: schema.columns.map((col) =>
+        col.id === columnId && col.options
+          ? {
+              ...col,
+              options: col.options.map((o) => (o.id === optionId ? { ...o, color } : o)),
+            }
+          : col
+      ),
+    }));
+  }
+
   updateSchema(updater: (schema: DatabaseSchemaV1) => DatabaseSchemaV1): DatabaseBundle {
     this.bundle = {
       ...this.bundle,
@@ -540,12 +688,38 @@ export class JsonlDatabaseRepository implements DatabaseStorageRepository {
     const agg = explicitType ?? col.aggregation ?? (col.type === 'number' ? 'sum' : 'none');
     if (agg === 'none') return null;
 
+    if (agg === 'count_all') {
+      return `总数 ${records.length}`;
+    }
+
+    const isFilled = (v: CellValue) =>
+      Array.isArray(v) ? v.length > 0 : v !== null && v !== undefined && String(v).trim() !== '';
+
     if (agg === 'count') {
-      const filled = records.filter((r) => {
-        const v = r.values[columnId];
-        return Array.isArray(v) ? v.length > 0 : v !== null && v !== undefined && String(v) !== '';
-      }).length;
-      return `计数 ${filled}`;
+      const filled = records.filter((r) => isFilled(r.values[columnId])).length;
+      return `非空 ${filled}`;
+    }
+
+    if (agg === 'count_empty') {
+      const empty = records.filter((r) => !isFilled(r.values[columnId])).length;
+      return `为空 ${empty}`;
+    }
+
+    if (agg === 'percent_filled') {
+      if (records.length === 0) return '0%';
+      const filled = records.filter((r) => isFilled(r.values[columnId])).length;
+      return `填充 ${Math.round((filled / records.length) * 100)}%`;
+    }
+
+    if (agg === 'checked_count') {
+      const checked = records.filter((r) => Boolean(r.values[columnId])).length;
+      return `已选 ${checked}`;
+    }
+
+    if (agg === 'checked_percent') {
+      if (records.length === 0) return '0%';
+      const checked = records.filter((r) => Boolean(r.values[columnId])).length;
+      return `完成 ${Math.round((checked / records.length) * 100)}%`;
     }
 
     const nums: number[] = [];

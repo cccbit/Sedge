@@ -10,8 +10,15 @@ export type DatabaseColumnType =
   | 'date'
   | 'checkbox'
   | 'url'
+  | 'email'
+  | 'phone'
+  | 'rating'
+  | 'created_time'
+  | 'updated_time'
   | 'attachment'
   | 'relation';
+
+export type NumberFormatType = 'plain' | 'comma' | 'cny' | 'usd' | 'percent';
 
 export type PillColorToken =
   | 'slate'
@@ -29,7 +36,18 @@ export interface SelectOption {
   color: PillColorToken;
 }
 
-export type AggregationType = 'none' | 'count' | 'sum' | 'avg' | 'min' | 'max';
+export type AggregationType =
+  | 'none'
+  | 'count'
+  | 'count_all'
+  | 'count_empty'
+  | 'percent_filled'
+  | 'sum'
+  | 'avg'
+  | 'min'
+  | 'max'
+  | 'checked_count'
+  | 'checked_percent';
 
 export interface DatabaseColumn {
   id: string;
@@ -38,9 +56,10 @@ export interface DatabaseColumn {
   width?: number;
   options?: SelectOption[];
   aggregation?: AggregationType;
+  numberFormat?: NumberFormatType;
 }
 
-export type DatabaseViewType = 'table' | 'kanban' | 'gallery';
+export type DatabaseViewType = 'table' | 'kanban' | 'gallery' | 'calendar' | 'list';
 
 export type FilterOperator =
   | 'contains'
@@ -68,15 +87,24 @@ export interface DatabaseView {
   name: string;
   type: DatabaseViewType;
   groupByColumnId?: string;
+  dateColumnId?: string;
   hiddenColumnIds?: string[];
   filters?: FilterCondition[];
+  filterMatchMode?: 'and' | 'or';
   sorts?: SortRule[];
+  wrapCells?: boolean;
+  hideEmptyGroups?: boolean;
+  galleryCoverColumnId?: string;
+  galleryCoverFit?: 'cover' | 'contain';
+  galleryCardSize?: 'sm' | 'md' | 'lg';
 }
 
 export interface DatabaseSchemaV1 {
   format: 'sedge-database-schema';
   schemaVersion: number;
   title: string;
+  icon?: string;
+  description?: string;
   updatedAt: string;
   columns: DatabaseColumn[];
   views: DatabaseView[];
@@ -95,6 +123,7 @@ export interface DatabaseRecord {
   id: string;
   createdAt?: number;
   updatedAt?: number;
+  note?: string;
   values: Record<string, CellValue>;
 }
 
@@ -112,6 +141,7 @@ export interface ParsedDatabaseResult {
 export interface QueryRecordsParams {
   search?: string;
   filters?: readonly FilterCondition[];
+  filterMatchMode?: 'and' | 'or';
   sorts?: readonly SortRule[];
   offset?: number;
   limit?: number;

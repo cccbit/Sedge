@@ -17,8 +17,10 @@ export const PILL_COLORS: PillColorToken[] = [
 
 export const GalleryCoverImage: React.FC<{
   assetPath: string;
+  fit?: 'cover' | 'contain';
+  heightClass?: string;
   resolveAssetUrl?: (subPath: string) => Promise<string | null>;
-}> = ({ assetPath, resolveAssetUrl }) => {
+}> = ({ assetPath, fit = 'cover', heightClass = 'h-32', resolveAssetUrl }) => {
   const [url, setUrl] = useState<string>('');
   useEffect(() => {
     let active = true;
@@ -41,13 +43,19 @@ export const GalleryCoverImage: React.FC<{
 
   if (!url) {
     return (
-      <div className="flex h-28 w-full items-center justify-center rounded-lg bg-[var(--bg-muted)] text-[11px] text-[var(--fg-muted)]">
+      <div className={`flex ${heightClass} w-full items-center justify-center rounded-lg bg-[var(--bg-muted)] text-[11px] text-[var(--fg-muted)]`}>
         <Paperclip className="mr-1 h-3.5 w-3.5" />
         附件预览
       </div>
     );
   }
-  return <img src={url} alt="" className="h-28 w-full rounded-lg object-cover" />;
+  return (
+    <img
+      src={url}
+      alt=""
+      className={`${heightClass} w-full rounded-lg ${fit === 'contain' ? 'bg-[var(--bg-muted)]/50 object-contain' : 'object-cover'}`}
+    />
+  );
 };
 
 export const KanbanDraggableCard: React.FC<{

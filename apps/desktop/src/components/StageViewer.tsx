@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { toast } from 'sonner';
 import {
@@ -55,7 +55,12 @@ import {
   loadUiTypographySettings,
   type DocOutlinePositionId,
 } from './SettingsPage';
-import { exportMarkdownWithDialog, isTauriRuntime, revealNodeInExplorer } from '../platform/tauri-adapter';
+import {
+  exportCsvWithDialog,
+  exportMarkdownWithDialog,
+  isTauriRuntime,
+  revealNodeInExplorer,
+} from '../platform/tauri-adapter';
 import { getPlatformAdapter } from '../platform';
 import { DocumentInfoDrawer } from './DocumentInfoDrawer';
 import { VersionHistoryDrawer } from './VersionHistoryDrawer';
@@ -79,6 +84,121 @@ const LazyMindmapEditor = lazy(() =>
 const LazyDatabaseEditor = lazy(() =>
   import('@sedge/module-database').then((m) => ({ default: m.DatabaseEditor }))
 );
+
+interface EmbeddedDatabaseFrameProps {
+  readonly rootPath: string | null;
+  readonly targetPath: string;
+  readonly colorScheme: 'light' | 'dark';
+  readonly linkSuggestions: readonly {
+    readonly relativePath: string;
+    readonly title: string;
+    readonly contentKind?: string;
+  }[];
+  readonly onOpenLink: (path: string) => void;
+  readonly resolveAssetUrl: (assetSubPath: string) => Promise<string | null>;
+  readonly onOpenAssetPicker?: (onSelect: (assetSubPath: string, fileName: string) => void) => void;
+}
+
+const EmbeddedDatabaseFrame: React.FC<EmbeddedDatabaseFrameProps> = ({
+  rootPath,
+  targetPath,
+  colorScheme,
+  linkSuggestions,
+  onOpenLink,
+  resolveAssetUrl,
+  onOpenAssetPicker,
+}) => {
+  const openContent = useWorkspaceStore((s) => s.documentContents[targetPath]);
+  const openRevision = useWorkspaceStore((s) => s.contentRevisions[targetPath] ?? 0);
+  const updateDocumentDraft = useWorkspaceStore((s) => s.updateDocumentDraft);
+
+  const [diskContent, setDiskContent] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const saveTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (openContent !== undefined || !rootPath || !targetPath) return;
+    let active = true;
+    setLoadError(null);
+    void getPlatformAdapter()
+      .readDocumentText(rootPath, targetPath)
+      .then((text) => {
+        if (active) setDiskContent(text);
+      })
+      .catch((err) => {
+        if (active) setLoadError(`加载数据库失败：${String(err)}`);
+      });
+    return () => {
+      active = false;
+    };
+  }, [openContent, rootPath, targetPath]);
+
+  useEffect(() => {
+    return () => {
+      if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current);
+    };
+  }, []);
+
+  const effectiveContent = openContent !== undefined ? openContent : diskContent;
+
+  const handleChange = useCallback(
+    (nextJson: string) => {
+      if (openContent !== undefined) {
+        updateDocumentDraft(targetPath, nextJson);
+        return;
+      }
+      setDiskContent(nextJson);
+      if (!rootPath) return;
+      if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = window.setTimeout(() => {
+        void getPlatformAdapter()
+          .writeDocumentText(rootPath, targetPath, nextJson)
+          .catch((err) => toast.error(`保存内嵌数据库失败：${String(err)}`));
+      }, 400);
+    },
+    [openContent, rootPath, targetPath, updateDocumentDraft]
+  );
+
+  if (loadError) {
+    return (
+      <div className="flex flex-1 items-center justify-center p-4 text-xs text-[var(--fg-muted)]">
+        {loadError}
+      </div>
+    );
+  }
+  if (effectiveContent === null) {
+    return (
+      <div className="flex flex-1 items-center justify-center p-4 text-xs text-[var(--fg-muted)]">
+        正在加载数据库…
+      </div>
+    );
+  }
+
+  return (
+    <Suspense fallback={<div className="flex-1" />}>
+      <LazyDatabaseEditor
+        relativePath={targetPath}
+        rawContent={effectiveContent}
+        contentRevision={openRevision}
+        colorScheme={colorScheme}
+        linkSuggestions={linkSuggestions}
+        onChange={handleChange}
+        onOpenLink={onOpenLink}
+        resolveAssetUrl={resolveAssetUrl}
+        onRevealAsset={
+          isTauriRuntime() && rootPath
+            ? (subPath) => {
+                void revealNodeInExplorer(rootPath, `.assets/${subPath}`).catch((err) =>
+                  toast.error(`打开附件位置失败：${String(err)}`)
+                );
+              }
+            : undefined
+        }
+        onOpenAssetPicker={onOpenAssetPicker}
+      />
+    </Suspense>
+  );
+};
 
 export interface StageViewerProps {
   readonly relativePath: string;
@@ -1065,6 +1185,17 @@ export function StageViewer({
                       : undefined
                   }
                   onOpenAssetPicker={onOpenAssetPicker}
+                  renderEmbeddedDatabase={({ targetPath: dbPath }) => (
+                    <EmbeddedDatabaseFrame
+                      rootPath={rootPath}
+                      targetPath={dbPath}
+                      colorScheme={resolvedTheme.effectiveColorScheme}
+                      linkSuggestions={linkSuggestions}
+                      onOpenLink={handleOpenLink}
+                      resolveAssetUrl={resolveAssetUrl}
+                      onOpenAssetPicker={onOpenAssetPicker}
+                    />
+                  )}
                   onRequestConvertToMarkdown={(json) => void handleRequestConvertDocToMd(json)}
                   onOutlineAnchorChange={setOutlineAnchorTop}
                   createdAtMs={currentNode?.createdAtMs}
@@ -1122,6 +1253,30 @@ export function StageViewer({
               onChange={(nextJson) => updateDocumentDraft(relativePath, nextJson)}
               onOpenLink={handleOpenLink}
               resolveAssetUrl={resolveAssetUrl}
+              onRevealAsset={
+                isTauriRuntime() && rootPath
+                  ? (subPath) => {
+                      void revealNodeInExplorer(rootPath, `.assets/${subPath}`).catch((err) =>
+                        toast.error(`打开附件位置失败：${String(err)}`)
+                      );
+                    }
+                  : undefined
+              }
+              onExportCsv={
+                isTauriRuntime()
+                  ? async (defaultFileName, csvText) => {
+                      try {
+                        const savedPath = await exportCsvWithDialog(defaultFileName, csvText);
+                        if (!savedPath) return false;
+                        toast.success(`已导出至：${savedPath}`);
+                        return true;
+                      } catch (err) {
+                        toast.error(`导出 CSV 失败：${String(err)}`);
+                        return false;
+                      }
+                    }
+                  : undefined
+              }
               onOpenAssetPicker={onOpenAssetPicker}
             />
           </Suspense>

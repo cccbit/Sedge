@@ -118,6 +118,22 @@ export async function exportMarkdownWithDialog(
   });
 }
 
+export async function exportCsvWithDialog(
+  defaultFileName: string,
+  content: string
+): Promise<string | null> {
+  const selected = await saveDialog({
+    title: '导出为 CSV',
+    defaultPath: defaultFileName,
+    filters: [{ name: 'CSV 文件', extensions: ['csv'] }],
+  });
+  if (typeof selected !== 'string' || !selected) return null;
+  return invoke<string>('write_exported_text_file', {
+    targetPath: selected,
+    content,
+  });
+}
+
 export async function setAppBehaviorSettings(settings: {
   closeBehavior: 'tray' | 'quit';
   startMinimizedToTray: boolean;

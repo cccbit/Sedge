@@ -37,6 +37,7 @@ import {
   Code,
   Code2,
   Copy,
+  Database,
   FileOutput,
   FileVideo,
   GripVertical,
@@ -87,6 +88,7 @@ import {
 import type { LinkSuggestionItem } from '@sedge/shared-types';
 import {
   CalloutNode,
+  DatabaseEmbedNode,
   DetailsBlockNode,
   DocRefNode,
   HighlightBlockNode,
@@ -143,6 +145,12 @@ export interface RichDocumentEditorProps {
   readonly findReplaceRequest?: { mode: 'find' | 'replace'; token: number } | null;
   /** 外部请求插入本地视频或文件 */
   readonly insertMediaRequest?: { kind: 'video' | 'file'; token: number } | null;
+  /** 渲染嵌入在正文中的数据库节点 */
+  readonly renderEmbeddedDatabase?: (params: {
+    targetPath: string;
+    label: string;
+    onOpenFull: () => void;
+  }) => React.ReactNode;
 }
 
 interface SlashCommandItem {
@@ -414,6 +422,7 @@ export function RichDocumentEditor({
   titleStyleOverride,
   findReplaceRequest,
   insertMediaRequest,
+  renderEmbeddedDatabase,
 }: RichDocumentEditorProps) {
   const title = useMemo(
     () => documentTitle ?? stripContentExtension(relativePath.split('/').pop() ?? relativePath),
@@ -474,6 +483,8 @@ export function RichDocumentEditor({
   const [mathDialogOpen, setMathDialogOpen] = useState(false);
   const [mathInputValue, setMathInputValue] = useState('');
   const mathInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const [dbPickerOpen, setDbPickerOpen] = useState(false);
+  const [dbPickerQuery, setDbPickerQuery] = useState('');
   const [hoveredBlock, setHoveredBlock] = useState<HoveredBlockState | null>(null);
   const [blockMenuOpen, setBlockMenuOpen] = useState(false);
   const [blockHandleHovered, setBlockHandleHovered] = useState(false);
@@ -603,6 +614,7 @@ export function RichDocumentEditor({
     resolveAssetUrl,
     onRevealAsset,
     onOpenAssetPicker,
+    renderEmbeddedDatabase,
   });
   callbacksRef.current = {
     relativePath,
@@ -618,6 +630,7 @@ export function RichDocumentEditor({
     resolveAssetUrl,
     onRevealAsset,
     onOpenAssetPicker,
+    renderEmbeddedDatabase,
   };
 
   // 上报标题行中心相对编辑区顶部的垂直位置，使展开/收起大纲图标始终重合在同一位置
@@ -1025,6 +1038,11 @@ export function RichDocumentEditor({
         }),
         DocRefNode.configure({
           onOpenLink: (target) => callbacksRef.current.onOpenLink(target),
+        }),
+        DatabaseEmbedNode.configure({
+          onOpenLink: (target) => callbacksRef.current.onOpenLink(target),
+          renderEmbeddedDatabase: (params) =>
+            callbacksRef.current.renderEmbeddedDatabase?.(params),
         }),
         FindHighlightExtension,
       ],
@@ -1815,6 +1833,18 @@ export function RichDocumentEditor({
           setMathInputValue('');
           setMathDialogOpen(true);
           requestAnimationFrame(() => mathInputRef.current?.focus());
+        },
+      },
+      {
+        id: 'databaseEmbed',
+        group: 'common',
+        title: '嵌入数据库',
+        keywords: ['database', 'db', 'table', 'embed', '数据库', '嵌入', '多维表'],
+        icon: Database,
+        run: () => {
+          clearTrigger();
+          setDbPickerQuery('');
+          setDbPickerOpen(true);
         },
       },
     ];
@@ -4921,6 +4951,101 @@ function navigateSlashMenuIndex(
       </div>
 
       {/* 数学公式输入弹窗：先输入并实时预览，确认后再插入正文 */}
+      {/* 嵌入数据库选择弹窗 */}
+      {dbPickerOpen && (
+        <div
+          className="fixed inset-0 z-[120] flex items-center justify-center bg-black/35 p-4 backdrop-blur-[2px]"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setDbPickerOpen(false);
+          }}
+        >
+          <div className="w-full max-w-md overflow-hidden rounded-2xl border border-[var(--border-default)] bg-[var(--bg-elevated)] shadow-2xl">
+            <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-4 py-3">
+              <div className="flex items-center gap-2 text-sm font-semibold text-[var(--fg-primary)]">
+                <Database className="h-4 w-4 text-[var(--sidebar-icon)]" />
+                <span>嵌入数据库</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDbPickerOpen(false)}
+                className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--fg-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="p-3">
+              <div className="mb-2 flex items-center gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 focus-within:border-[var(--accent)]">
+                <Search className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                <input
+                  type="text"
+                  autoFocus
+                  value={dbPickerQuery}
+                  onChange={(e) => setDbPickerQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') setDbPickerOpen(false);
+                  }}
+                  placeholder="搜索数据库…"
+                  className="selectable-text min-w-0 flex-1 bg-transparent text-xs text-[var(--fg-primary)] outline-none placeholder:text-[var(--fg-muted)]"
+                />
+              </div>
+              <div className="sedge-scroll max-h-64 space-y-0.5 overflow-y-auto">
+                {(() => {
+                  const kw = dbPickerQuery.trim().toLowerCase();
+                  const dbs = linkSuggestions.filter(
+                    (s) =>
+                      s.contentKind === 'database' &&
+                      (!kw ||
+                        s.title.toLowerCase().includes(kw) ||
+                        s.relativePath.toLowerCase().includes(kw))
+                  );
+                  if (dbs.length === 0) {
+                    return (
+                      <div className="py-6 text-center text-xs text-[var(--fg-muted)]">
+                        {linkSuggestions.some((s) => s.contentKind === 'database')
+                          ? '未找到匹配的数据库'
+                          : '当前知识库暂无数据库，请先在左侧栏新建数据库'}
+                      </div>
+                    );
+                  }
+                  return dbs.map((db) => (
+                    <button
+                      key={db.relativePath}
+                      type="button"
+                      onClick={() => {
+                        editor
+                          ?.chain()
+                          .focus()
+                          .insertContent({
+                            type: 'databaseEmbed',
+                            attrs: {
+                              targetPath: db.relativePath,
+                              label: db.title,
+                              height: 380,
+                            },
+                          })
+                          .run();
+                        setDbPickerOpen(false);
+                      }}
+                      className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                    >
+                      <Database className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-xs font-medium text-[var(--fg-primary)]">
+                          {db.title}
+                        </div>
+                        <div className="truncate text-[10.5px] text-[var(--fg-muted)]">
+                          {db.relativePath}
+                        </div>
+                      </div>
+                    </button>
+                  ));
+                })()}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {mathDialogOpen && (
         <div
           className="fixed inset-0 z-[120] flex items-center justify-center bg-black/35 p-4 backdrop-blur-[2px]"
