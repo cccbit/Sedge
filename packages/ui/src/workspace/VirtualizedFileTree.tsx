@@ -218,12 +218,42 @@ export function VirtualizedFileTree({
     return out;
   }, [nodes, expandedFolders, sortMode]);
 
+  const [rowHeight, setRowHeight] = useState<number>(() => {
+    if (typeof window === 'undefined') return 32;
+    const raw = parseFloat(
+      getComputedStyle(document.documentElement).getPropertyValue('--font-size-ui')
+    );
+    const base = Number.isFinite(raw) ? raw : 16;
+    return Math.max(30, Math.round(base * 2));
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const syncRowHeight = () => {
+      const raw = parseFloat(
+        getComputedStyle(document.documentElement).getPropertyValue('--font-size-ui')
+      );
+      const base = Number.isFinite(raw) ? raw : 16;
+      setRowHeight(Math.max(30, Math.round(base * 2)));
+    };
+    const observer = new MutationObserver(syncRowHeight);
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['style'],
+    });
+    return () => observer.disconnect();
+  }, []);
+
   const rowVirtualizer = useVirtualizer({
     count: flatRows.length,
     getScrollElement: () => scrollRef.current,
-    estimateSize: () => 30,
+    estimateSize: () => rowHeight,
     overscan: 12,
   });
+
+  useEffect(() => {
+    rowVirtualizer.measure();
+  }, [rowHeight, rowVirtualizer]);
 
   const [, setAutoUntitledTick] = useState(0);
   useEffect(() => {
@@ -659,9 +689,9 @@ export function VirtualizedFileTree({
                             onOpenDocument(node);
                           }
                         }}
-                        style={{ paddingLeft: `${8 + depth * 14}px` }}
+                        style={{ paddingLeft: `${8 + depth * 14}px`, height: `${Math.max(28, rowHeight - 2)}px` }}
                         className={cn(
-                          'group flex h-[30px] cursor-pointer items-center gap-1.5 rounded-md pr-2 text-sm transition-colors duration-75 select-none',
+                          'group flex cursor-pointer items-center gap-1.5 rounded-md pr-2 text-sm transition-colors duration-75 select-none',
                           batchMode && selectedPaths?.has(node.relativePath)
                             ? 'bg-[var(--accent-soft)] font-medium text-[var(--fg-primary)]'
                             : isActive

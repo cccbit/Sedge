@@ -5,14 +5,17 @@ import { extractAssetSubPathFromRef } from '@sedge/core';
 import { PILL_COLOR_CLASSES, formatCellToString } from './repository';
 import type { DatabaseColumn, DatabaseRecord, PillColorToken } from './types';
 export const PILL_COLORS: PillColorToken[] = [
-  'blue',
-  'emerald',
-  'amber',
-  'purple',
-  'rose',
-  'indigo',
-  'cyan',
-  'slate',
+  'blue_1',
+  'orange_1',
+  'sky_1',
+  'yellow_1',
+  'teal_1',
+  'red_1',
+  'purple_1',
+  'green_1',
+  'pink_1',
+  'lime_1',
+  'gray_1',
 ];
 
 export const GalleryCoverImage: React.FC<{

@@ -239,6 +239,7 @@ export function createInitialContentForKind(kind: ContentKind, title: string): s
 const AUTO_UNTITLED_STORAGE_KEY = 'sedge:auto-untitled-paths';
 export const AUTO_UNTITLED_CHANGED_EVENT = 'sedge:auto-untitled-changed';
 const AUTO_UNTITLED_SUFFIX_RE = /^(未命名(?:文档|笔记|数据库|画板|导图))\s*\(\d+\)$/;
+const AUTO_UNTITLED_DUP_SUFFIX_RE = /^(未命名(?:文档|笔记|数据库|画板|导图)\s*\(\d+\))\s*\(\d+\)$/;
 
 function safeNormalizeRelativePath(input: string): string {
   try {
@@ -352,8 +353,10 @@ export function moveAutoUntitledPath(oldPath: string, newPath: string): void {
   }
 }
 
-/** 仅对系统自动生成的未命名文档隐藏末尾 (x) 序号；用户手动输入的名称原样显示 */
+/** 隐藏系统自动生成未命名文档的末尾 (x) 序号，以及手动命名为「未命名X (x)」冲突生成的去重后缀 (y) */
 export function formatAutoUntitledDisplayName(name: string, relativePath: string): string {
-  if (!isAutoUntitledPath(relativePath)) return name;
-  return name.replace(AUTO_UNTITLED_SUFFIX_RE, '$1');
+  if (isAutoUntitledPath(relativePath)) {
+    return name.replace(AUTO_UNTITLED_SUFFIX_RE, '$1');
+  }
+  return name.replace(AUTO_UNTITLED_DUP_SUFFIX_RE, '$1');
 }

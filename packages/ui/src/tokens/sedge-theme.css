@@ -242,6 +242,25 @@ textarea,
   font-size: var(--sedge-doc-font-size) !important;
 }
 
+/* 数据库表格单元格：对齐 设置-外观-文档 的正文字体与正文字号（视觉微缩 2px 并带 12px 下限） */
+.sedge-db-cell-content,
+.sedge-db-cell-content input,
+.sedge-db-cell-content textarea,
+.sedge-db-cell-content button,
+.sedge-db-cell-content select {
+  font-family: var(--doc-font-body, var(--font-ui));
+  font-size: max(12px, calc(var(--sedge-doc-font-size, var(--font-size-ui, 16px)) - 2px));
+  font-weight: var(--doc-font-weight-body, 400);
+}
+
+:root[data-doc-font-override="true"] .sedge-db-cell-content,
+:root[data-doc-font-override="true"] .sedge-db-cell-content input,
+:root[data-doc-font-override="true"] .sedge-db-cell-content textarea,
+:root[data-doc-font-override="true"] .sedge-db-cell-content button,
+:root[data-doc-font-override="true"] .sedge-db-cell-content select {
+  font-family: var(--sedge-doc-font-override) !important;
+}
+
 :root[data-doc-line-height] .doc-theme-scope,
 :root[data-doc-line-height] .sedge-cm-host .cm-content {
   line-height: var(--sedge-doc-line-height) !important;

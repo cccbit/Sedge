@@ -24,27 +24,167 @@ export const DEFAULT_STATUS_OPTIONS: SelectOption[] = [
   { id: 'st_done', label: '已完成', color: 'emerald' },
 ];
 
+export interface PillSwatchStyle {
+  readonly token: PillColorToken;
+  readonly bg: string;
+  readonly fg: string;
+  readonly border: string;
+}
+
+/** 4 行 × 11 列标准选项色卡 */
+export const PILL_PALETTE_44: readonly PillSwatchStyle[] = [
+  // Row 1: 极浅柔色
+  { token: 'red_1', bg: '#FDE2E2', fg: '#1F2329', border: '#F8CECE' },
+  { token: 'orange_1', bg: '#FDE8D3', fg: '#1F2329', border: '#F9D8B8' },
+  { token: 'yellow_1', bg: '#FBF0C9', fg: '#1F2329', border: '#F6E3A6' },
+  { token: 'lime_1', bg: '#E4F0B4', fg: '#1F2329', border: '#D4E690' },
+  { token: 'green_1', bg: '#D4F3D5', fg: '#1F2329', border: '#B9E8BA' },
+  { token: 'teal_1', bg: '#C6F2EA', fg: '#1F2329', border: '#A5E7DC' },
+  { token: 'sky_1', bg: '#C8EEFD', fg: '#1F2329', border: '#A5E2FB' },
+  { token: 'blue_1', bg: '#DCE6FE', fg: '#1F2329', border: '#C0D2FD' },
+  { token: 'pink_1', bg: '#FCE0EE', fg: '#1F2329', border: '#F8C6DF' },
+  { token: 'purple_1', bg: '#EBE1FD', fg: '#1F2329', border: '#DAC8FB' },
+  { token: 'gray_1', bg: '#EEEEEF', fg: '#1F2329', border: '#DFDFE2' },
+  // Row 2: 柔和浅色
+  { token: 'red_2', bg: '#FBC4C4', fg: '#1F2329', border: '#F6ADAD' },
+  { token: 'orange_2', bg: '#FCC696', fg: '#1F2329', border: '#F9B275' },
+  { token: 'yellow_2', bg: '#FCE082', fg: '#1F2329', border: '#F7D25E' },
+  { token: 'lime_2', bg: '#C5DF67', fg: '#1F2329', border: '#B3D346' },
+  { token: 'green_2', bg: '#9AE2A2', fg: '#1F2329', border: '#7DD688' },
+  { token: 'teal_2', bg: '#75E6D3', fg: '#1F2329', border: '#52DBC4' },
+  { token: 'sky_2', bg: '#8DD8FA', fg: '#1F2329', border: '#6BCBF7' },
+  { token: 'blue_2', bg: '#B8CEFD', fg: '#1F2329', border: '#99B8FB' },
+  { token: 'pink_2', bg: '#F7BCD9', fg: '#1F2329', border: '#F29EC8' },
+  { token: 'purple_2', bg: '#D5BCFA', fg: '#1F2329', border: '#C29FF7' },
+  { token: 'gray_2', bg: '#DCDDE0', fg: '#1F2329', border: '#CBCBD0' },
+  // Row 3: 鲜明标准色
+  { token: 'red_3', bg: '#F54A45', fg: '#FFFFFF', border: '#F54A45' },
+  { token: 'orange_3', bg: '#EE6C00', fg: '#FFFFFF', border: '#EE6C00' },
+  { token: 'yellow_3', bg: '#D99300', fg: '#FFFFFF', border: '#D99300' },
+  { token: 'lime_3', bg: '#7C9600', fg: '#FFFFFF', border: '#7C9600' },
+  { token: 'green_3', bg: '#33A852', fg: '#FFFFFF', border: '#33A852' },
+  { token: 'teal_3', bg: '#00A88F', fg: '#FFFFFF', border: '#00A88F' },
+  { token: 'sky_3', bg: '#0090C8', fg: '#FFFFFF', border: '#0090C8' },
+  { token: 'blue_3', bg: '#3B74F2', fg: '#FFFFFF', border: '#3B74F2' },
+  { token: 'pink_3', bg: '#DE4899', fg: '#FFFFFF', border: '#DE4899' },
+  { token: 'purple_3', bg: '#9A5CE5', fg: '#FFFFFF', border: '#9A5CE5' },
+  { token: 'gray_3', bg: '#646A73', fg: '#FFFFFF', border: '#646A73' },
+  // Row 4: 深邃沉稳色
+  { token: 'red_4', bg: '#B82822', fg: '#FFFFFF', border: '#B82822' },
+  { token: 'orange_4', bg: '#A84700', fg: '#FFFFFF', border: '#A84700' },
+  { token: 'yellow_4', bg: '#8F5E00', fg: '#FFFFFF', border: '#8F5E00' },
+  { token: 'lime_4', bg: '#586B00', fg: '#FFFFFF', border: '#586B00' },
+  { token: 'green_4', bg: '#1A6E2C', fg: '#FFFFFF', border: '#1A6E2C' },
+  { token: 'teal_4', bg: '#006B5B', fg: '#FFFFFF', border: '#006B5B' },
+  { token: 'sky_4', bg: '#006088', fg: '#FFFFFF', border: '#006088' },
+  { token: 'blue_4', bg: '#0B4ED9', fg: '#FFFFFF', border: '#0B4ED9' },
+  { token: 'pink_4', bg: '#A81E68', fg: '#FFFFFF', border: '#A81E68' },
+  { token: 'purple_4', bg: '#6E22E8', fg: '#FFFFFF', border: '#6E22E8' },
+  { token: 'gray_4', bg: '#373C43', fg: '#FFFFFF', border: '#373C43' },
+];
+
+const PILL_SWATCH_MAP: Record<string, PillSwatchStyle> = Object.fromEntries([
+  ...PILL_PALETTE_44.map((item) => [item.token, item]),
+  // 兼容旧版颜色 token，映射到对应的柔和浅色
+  ['blue', { token: 'blue', bg: '#DCE6FE', fg: '#1F2329', border: '#C0D2FD' }],
+  ['sky', { token: 'sky', bg: '#C8EEFD', fg: '#1F2329', border: '#A5E2FB' }],
+  ['indigo', { token: 'indigo', bg: '#DCE6FE', fg: '#1F2329', border: '#C0D2FD' }],
+  ['emerald', { token: 'emerald', bg: '#D4F3D5', fg: '#1F2329', border: '#B9E8BA' }],
+  ['lime', { token: 'lime', bg: '#E4F0B4', fg: '#1F2329', border: '#D4E690' }],
+  ['teal', { token: 'teal', bg: '#C6F2EA', fg: '#1F2329', border: '#A5E7DC' }],
+  ['cyan', { token: 'cyan', bg: '#C6F2EA', fg: '#1F2329', border: '#A5E7DC' }],
+  ['yellow', { token: 'yellow', bg: '#FBF0C9', fg: '#1F2329', border: '#F6E3A6' }],
+  ['amber', { token: 'amber', bg: '#FBF0C9', fg: '#1F2329', border: '#F6E3A6' }],
+  ['orange', { token: 'orange', bg: '#FDE8D3', fg: '#1F2329', border: '#F9D8B8' }],
+  ['red', { token: 'red', bg: '#FDE2E2', fg: '#1F2329', border: '#F8CECE' }],
+  ['rose', { token: 'rose', bg: '#FCE0EE', fg: '#1F2329', border: '#F8C6DF' }],
+  ['pink', { token: 'pink', bg: '#FCE0EE', fg: '#1F2329', border: '#F8C6DF' }],
+  ['fuchsia', { token: 'fuchsia', bg: '#FCE0EE', fg: '#1F2329', border: '#F8C6DF' }],
+  ['purple', { token: 'purple', bg: '#EBE1FD', fg: '#1F2329', border: '#DAC8FB' }],
+  ['violet', { token: 'violet', bg: '#EBE1FD', fg: '#1F2329', border: '#DAC8FB' }],
+  ['slate', { token: 'slate', bg: '#EEEEEF', fg: '#1F2329', border: '#DFDFE2' }],
+  ['gray', { token: 'gray', bg: '#EEEEEF', fg: '#1F2329', border: '#DFDFE2' }],
+]);
+
+export function getPillSwatchStyle(color?: string): PillSwatchStyle {
+  return (color && PILL_SWATCH_MAP[color]) || PILL_SWATCH_MAP.blue_1!;
+}
+
 export const PILL_COLOR_CLASSES: Record<PillColorToken, string> = {
-  slate: 'bg-slate-500/15 text-slate-700 dark:text-slate-300 border-slate-500/20',
-  blue: 'bg-blue-500/15 text-blue-700 dark:text-blue-300 border-blue-500/20',
-  indigo: 'bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border-indigo-500/20',
-  emerald: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/20',
-  amber: 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/20',
-  rose: 'bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/20',
-  purple: 'bg-purple-500/15 text-purple-700 dark:text-purple-300 border-purple-500/20',
-  cyan: 'bg-cyan-500/15 text-cyan-700 dark:text-cyan-300 border-cyan-500/20',
+  red_1: 'bg-[#FDE2E2] text-[#1F2329] border-[#F8CECE]',
+  orange_1: 'bg-[#FDE8D3] text-[#1F2329] border-[#F9D8B8]',
+  yellow_1: 'bg-[#FBF0C9] text-[#1F2329] border-[#F6E3A6]',
+  lime_1: 'bg-[#E4F0B4] text-[#1F2329] border-[#D4E690]',
+  green_1: 'bg-[#D4F3D5] text-[#1F2329] border-[#B9E8BA]',
+  teal_1: 'bg-[#C6F2EA] text-[#1F2329] border-[#A5E7DC]',
+  sky_1: 'bg-[#C8EEFD] text-[#1F2329] border-[#A5E2FB]',
+  blue_1: 'bg-[#DCE6FE] text-[#1F2329] border-[#C0D2FD]',
+  pink_1: 'bg-[#FCE0EE] text-[#1F2329] border-[#F8C6DF]',
+  purple_1: 'bg-[#EBE1FD] text-[#1F2329] border-[#DAC8FB]',
+  gray_1: 'bg-[#EEEEEF] text-[#1F2329] border-[#DFDFE2]',
+  red_2: 'bg-[#FBC4C4] text-[#1F2329] border-[#F6ADAD]',
+  orange_2: 'bg-[#FCC696] text-[#1F2329] border-[#F9B275]',
+  yellow_2: 'bg-[#FCE082] text-[#1F2329] border-[#F7D25E]',
+  lime_2: 'bg-[#C5DF67] text-[#1F2329] border-[#B3D346]',
+  green_2: 'bg-[#9AE2A2] text-[#1F2329] border-[#7DD688]',
+  teal_2: 'bg-[#75E6D3] text-[#1F2329] border-[#52DBC4]',
+  sky_2: 'bg-[#8DD8FA] text-[#1F2329] border-[#6BCBF7]',
+  blue_2: 'bg-[#B8CEFD] text-[#1F2329] border-[#99B8FB]',
+  pink_2: 'bg-[#F7BCD9] text-[#1F2329] border-[#F29EC8]',
+  purple_2: 'bg-[#D5BCFA] text-[#1F2329] border-[#C29FF7]',
+  gray_2: 'bg-[#DCDDE0] text-[#1F2329] border-[#CBCBD0]',
+  red_3: 'bg-[#F54A45] text-white border-[#F54A45]',
+  orange_3: 'bg-[#EE6C00] text-white border-[#EE6C00]',
+  yellow_3: 'bg-[#D99300] text-white border-[#D99300]',
+  lime_3: 'bg-[#7C9600] text-white border-[#7C9600]',
+  green_3: 'bg-[#33A852] text-white border-[#33A852]',
+  teal_3: 'bg-[#00A88F] text-white border-[#00A88F]',
+  sky_3: 'bg-[#0090C8] text-white border-[#0090C8]',
+  blue_3: 'bg-[#3B74F2] text-white border-[#3B74F2]',
+  pink_3: 'bg-[#DE4899] text-white border-[#DE4899]',
+  purple_3: 'bg-[#9A5CE5] text-white border-[#9A5CE5]',
+  gray_3: 'bg-[#646A73] text-white border-[#646A73]',
+  red_4: 'bg-[#B82822] text-white border-[#B82822]',
+  orange_4: 'bg-[#A84700] text-white border-[#A84700]',
+  yellow_4: 'bg-[#8F5E00] text-white border-[#8F5E00]',
+  lime_4: 'bg-[#586B00] text-white border-[#586B00]',
+  green_4: 'bg-[#1A6E2C] text-white border-[#1A6E2C]',
+  teal_4: 'bg-[#006B5B] text-white border-[#006B5B]',
+  sky_4: 'bg-[#006088] text-white border-[#006088]',
+  blue_4: 'bg-[#0B4ED9] text-white border-[#0B4ED9]',
+  pink_4: 'bg-[#A81E68] text-white border-[#A81E68]',
+  purple_4: 'bg-[#6E22E8] text-white border-[#6E22E8]',
+  gray_4: 'bg-[#373C43] text-white border-[#373C43]',
+  slate: 'bg-[#EEEEEF] text-[#1F2329] border-[#DFDFE2]',
+  gray: 'bg-[#EEEEEF] text-[#1F2329] border-[#DFDFE2]',
+  blue: 'bg-[#DCE6FE] text-[#1F2329] border-[#C0D2FD]',
+  sky: 'bg-[#C8EEFD] text-[#1F2329] border-[#A5E2FB]',
+  indigo: 'bg-[#DCE6FE] text-[#1F2329] border-[#C0D2FD]',
+  emerald: 'bg-[#D4F3D5] text-[#1F2329] border-[#B9E8BA]',
+  lime: 'bg-[#E4F0B4] text-[#1F2329] border-[#D4E690]',
+  teal: 'bg-[#C6F2EA] text-[#1F2329] border-[#A5E7DC]',
+  yellow: 'bg-[#FBF0C9] text-[#1F2329] border-[#F6E3A6]',
+  amber: 'bg-[#FBF0C9] text-[#1F2329] border-[#F6E3A6]',
+  orange: 'bg-[#FDE8D3] text-[#1F2329] border-[#F9D8B8]',
+  red: 'bg-[#FDE2E2] text-[#1F2329] border-[#F8CECE]',
+  rose: 'bg-[#FCE0EE] text-[#1F2329] border-[#F8C6DF]',
+  pink: 'bg-[#FCE0EE] text-[#1F2329] border-[#F8C6DF]',
+  fuchsia: 'bg-[#FCE0EE] text-[#1F2329] border-[#F8C6DF]',
+  purple: 'bg-[#EBE1FD] text-[#1F2329] border-[#DAC8FB]',
+  violet: 'bg-[#EBE1FD] text-[#1F2329] border-[#DAC8FB]',
+  cyan: 'bg-[#C6F2EA] text-[#1F2329] border-[#A5E7DC]',
 };
 
 export const COLUMN_TYPE_LABELS: Record<DatabaseColumnType, string> = {
   title: '主键标题',
-  text: '纯文本',
+  text: '文本',
   number: '数值',
   select: '单选',
   multi_select: '多选',
-  status: '状态',
+  status: '单选',
   date: '日期',
   checkbox: '复选框',
-  url: '链接',
+  url: '超链接',
   email: '邮箱',
   phone: '电话',
   rating: '评分',
@@ -52,6 +192,12 @@ export const COLUMN_TYPE_LABELS: Record<DatabaseColumnType, string> = {
   updated_time: '更新时间',
   attachment: '附件',
   relation: '关联文档',
+  formula: '公式',
+  auto_number: '自动编号',
+  location: '地理位置',
+  barcode: '条码',
+  progress: '进度',
+  currency: '货币',
 };
 
 export function createEmptyDatabaseBundle(title = '未命名数据库'): DatabaseBundle {
@@ -71,7 +217,7 @@ export function createEmptyDatabaseBundle(title = '未命名数据库'): Databas
         {
           id: statusColId,
           name: '状态',
-          type: 'status',
+          type: 'select',
           width: 120,
           options: [...DEFAULT_STATUS_OPTIONS],
         },
@@ -140,10 +286,17 @@ function normalizeColumn(raw: Record<string, unknown>): DatabaseColumn {
     'updated_time',
     'attachment',
     'relation',
+    'formula',
+    'auto_number',
+    'location',
+    'barcode',
+    'progress',
+    'currency',
   ];
-  const type: DatabaseColumnType = validTypes.includes(typeRaw as DatabaseColumnType)
+  const parsedType: DatabaseColumnType = validTypes.includes(typeRaw as DatabaseColumnType)
     ? (typeRaw as DatabaseColumnType)
     : 'text';
+  const type: DatabaseColumnType = parsedType === 'status' ? 'select' : parsedType;
 
   let options: SelectOption[] | undefined;
   if (Array.isArray(raw.options)) {
@@ -155,13 +308,35 @@ function normalizeColumn(raw: Record<string, unknown>): DatabaseColumn {
         color:
           typeof o.color === 'string' && o.color in PILL_COLOR_CLASSES
             ? (o.color as PillColorToken)
-            : 'blue',
+            : 'blue_1',
       }));
-  } else if (type === 'status') {
+  } else if (parsedType === 'status') {
     options = [...DEFAULT_STATUS_OPTIONS];
   } else if (type === 'select' || type === 'multi_select') {
     options = [];
   }
+
+  const autoNumberRules = Array.isArray(raw.autoNumberRules)
+    ? raw.autoNumberRules
+        .filter((r): r is Record<string, unknown> => Boolean(r && typeof r === 'object'))
+        .map((r) => ({
+          id: typeof r.id === 'string' && r.id ? r.id : createUlid('rule'),
+          type:
+            r.type === 'fixed_text' || r.type === 'create_date' || r.type === 'auto_increment'
+              ? (r.type as 'auto_increment' | 'fixed_text' | 'create_date')
+              : ('auto_increment' as const),
+          digits: typeof r.digits === 'number' ? r.digits : undefined,
+          text: typeof r.text === 'string' ? r.text : undefined,
+          dateFormat:
+            r.dateFormat === 'YYYYMMDD' ||
+            r.dateFormat === 'YYYY-MM-DD' ||
+            r.dateFormat === 'YYYY/MM/DD' ||
+            r.dateFormat === 'YYYYMM' ||
+            r.dateFormat === 'YYMMDD'
+              ? r.dateFormat
+              : undefined,
+        }))
+    : undefined;
 
   return {
     id: typeof raw.id === 'string' && raw.id ? raw.id : createUlid('col'),
@@ -181,6 +356,37 @@ function normalizeColumn(raw: Record<string, unknown>): DatabaseColumn {
       raw.numberFormat === 'percent'
         ? raw.numberFormat
         : 'plain',
+    defaultValue:
+      raw.defaultValue !== undefined && raw.defaultValue !== null
+        ? (raw.defaultValue as CellValue)
+        : undefined,
+    dateFormat:
+      raw.dateFormat === 'YYYY/MM/DD' ||
+      raw.dateFormat === 'YYYY-MM-DD' ||
+      raw.dateFormat === 'YYYY年MM月DD日' ||
+      raw.dateFormat === 'MM/DD/YYYY' ||
+      raw.dateFormat === 'DD/MM/YYYY'
+        ? raw.dateFormat
+        : undefined,
+    includeTime: typeof raw.includeTime === 'boolean' ? raw.includeTime : undefined,
+    defaultToCreateDate:
+      typeof raw.defaultToCreateDate === 'boolean' ? raw.defaultToCreateDate : undefined,
+    formulaExpression: typeof raw.formulaExpression === 'string' ? raw.formulaExpression : undefined,
+    autoNumberRules,
+    progressStart: typeof raw.progressStart === 'number' ? raw.progressStart : undefined,
+    progressTarget: typeof raw.progressTarget === 'number' ? raw.progressTarget : undefined,
+    decimalPlaces: typeof raw.decimalPlaces === 'number' ? raw.decimalPlaces : undefined,
+    currencyCode:
+      raw.currencyCode === 'CNY' ||
+      raw.currencyCode === 'USD' ||
+      raw.currencyCode === 'EUR' ||
+      raw.currencyCode === 'GBP' ||
+      raw.currencyCode === 'JPY' ||
+      raw.currencyCode === 'HKD' ||
+      raw.currencyCode === 'TWD' ||
+      raw.currencyCode === 'SGD'
+        ? raw.currencyCode
+        : undefined,
   };
 }
 

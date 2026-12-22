@@ -64,6 +64,7 @@ import {
   AUTO_UNTITLED_CHANGED_EVENT,
   computeAssetRelativePath,
   extractAssetSubPathFromRef,
+  formatAutoUntitledDisplayName,
   isAutoUntitledPath,
 } from '@sedge/core';
 import type { LinkSuggestionItem } from '@sedge/shared-types';
@@ -402,7 +403,9 @@ export function MarkdownEditor({
   }, []);
 
   const [titleDraft, setTitleDraft] = useState(() =>
-    isAutoUntitledPath(relativePath) ? '' : (documentTitle ?? '')
+    isAutoUntitledPath(relativePath)
+      ? ''
+      : formatAutoUntitledDisplayName(documentTitle ?? '', relativePath)
   );
   const [ctxMenu, setCtxMenu] = useState<ContextMenuState | null>(null);
   const [activeSubmenu, setActiveSubmenu] = useState<SubmenuKey>(null);
@@ -419,7 +422,11 @@ export function MarkdownEditor({
   slashIndexRef.current = slashIndex;
 
   useEffect(() => {
-    setTitleDraft(isAutoUntitledPath(relativePath) ? '' : (documentTitle ?? ''));
+    setTitleDraft(
+      isAutoUntitledPath(relativePath)
+        ? ''
+        : formatAutoUntitledDisplayName(documentTitle ?? '', relativePath)
+    );
   }, [relativePath, documentTitle, autoUntitledTick]);
 
   // 新建未命名文档时自动聚焦到标题输入框
@@ -2027,7 +2034,7 @@ export function MarkdownEditor({
             style={{ top: `${ctxMenu.y}px`, left: `${ctxMenu.x}px` }}
             onMouseDown={(e) => e.stopPropagation()}
             onContextMenu={(e) => e.preventDefault()}
-            className="fixed z-50 w-48 rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1 font-[family-name:var(--font-ui)] text-[13px] leading-normal text-[var(--fg-primary)] shadow-[var(--shadow-xl)] select-none"
+            className="fixed z-50 w-48 rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1 font-[family-name:var(--font-ui)] text-sm leading-normal text-[var(--fg-primary)] shadow-[var(--shadow-xl)] select-none"
           >
             {ctxMenu.hasSelection && (
               <>
@@ -2038,7 +2045,7 @@ export function MarkdownEditor({
                 >
                   <Copy className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                   <span className="flex-1">复制</span>
-                  <span className="text-[10.5px] text-[var(--fg-muted)]">Ctrl+C</span>
+                  <span className="text-[0.8125em] text-[var(--fg-muted)]">Ctrl+C</span>
                 </button>
                 <button
                   type="button"
@@ -2047,7 +2054,7 @@ export function MarkdownEditor({
                 >
                   <Scissors className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                   <span className="flex-1">剪切</span>
-                  <span className="text-[10.5px] text-[var(--fg-muted)]">Ctrl+X</span>
+                  <span className="text-[0.8125em] text-[var(--fg-muted)]">Ctrl+X</span>
                 </button>
               </>
             )}
@@ -2060,7 +2067,7 @@ export function MarkdownEditor({
               >
                 <ClipboardPaste className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                 <span className="flex-1">粘贴</span>
-                <span className="text-[10.5px] text-[var(--fg-muted)]">Ctrl+V</span>
+                <span className="text-[0.8125em] text-[var(--fg-muted)]">Ctrl+V</span>
               </button>
             )}
 
@@ -2071,7 +2078,7 @@ export function MarkdownEditor({
             >
               <TextSelect className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
               <span className="flex-1">全选</span>
-              <span className="text-[10.5px] text-[var(--fg-muted)]">Ctrl+A</span>
+              <span className="text-[0.8125em] text-[var(--fg-muted)]">Ctrl+A</span>
             </button>
 
             <div className="my-1 h-px bg-[var(--border-subtle)]" />

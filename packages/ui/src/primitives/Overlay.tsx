@@ -107,7 +107,7 @@ export function DropdownMenuContent({
       <DropdownMenuPrimitive.Content
         sideOffset={sideOffset}
         className={cn(
-          'z-50 min-w-[180px] rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1 text-[0.8125rem] text-[var(--fg-primary)] shadow-[var(--shadow-md)] motion-safe:transition-opacity motion-safe:duration-120',
+          'z-50 min-w-[184px] rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1 text-sm text-[var(--fg-primary)] shadow-[var(--shadow-md)] motion-safe:transition-opacity motion-safe:duration-120',
           className
         )}
         {...props}
@@ -126,7 +126,7 @@ export function DropdownMenuItem({
   return (
     <DropdownMenuPrimitive.Item
       className={cn(
-        'flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-[0.8125rem] outline-none transition-colors',
+        'flex cursor-pointer items-center gap-2 whitespace-nowrap rounded-md px-2.5 py-1.5 text-sm outline-none transition-colors',
         danger
           ? 'text-[var(--danger)] data-[highlighted]:bg-[var(--danger-soft)]'
           : 'text-[var(--fg-primary)] data-[highlighted]:bg-[var(--bg-hover)]',
@@ -150,7 +150,7 @@ export function ContextMenuSubTrigger({
   return (
     <ContextMenuPrimitive.SubTrigger
       className={cn(
-        'flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-[0.8125rem] text-[var(--fg-primary)] outline-none transition-colors data-[highlighted]:bg-[var(--bg-hover)] data-[state=open]:bg-[var(--bg-hover)]',
+        'flex cursor-pointer items-center gap-2 whitespace-nowrap rounded-md px-2.5 py-1.5 text-sm text-[var(--fg-primary)] outline-none transition-colors data-[highlighted]:bg-[var(--bg-hover)] data-[state=open]:bg-[var(--bg-hover)]',
         className
       )}
       {...props}
@@ -166,7 +166,7 @@ export function ContextMenuSubContent({
     <ContextMenuPrimitive.Portal>
       <ContextMenuPrimitive.SubContent
         className={cn(
-          'z-50 min-w-[164px] rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1 text-[0.8125rem] text-[var(--fg-primary)] shadow-[var(--shadow-md)]',
+          'z-50 min-w-[168px] rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1 text-sm text-[var(--fg-primary)] shadow-[var(--shadow-md)]',
           className
         )}
         {...props}
@@ -189,7 +189,7 @@ export function ContextMenuContent({
     <ContextMenuPrimitive.Portal>
       <ContextMenuPrimitive.Content
         className={cn(
-          'z-50 min-w-[184px] rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1 text-[0.8125rem] text-[var(--fg-primary)] shadow-[var(--shadow-md)]',
+          'z-50 min-w-[196px] rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1 text-sm text-[var(--fg-primary)] shadow-[var(--shadow-md)]',
           className
         )}
         {...props}
@@ -208,7 +208,7 @@ export function ContextMenuItem({
   return (
     <ContextMenuPrimitive.Item
       className={cn(
-        'flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-[0.8125rem] outline-none transition-colors',
+        'flex cursor-pointer items-center gap-2 whitespace-nowrap rounded-md px-2.5 py-1.5 text-sm outline-none transition-colors',
         danger
           ? 'text-[var(--danger)] data-[highlighted]:bg-[var(--danger-soft)]'
           : 'text-[var(--fg-primary)] data-[highlighted]:bg-[var(--bg-hover)]',

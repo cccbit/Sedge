@@ -5,15 +5,18 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  Copy,
   ExternalLink,
   FileText,
   FolderOpen,
   Link2,
   Mail,
+  MapPin,
   MoreHorizontal,
   Paperclip,
   Phone,
   Plus,
+  QrCode,
   Search,
   Star,
   Trash2,
@@ -22,7 +25,15 @@ import {
 import { computeAssetRelativePath, extractAssetSubPathFromRef } from '@sedge/core';
 import { PILL_COLORS } from './DatabaseCards';
 import { AnchoredPopover } from './DatabasePopover';
-import { formatNumberDisplay, PILL_COLOR_CLASSES } from './repository';
+import {
+  computeProgressRatio,
+  evaluateFormula,
+  formatAutoNumber,
+  formatCurrencyDisplay,
+  formatFormulaDisplay,
+  formatProgressPercent,
+} from './formula';
+import { formatNumberDisplay, PILL_COLOR_CLASSES, PILL_PALETTE_44 } from './repository';
 import type {
   CellValue,
   DatabaseColumn,
@@ -41,6 +52,8 @@ export interface DatabaseTableMeta {
   readonly relativePath: string;
   readonly disabled: boolean;
   readonly wrapCells: boolean;
+  readonly columns?: readonly DatabaseColumn[];
+  readonly recordIndexMap?: ReadonlyMap<string, number>;
   readonly validDocPathSet: ReadonlySet<string>;
   readonly linkSuggestions: readonly DatabaseDocSuggestion[];
   readonly onCellChange: (recordId: string, colId: string, value: CellValue) => void;
@@ -66,25 +79,19 @@ export interface DatabaseCellProps {
 
 const IMAGE_EXT_RE = /\.(png|jpe?g|gif|webp|svg|bmp|avif)$/i;
 
-const PILL_DOT_CLASSES: Record<PillColorToken, string> = {
-  slate: 'bg-slate-400',
-  blue: 'bg-blue-500',
-  indigo: 'bg-indigo-500',
-  emerald: 'bg-emerald-500',
-  amber: 'bg-amber-500',
-  rose: 'bg-rose-500',
-  purple: 'bg-purple-500',
-  cyan: 'bg-cyan-500',
-};
+const ASSET_PREFIX_RE = /^ast_[0-9a-f]{8}_(.+)$/i;
 
 function getFileNameFromRef(ref: string): string {
   const clean = ref.replace(/\\/g, '/').split('?')[0] ?? ref;
   const rawName = clean.split('/').pop() ?? ref;
+  let decoded = rawName;
   try {
-    return decodeURIComponent(rawName);
+    decoded = decodeURIComponent(rawName);
   } catch {
-    return rawName;
+    decoded = rawName;
   }
+  const match = ASSET_PREFIX_RE.exec(decoded);
+  return match ? match[1] : decoded;
 }
 
 /* ———— 选项单选/多选浮层 ———— */
@@ -163,14 +170,14 @@ const OptionPickerCell: React.FC<{
         }`}
       >
         {selectedIds.length === 0 ? (
-          <span className="px-1 text-xs text-[var(--fg-muted)]/60">—</span>
+          <span className="px-1 text-[1em] text-[var(--fg-muted)]/60">—</span>
         ) : (
           selectedIds.map((id) => {
             const opt = options.find((o) => o.id === id);
             return (
               <span
                 key={id}
-                className={`inline-flex max-w-full items-center gap-1 rounded-md border px-1.5 py-0.5 text-[11px] leading-tight ${
+                className={`inline-flex max-w-full items-center gap-1 rounded-md border px-1.5 py-0.5 text-[1em] leading-tight ${
                   PILL_COLOR_CLASSES[opt?.color ?? 'slate']
                 }`}
               >
@@ -283,16 +290,18 @@ const OptionPickerCell: React.FC<{
                         保存
                       </button>
                     </div>
-                    <div className="flex items-center justify-between gap-1">
-                      <div className="flex items-center gap-1">
-                        {PILL_COLORS.map((c) => (
+                    <div className="flex items-start justify-between gap-1.5">
+                      <div className="grid grid-cols-11 gap-1">
+                        {PILL_PALETTE_44.map((swatch) => (
                           <button
-                            key={c}
+                            key={swatch.token}
                             type="button"
-                            title={c}
-                            onClick={() => meta.onRecolorOption(col.id, opt.id, c)}
-                            className={`h-4 w-4 rounded-full transition-transform hover:scale-110 ${PILL_DOT_CLASSES[c]} ${
-                              opt.color === c ? 'ring-2 ring-[var(--fg-primary)]/40 ring-offset-1' : ''
+                            onClick={() => meta.onRecolorOption(col.id, opt.id, swatch.token)}
+                            style={{ backgroundColor: swatch.bg }}
+                            className={`h-3.5 w-3.5 rounded-[3px] transition-transform hover:scale-110 ${
+                              opt.color === swatch.token
+                                ? 'ring-2 ring-[var(--accent)] ring-offset-1 ring-offset-[var(--bg-elevated)]'
+                                : ''
                             }`}
                           />
                         ))}
@@ -395,6 +404,57 @@ function parseDateValue(str: string): Date | null {
   return Number.isNaN(date.getTime()) ? null : date;
 }
 
+function extractTimePart(str: string): string {
+  const match = /(?:T|\s)(\d{2}:\d{2})/.exec(str.trim());
+  return match ? match[1]! : '';
+}
+
+function formatDateDisplay(
+  rawStr: string,
+  dateFormat: DatabaseColumn['dateFormat'] = 'YYYY/MM/DD',
+  includeTime = false
+): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(rawStr.trim());
+  if (!match) return rawStr;
+  const [, yyyy, mm, dd] = match;
+  let formatted: string;
+  switch (dateFormat) {
+    case 'YYYY-MM-DD':
+      formatted = `${yyyy}-${mm}-${dd}`;
+      break;
+    case 'YYYY年MM月DD日':
+      formatted = `${yyyy}年${mm}月${dd}日`;
+      break;
+    case 'MM/DD/YYYY':
+      formatted = `${mm}/${dd}/${yyyy}`;
+      break;
+    case 'DD/MM/YYYY':
+      formatted = `${dd}/${mm}/${yyyy}`;
+      break;
+    case 'YYYY/MM/DD':
+    default:
+      formatted = `${yyyy}/${mm}/${dd}`;
+      break;
+  }
+  if (includeTime) {
+    const timePart = extractTimePart(rawStr) || '00:00';
+    return `${formatted} ${timePart}`;
+  }
+  return formatted;
+}
+
+function formatTimestampDisplay(
+  isoTs: string,
+  dateFormat: DatabaseColumn['dateFormat'] = 'YYYY/MM/DD',
+  includeTime = true
+): string {
+  const d = new Date(isoTs);
+  if (Number.isNaN(d.getTime())) return '—';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const localStr = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  return formatDateDisplay(localStr, dateFormat, includeTime);
+}
+
 const WEEKDAYS = ['一', '二', '三', '四', '五', '六', '日'];
 
 const DatePickerCell: React.FC<{
@@ -406,6 +466,11 @@ const DatePickerCell: React.FC<{
   const [open, setOpen] = useState(false);
   const rawStr = typeof record.values[col.id] === 'string' ? (record.values[col.id] as string) : '';
   const selectedDate = useMemo(() => parseDateValue(rawStr), [rawStr]);
+  const selectedIsoDate = useMemo(() => {
+    const match = /^(\d{4}-\d{2}-\d{2})/.exec(rawStr.trim());
+    return match ? match[1]! : '';
+  }, [rawStr]);
+  const [timeDraft, setTimeDraft] = useState(() => extractTimePart(rawStr) || '09:00');
   const [viewYear, setViewYear] = useState(() => (selectedDate ?? new Date()).getFullYear());
   const [viewMonth, setViewMonth] = useState(() => (selectedDate ?? new Date()).getMonth());
 
@@ -414,6 +479,15 @@ const DatePickerCell: React.FC<{
     const base = parseDateValue(rawStr) ?? new Date();
     setViewYear(base.getFullYear());
     setViewMonth(base.getMonth());
+    const extracted = extractTimePart(rawStr);
+    if (extracted) {
+      setTimeDraft(extracted);
+    } else {
+      const now = new Date();
+      setTimeDraft(
+        `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`
+      );
+    }
   }, [open, rawStr]);
 
   const calendarDays = useMemo(() => {
@@ -435,10 +509,24 @@ const DatePickerCell: React.FC<{
     return formatDateParts(now.getFullYear(), now.getMonth(), now.getDate());
   }, []);
 
+  const displayText = useMemo(
+    () => (rawStr ? formatDateDisplay(rawStr, col.dateFormat, col.includeTime) : ''),
+    [rawStr, col.dateFormat, col.includeTime]
+  );
+
   const shiftMonth = (delta: number) => {
     const next = new Date(viewYear, viewMonth + delta, 1);
     setViewYear(next.getFullYear());
     setViewMonth(next.getMonth());
+  };
+
+  const commitDate = (isoDate: string, nextTime?: string) => {
+    if (col.includeTime) {
+      const t = nextTime ?? timeDraft ?? '00:00';
+      meta.onCellChange(record.id, col.id, `${isoDate} ${t}`);
+    } else {
+      meta.onCellChange(record.id, col.id, isoDate);
+    }
   };
 
   return (
@@ -448,14 +536,14 @@ const DatePickerCell: React.FC<{
         type="button"
         disabled={meta.disabled}
         onClick={() => setOpen((v) => !v)}
-        className={`flex h-8 w-full items-center gap-1.5 rounded px-1.5 text-left text-xs transition-colors ${
+        className={`flex h-8 w-full items-center gap-1.5 rounded px-1.5 text-left text-[1em] transition-colors ${
           meta.disabled ? '' : 'cursor-pointer hover:bg-[var(--bg-muted)]/45'
         } ${rawStr ? 'text-[var(--fg-primary)]' : 'text-[var(--fg-muted)]/60'}`}
       >
         {rawStr ? (
           <>
             <CalendarIcon className="h-3 w-3 shrink-0 text-[var(--sidebar-icon)]" />
-            <span className="truncate tabular-nums">{rawStr}</span>
+            <span className="truncate tabular-nums">{displayText}</span>
           </>
         ) : (
           <span>—</span>
@@ -504,15 +592,15 @@ const DatePickerCell: React.FC<{
             if (!cell.iso || cell.day === null) {
               return <div key={idx} className="h-7" />;
             }
-            const isSelected = rawStr === cell.iso;
+            const isSelected = selectedIsoDate === cell.iso;
             const isToday = todayIso === cell.iso;
             return (
               <button
                 key={cell.iso}
                 type="button"
                 onClick={() => {
-                  meta.onCellChange(record.id, col.id, cell.iso!);
-                  setOpen(false);
+                  commitDate(cell.iso!);
+                  if (!col.includeTime) setOpen(false);
                 }}
                 className={`flex h-7 items-center justify-center rounded-md text-xs tabular-nums transition-colors ${
                   isSelected
@@ -528,16 +616,39 @@ const DatePickerCell: React.FC<{
           })}
         </div>
 
+        {col.includeTime && (
+          <div className="mt-2 flex items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-2 text-xs">
+            <span className="text-[var(--fg-muted)]">时间</span>
+            <input
+              type="time"
+              value={timeDraft}
+              onChange={(e) => {
+                const nextT = e.target.value;
+                setTimeDraft(nextT);
+                if (selectedIsoDate && nextT) {
+                  commitDate(selectedIsoDate, nextT);
+                }
+              }}
+              className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-0.5 text-xs tabular-nums text-[var(--fg-primary)] outline-none focus:border-[var(--accent)]"
+            />
+          </div>
+        )}
+
         <div className="mt-2 flex items-center justify-between border-t border-[var(--border-subtle)] pt-2 text-[11px]">
           <button
             type="button"
             onClick={() => {
-              meta.onCellChange(record.id, col.id, todayIso);
+              const now = new Date();
+              const nowTime = `${String(now.getHours()).padStart(2, '0')}:${String(
+                now.getMinutes()
+              ).padStart(2, '0')}`;
+              setTimeDraft(nowTime);
+              commitDate(todayIso, nowTime);
               setOpen(false);
             }}
             className="rounded px-2 py-0.5 text-[var(--accent)] hover:bg-[var(--accent)]/10"
           >
-            今天
+            {col.includeTime ? '此刻' : '今天'}
           </button>
           {rawStr && (
             <button
@@ -601,7 +712,7 @@ const RelationPickerCell: React.FC<{
         }`}
       >
         {refs.length === 0 ? (
-          <span className="px-1 text-xs text-[var(--fg-muted)]/60">—</span>
+          <span className="px-1 text-[1em] text-[var(--fg-muted)]/60">—</span>
         ) : (
           refs.map((targetPath) => {
             const exists = meta.validDocPathSet.size === 0 || meta.validDocPathSet.has(targetPath);
@@ -614,7 +725,7 @@ const RelationPickerCell: React.FC<{
                   e.stopPropagation();
                   meta.onOpenLink?.(targetPath);
                 }}
-                className="inline-flex max-w-full items-center gap-1 rounded-md border border-blue-500/25 bg-blue-500/10 px-1.5 py-0.5 text-[11px] text-blue-600 hover:underline dark:text-blue-300"
+                className="inline-flex max-w-full items-center gap-1 rounded-md border border-blue-500/25 bg-blue-500/10 px-1.5 py-0.5 text-[1em] text-blue-600 hover:underline dark:text-blue-300"
               >
                 <Link2 className="h-2.5 w-2.5 shrink-0" />
                 <span className="truncate">{matched?.title ?? targetPath.split('/').pop()}</span>
@@ -623,7 +734,7 @@ const RelationPickerCell: React.FC<{
               <span
                 key={targetPath}
                 title={`目标文档已不存在：${targetPath}`}
-                className="inline-flex items-center gap-1 rounded-md border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[11px] text-amber-600 dark:text-amber-400"
+                className="inline-flex items-center gap-1 rounded-md border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[1em] text-amber-600 dark:text-amber-400"
               >
                 <AlertCircle className="h-2.5 w-2.5 shrink-0" />
                 已失效引用
@@ -744,6 +855,20 @@ const AttachmentPickerCell: React.FC<{
   const items = Array.isArray(record.values[col.id])
     ? (record.values[col.id] as string[])
     : [];
+  const itemsRef = useRef<string[]>(items);
+  itemsRef.current = items;
+
+  const triggerAssetPicker = () => {
+    if (meta.disabled || !meta.onOpenAssetPicker) return;
+    meta.onOpenAssetPicker((subPath) => {
+      const relRef = computeAssetRelativePath(meta.relativePath, subPath);
+      const next = itemsRef.current.includes(relRef)
+        ? itemsRef.current
+        : [...itemsRef.current, relRef];
+      itemsRef.current = next;
+      meta.onCellChange(record.id, col.id, next);
+    });
+  };
 
   return (
     <>
@@ -752,9 +877,7 @@ const AttachmentPickerCell: React.FC<{
         onClick={() => setOpen((v) => !v)}
         className="flex min-h-[30px] w-full cursor-pointer items-center gap-1.5 overflow-hidden rounded px-1 py-0.5 transition-colors hover:bg-[var(--bg-muted)]/45"
       >
-        {items.length === 0 ? (
-          <span className="px-0.5 text-xs text-[var(--fg-muted)]/60">—</span>
-        ) : (
+        {items.length > 0 && (
           <div className="flex min-w-0 items-center gap-1.5">
             {items.slice(0, 2).map((ref) => {
               const name = getFileNameFromRef(ref);
@@ -763,7 +886,7 @@ const AttachmentPickerCell: React.FC<{
                 <span
                   key={ref}
                   title={name}
-                  className="inline-flex max-w-[140px] items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-app)] px-1.5 py-0.5 text-[11px] text-[var(--fg-primary)]"
+                  className="inline-flex max-w-[140px] items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-app)] px-1.5 py-0.5 text-[1em] text-[var(--fg-primary)]"
                 >
                   <AttachmentThumb
                     assetRef={ref}
@@ -775,7 +898,7 @@ const AttachmentPickerCell: React.FC<{
               );
             })}
             {items.length > 2 && (
-              <span className="shrink-0 text-[10.5px] tabular-nums text-[var(--fg-muted)]">
+              <span className="shrink-0 text-[0.8125em] tabular-nums text-[var(--fg-muted)]">
                 +{items.length - 2}
               </span>
             )}
@@ -787,86 +910,315 @@ const AttachmentPickerCell: React.FC<{
         open={open}
         anchorEl={triggerRef.current}
         onClose={() => setOpen(false)}
-        minWidth={260}
-        className="w-72 p-2.5"
+        minWidth={304}
+        className="w-80 p-4 text-sm"
       >
-        <div className="mb-2 flex items-center justify-between">
-          <span className="text-xs font-semibold text-[var(--fg-primary)]">
-            附件（{items.length}）
-          </span>
+        <div className="mb-3 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5">
+            <span className="text-sm font-medium text-[var(--fg-primary)]">附件</span>
+            <span className="rounded-full bg-[var(--bg-muted)] px-1.5 py-0.5 text-[11px] tabular-nums text-[var(--fg-muted)]">
+              {items.length}
+            </span>
+          </div>
           {!meta.disabled && meta.onOpenAssetPicker && (
             <button
               type="button"
-              onClick={() => {
-                setOpen(false);
-                meta.onOpenAssetPicker?.((subPath) => {
-                  const relRef = computeAssetRelativePath(meta.relativePath, subPath);
-                  meta.onCellChange(record.id, col.id, [...items, relRef]);
-                });
-              }}
-              className="inline-flex items-center gap-1 rounded-md bg-[var(--accent)] px-2 py-0.5 text-[11px] font-medium text-white hover:opacity-90"
+              onClick={triggerAssetPicker}
+              className="inline-flex items-center gap-1 rounded-xl bg-[var(--fg-primary)] px-3 py-1.5 text-xs font-medium text-[var(--bg-surface)] transition-opacity hover:opacity-90"
             >
-              <Plus className="h-3 w-3" />
-              添加
+              <Plus className="h-3.5 w-3.5" />
+              <span>添加附件</span>
             </button>
           )}
         </div>
 
-        {items.length === 0 ? (
-          <div className="rounded-lg border border-dashed border-[var(--border-subtle)] py-4 text-center text-[11px] text-[var(--fg-muted)]">
-            暂无附件
-          </div>
-        ) : (
-          <div className="sedge-scroll max-h-56 space-y-1.5 overflow-y-auto">
-            {items.map((ref) => {
-              const name = getFileNameFromRef(ref);
-              const subPath = extractAssetSubPathFromRef(ref);
-              return (
-                <div
-                  key={ref}
-                  className="flex items-center gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1.5"
-                >
-                  <AttachmentThumb
-                    assetRef={ref}
-                    sizeClass="h-8 w-8"
-                    resolveAssetUrl={meta.resolveAssetUrl}
-                  />
-                  <span className="min-w-0 flex-1 truncate text-xs text-[var(--fg-primary)]" title={name}>
-                    {name}
-                  </span>
-                  {subPath && meta.onRevealAsset && (
-                    <button
-                      type="button"
-                      title="在文件管理器中显示"
-                      onClick={() => meta.onRevealAsset?.(subPath)}
-                      className="rounded p-1 text-[var(--sidebar-icon)] hover:bg-[var(--bg-hover)]"
-                    >
-                      <FolderOpen className="h-3.5 w-3.5" />
-                    </button>
-                  )}
-                  {!meta.disabled && (
-                    <button
-                      type="button"
-                      title="移除附件"
-                      onClick={() =>
-                        meta.onCellChange(
-                          record.id,
-                          col.id,
-                          items.filter((x) => x !== ref)
-                        )
-                      }
-                      className="rounded p-1 text-red-500 hover:bg-red-500/10"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        )}
+        <div className="rounded-xl bg-[color-mix(in_srgb,var(--bg-muted)_55%,var(--bg-surface))] p-2">
+          {items.length === 0 ? (
+            <button
+              type="button"
+              disabled={meta.disabled || !meta.onOpenAssetPicker}
+              onClick={triggerAssetPicker}
+              className="flex w-full flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-[var(--border-default)] bg-[var(--bg-surface)]/80 px-4 py-6 text-center transition-colors hover:border-[var(--accent)] hover:bg-[var(--bg-surface)] disabled:cursor-default disabled:hover:border-[var(--border-default)]"
+            >
+              <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[var(--bg-muted)] text-[var(--fg-secondary)]">
+                <Paperclip className="h-4 w-4" />
+              </span>
+              <span className="text-sm font-medium text-[var(--fg-primary)]">暂无附件</span>
+              {!meta.disabled && meta.onOpenAssetPicker && (
+                <span className="text-xs text-[var(--fg-muted)]">点击选择文件添加</span>
+              )}
+            </button>
+          ) : (
+            <div className="sedge-scroll max-h-60 space-y-1.5 overflow-y-auto pr-0.5">
+              {items.map((ref) => {
+                const name = getFileNameFromRef(ref);
+                const dotIdx = name.lastIndexOf('.');
+                const extLabel = dotIdx > 0 ? name.slice(dotIdx + 1).toUpperCase() : 'FILE';
+                const isImg = IMAGE_EXT_RE.test(ref);
+                const subPath = extractAssetSubPathFromRef(ref);
+                return (
+                  <div
+                    key={ref}
+                    className="group flex items-center gap-2.5 rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 py-2 transition-colors hover:border-[var(--border-strong)]"
+                  >
+                    {isImg ? (
+                      <AttachmentThumb
+                        assetRef={ref}
+                        sizeClass="h-9 w-9"
+                        resolveAssetUrl={meta.resolveAssetUrl}
+                      />
+                    ) : (
+                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--bg-muted)]/75 text-[var(--fg-secondary)]">
+                        <Paperclip className="h-4 w-4" />
+                      </span>
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <div
+                        className="truncate text-sm text-[var(--fg-primary)]"
+                        title={name}
+                      >
+                        {name}
+                      </div>
+                      <div className="text-[11px] text-[var(--fg-muted)]">{extLabel}</div>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-0.5">
+                      {subPath && meta.onRevealAsset && (
+                        <button
+                          type="button"
+                          title="在文件管理器中显示"
+                          onClick={() => meta.onRevealAsset?.(subPath)}
+                          className="rounded-lg p-1.5 text-[var(--fg-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]"
+                        >
+                          <FolderOpen className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                      {!meta.disabled && (
+                        <button
+                          type="button"
+                          title="移除附件"
+                          onClick={() =>
+                            meta.onCellChange(
+                              record.id,
+                              col.id,
+                              items.filter((x) => x !== ref)
+                            )
+                          }
+                          className="rounded-lg p-1.5 text-[var(--fg-muted)] transition-colors hover:bg-red-500/10 hover:text-red-500"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
       </AnchoredPopover>
     </>
+  );
+};
+
+/* ———— 进度单元格（进度条 + 百分比，点击进入数值编辑） ———— */
+const ProgressCell: React.FC<{
+  record: DatabaseRecord;
+  col: DatabaseColumn;
+  meta: DatabaseTableMeta;
+}> = ({ record, col, meta }) => {
+  const [editing, setEditing] = useState(false);
+  const val = record.values[col.id];
+  const hasNum = typeof val === 'number' && Number.isFinite(val);
+  const start = col.progressStart ?? 0;
+  const target = col.progressTarget ?? 100;
+  const decimals = col.decimalPlaces ?? 0;
+
+  if (!editing) {
+    const ratio = hasNum ? computeProgressRatio(val, start, target) : 0;
+    const clampedPct = Math.max(0, Math.min(100, ratio * 100));
+    const pctLabel = hasNum ? formatProgressPercent(val, start, target, decimals) : '';
+    return (
+      <button
+        type="button"
+        disabled={meta.disabled}
+        onClick={() => !meta.disabled && setEditing(true)}
+        className="flex h-8 w-full items-center gap-2 rounded px-1.5 transition-colors hover:bg-[var(--bg-muted)]/40 disabled:cursor-default"
+      >
+        {hasNum && (
+          <>
+            <div className="h-1.5 min-w-[40px] flex-1 overflow-hidden rounded-full bg-[var(--bg-muted)]">
+              <div
+                style={{ width: `${clampedPct}%` }}
+                className={`h-full rounded-full transition-all ${
+                  clampedPct >= 100 ? 'bg-emerald-500' : 'bg-[var(--accent)]'
+                }`}
+              />
+            </div>
+            <span className="shrink-0 font-mono text-[0.875em] tabular-nums text-[var(--fg-secondary)]">
+              {pctLabel}
+            </span>
+          </>
+        )}
+      </button>
+    );
+  }
+
+  return (
+    <input
+      type="number"
+      autoFocus
+      disabled={meta.disabled}
+      value={hasNum ? String(val) : ''}
+      onBlur={() => setEditing(false)}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === 'Escape') {
+          (e.currentTarget as HTMLInputElement).blur();
+        }
+      }}
+      onChange={(e) => {
+        const raw = e.target.value.trim();
+        meta.onCellChange(record.id, col.id, raw === '' ? null : Number(raw));
+      }}
+      className="selectable-text h-8 w-full bg-transparent px-1.5 text-right font-mono text-[1em] tabular-nums text-[var(--fg-primary)] outline-none"
+    />
+  );
+};
+
+/* ———— 货币单元格（按币种与小数位格式化，点击进入数值编辑） ———— */
+const CurrencyCell: React.FC<{
+  record: DatabaseRecord;
+  col: DatabaseColumn;
+  meta: DatabaseTableMeta;
+}> = ({ record, col, meta }) => {
+  const [editing, setEditing] = useState(false);
+  const val = record.values[col.id];
+  const hasNum = typeof val === 'number' && Number.isFinite(val);
+  const currencyCode = col.currencyCode ?? 'CNY';
+  const decimals = col.decimalPlaces ?? 2;
+
+  if (!editing) {
+    return (
+      <button
+        type="button"
+        disabled={meta.disabled}
+        onClick={() => !meta.disabled && setEditing(true)}
+        className="flex h-8 w-full items-center justify-end rounded px-1.5 font-mono text-[1em] tabular-nums text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-muted)]/40 disabled:cursor-default"
+      >
+        {hasNum ? formatCurrencyDisplay(val, currencyCode, decimals) : ''}
+      </button>
+    );
+  }
+
+  return (
+    <input
+      type="number"
+      autoFocus
+      disabled={meta.disabled}
+      value={hasNum ? String(val) : ''}
+      onBlur={() => setEditing(false)}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === 'Escape') {
+          (e.currentTarget as HTMLInputElement).blur();
+        }
+      }}
+      onChange={(e) => {
+        const raw = e.target.value.trim();
+        meta.onCellChange(record.id, col.id, raw === '' ? null : Number(raw));
+      }}
+      className="selectable-text h-8 w-full bg-transparent px-1.5 text-right font-mono text-[1em] tabular-nums text-[var(--fg-primary)] outline-none"
+    />
+  );
+};
+
+/* ———— 条码单元格（文本输入 + 悬浮条码预览与复制） ———— */
+const BarcodeCell: React.FC<{
+  record: DatabaseRecord;
+  col: DatabaseColumn;
+  meta: DatabaseTableMeta;
+}> = ({ record, col, meta }) => {
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const [open, setOpen] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const str = typeof record.values[col.id] === 'string' ? (record.values[col.id] as string) : '';
+  const trimmed = str.trim();
+
+  const bars = useMemo(() => {
+    if (!trimmed) return [];
+    const list: Array<{ x: number; w: number }> = [];
+    let x = 8;
+    // 起始保护条
+    list.push({ x, w: 2 }, { x: x + 4, w: 1 });
+    x += 8;
+    for (let i = 0; i < Math.min(trimmed.length, 28); i++) {
+      const code = trimmed.charCodeAt(i);
+      for (let b = 0; b < 4; b++) {
+        const bit = (code >> b) & 1;
+        const w = bit ? 2.5 : 1.2;
+        if (b % 2 === 0) list.push({ x, w });
+        x += w + 1.2;
+      }
+    }
+    // 结束保护条
+    list.push({ x, w: 1 }, { x: x + 3, w: 2 });
+    return list;
+  }, [trimmed]);
+
+  const svgWidth = bars.length > 0 ? bars[bars.length - 1]!.x + 12 : 120;
+
+  return (
+    <div className="flex items-center gap-1">
+      <input
+        type="text"
+        disabled={meta.disabled}
+        value={str}
+        onChange={(e) => meta.onCellChange(record.id, col.id, e.target.value)}
+        className="selectable-text h-full min-w-0 flex-1 bg-transparent px-1.5 font-mono text-[1em] text-[var(--fg-primary)] outline-none"
+      />
+      {trimmed.length > 0 && (
+        <button
+          ref={triggerRef}
+          type="button"
+          onClick={() => setOpen((v) => !v)}
+          className="shrink-0 rounded p-1 text-[var(--sidebar-icon)] hover:bg-[var(--bg-hover)]"
+          title="查看条码"
+        >
+          <QrCode className="h-3 w-3" />
+        </button>
+      )}
+      <AnchoredPopover
+        open={open}
+        anchorEl={triggerRef.current}
+        onClose={() => setOpen(false)}
+        minWidth={240}
+        className="w-64 p-3.5 text-sm"
+      >
+        <div className="mb-2 flex items-center justify-between">
+          <span className="text-sm font-medium text-[var(--fg-primary)]">条码预览</span>
+          <button
+            type="button"
+            onClick={() => {
+              navigator.clipboard?.writeText(trimmed).catch(() => {});
+              setCopied(true);
+              setTimeout(() => setCopied(false), 1500);
+            }}
+            className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]"
+          >
+            {copied ? <Check className="h-3 w-3 text-emerald-500" /> : <Copy className="h-3 w-3" />}
+            <span>{copied ? '已复制' : '复制'}</span>
+          </button>
+        </div>
+        <div className="flex flex-col items-center rounded-xl border border-[var(--border-default)] bg-white px-3 py-3 text-slate-900">
+          <svg viewBox={`0 0 ${svgWidth} 44`} className="h-11 w-full max-w-[200px]">
+            {bars.map((bar, idx) => (
+              <rect key={idx} x={bar.x} y={2} width={bar.w} height={40} fill="currentColor" />
+            ))}
+          </svg>
+          <div className="mt-1.5 break-all text-center font-mono text-xs tracking-wider text-slate-700">
+            {trimmed}
+          </div>
+        </div>
+      </AnchoredPopover>
+    </div>
   );
 };
 
@@ -886,7 +1238,7 @@ const NumberCell: React.FC<{
       <button
         type="button"
         onClick={() => setEditing(true)}
-        className={`flex h-8 w-full items-center justify-end rounded px-1.5 font-mono text-xs tabular-nums transition-colors hover:bg-[var(--bg-muted)]/40 ${
+        className={`flex h-8 w-full items-center justify-end rounded px-1.5 font-mono text-[1em] tabular-nums transition-colors hover:bg-[var(--bg-muted)]/40 ${
           hasNum ? 'text-[var(--fg-primary)]' : 'text-[var(--fg-muted)]/60'
         }`}
       >
@@ -907,7 +1259,7 @@ const NumberCell: React.FC<{
         const raw = e.target.value;
         meta.onCellChange(record.id, col.id, raw === '' ? null : Number(raw));
       }}
-      className="selectable-text h-8 w-full rounded bg-transparent px-1.5 text-right font-mono text-xs tabular-nums text-[var(--fg-primary)] outline-none hover:bg-[var(--bg-muted)]/40 focus:bg-[var(--bg-app)] focus:ring-1 focus:ring-[var(--accent)]"
+      className="selectable-text h-full w-full bg-transparent px-1.5 text-right font-mono text-[1em] tabular-nums text-[var(--fg-primary)] outline-none"
     />
   );
 };
@@ -925,16 +1277,10 @@ export const DatabaseCell: React.FC<DatabaseCellProps> = ({
   if (col.type === 'created_time' || col.type === 'updated_time') {
     const ts = col.type === 'created_time' ? record.createdAt : record.updatedAt;
     const text = ts
-      ? new Date(ts).toLocaleString('zh-CN', {
-          year: 'numeric',
-          month: '2-digit',
-          day: '2-digit',
-          hour: '2-digit',
-          minute: '2-digit',
-        })
+      ? formatTimestampDisplay(ts, col.dateFormat, col.includeTime ?? true)
       : '—';
     return (
-      <span className="block truncate px-1.5 text-[11.5px] tabular-nums text-[var(--fg-muted)]">
+      <span className="block truncate px-1.5 text-[1em] tabular-nums text-[var(--fg-muted)]">
         {text}
       </span>
     );
@@ -974,9 +1320,8 @@ export const DatabaseCell: React.FC<DatabaseCellProps> = ({
           type="email"
           disabled={disabled}
           value={str}
-          placeholder="name@example.com"
           onChange={(e) => onCellChange(record.id, col.id, e.target.value)}
-          className="selectable-text h-8 min-w-0 flex-1 rounded bg-transparent px-1.5 text-xs text-[var(--fg-primary)] outline-none hover:bg-[var(--bg-muted)]/40 focus:bg-[var(--bg-app)] focus:ring-1 focus:ring-[var(--accent)]"
+          className="selectable-text h-full min-w-0 flex-1 bg-transparent px-1.5 text-[1em] text-[var(--fg-primary)] outline-none"
         />
         {str.includes('@') && (
           <a
@@ -999,9 +1344,8 @@ export const DatabaseCell: React.FC<DatabaseCellProps> = ({
           type="tel"
           disabled={disabled}
           value={str}
-          placeholder="电话号码…"
           onChange={(e) => onCellChange(record.id, col.id, e.target.value)}
-          className="selectable-text h-8 min-w-0 flex-1 rounded bg-transparent px-1.5 text-xs tabular-nums text-[var(--fg-primary)] outline-none hover:bg-[var(--bg-muted)]/40 focus:bg-[var(--bg-app)] focus:ring-1 focus:ring-[var(--accent)]"
+          className="selectable-text h-full min-w-0 flex-1 bg-transparent px-1.5 text-[1em] tabular-nums text-[var(--fg-primary)] outline-none"
         />
         {str.trim().length >= 3 && (
           <a
@@ -1062,6 +1406,72 @@ export const DatabaseCell: React.FC<DatabaseCellProps> = ({
     return <AttachmentPickerCell record={record} col={col} meta={meta} />;
   }
 
+  if (col.type === 'formula') {
+    const res = evaluateFormula(col.formulaExpression, record, meta.columns ?? [], col.id);
+    const text = formatFormulaDisplay(res);
+    return (
+      <span
+        title={res.ok ? text : res.error}
+        className={`block truncate px-1.5 text-[1em] tabular-nums ${
+          res.ok ? 'text-[var(--fg-primary)]' : 'text-[var(--danger)]'
+        }`}
+      >
+        {text}
+      </span>
+    );
+  }
+
+  if (col.type === 'auto_number') {
+    const seq = (meta.recordIndexMap?.get(record.id) ?? 0) + 1;
+    const text =
+      typeof val === 'string' && val.trim().length > 0
+        ? val
+        : formatAutoNumber(col.autoNumberRules, seq, record.createdAt);
+    return (
+      <span className="block truncate px-1.5 font-mono text-[1em] tabular-nums text-[var(--fg-secondary)]">
+        {text}
+      </span>
+    );
+  }
+
+  if (col.type === 'location') {
+    const str = typeof val === 'string' ? val : '';
+    return (
+      <div className="flex items-center gap-1">
+        <input
+          type="text"
+          disabled={disabled}
+          value={str}
+          onChange={(e) => onCellChange(record.id, col.id, e.target.value)}
+          className="selectable-text h-full min-w-0 flex-1 bg-transparent px-1.5 text-[1em] text-[var(--fg-primary)] outline-none"
+        />
+        {str.trim().length > 0 && (
+          <a
+            href={`https://uri.amap.com/search?keyword=${encodeURIComponent(str.trim())}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="shrink-0 rounded p-1 text-[var(--sidebar-icon)] hover:bg-[var(--bg-hover)]"
+            title="在地图中查看"
+          >
+            <MapPin className="h-3 w-3" />
+          </a>
+        )}
+      </div>
+    );
+  }
+
+  if (col.type === 'barcode') {
+    return <BarcodeCell record={record} col={col} meta={meta} />;
+  }
+
+  if (col.type === 'progress') {
+    return <ProgressCell record={record} col={col} meta={meta} />;
+  }
+
+  if (col.type === 'currency') {
+    return <CurrencyCell record={record} col={col} meta={meta} />;
+  }
+
   if (col.type === 'url') {
     const str = typeof val === 'string' ? val : '';
     return (
@@ -1070,9 +1480,8 @@ export const DatabaseCell: React.FC<DatabaseCellProps> = ({
           type="text"
           disabled={disabled}
           value={str}
-          placeholder="https://..."
           onChange={(e) => onCellChange(record.id, col.id, e.target.value)}
-          className="selectable-text h-8 min-w-0 flex-1 rounded bg-transparent px-1.5 text-xs text-[var(--accent)] outline-none hover:bg-[var(--bg-muted)]/40 focus:bg-[var(--bg-app)] focus:ring-1 focus:ring-[var(--accent)]"
+          className="selectable-text h-full min-w-0 flex-1 bg-transparent px-1.5 text-[1em] text-[var(--accent)] outline-none"
         />
         {/^https?:\/\//i.test(str.trim()) && (
           <a
@@ -1092,15 +1501,14 @@ export const DatabaseCell: React.FC<DatabaseCellProps> = ({
   // title / text
   const textVal = typeof val === 'string' ? val : '';
   return (
-    <div className="flex w-full items-center gap-1.5">
+    <div className="relative flex h-full w-full items-center">
       {wrapCells && !inDrawer && col.type === 'text' ? (
         <textarea
           rows={Math.max(1, Math.min(4, Math.ceil(textVal.length / 18)))}
           disabled={disabled}
           value={textVal}
-          placeholder="输入文本…"
           onChange={(e) => onCellChange(record.id, col.id, e.target.value)}
-          className="selectable-text w-full resize-none rounded bg-transparent px-1.5 py-1 text-xs leading-relaxed text-[var(--fg-secondary)] outline-none hover:bg-[var(--bg-muted)]/40 focus:bg-[var(--bg-app)] focus:ring-1 focus:ring-[var(--accent)]"
+          className="selectable-text h-full w-full resize-none bg-transparent px-1.5 py-1 text-[1em] leading-relaxed text-[var(--fg-secondary)] outline-none"
         />
       ) : (
         <input
@@ -1108,11 +1516,10 @@ export const DatabaseCell: React.FC<DatabaseCellProps> = ({
           data-role={col.type === 'title' ? 'title-input' : undefined}
           disabled={disabled}
           value={textVal}
-          placeholder={col.type === 'title' ? '输入标题…' : '输入文本…'}
           onChange={(e) => onCellChange(record.id, col.id, e.target.value)}
-          className={`selectable-text h-8 min-w-0 flex-1 rounded bg-transparent px-1.5 text-xs outline-none hover:bg-[var(--bg-muted)]/40 focus:bg-[var(--bg-app)] focus:ring-1 focus:ring-[var(--accent)] ${
+          className={`selectable-text h-full min-w-0 flex-1 bg-transparent px-1.5 text-[1em] outline-none ${
             col.type === 'title'
-              ? 'font-medium text-[var(--fg-primary)]'
+              ? `text-[var(--fg-primary)] ${!inDrawer ? 'group-hover/row:pr-12' : ''}`
               : 'text-[var(--fg-secondary)]'
           }`}
         />
@@ -1121,7 +1528,7 @@ export const DatabaseCell: React.FC<DatabaseCellProps> = ({
         <button
           type="button"
           onClick={() => onOpenDetail(record.id)}
-          className="shrink-0 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-1.5 py-0.5 text-[10.5px] text-[var(--fg-secondary)] opacity-0 shadow-xs transition-opacity hover:border-[var(--border-default)] hover:text-[var(--fg-primary)] group-hover/row:opacity-100"
+          className="pointer-events-none absolute right-1 shrink-0 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-1.5 py-0.5 text-[0.8125em] text-[var(--fg-secondary)] opacity-0 shadow-xs transition-opacity hover:border-[var(--border-default)] hover:text-[var(--fg-primary)] group-hover/row:pointer-events-auto group-hover/row:opacity-100"
         >
           打开
         </button>

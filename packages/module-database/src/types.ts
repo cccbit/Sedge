@@ -16,18 +16,62 @@ export type DatabaseColumnType =
   | 'created_time'
   | 'updated_time'
   | 'attachment'
-  | 'relation';
+  | 'relation'
+  | 'formula'
+  | 'auto_number'
+  | 'location'
+  | 'barcode'
+  | 'progress'
+  | 'currency';
 
 export type NumberFormatType = 'plain' | 'comma' | 'cny' | 'usd' | 'percent';
 
+export type DateFormatType =
+  | 'YYYY/MM/DD'
+  | 'YYYY-MM-DD'
+  | 'YYYY年MM月DD日'
+  | 'MM/DD/YYYY'
+  | 'DD/MM/YYYY';
+
+export type AutoNumberDateFormat =
+  | 'YYYYMMDD'
+  | 'YYYY-MM-DD'
+  | 'YYYY/MM/DD'
+  | 'YYYYMM'
+  | 'YYMMDD';
+
+export interface AutoNumberRule {
+  id: string;
+  type: 'auto_increment' | 'fixed_text' | 'create_date';
+  digits?: number;
+  text?: string;
+  dateFormat?: AutoNumberDateFormat;
+}
+
+export type CurrencyCode = 'CNY' | 'USD' | 'EUR' | 'GBP' | 'JPY' | 'HKD' | 'TWD' | 'SGD';
+
 export type PillColorToken =
+  | 'red_1' | 'orange_1' | 'yellow_1' | 'lime_1' | 'green_1' | 'teal_1' | 'sky_1' | 'blue_1' | 'pink_1' | 'purple_1' | 'gray_1'
+  | 'red_2' | 'orange_2' | 'yellow_2' | 'lime_2' | 'green_2' | 'teal_2' | 'sky_2' | 'blue_2' | 'pink_2' | 'purple_2' | 'gray_2'
+  | 'red_3' | 'orange_3' | 'yellow_3' | 'lime_3' | 'green_3' | 'teal_3' | 'sky_3' | 'blue_3' | 'pink_3' | 'purple_3' | 'gray_3'
+  | 'red_4' | 'orange_4' | 'yellow_4' | 'lime_4' | 'green_4' | 'teal_4' | 'sky_4' | 'blue_4' | 'pink_4' | 'purple_4' | 'gray_4'
   | 'slate'
+  | 'gray'
   | 'blue'
+  | 'sky'
   | 'indigo'
   | 'emerald'
+  | 'lime'
+  | 'teal'
+  | 'yellow'
   | 'amber'
+  | 'orange'
+  | 'red'
   | 'rose'
+  | 'pink'
+  | 'fuchsia'
   | 'purple'
+  | 'violet'
   | 'cyan';
 
 export interface SelectOption {
@@ -57,6 +101,16 @@ export interface DatabaseColumn {
   options?: SelectOption[];
   aggregation?: AggregationType;
   numberFormat?: NumberFormatType;
+  defaultValue?: CellValue;
+  dateFormat?: DateFormatType;
+  includeTime?: boolean;
+  defaultToCreateDate?: boolean;
+  formulaExpression?: string;
+  autoNumberRules?: AutoNumberRule[];
+  progressStart?: number;
+  progressTarget?: number;
+  decimalPlaces?: number;
+  currencyCode?: CurrencyCode;
 }
 
 export type DatabaseViewType = 'table' | 'kanban' | 'gallery' | 'calendar' | 'list';
@@ -97,6 +151,7 @@ export interface DatabaseView {
   galleryCoverColumnId?: string;
   galleryCoverFit?: 'cover' | 'contain';
   galleryCardSize?: 'sm' | 'md' | 'lg';
+  frozenColumnCount?: number;
 }
 
 export interface DatabaseSchemaV1 {

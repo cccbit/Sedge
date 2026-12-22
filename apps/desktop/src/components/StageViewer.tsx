@@ -1246,6 +1246,22 @@ export function StageViewer({
           <Suspense fallback={<div className="flex-1" />}>
             <LazyDatabaseEditor
               relativePath={relativePath}
+              documentTitle={title}
+              onRenameTitle={(nextTitle) => {
+                void renameNode(
+                  currentNode ?? {
+                    relativePath,
+                    name: title,
+                    fileName: relativePath.split('/').pop() ?? relativePath,
+                    nodeType: 'document',
+                    contentKind,
+                    sizeBytes: 0,
+                    updatedAtMs: 0,
+                    createdAtMs: 0,
+                  },
+                  nextTitle
+                ).catch((err) => toast.error(String(err)));
+              }}
               rawContent={content}
               contentRevision={contentRevision}
               colorScheme={resolvedAppColorScheme}
