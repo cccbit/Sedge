@@ -24,7 +24,7 @@ export type DatabaseColumnType =
   | 'progress'
   | 'currency';
 
-export type NumberFormatType = 'plain' | 'comma' | 'cny' | 'usd' | 'percent';
+export type NumberFormatType = 'plain' | 'percent' | 'comma';
 
 export type DateFormatType =
   | 'YYYY/MM/DD'
@@ -136,17 +136,26 @@ export interface SortRule {
   direction: 'asc' | 'desc';
 }
 
+export interface GroupRule {
+  columnId: string;
+  direction: 'asc' | 'desc';
+}
+
+export type RowHeightType = 'compact' | 'normal' | 'medium' | 'tall';
+
 export interface DatabaseView {
   id: string;
   name: string;
   type: DatabaseViewType;
   groupByColumnId?: string;
+  groups?: GroupRule[];
   dateColumnId?: string;
   hiddenColumnIds?: string[];
   filters?: FilterCondition[];
   filterMatchMode?: 'and' | 'or';
   sorts?: SortRule[];
   wrapCells?: boolean;
+  rowHeight?: RowHeightType;
   hideEmptyGroups?: boolean;
   galleryCoverColumnId?: string;
   galleryCoverFit?: 'cover' | 'contain';
@@ -180,6 +189,7 @@ export interface DatabaseRecord {
   updatedAt?: number;
   note?: string;
   values: Record<string, CellValue>;
+  cellColors?: Record<string, string>;
 }
 
 export interface DatabaseBundle {

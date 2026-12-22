@@ -175,6 +175,43 @@ pub fn read_local_file_as_picked_asset(file_path: &Path) -> Result<PickedLocalAs
     })
 }
 
+/// 将外部本地文件直接复制到 `.assets/YYYY-MM/`（零 base64 编码开销，适合拖放与大文件）
+pub fn import_local_file_as_asset(
+    vault_root: &Path,
+    source_path: &Path,
+) -> Result<SaveAssetResult, String> {
+    let meta = fs::metadata(source_path).map_err(|e| format!("读取拖入文件元信息失败: {}", e))?;
+    if !meta.is_file() {
+        return Err("拖入目标不是有效文件".to_string());
+    }
+    if meta.len() > 200 * 1024 * 1024 {
+        return Err("单个附件不能超过 200MB".to_string());
+    }
+
+    let raw_name = source_path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| "file.bin".to_string());
+    let ym = current_year_month();
+    let short_id = &Uuid::new_v4().simple().to_string()[..8];
+    let safe_name = sanitize_asset_filename(&raw_name);
+    let stored_name = format!("ast_{}_{}", short_id, safe_name);
+    let rel_asset_path = format!("{}/{}", ym, stored_name);
+    let dest_dir = assets_root(vault_root).join(&ym);
+    fs::create_dir_all(&dest_dir).map_err(|e| format!("创建附件目录失败: {}", e))?;
+    let full_path = dest_dir.join(&stored_name);
+
+    fs::copy(source_path, &full_path).map_err(|e| format!("复制附件失败: {}", e))?;
+
+    let mime_type = infer_mime_type(&stored_name);
+    Ok(SaveAssetResult {
+        asset_path: rel_asset_path,
+        file_name: stored_name,
+        mime_type,
+        size_bytes: meta.len(),
+    })
+}
+
 pub fn list_assets(vault_root: &Path) -> Result<Vec<AssetEntry>, String> {
     let base = assets_root(vault_root);
     if !base.exists() {

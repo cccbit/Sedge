@@ -465,12 +465,93 @@ export function App() {
           });
           onSelect(savedSubPath, item.fileName);
         }
-        toast.success(`已插入并自动归集 ${picked.length} 个图片附件`);
+        toast.success(`已插入并自动归集 ${picked.length} 个附件`);
       } catch (err) {
-        toast.error(`导入图片失败：${String(err)}`);
+        toast.error(`导入附件失败：${String(err)}`);
       }
     })();
   };
+
+  // 监听 Tauri 原生文件拖放事件，广播逻辑像素坐标给附件面板等投放区域
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void import('@tauri-apps/api/window')
+      .then(({ getCurrentWindow }) =>
+        getCurrentWindow().onDragDropEvent((event) => {
+          const dpr = window.devicePixelRatio || 1;
+          const payload = event.payload;
+          if (payload.type === 'leave') {
+            window.dispatchEvent(
+              new CustomEvent('sedge://native-file-drag', {
+                detail: { phase: 'leave', x: -1, y: -1 },
+              })
+            );
+            return;
+          }
+          const x = payload.position.x / dpr;
+          const y = payload.position.y / dpr;
+          const paths = 'paths' in payload ? payload.paths : undefined;
+          window.dispatchEvent(
+            new CustomEvent('sedge://native-file-drag', {
+              detail: { phase: payload.type, x, y, paths },
+            })
+          );
+        })
+      )
+      .then((fn) => {
+        if (disposed) {
+          fn();
+        } else {
+          unlisten = fn;
+        }
+      })
+      .catch(() => undefined);
+
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, []);
+
+  // 处理来自附件面板拖放命中的本地文件直接归集（零 base64 开销）
+  useEffect(() => {
+    const onImportDropped = (e: Event) => {
+      const custom = e as CustomEvent<{
+        paths?: string[];
+        onSelect?: (assetSubPath: string, fileName: string) => void;
+      }>;
+      const paths = custom.detail?.paths;
+      const onSelect = custom.detail?.onSelect;
+      if (!paths || paths.length === 0 || !onSelect) return;
+      if (!rootPath) {
+        toast.error('工作空间未初始化');
+        return;
+      }
+      if (!isTauriRuntime()) return;
+      void (async () => {
+        try {
+          const { invoke } = await import('@tauri-apps/api/core');
+          const savedList = await invoke<
+            Array<{ assetPath: string; fileName: string; mimeType: string; sizeBytes: number }>
+          >('import_local_assets', { rootPath, filePaths: paths });
+          if (savedList.length === 0) return;
+          for (const saved of savedList) {
+            onSelect(saved.assetPath, saved.fileName);
+          }
+          void refreshAssets();
+          toast.success(`已拖入并自动归集 ${savedList.length} 个附件`);
+        } catch (err) {
+          toast.error(`导入拖入附件失败：${String(err)}`);
+        }
+      })();
+    };
+    window.addEventListener('sedge://import-dropped-assets', onImportDropped);
+    return () => {
+      window.removeEventListener('sedge://import-dropped-assets', onImportDropped);
+    };
+  }, [rootPath, refreshAssets]);
 
   const handleOpenAssetManager = () => {
     assetPickCallbackRef.current = null;

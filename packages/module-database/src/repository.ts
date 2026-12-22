@@ -350,10 +350,7 @@ function normalizeColumn(raw: Record<string, unknown>): DatabaseColumn {
         ? (raw.aggregation as AggregationType)
         : 'none',
     numberFormat:
-      raw.numberFormat === 'comma' ||
-      raw.numberFormat === 'cny' ||
-      raw.numberFormat === 'usd' ||
-      raw.numberFormat === 'percent'
+      raw.numberFormat === 'comma' || raw.numberFormat === 'percent'
         ? raw.numberFormat
         : 'plain',
     defaultValue:
@@ -436,6 +433,14 @@ export function parseDatabaseBundle(
                 : 'table',
             groupByColumnId:
               typeof v.groupByColumnId === 'string' ? v.groupByColumnId : undefined,
+            groups: Array.isArray(v.groups)
+              ? (v.groups as Array<Record<string, unknown>>)
+                  .filter((g) => typeof g?.columnId === 'string' && g.columnId.length > 0)
+                  .map((g) => ({
+                    columnId: g.columnId as string,
+                    direction: g.direction === 'desc' ? 'desc' : 'asc',
+                  }))
+              : [],
             dateColumnId:
               typeof v.dateColumnId === 'string' ? v.dateColumnId : undefined,
             hiddenColumnIds: Array.isArray(v.hiddenColumnIds)
@@ -445,6 +450,12 @@ export function parseDatabaseBundle(
             filterMatchMode: v.filterMatchMode === 'or' ? 'or' : 'and',
             sorts: Array.isArray(v.sorts) ? (v.sorts as SortRule[]) : [],
             wrapCells: v.wrapCells === true,
+            rowHeight:
+              v.rowHeight === 'compact' ||
+              v.rowHeight === 'medium' ||
+              v.rowHeight === 'tall'
+                ? v.rowHeight
+                : 'normal',
             hideEmptyGroups: v.hideEmptyGroups === true,
             galleryCoverColumnId:
               typeof v.galleryCoverColumnId === 'string' ? v.galleryCoverColumnId : undefined,
@@ -466,6 +477,10 @@ export function parseDatabaseBundle(
         r.values && typeof r.values === 'object'
           ? { ...(r.values as Record<string, CellValue>) }
           : {},
+      cellColors:
+        r.cellColors && typeof r.cellColors === 'object'
+          ? { ...(r.cellColors as Record<string, string>) }
+          : undefined,
     }));
 
     // 兼容 Phase 1 种子数据：若 status 列中直接存了中文标签（如 "已完成"），自动映射到对应选项 ID
@@ -536,20 +551,26 @@ export function resolveOptionLabel(col: DatabaseColumn, value: unknown): string 
 
 export function formatNumberDisplay(
   value: number,
-  format: DatabaseColumn['numberFormat'] = 'plain'
+  format: DatabaseColumn['numberFormat'] = 'plain',
+  decimalPlaces?: number
 ): string {
   if (!Number.isFinite(value)) return '';
+  const hasDp = typeof decimalPlaces === 'number' && Number.isFinite(decimalPlaces);
+  const dp = hasDp ? Math.max(0, Math.min(6, Math.round(decimalPlaces))) : undefined;
   switch (format) {
     case 'comma':
-      return value.toLocaleString('zh-CN');
-    case 'cny':
-      return `¥${value.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-    case 'usd':
-      return `$${value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+      return dp !== undefined
+        ? value.toLocaleString('zh-CN', {
+            minimumFractionDigits: dp,
+            maximumFractionDigits: dp,
+          })
+        : value.toLocaleString('zh-CN');
     case 'percent':
-      return `${Number((value * 100).toFixed(2))}%`;
+      return dp !== undefined
+        ? `${(value * 100).toFixed(dp)}%`
+        : `${Number((value * 100).toFixed(2))}%`;
     default:
-      return String(value);
+      return dp !== undefined ? value.toFixed(dp) : String(value);
   }
 }
 
@@ -557,7 +578,7 @@ export function formatCellToString(col: DatabaseColumn, val: CellValue): string 
   if (val === null || val === undefined) return '';
   if (col.type === 'checkbox') return val ? 'true' : 'false';
   if (col.type === 'number' && typeof val === 'number') {
-    return formatNumberDisplay(val, col.numberFormat);
+    return formatNumberDisplay(val, col.numberFormat, col.decimalPlaces);
   }
   if (col.type === 'rating' && typeof val === 'number') {
     return `${val} ★`;

@@ -851,22 +851,81 @@ const AttachmentPickerCell: React.FC<{
   meta: DatabaseTableMeta;
 }> = ({ record, col, meta }) => {
   const triggerRef = useRef<HTMLDivElement | null>(null);
+  const dropZoneRef = useRef<HTMLDivElement | null>(null);
   const [open, setOpen] = useState(false);
+  const [isDragOver, setIsDragOver] = useState(false);
   const items = Array.isArray(record.values[col.id])
     ? (record.values[col.id] as string[])
     : [];
   const itemsRef = useRef<string[]>(items);
   itemsRef.current = items;
 
+  const appendAssetSubPath = (subPath: string) => {
+    const relRef = computeAssetRelativePath(meta.relativePath, subPath);
+    const next = itemsRef.current.includes(relRef)
+      ? itemsRef.current
+      : [...itemsRef.current, relRef];
+    itemsRef.current = next;
+    meta.onCellChange(record.id, col.id, next);
+  };
+
+  const appendRef = useRef(appendAssetSubPath);
+  appendRef.current = appendAssetSubPath;
+
+  useEffect(() => {
+    if (!open || meta.disabled) {
+      setIsDragOver(false);
+      return;
+    }
+    const onNativeDrag = (e: Event) => {
+      const detail = (
+        e as CustomEvent<{
+          phase: 'enter' | 'over' | 'leave' | 'drop';
+          x: number;
+          y: number;
+          paths?: string[];
+        }>
+      ).detail;
+      if (!detail) return;
+      if (detail.phase === 'leave') {
+        setIsDragOver(false);
+        return;
+      }
+      const el = dropZoneRef.current;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      const inside =
+        detail.x >= rect.left &&
+        detail.x <= rect.right &&
+        detail.y >= rect.top &&
+        detail.y <= rect.bottom;
+      if (detail.phase === 'drop') {
+        setIsDragOver(false);
+        if (inside && detail.paths && detail.paths.length > 0) {
+          window.dispatchEvent(
+            new CustomEvent('sedge://import-dropped-assets', {
+              detail: {
+                paths: detail.paths,
+                onSelect: (subPath: string) => appendRef.current(subPath),
+              },
+            })
+          );
+        }
+        return;
+      }
+      setIsDragOver(inside);
+    };
+    window.addEventListener('sedge://native-file-drag', onNativeDrag);
+    return () => {
+      window.removeEventListener('sedge://native-file-drag', onNativeDrag);
+      setIsDragOver(false);
+    };
+  }, [open, meta.disabled]);
+
   const triggerAssetPicker = () => {
     if (meta.disabled || !meta.onOpenAssetPicker) return;
     meta.onOpenAssetPicker((subPath) => {
-      const relRef = computeAssetRelativePath(meta.relativePath, subPath);
-      const next = itemsRef.current.includes(relRef)
-        ? itemsRef.current
-        : [...itemsRef.current, relRef];
-      itemsRef.current = next;
-      meta.onCellChange(record.id, col.id, next);
+      appendAssetSubPath(subPath);
     });
   };
 
@@ -932,7 +991,21 @@ const AttachmentPickerCell: React.FC<{
           )}
         </div>
 
-        <div className="rounded-xl bg-[color-mix(in_srgb,var(--bg-muted)_55%,var(--bg-surface))] p-2">
+        <div
+          ref={dropZoneRef}
+          data-sedge-attachment-dropzone="true"
+          className={`relative rounded-xl p-2 transition-colors ${
+            isDragOver
+              ? 'bg-[color-mix(in_srgb,var(--accent)_10%,var(--bg-surface))] ring-1 ring-inset ring-[var(--accent)]'
+              : 'bg-[color-mix(in_srgb,var(--bg-muted)_55%,var(--bg-surface))]'
+          }`}
+        >
+          {isDragOver && (
+            <div className="pointer-events-none absolute inset-1.5 z-10 flex flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-[var(--accent)] bg-[var(--bg-surface)]/90 text-[var(--accent)] backdrop-blur-[1px]">
+              <Paperclip className="h-4 w-4" />
+              <span className="text-xs font-medium">松开即可添加附件</span>
+            </div>
+          )}
           {items.length === 0 ? (
             <button
               type="button"
@@ -945,7 +1018,7 @@ const AttachmentPickerCell: React.FC<{
               </span>
               <span className="text-sm font-medium text-[var(--fg-primary)]">暂无附件</span>
               {!meta.disabled && meta.onOpenAssetPicker && (
-                <span className="text-xs text-[var(--fg-muted)]">点击选择文件添加</span>
+                <span className="text-xs text-[var(--fg-muted)]">点击选择或拖入文件添加</span>
               )}
             </button>
           ) : (
@@ -1233,7 +1306,9 @@ const NumberCell: React.FC<{
   const hasNum = typeof val === 'number' && Number.isFinite(val);
   const format = col.numberFormat ?? 'plain';
 
-  if (!editing && format !== 'plain' && !meta.disabled) {
+  const hasDecimals = typeof col.decimalPlaces === 'number' && Number.isFinite(col.decimalPlaces);
+
+  if (!editing && (format !== 'plain' || hasDecimals) && !meta.disabled) {
     return (
       <button
         type="button"
@@ -1242,7 +1317,7 @@ const NumberCell: React.FC<{
           hasNum ? 'text-[var(--fg-primary)]' : 'text-[var(--fg-muted)]/60'
         }`}
       >
-        {hasNum ? formatNumberDisplay(val, format) : '—'}
+        {hasNum ? formatNumberDisplay(val, format, col.decimalPlaces) : '—'}
       </button>
     );
   }

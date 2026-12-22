@@ -26,6 +26,7 @@ import {
   Calendar,
   Check,
   ChevronDown,
+  ChevronRight,
   ChevronUp,
   Columns3,
   Copy,
@@ -41,10 +42,12 @@ import {
   List,
   Lock,
   MoreHorizontal,
+  PaintBucket,
   Pencil,
   Pin,
   Plus,
   Redo2,
+  Rows3,
   Search,
   Settings2,
   Table2,
@@ -77,6 +80,7 @@ import {
   type DatabaseTableMeta,
 } from './DatabaseCells';
 import { DatabaseDetailView } from './DatabaseDetailView';
+import { DatabaseEmojiPicker } from './DatabaseEmojiPicker';
 import { DatabaseCalendarView, DatabaseListView } from './DatabaseExtraViews';
 import {
   AnchoredPopover,
@@ -88,7 +92,11 @@ import {
   AUTO_NUMBER_DATE_FORMATS,
   CURRENCY_OPTIONS,
   DEFAULT_AUTO_NUMBER_RULES,
+  evaluateFormula,
   formatAutoNumber,
+  formatCurrencyDisplay,
+  formatFormulaDisplay,
+  formatProgressPercent,
 } from './formula';
 import {
   COLUMN_TYPE_LABELS,
@@ -116,8 +124,10 @@ import type {
   DateFormatType,
   FilterCondition,
   FilterOperator,
+  GroupRule,
   NumberFormatType,
   PillColorToken,
+  RowHeightType,
   SelectOption,
   SortRule,
 } from './types';
@@ -149,6 +159,36 @@ const DB_EMOJI_PRESETS = [
 ];
 
 
+
+const ROW_HEIGHT_OPTIONS: ReadonlyArray<{
+  value: RowHeightType;
+  label: string;
+  px: number;
+}> = [
+  { value: 'compact', label: '紧凑', px: 32 },
+  { value: 'normal', label: '默认', px: 40 },
+  { value: 'medium', label: '中等', px: 56 },
+  { value: 'tall', label: '超高', px: 76 },
+];
+
+const CELL_FILL_SWATCHES: ReadonlyArray<{ value: string; label: string }> = [
+  { value: '#fef2f2', label: '淡红' },
+  { value: '#fff7ed', label: '淡橙' },
+  { value: '#fefce8', label: '淡黄' },
+  { value: '#f0fdf4', label: '淡绿' },
+  { value: '#ecfeff', label: '淡青' },
+  { value: '#eff6ff', label: '淡蓝' },
+  { value: '#f5f3ff', label: '淡紫' },
+  { value: '#fdf2f8', label: '淡粉' },
+  { value: '#fee2e2', label: '浅红' },
+  { value: '#ffedd5', label: '浅橙' },
+  { value: '#fef9c3', label: '浅黄' },
+  { value: '#dcfce7', label: '浅绿' },
+  { value: '#cffafe', label: '浅青' },
+  { value: '#dbeafe', label: '浅蓝' },
+  { value: '#ede9fe', label: '浅紫' },
+  { value: '#fce7f3', label: '浅粉' },
+];
 
 const COLUMN_TYPE_GROUPS: ReadonlyArray<{
   group: string;
@@ -268,8 +308,11 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
   const viewMenuAnchorRef = useRef<HTMLElement | null>(null);
   const viewSettingsAnchorRef = useRef<HTMLButtonElement | null>(null);
   const filterAnchorRef = useRef<HTMLButtonElement | null>(null);
+  const groupAnchorRef = useRef<HTMLButtonElement | null>(null);
   const sortAnchorRef = useRef<HTMLButtonElement | null>(null);
   const fieldsAnchorRef = useRef<HTMLButtonElement | null>(null);
+  const rowHeightAnchorRef = useRef<HTMLButtonElement | null>(null);
+  const fillColorAnchorRef = useRef<HTMLButtonElement | null>(null);
   const moreAnchorRef = useRef<HTMLButtonElement | null>(null);
   const addColAnchorRef = useRef<HTMLButtonElement | null>(null);
   const bulkStatusAnchorRef = useRef<HTMLButtonElement | null>(null);
@@ -277,6 +320,13 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
   const viewTabRefs = useRef<Map<string, HTMLElement>>(new Map());
 
   const [activeCell, setActiveCell] = useState<{ rowIndex: number; colIndex: number } | null>(null);
+  const [cellRange, setCellRange] = useState<{
+    startRow: number;
+    startCol: number;
+    endRow: number;
+    endCol: number;
+  } | null>(null);
+  const isSelectingRangeRef = useRef(false);
   const [selectedRowIds, setSelectedRowIds] = useState<Set<string>>(() => new Set());
   const [columnMenuId, setColumnMenuId] = useState<string | null>(null);
   const [columnMenuMode, setColumnMenuMode] = useState<'menu' | 'edit'>('menu');
@@ -513,8 +563,11 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
     | null
     | 'icon'
     | 'filter'
+    | 'group'
     | 'sort'
     | 'fields'
+    | 'row-height'
+    | 'fill-color'
     | 'add-column'
     | 'add-view'
     | 'view-menu'
@@ -522,6 +575,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
     | 'more'
     | 'bulk-status'
   >(null);
+  const [collapsedGroupKeys, setCollapsedGroupKeys] = useState<Set<string>>(() => new Set());
   const [menuViewId, setMenuViewId] = useState<string | null>(null);
   const [viewRenameDraft, setViewRenameDraft] = useState('');
   const [detailRecordId, setDetailRecordId] = useState<string | null>(null);
@@ -947,6 +1001,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
           hiddenColumnIds: (v.hiddenColumnIds ?? []).filter((id) => id !== colId),
           filters: (v.filters ?? []).filter((f) => f.columnId !== colId),
           sorts: (v.sorts ?? []).filter((sr) => sr.columnId !== colId),
+          groups: (v.groups ?? []).filter((g) => g.columnId !== colId),
           groupByColumnId: v.groupByColumnId === colId ? undefined : v.groupByColumnId,
         })),
       }))
@@ -1551,7 +1606,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
               if (el) headerRefs.current.set(col.id, el);
               else headerRefs.current.delete(col.id);
             }}
-            className="relative flex w-full items-center justify-between gap-1"
+            className="group/col relative flex w-full items-center justify-between gap-1"
           >
             {inlineRenameColId === col.id ? (
               <div className="flex min-w-0 flex-1 items-center gap-1.5 px-1 py-0.5">
@@ -1660,7 +1715,11 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                     setColNewOptionLabel('');
                   }
                 }}
-                className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-[var(--fg-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]"
+                className={`flex h-5 w-5 shrink-0 items-center justify-center rounded text-[var(--fg-muted)] transition-opacity hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] focus-visible:opacity-100 ${
+                  columnMenuId === col.id || selectedColumnId === col.id
+                    ? 'opacity-100'
+                    : 'opacity-0 group-hover/col:opacity-100'
+                }`}
               >
                 <ChevronDown className="h-3.5 w-3.5" />
               </button>
@@ -1704,7 +1763,9 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
     activeView.sorts,
     inlineRenameColId,
     inlineRenameDraft,
+    columnMenuId,
     columnMenuMode,
+    selectedColumnId,
     startColumnDrag,
     handleAutoFitColumnWidth,
     handleRenameColumn,
@@ -1719,12 +1780,20 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
   });
 
   const rows = table.getRowModel().rows;
+  const activeRowHeight: RowHeightType = activeView.rowHeight ?? 'normal';
+  const rowHeightPx =
+    ROW_HEIGHT_OPTIONS.find((o) => o.value === activeRowHeight)?.px ?? 40;
+
   const rowVirtualizer = useVirtualizer({
     count: rows.length,
     getScrollElement: () => tableScrollRef.current,
-    estimateSize: () => (activeView.wrapCells ? 56 : 40),
+    estimateSize: () => rowHeightPx,
     overscan: 12,
   });
+
+  useEffect(() => {
+    rowVirtualizer.measure();
+  }, [rowHeightPx, rowVirtualizer]);
 
   // 自动聚焦到新建行标题
   useEffect(() => {
@@ -1816,6 +1885,428 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
     [bundle.schema.columns]
   );
 
+  // 通用多级分组（支持所有字段类型）
+  const activeGroups = useMemo<GroupRule[]>(() => {
+    const validIds = new Set(bundle.schema.columns.map((c) => c.id));
+    return (activeView.groups ?? []).filter((g) => validIds.has(g.columnId));
+  }, [activeView.groups, bundle.schema.columns]);
+  const groupCount = activeGroups.length;
+
+  const getRecordGroupLabel = useCallback(
+    (record: DatabaseRecord, col: DatabaseColumn): string => {
+      const val = record.values[col.id];
+      let text = '';
+      if (col.type === 'checkbox') {
+        text = val ? '已勾选' : '未勾选';
+      } else if (col.type === 'formula') {
+        const res = evaluateFormula(
+          col.formulaExpression ?? '',
+          record,
+          bundle.schema.columns
+        );
+        text = formatFormulaDisplay(res).trim();
+      } else if (col.type === 'currency') {
+        text =
+          typeof val === 'number' && Number.isFinite(val)
+            ? formatCurrencyDisplay(val, col.currencyCode, col.decimalPlaces)
+            : '';
+      } else if (col.type === 'progress') {
+        text =
+          typeof val === 'number' && Number.isFinite(val)
+            ? formatProgressPercent(
+                val,
+                col.progressStart ?? 0,
+                col.progressTarget ?? 100,
+                col.decimalPlaces ?? 0
+              )
+            : '';
+      } else if (col.type === 'auto_number') {
+        text = formatAutoNumber(
+          col.autoNumberRules ?? DEFAULT_AUTO_NUMBER_RULES,
+          (recordIndexMap.get(record.id) ?? 0) + 1,
+          record.createdAt
+        );
+      } else if (col.type === 'attachment') {
+        text = Array.isArray(val) && val.length > 0 ? `${val.length} 个附件` : '';
+      } else if (col.type === 'relation') {
+        text = Array.isArray(val) && val.length > 0 ? `${val.length} 条关联` : '';
+      } else if (col.type === 'created_time') {
+        text = record.createdAt ? record.createdAt.slice(0, 10) : '';
+      } else if (col.type === 'updated_time') {
+        text = record.updatedAt ? record.updatedAt.slice(0, 10) : '';
+      } else if (col.type === 'date') {
+        text = typeof val === 'string' && val ? val.slice(0, 10) : '';
+      } else {
+        text = formatCellToString(col, val).trim();
+      }
+      return text || '未设置';
+    },
+    [bundle.schema.columns, recordIndexMap]
+  );
+
+  const groupedDisplayData = useMemo(() => {
+    if (activeGroups.length === 0) {
+      return { items: [] as Array<
+        | { kind: 'group'; key: string; depth: number; col: DatabaseColumn; label: string; count: number; isCollapsed: boolean }
+        | { kind: 'row'; row: (typeof rows)[number]; index: number }
+      >, allKeys: [] as string[] };
+    }
+    const colMap = new Map(bundle.schema.columns.map((c) => [c.id, c]));
+    const items: Array<
+      | { kind: 'group'; key: string; depth: number; col: DatabaseColumn; label: string; count: number; isCollapsed: boolean }
+      | { kind: 'row'; row: (typeof rows)[number]; index: number }
+    > = [];
+    const allKeys: string[] = [];
+
+    const buildLevel = (
+      levelRows: Array<{ row: (typeof rows)[number]; index: number }>,
+      depth: number,
+      parentKey: string
+    ) => {
+      const rule = activeGroups[depth];
+      if (!rule) {
+        for (const entry of levelRows) {
+          items.push({ kind: 'row', row: entry.row, index: entry.index });
+        }
+        return;
+      }
+      const col = colMap.get(rule.columnId);
+      if (!col) {
+        buildLevel(levelRows, depth + 1, parentKey);
+        return;
+      }
+      const buckets = new Map<string, Array<{ row: (typeof rows)[number]; index: number }>>();
+      for (const entry of levelRows) {
+        const label = getRecordGroupLabel(entry.row.original, col);
+        const list = buckets.get(label);
+        if (list) list.push(entry);
+        else buckets.set(label, [entry]);
+      }
+      const sortedLabels = Array.from(buckets.keys()).sort((a, b) => {
+        if (a === '未设置' && b !== '未设置') return 1;
+        if (b === '未设置' && a !== '未设置') return -1;
+        const cmp = a.localeCompare(b, 'zh-CN', { numeric: true });
+        return rule.direction === 'desc' ? -cmp : cmp;
+      });
+      for (const label of sortedLabels) {
+        const bucketRows = buckets.get(label)!;
+        const groupKey = `${parentKey}${depth}:${col.id}=${encodeURIComponent(label)}|`;
+        allKeys.push(groupKey);
+        const isCollapsed = collapsedGroupKeys.has(groupKey);
+        items.push({
+          kind: 'group',
+          key: groupKey,
+          depth,
+          col,
+          label,
+          count: bucketRows.length,
+          isCollapsed,
+        });
+        if (!isCollapsed) {
+          buildLevel(bucketRows, depth + 1, groupKey);
+        }
+      }
+    };
+
+    buildLevel(
+      rows.map((row, index) => ({ row, index })),
+      0,
+      ''
+    );
+    return { items, allKeys };
+  }, [activeGroups, bundle.schema.columns, rows, collapsedGroupKeys, getRecordGroupLabel]);
+
+  // 单元格纯文本序列化（用于复制 Markdown 表格与框选复制）
+  const getCellPlainText = useCallback(
+    (record: DatabaseRecord, col: DatabaseColumn): string => {
+      const val = record.values[col.id];
+      if (col.type === 'checkbox') return val ? 'true' : 'false';
+      if (col.type === 'formula') {
+        const res = evaluateFormula(
+          col.formulaExpression ?? '',
+          record,
+          bundle.schema.columns
+        );
+        return formatFormulaDisplay(res);
+      }
+      if (col.type === 'currency') {
+        return typeof val === 'number' && Number.isFinite(val)
+          ? formatCurrencyDisplay(val, col.currencyCode, col.decimalPlaces)
+          : '';
+      }
+      if (col.type === 'progress') {
+        return typeof val === 'number' && Number.isFinite(val)
+          ? formatProgressPercent(
+              val,
+              col.progressStart ?? 0,
+              col.progressTarget ?? 100,
+              col.decimalPlaces ?? 0
+            )
+          : '';
+      }
+      if (col.type === 'auto_number') {
+        return formatAutoNumber(
+          col.autoNumberRules ?? DEFAULT_AUTO_NUMBER_RULES,
+          (recordIndexMap.get(record.id) ?? 0) + 1,
+          record.createdAt
+        );
+      }
+      if (col.type === 'created_time') return record.createdAt ?? '';
+      if (col.type === 'updated_time') return record.updatedAt ?? '';
+      if (col.type === 'date') return typeof val === 'string' ? val : '';
+      return formatCellToString(col, val);
+    },
+    [bundle.schema.columns, recordIndexMap]
+  );
+
+  // 将粘贴的纯文本按列类型转换为合法的 CellValue（只读计算列返回 undefined 跳过）
+  const parsePastedCellValue = useCallback(
+    (col: DatabaseColumn, raw: string): CellValue | undefined => {
+      if (
+        col.type === 'formula' ||
+        col.type === 'auto_number' ||
+        col.type === 'created_time' ||
+        col.type === 'updated_time' ||
+        col.type === 'attachment' ||
+        col.type === 'relation'
+      ) {
+        return undefined;
+      }
+      const trimmed = raw.trim();
+      if (col.type === 'checkbox') {
+        const lower = trimmed.toLowerCase();
+        return (
+          lower === 'true' ||
+          lower === '1' ||
+          lower === 'yes' ||
+          lower === '是' ||
+          lower === '已勾选' ||
+          lower === '✓' ||
+          lower === '☑'
+        );
+      }
+      if (
+        col.type === 'number' ||
+        col.type === 'currency' ||
+        col.type === 'progress' ||
+        col.type === 'rating'
+      ) {
+        if (!trimmed) return null;
+        const cleaned = trimmed
+          .replace(/[,¥$€£₩%\s]/g, '')
+          .replace(/^(HK|NT|S)\$/i, '');
+        const num = Number(cleaned);
+        if (!Number.isFinite(num)) return undefined;
+        return col.type === 'progress' && trimmed.endsWith('%') ? num : num;
+      }
+      if (col.type === 'select' || col.type === 'status') {
+        if (!trimmed) return '';
+        const matched = (col.options ?? []).find(
+          (o) => o.id === trimmed || o.label.toLowerCase() === trimmed.toLowerCase()
+        );
+        return matched ? matched.id : '';
+      }
+      if (col.type === 'multi_select') {
+        if (!trimmed) return [];
+        const parts = trimmed
+          .split(/[,，、;；]/)
+          .map((s) => s.trim())
+          .filter(Boolean);
+        const ids: string[] = [];
+        for (const p of parts) {
+          const matched = (col.options ?? []).find(
+            (o) => o.id === p || o.label.toLowerCase() === p.toLowerCase()
+          );
+          if (matched && !ids.includes(matched.id)) ids.push(matched.id);
+        }
+        return ids;
+      }
+      return raw;
+    },
+    []
+  );
+
+  // 复制当前视图为 Markdown 表格
+  const handleCopyMarkdownTable = useCallback(() => {
+    const escapeMd = (s: string) =>
+      s.replace(/\r?\n/g, ' ').replace(/\|/g, '\\|').trim();
+    const header = `| ${visibleColumns.map((c) => escapeMd(c.name)).join(' | ')} |`;
+    const divider = `| ${visibleColumns.map(() => '---').join(' | ')} |`;
+    const body = rows.map(
+      (r) => `| ${visibleColumns.map((c) => escapeMd(getCellPlainText(r.original, c))).join(' | ')} |`
+    );
+    const md = [header, divider, ...body].join('\n');
+    void navigator.clipboard?.writeText(md);
+  }, [visibleColumns, rows, getCellPlainText]);
+
+  const normalizedCellRange = useMemo(() => {
+    if (!cellRange) return null;
+    return {
+      minRow: Math.min(cellRange.startRow, cellRange.endRow),
+      maxRow: Math.max(cellRange.startRow, cellRange.endRow),
+      minCol: Math.min(cellRange.startCol, cellRange.endCol),
+      maxCol: Math.max(cellRange.startCol, cellRange.endCol),
+    };
+  }, [cellRange]);
+
+  const isMultiCellRange = Boolean(
+    normalizedCellRange &&
+      (normalizedCellRange.maxRow > normalizedCellRange.minRow ||
+        normalizedCellRange.maxCol > normalizedCellRange.minCol)
+  );
+
+  // 鼠标拖动框选单元格
+  useEffect(() => {
+    const onMove = (e: MouseEvent) => {
+      if (!isSelectingRangeRef.current) return;
+      const hit = document
+        .elementFromPoint(e.clientX, e.clientY)
+        ?.closest<HTMLElement>('[data-row-index][data-col-index]');
+      if (!hit) return;
+      const nextRow = Number(hit.dataset.rowIndex);
+      const nextCol = Number(hit.dataset.colIndex);
+      if (!Number.isFinite(nextRow) || !Number.isFinite(nextCol)) return;
+      setCellRange((prev) => {
+        if (!prev) return null;
+        if (prev.endRow === nextRow && prev.endCol === nextCol) return prev;
+        // 一旦框选超过 1 个单元格，清掉原生文本选中并让输入框失焦以便复制粘贴
+        if (prev.startRow !== nextRow || prev.startCol !== nextCol) {
+          window.getSelection()?.removeAllRanges();
+          if (
+            document.activeElement instanceof HTMLInputElement ||
+            document.activeElement instanceof HTMLTextAreaElement
+          ) {
+            document.activeElement.blur();
+          }
+        }
+        return { ...prev, endRow: nextRow, endCol: nextCol };
+      });
+    };
+    const onUp = () => {
+      isSelectingRangeRef.current = false;
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+    return () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+  }, []);
+
+  // 框选多单元格复制 / 粘贴（TSV 格式，兼容 Excel / 飞书 / Notion）
+  useEffect(() => {
+    const onCopy = (e: ClipboardEvent) => {
+      if (activeView.type !== 'table') return;
+      const target = e.target as HTMLElement | null;
+      const isEditingText =
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        Boolean(target?.isContentEditable);
+      if (isEditingText && !isMultiCellRange) {
+        const hasSelection =
+          (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) &&
+          target.selectionStart !== target.selectionEnd;
+        if (hasSelection) return;
+      }
+      if (!normalizedCellRange && !activeCell) return;
+      const container = tableScrollRef.current;
+      if (container && target && !container.contains(target) && document.activeElement !== document.body) {
+        return;
+      }
+      const range = normalizedCellRange ?? {
+        minRow: activeCell!.rowIndex,
+        maxRow: activeCell!.rowIndex,
+        minCol: activeCell!.colIndex,
+        maxCol: activeCell!.colIndex,
+      };
+      const lines: string[] = [];
+      for (let r = range.minRow; r <= range.maxRow; r++) {
+        const rowObj = rows[r];
+        if (!rowObj) continue;
+        const cells: string[] = [];
+        for (let c = range.minCol; c <= range.maxCol; c++) {
+          const colObj = visibleColumns[c];
+          if (!colObj) continue;
+          cells.push(getCellPlainText(rowObj.original, colObj).replace(/\r?\n/g, ' '));
+        }
+        lines.push(cells.join('\t'));
+      }
+      if (lines.length === 0) return;
+      e.clipboardData?.setData('text/plain', lines.join('\n'));
+      e.preventDefault();
+    };
+
+    const onPaste = (e: ClipboardEvent) => {
+      if (activeView.type !== 'table' || readOnlyReason) return;
+      const target = e.target as HTMLElement | null;
+      const isEditingText =
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        Boolean(target?.isContentEditable);
+      const rawText = e.clipboardData?.getData('text/plain') ?? '';
+      if (!rawText) return;
+      const isTabular = rawText.includes('\t') || rawText.includes('\n');
+      if (isEditingText && !isMultiCellRange && !isTabular) return;
+      if (!normalizedCellRange && !activeCell) return;
+      const container = tableScrollRef.current;
+      if (container && target && !container.contains(target) && document.activeElement !== document.body) {
+        return;
+      }
+
+      const startRow = normalizedCellRange ? normalizedCellRange.minRow : activeCell!.rowIndex;
+      const startCol = normalizedCellRange ? normalizedCellRange.minCol : activeCell!.colIndex;
+      const normalizedLines = rawText.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
+      if (normalizedLines.length > 1 && normalizedLines[normalizedLines.length - 1] === '') {
+        normalizedLines.pop();
+      }
+      const matrix = normalizedLines.map((line) => line.split('\t'));
+      if (matrix.length === 0) return;
+
+      const patchMap = new Map<string, Record<string, CellValue>>();
+      for (let dr = 0; dr < matrix.length; dr++) {
+        const rowObj = rows[startRow + dr];
+        if (!rowObj) break;
+        const rowCells = matrix[dr]!;
+        for (let dc = 0; dc < rowCells.length; dc++) {
+          const colObj = visibleColumns[startCol + dc];
+          if (!colObj) break;
+          const parsed = parsePastedCellValue(colObj, rowCells[dc] ?? '');
+          if (parsed === undefined) continue;
+          const existing = patchMap.get(rowObj.original.id) ?? {};
+          existing[colObj.id] = parsed;
+          patchMap.set(rowObj.original.id, existing);
+        }
+      }
+      if (patchMap.size === 0) return;
+      e.preventDefault();
+      mutateBundle((repo) => {
+        for (const [recId, vals] of patchMap) {
+          for (const [colId, val] of Object.entries(vals)) {
+            repo.updateCell(recId, colId, val);
+          }
+        }
+      });
+    };
+
+    window.addEventListener('copy', onCopy);
+    window.addEventListener('paste', onPaste);
+    return () => {
+      window.removeEventListener('copy', onCopy);
+      window.removeEventListener('paste', onPaste);
+    };
+  }, [
+    activeView.type,
+    readOnlyReason,
+    normalizedCellRange,
+    isMultiCellRange,
+    activeCell,
+    rows,
+    visibleColumns,
+    getCellPlainText,
+    parsePastedCellValue,
+    mutateBundle,
+  ]);
+
   const attachmentColumns = useMemo(
     () => bundle.schema.columns.filter((c) => c.type === 'attachment'),
     [bundle.schema.columns]
@@ -1890,8 +2381,8 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
       </div>
 
       {/* 顶部多视图标签栏与精简工具栏 */}
-      <div className="flex items-center justify-between gap-3 border-b border-[var(--border-subtle)] px-5 text-sm">
-        <div className="flex min-w-0 items-center gap-1 overflow-x-auto">
+      <div className="relative flex items-center justify-between gap-3 overflow-hidden border-b border-[var(--border-subtle)] px-5 text-sm">
+        <div className="relative z-10 flex shrink-0 items-center gap-1 whitespace-nowrap bg-[var(--bg-surface)] pr-2">
           {bundle.schema.views.map((v) => {
             const Icon =
               v.type === 'kanban'
@@ -1964,7 +2455,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
           )}
         </div>
 
-        <div className="flex shrink-0 items-center gap-1 py-1.5">
+        <div className="flex min-w-0 items-center gap-1 overflow-hidden whitespace-nowrap py-1.5">
           {(activeView.type === 'kanban' ||
             activeView.type === 'gallery' ||
             (activeView.type === 'calendar' && dateColumns.length > 1)) && (
@@ -1991,6 +2482,32 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
             </button>
           )}
 
+          {!readOnlyReason && (
+            <div className="flex items-center gap-0.5">
+              <button
+                type="button"
+                title="撤销 (Ctrl+Z)"
+                aria-label="撤销"
+                disabled={undoStackRef.current.length === 0}
+                onClick={handleUndo}
+                className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] disabled:pointer-events-none disabled:opacity-35"
+              >
+                <Undo2 className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                title="重做 (Ctrl+Y)"
+                aria-label="重做"
+                disabled={redoStackRef.current.length === 0}
+                onClick={handleRedo}
+                className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] disabled:pointer-events-none disabled:opacity-35"
+              >
+                <Redo2 className="h-3.5 w-3.5" />
+              </button>
+              <span className="mx-1 h-4 w-px bg-[var(--border-subtle)]" aria-hidden="true" />
+            </div>
+          )}
+
           <button
             ref={filterAnchorRef}
             type="button"
@@ -2003,6 +2520,20 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
           >
             <Filter className={`h-3.5 w-3.5 ${filterCount > 0 ? 'text-[var(--accent)]' : 'text-[var(--sidebar-icon)]'}`} />
             <span>筛选{filterCount > 0 ? ` ${filterCount}` : ''}</span>
+          </button>
+
+          <button
+            ref={groupAnchorRef}
+            type="button"
+            onClick={() => setOpenToolbarPanel((p) => (p === 'group' ? null : 'group'))}
+            className={`inline-flex items-center gap-1 rounded-md px-2 py-1 transition-colors ${
+              groupCount > 0 || openToolbarPanel === 'group'
+                ? 'bg-[var(--accent)]/12 font-medium text-[var(--accent)]'
+                : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)]'
+            }`}
+          >
+            <List className={`h-3.5 w-3.5 ${groupCount > 0 ? 'text-[var(--accent)]' : 'text-[var(--sidebar-icon)]'}`} />
+            <span>分组{groupCount > 0 ? ` ${groupCount}` : ''}</span>
           </button>
 
           <button
@@ -2032,6 +2563,50 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
             <Columns3 className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
             <span>字段</span>
           </button>
+
+          {activeView.type === 'table' && (
+            <>
+              <button
+                ref={rowHeightAnchorRef}
+                type="button"
+                onClick={() =>
+                  setOpenToolbarPanel((p) => (p === 'row-height' ? null : 'row-height'))
+                }
+                className={`inline-flex items-center gap-1 rounded-md px-2 py-1 transition-colors ${
+                  openToolbarPanel === 'row-height'
+                    ? 'bg-[var(--bg-active)] text-[var(--fg-primary)]'
+                    : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)]'
+                }`}
+              >
+                <Rows3 className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                <span>行高</span>
+              </button>
+
+              {!readOnlyReason && (
+                <button
+                  ref={fillColorAnchorRef}
+                  type="button"
+                  onClick={() =>
+                    setOpenToolbarPanel((p) => (p === 'fill-color' ? null : 'fill-color'))
+                  }
+                  className={`inline-flex items-center gap-1 rounded-md px-2 py-1 transition-colors ${
+                    openToolbarPanel === 'fill-color'
+                      ? 'bg-[var(--accent)]/12 font-medium text-[var(--accent)]'
+                      : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)]'
+                  }`}
+                >
+                  <PaintBucket
+                    className={`h-3.5 w-3.5 ${
+                      openToolbarPanel === 'fill-color'
+                        ? 'text-[var(--accent)]'
+                        : 'text-[var(--sidebar-icon)]'
+                    }`}
+                  />
+                  <span>填色</span>
+                </button>
+              )}
+            </>
+          )}
 
           {searchExpanded || quickSearch ? (
             <div className="relative flex items-center">
@@ -2114,39 +2689,20 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
         open={openToolbarPanel === 'icon'}
         anchorEl={iconAnchorRef.current}
         onClose={() => setOpenToolbarPanel(null)}
-        minWidth={240}
-        className="w-60 p-2.5"
+        minWidth={360}
+        className="overflow-hidden p-0"
       >
-        <div className="mb-2 flex items-center justify-between text-[0.875em] font-medium text-[var(--fg-muted)]">
-          <span>选择图标</span>
-          {bundle.schema.icon && (
-            <button
-              type="button"
-              onClick={() => {
-                mutateBundle((r) => r.updateSchema((s) => ({ ...s, icon: undefined })));
-                setOpenToolbarPanel(null);
-              }}
-              className="text-[var(--fg-muted)] hover:text-[var(--fg-primary)]"
-            >
-              清除
-            </button>
-          )}
-        </div>
-        <div className="grid grid-cols-8 gap-1">
-          {DB_EMOJI_PRESETS.map((em) => (
-            <button
-              key={em}
-              type="button"
-              onClick={() => {
-                mutateBundle((r) => r.updateSchema((s) => ({ ...s, icon: em })));
-                setOpenToolbarPanel(null);
-              }}
-              className="flex h-7 w-7 items-center justify-center rounded-md text-base hover:bg-[var(--bg-hover)]"
-            >
-              {em}
-            </button>
-          ))}
-        </div>
+        <DatabaseEmojiPicker
+          selectedEmoji={bundle.schema.icon ?? ''}
+          onSelect={(em) => {
+            mutateBundle((r) => r.updateSchema((s) => ({ ...s, icon: em })));
+            setOpenToolbarPanel(null);
+          }}
+          onRemove={() => {
+            mutateBundle((r) => r.updateSchema((s) => ({ ...s, icon: undefined })));
+            setOpenToolbarPanel(null);
+          }}
+        />
       </AnchoredPopover>
 
       <AnchoredPopover
@@ -2339,6 +2895,141 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
             <Plus className="h-3.5 w-3.5" /> 添加筛选条件
           </button>
         </div>
+      </AnchoredPopover>
+
+      <AnchoredPopover
+        open={openToolbarPanel === 'group'}
+        anchorEl={groupAnchorRef.current}
+        onClose={() => setOpenToolbarPanel(null)}
+        align="start"
+        minWidth={360}
+        className="w-[380px] p-4 text-sm"
+      >
+        <div className="mb-3 text-sm font-medium text-[var(--fg-primary)]">设置分组条件</div>
+        <div className="space-y-2.5">
+          {activeGroups.map((rule, idx) => {
+            const usedElsewhere = new Set(
+              activeGroups.filter((_, i) => i !== idx).map((g) => g.columnId)
+            );
+            const colOptions = bundle.schema.columns
+              .filter((c) => !usedElsewhere.has(c.id))
+              .map((c) => ({
+                value: c.id,
+                label: c.name,
+                icon: <ColumnTypeIcon type={c.type} />,
+              }));
+            return (
+              <div key={`${rule.columnId}-${idx}`} className="flex items-center gap-2">
+                <div className="min-w-0 flex-1">
+                  <DatabaseSelect
+                    size="md"
+                    value={rule.columnId}
+                    onChange={(nextColId) => {
+                      const next = activeGroups.map((g, i) =>
+                        i === idx ? { ...g, columnId: nextColId } : g
+                      );
+                      updateActiveView({ groups: next });
+                    }}
+                    options={colOptions}
+                    className="w-full rounded-xl"
+                  />
+                </div>
+                <div className="inline-flex shrink-0 items-center rounded-xl bg-[var(--bg-muted)] p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = activeGroups.map((g, i) =>
+                        i === idx ? { ...g, direction: 'asc' as const } : g
+                      );
+                      updateActiveView({ groups: next });
+                    }}
+                    className={`rounded-[10px] px-2.5 py-1 text-xs font-medium transition-colors ${
+                      rule.direction === 'asc'
+                        ? 'bg-[var(--bg-surface)] text-[var(--fg-primary)] shadow-sm'
+                        : 'text-[var(--fg-muted)] hover:text-[var(--fg-primary)]'
+                    }`}
+                  >
+                    A → Z
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = activeGroups.map((g, i) =>
+                        i === idx ? { ...g, direction: 'desc' as const } : g
+                      );
+                      updateActiveView({ groups: next });
+                    }}
+                    className={`rounded-[10px] px-2.5 py-1 text-xs font-medium transition-colors ${
+                      rule.direction === 'desc'
+                        ? 'bg-[var(--bg-surface)] text-[var(--fg-primary)] shadow-sm'
+                        : 'text-[var(--fg-muted)] hover:text-[var(--fg-primary)]'
+                    }`}
+                  >
+                    Z → A
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  title="移除此分组条件"
+                  onClick={() => {
+                    const next = activeGroups.filter((_, i) => i !== idx);
+                    updateActiveView({ groups: next });
+                    if (next.length === 0) setCollapsedGroupKeys(new Set());
+                  }}
+                  className="shrink-0 rounded-lg p-1 text-[var(--fg-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            );
+          })}
+
+          {(() => {
+            const usedIds = new Set(activeGroups.map((g) => g.columnId));
+            const availableCols = bundle.schema.columns.filter((c) => !usedIds.has(c.id));
+            if (availableCols.length === 0) return null;
+            return (
+              <div className={activeGroups.length === 0 ? 'w-44' : 'w-44'}>
+                <DatabaseSelect
+                  size="md"
+                  value=""
+                  placeholder="选择条件"
+                  onChange={(colId) => {
+                    if (!colId) return;
+                    updateActiveView({
+                      groups: [...activeGroups, { columnId: colId, direction: 'asc' }],
+                    });
+                  }}
+                  options={availableCols.map((c) => ({
+                    value: c.id,
+                    label: c.name,
+                    icon: <ColumnTypeIcon type={c.type} />,
+                  }))}
+                  className="w-full rounded-xl"
+                />
+              </div>
+            );
+          })()}
+        </div>
+
+        {activeGroups.length > 0 && (
+          <div className="mt-3 flex items-center gap-4 border-t border-[var(--border-subtle)] pt-3">
+            <button
+              type="button"
+              onClick={() => setCollapsedGroupKeys(new Set(groupedDisplayData.allKeys))}
+              className="text-sm text-[var(--fg-primary)] transition-colors hover:text-[var(--accent)]"
+            >
+              全部折叠
+            </button>
+            <button
+              type="button"
+              onClick={() => setCollapsedGroupKeys(new Set())}
+              className="text-sm text-[var(--fg-primary)] transition-colors hover:text-[var(--accent)]"
+            >
+              全部展开
+            </button>
+          </div>
+        )}
       </AnchoredPopover>
 
       <AnchoredPopover
@@ -2705,6 +3396,158 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
       </AnchoredPopover>
 
       <AnchoredPopover
+        open={openToolbarPanel === 'row-height'}
+        anchorEl={rowHeightAnchorRef.current}
+        onClose={() => setOpenToolbarPanel(null)}
+        align="end"
+        minWidth={168}
+        className="w-44 p-1.5 text-sm"
+      >
+        <div className="mb-1 px-2 py-1 text-xs font-medium text-[var(--fg-muted)]">行高</div>
+        {ROW_HEIGHT_OPTIONS.map((opt) => {
+          const isCurrent = activeRowHeight === opt.value;
+          return (
+            <button
+              key={opt.value}
+              type="button"
+              onClick={() => {
+                updateActiveView({ rowHeight: opt.value });
+                setOpenToolbarPanel(null);
+              }}
+              className={`flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left transition-colors ${
+                isCurrent
+                  ? 'bg-[var(--accent)]/10 font-medium text-[var(--accent)]'
+                  : 'text-[var(--fg-primary)] hover:bg-[var(--bg-hover)]'
+              }`}
+            >
+              <span>{opt.label}</span>
+              <span className="flex items-center gap-1.5 text-xs text-[var(--fg-muted)]">
+                <span>{opt.px}px</span>
+                {isCurrent && <Check className="h-3.5 w-3.5 text-[var(--accent)]" />}
+              </span>
+            </button>
+          );
+        })}
+      </AnchoredPopover>
+
+      <AnchoredPopover
+        open={openToolbarPanel === 'fill-color'}
+        anchorEl={fillColorAnchorRef.current}
+        onClose={() => setOpenToolbarPanel(null)}
+        align="end"
+        minWidth={248}
+        className="w-[260px] p-3 text-sm"
+      >
+        <div className="mb-2 flex items-center justify-between">
+          <span className="text-xs font-medium text-[var(--fg-muted)]">单元格填充色</span>
+          <button
+            type="button"
+            onClick={() => {
+              const range =
+                normalizedCellRange ??
+                (activeCell
+                  ? {
+                      minRow: activeCell.rowIndex,
+                      maxRow: activeCell.rowIndex,
+                      minCol: activeCell.colIndex,
+                      maxCol: activeCell.colIndex,
+                    }
+                  : null);
+              if (!range) {
+                setOpenToolbarPanel(null);
+                return;
+              }
+              const targetIds = new Map<string, string[]>();
+              for (let r = range.minRow; r <= range.maxRow; r++) {
+                const rowObj = rows[r];
+                if (!rowObj) continue;
+                const colIds: string[] = [];
+                for (let c = range.minCol; c <= range.maxCol; c++) {
+                  const colObj = visibleColumns[c];
+                  if (colObj) colIds.push(colObj.id);
+                }
+                if (colIds.length > 0) targetIds.set(rowObj.original.id, colIds);
+              }
+              if (targetIds.size > 0) {
+                mutateBundle((repo) => {
+                  const cur = repo.getBundle();
+                  return {
+                    ...cur,
+                    records: cur.records.map((rec) => {
+                      const cols = targetIds.get(rec.id);
+                      if (!cols) return rec;
+                      const nextColors = { ...(rec.cellColors ?? {}) };
+                      for (const cid of cols) delete nextColors[cid];
+                      return {
+                        ...rec,
+                        cellColors: Object.keys(nextColors).length > 0 ? nextColors : undefined,
+                      };
+                    }),
+                  };
+                });
+              }
+              setOpenToolbarPanel(null);
+            }}
+            className="text-xs text-[var(--fg-muted)] hover:text-[var(--fg-primary)]"
+          >
+            清除
+          </button>
+        </div>
+        {!normalizedCellRange && !activeCell ? (
+          <div className="py-3 text-center text-xs text-[var(--fg-muted)]">
+            请先选中一个或多个单元格
+          </div>
+        ) : (
+          <div className="grid grid-cols-8 gap-1.5">
+            {CELL_FILL_SWATCHES.map((sw) => (
+              <button
+                key={sw.value}
+                type="button"
+                title={sw.label}
+                onClick={() => {
+                  const range = normalizedCellRange ?? {
+                    minRow: activeCell!.rowIndex,
+                    maxRow: activeCell!.rowIndex,
+                    minCol: activeCell!.colIndex,
+                    maxCol: activeCell!.colIndex,
+                  };
+                  const targetIds = new Map<string, string[]>();
+                  for (let r = range.minRow; r <= range.maxRow; r++) {
+                    const rowObj = rows[r];
+                    if (!rowObj) continue;
+                    const colIds: string[] = [];
+                    for (let c = range.minCol; c <= range.maxCol; c++) {
+                      const colObj = visibleColumns[c];
+                      if (colObj) colIds.push(colObj.id);
+                    }
+                    if (colIds.length > 0) targetIds.set(rowObj.original.id, colIds);
+                  }
+                  if (targetIds.size > 0) {
+                    mutateBundle((repo) => {
+                      const cur = repo.getBundle();
+                      return {
+                        ...cur,
+                        records: cur.records.map((rec) => {
+                          const cols = targetIds.get(rec.id);
+                          if (!cols) return rec;
+                          const nextColors = { ...(rec.cellColors ?? {}) };
+                          for (const cid of cols) nextColors[cid] = sw.value;
+                          return { ...rec, cellColors: nextColors };
+                        }),
+                      };
+                    });
+                  }
+                  setOpenToolbarPanel(null);
+                }}
+                style={{ backgroundColor: sw.value }}
+                className="h-6 w-6 rounded-md border border-black/10 transition-transform hover:scale-110"
+              />
+            ))}
+          </div>
+        )}
+      </AnchoredPopover>
+
+      <AnchoredPopover
         open={openToolbarPanel === 'add-column'}
         anchorEl={addColAnchorRef.current ?? fieldsAnchorRef.current}
         onClose={() => {
@@ -2849,51 +3692,17 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
         minWidth={184}
         className="w-48 p-1.5 text-sm"
       >
-        {!readOnlyReason && (
-          <>
-            <button
-              type="button"
-              disabled={undoStackRef.current.length === 0}
-              onClick={() => {
-                handleUndo();
-                setOpenToolbarPanel(null);
-              }}
-              className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[var(--fg-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-40"
-            >
-              <Undo2 className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-              <span className="flex-1">撤销</span>
-              <span className="text-[0.8125em] text-[var(--fg-muted)]">Ctrl+Z</span>
-            </button>
-            <button
-              type="button"
-              disabled={redoStackRef.current.length === 0}
-              onClick={() => {
-                handleRedo();
-                setOpenToolbarPanel(null);
-              }}
-              className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[var(--fg-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-40"
-            >
-              <Redo2 className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-              <span className="flex-1">重做</span>
-              <span className="text-[0.8125em] text-[var(--fg-muted)]">Ctrl+Y</span>
-            </button>
-            <div className="my-1 border-t border-[var(--border-subtle)]" />
-          </>
-        )}
-        {activeView.type === 'table' && (
-          <button
-            type="button"
-            onClick={() => {
-              updateActiveView({ wrapCells: !activeView.wrapCells });
-              setOpenToolbarPanel(null);
-            }}
-            className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[var(--fg-primary)] hover:bg-[var(--bg-hover)]"
-          >
-            <WrapText className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-            <span className="flex-1">单元格换行</span>
-            {activeView.wrapCells && <Check className="h-3.5 w-3.5 text-[var(--accent)]" />}
-          </button>
-        )}
+        <button
+          type="button"
+          onClick={() => {
+            handleCopyMarkdownTable();
+            setOpenToolbarPanel(null);
+          }}
+          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[var(--fg-primary)] hover:bg-[var(--bg-hover)]"
+        >
+          <Copy className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+          <span>复制 Markdown 表格</span>
+        </button>
         <button
           type="button"
           onClick={() => void handleExportCsvAction()}
@@ -2902,19 +3711,6 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
           <Download className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
           <span>导出 CSV</span>
         </button>
-        {!readOnlyReason && (
-          <button
-            type="button"
-            onClick={() => {
-              setOpenToolbarPanel(null);
-              setCsvModal({ open: true, mode: 'import', text: '' });
-            }}
-            className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[var(--fg-primary)] hover:bg-[var(--bg-hover)]"
-          >
-            <Upload className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-            <span>导入 CSV</span>
-          </button>
-        )}
       </AnchoredPopover>
 
       {/* ———— 表头列菜单 / 字段编辑浮层（Portal 防裁剪 + 点击外部关闭） ———— */}
@@ -2943,10 +3739,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
           const colVisibleIdx = visibleColumns.findIndex((c) => c.id === activeMenuColumn.id);
           const isFrozenHere =
             colVisibleIdx !== -1 && (activeView.frozenColumnCount ?? 1) === colVisibleIdx + 1;
-          const canGroupBy =
-            activeMenuColumn.type === 'select' ||
-            activeMenuColumn.type === 'status' ||
-            activeMenuColumn.type === 'multi_select';
+          const canGroupBy = true;
           const isWrapped = activeView.wrapCells === true;
           return (
             <div className="space-y-0.5 text-[var(--fg-primary)]">
@@ -3131,37 +3924,19 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
               <button
                 type="button"
                 disabled={!canGroupBy}
-                title={canGroupBy ? '按此字段分组查看看板' : '仅支持单选、状态或多选字段分组'}
+                title="按此字段分组"
                 onClick={() => {
                   const targetColId = activeMenuColumn.id;
-                  const existingKanban = bundle.schema.views.find((v) => v.type === 'kanban');
-                  if (existingKanban) {
-                    mutateBundle((r) =>
-                      r.updateSchema((s) => ({
-                        ...s,
-                        views: s.views.map((v) =>
-                          v.id === existingKanban.id
-                            ? { ...v, groupByColumnId: targetColId }
-                            : v
-                        ),
-                      }))
-                    );
-                    setActiveViewId(existingKanban.id);
+                  if (activeView.type === 'kanban') {
+                    updateActiveView({ groupByColumnId: targetColId });
                   } else {
-                    const view: DatabaseView = {
-                      id: createUlid('view'),
-                      name: `${activeMenuColumn.name}看板`,
-                      type: 'kanban',
-                      groupByColumnId: targetColId,
-                      hiddenColumnIds: [],
-                      filters: [],
-                      filterMatchMode: 'and',
-                      sorts: [],
-                    };
-                    mutateBundle((r) =>
-                      r.updateSchema((s) => ({ ...s, views: [...s.views, view] }))
-                    );
-                    setActiveViewId(view.id);
+                    const exists = activeGroups.some((g) => g.columnId === targetColId);
+                    if (!exists) {
+                      updateActiveView({
+                        groups: [...activeGroups, { columnId: targetColId, direction: 'asc' }],
+                      });
+                    }
+                    setOpenToolbarPanel('group');
                   }
                   setColumnMenuId(null);
                   setColumnMenuAnchorRect(null);
@@ -3308,7 +4083,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                           : 100
                         : c.progressTarget,
                     decimalPlaces:
-                      nextType === 'progress' || nextType === 'currency'
+                      nextType === 'number' || nextType === 'progress' || nextType === 'currency'
                         ? draft.decimalPlaces
                         : c.decimalPlaces,
                     currencyCode:
@@ -3418,27 +4193,49 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
               </div>
 
               {colEditDraft.type === 'number' && (
-                <div>
-                  <label className="mb-1.5 block text-sm font-medium text-[var(--fg-primary)]">
-                    数值格式
-                  </label>
-                  <DatabaseSelect
-                    size="md"
-                    value={colEditDraft.numberFormat}
-                    onChange={(nextFmt) =>
-                      setColEditDraft((prev) =>
-                        prev ? { ...prev, numberFormat: nextFmt as NumberFormatType } : prev
-                      )
-                    }
-                    options={[
-                      { value: 'plain', label: '纯数字' },
-                      { value: 'comma', label: '千分位 (1,234)' },
-                      { value: 'cny', label: '人民币 (¥)' },
-                      { value: 'usd', label: '美元 ($)' },
-                      { value: 'percent', label: '百分比 (%)' },
-                    ]}
-                    className="w-full rounded-xl"
-                  />
+                <div className="space-y-3">
+                  <div>
+                    <label className="mb-1.5 block text-sm font-medium text-[var(--fg-primary)]">
+                      数值格式
+                    </label>
+                    <DatabaseSelect
+                      size="md"
+                      value={colEditDraft.numberFormat}
+                      onChange={(nextFmt) =>
+                        setColEditDraft((prev) =>
+                          prev ? { ...prev, numberFormat: nextFmt as NumberFormatType } : prev
+                        )
+                      }
+                      options={[
+                        { value: 'plain', label: '数字' },
+                        { value: 'percent', label: '百分比' },
+                        { value: 'comma', label: '千分位' },
+                      ]}
+                      className="w-full rounded-xl"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1.5 block text-sm font-medium text-[var(--fg-primary)]">
+                      小数位数
+                    </label>
+                    <DatabaseSelect
+                      size="md"
+                      value={String(colEditDraft.decimalPlaces)}
+                      onChange={(val) =>
+                        setColEditDraft((prev) =>
+                          prev ? { ...prev, decimalPlaces: Number(val) } : prev
+                        )
+                      }
+                      options={[
+                        { value: '0', label: '整数 (0)' },
+                        { value: '1', label: '1 位小数 (0.0)' },
+                        { value: '2', label: '2 位小数 (0.00)' },
+                        { value: '3', label: '3 位小数 (0.000)' },
+                        { value: '4', label: '4 位小数 (0.0000)' },
+                      ]}
+                      className="w-full rounded-xl"
+                    />
+                  </div>
                 </div>
               )}
 
@@ -4536,15 +5333,15 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                     }}
                     className={`shrink-0 border-r border-[var(--border-subtle)] px-2 py-1.5 ${
                       isColDragging
-                        ? 'pointer-events-none border-l border-[var(--border-subtle)] bg-[color-mix(in_srgb,var(--bg-muted)_78%,var(--bg-surface))]'
+                        ? 'pointer-events-none border-l border-[var(--border-subtle)] bg-[color-mix(in_srgb,var(--bg-app)_88%,var(--bg-surface))]'
                         : isFrozen
                           ? `sticky z-20 ${
                               isColSelected
-                                ? 'bg-[color-mix(in_srgb,var(--bg-muted)_78%,var(--bg-surface))]'
+                                ? 'bg-[color-mix(in_srgb,var(--bg-app)_88%,var(--bg-surface))]'
                                 : 'bg-[color-mix(in_srgb,var(--bg-app)_45%,var(--bg-surface))]'
                             } ${isLastFrozen ? 'shadow-[2px_0_6px_-2px_rgba(0,0,0,0.06)]' : ''}`
                           : isColSelected
-                            ? 'bg-[color-mix(in_srgb,var(--bg-muted)_78%,var(--bg-surface))]'
+                            ? 'bg-[color-mix(in_srgb,var(--bg-app)_88%,var(--bg-surface))]'
                             : ''
                     }`}
                   >
@@ -4568,7 +5365,187 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
               )}
             </div>
 
-            {/* 虚拟化数据行 */}
+            {/* 数据行（有分组时渲染多级可折叠分组，无分组时保持虚拟化滚动） */}
+            {activeGroups.length > 0 ? (
+              <div>
+                {(() => {
+                  let displayRowNum = 0;
+                  return groupedDisplayData.items.map((item) => {
+                  if (item.kind === 'group') {
+                    return (
+                      <div
+                        key={item.key}
+                        onClick={() => {
+                          setCollapsedGroupKeys((prev) => {
+                            const next = new Set(prev);
+                            if (next.has(item.key)) next.delete(item.key);
+                            else next.add(item.key);
+                            return next;
+                          });
+                        }}
+                        className="flex h-9 w-full cursor-pointer items-center border-b border-[var(--border-subtle)] bg-[color-mix(in_srgb,var(--bg-app)_45%,var(--bg-surface))] transition-colors hover:bg-[color-mix(in_srgb,var(--bg-app)_75%,var(--bg-surface))]"
+                      >
+                        <div
+                          className="sticky left-0 z-[6] flex items-center gap-1.5 px-3"
+                          style={{ paddingLeft: `${12 + item.depth * 20}px` }}
+                        >
+                          {item.isCollapsed ? (
+                            <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--fg-muted)]" />
+                          ) : (
+                            <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--fg-muted)]" />
+                          )}
+                          <ColumnTypeIcon type={item.col.type} />
+                          <span className="text-xs text-[var(--fg-muted)]">{item.col.name}:</span>
+                          <span className="max-w-[320px] truncate text-sm font-medium text-[var(--fg-primary)]">
+                            {item.label}
+                          </span>
+                          <span className="ml-1 rounded-full bg-[var(--bg-muted)] px-1.5 py-0.5 text-[11px] tabular-nums text-[var(--fg-muted)]">
+                            {item.count}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  }
+                  const { row, index: rowIdx } = item;
+                  displayRowNum += 1;
+                  const currentDisplayNum = displayRowNum;
+                  const isSelected = selectedRowIds.has(row.original.id);
+                  return (
+                    <div
+                      key={row.id}
+                      data-db-row-id={row.original.id}
+                      onContextMenu={(e) => {
+                        if (readOnlyReason) return;
+                        e.preventDefault();
+                        setRowContextMenu({
+                          recordId: row.original.id,
+                          rowIndex: rowIdx,
+                          x: e.clientX,
+                          y: e.clientY,
+                        });
+                      }}
+                      style={{ minHeight: `${activeView.wrapCells ? 56 : 40}px` }}
+                      className={`group/row flex items-center border-b border-[var(--border-subtle)] transition-colors ${
+                        isSelected
+                          ? 'bg-[color-mix(in_srgb,var(--bg-muted)_78%,var(--bg-surface))]'
+                          : 'hover:bg-[var(--bg-muted)]/35'
+                      }`}
+                    >
+                      <div
+                        className={`sticky left-0 z-[6] flex h-full w-14 shrink-0 items-center justify-end gap-1 border-r border-[var(--border-subtle)] pr-2 ${
+                          isSelected
+                            ? 'bg-[color-mix(in_srgb,var(--bg-muted)_78%,var(--bg-surface))]'
+                            : 'bg-[var(--bg-surface)] group-hover/row:bg-[var(--bg-muted)]/35'
+                        }`}
+                      >
+                        <div className="relative flex h-5 w-5 shrink-0 items-center justify-center">
+                          {!readOnlyReason && (
+                            <button
+                              type="button"
+                              aria-label={`选择第 ${currentDisplayNum} 行`}
+                              onClick={(e) => toggleRowSelection(row.original.id, rowIdx, e.shiftKey)}
+                              className={`peer relative z-[1] flex h-3.5 w-3.5 items-center justify-center rounded border transition-opacity ${
+                                isSelected
+                                  ? 'border-[var(--accent)] bg-[var(--accent)] text-white opacity-100'
+                                  : 'border-[var(--border-default)] bg-[var(--bg-surface)] opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 hover:border-[var(--accent)]'
+                              }`}
+                            >
+                              {isSelected && <Check className="h-2.5 w-2.5 stroke-[3]" />}
+                            </button>
+                          )}
+                          <span
+                            aria-hidden={!readOnlyReason}
+                            className={`pointer-events-none absolute inset-0 flex select-none items-center justify-center text-[0.8125em] tabular-nums text-[var(--fg-muted)]/60 transition-opacity ${
+                              !readOnlyReason
+                                ? isSelected
+                                  ? 'opacity-0'
+                                  : 'opacity-100 group-hover/row:opacity-0 peer-focus-visible:opacity-0'
+                                : 'opacity-100'
+                            }`}
+                          >
+                            {currentDisplayNum}
+                          </span>
+                        </div>
+                      </div>
+                      {row.getVisibleCells().map((cell, idx) => {
+                        const isActive =
+                          activeCell?.rowIndex === rowIdx && activeCell?.colIndex === idx;
+                        const isInRange =
+                          Boolean(normalizedCellRange) &&
+                          isMultiCellRange &&
+                          rowIdx >= normalizedCellRange!.minRow &&
+                          rowIdx <= normalizedCellRange!.maxRow &&
+                          idx >= normalizedCellRange!.minCol &&
+                          idx <= normalizedCellRange!.maxCol;
+                        const isCellColSelected = selectedColumnId === cell.column.id;
+                        const isFrozen = idx < frozenColumnCount;
+                        const stickyLeft = isFrozen ? frozenLeftOffsets[idx] : undefined;
+                        const isLastFrozen = isFrozen && idx === frozenColumnCount - 1;
+                        return (
+                          <div
+                            key={cell.id}
+                            data-row-index={rowIdx}
+                            data-col-index={idx}
+                            onMouseDown={(e) => {
+                              if (e.button !== 0) return;
+                              if (e.shiftKey && activeCell) {
+                                e.preventDefault();
+                                setCellRange({
+                                  startRow: activeCell.rowIndex,
+                                  startCol: activeCell.colIndex,
+                                  endRow: rowIdx,
+                                  endCol: idx,
+                                });
+                              } else {
+                                setActiveCell({ rowIndex: rowIdx, colIndex: idx });
+                                setCellRange({
+                                  startRow: rowIdx,
+                                  startCol: idx,
+                                  endRow: rowIdx,
+                                  endCol: idx,
+                                });
+                                isSelectingRangeRef.current = true;
+                              }
+                              if (selectedColumnId) setSelectedColumnId(null);
+                            }}
+                            style={{
+                              width: `${cell.column.getSize()}px`,
+                              left: stickyLeft !== undefined ? `${stickyLeft}px` : undefined,
+                              minHeight: `${rowHeightPx}px`,
+                              backgroundColor: row.original.cellColors?.[cell.column.id] || undefined,
+                            }}
+                            className={`flex h-full shrink-0 items-center border-r border-[var(--border-subtle)] px-1.5 ${
+                              isFrozen
+                                ? `sticky z-[5] ${
+                                    isLastFrozen ? 'shadow-[2px_0_6px_-2px_rgba(0,0,0,0.06)]' : ''
+                                  } ${
+                                    isSelected
+                                      ? 'bg-[color-mix(in_srgb,var(--bg-muted)_78%,var(--bg-surface))]'
+                                      : isCellColSelected
+                                        ? 'bg-[color-mix(in_srgb,var(--bg-app)_45%,var(--bg-surface))]'
+                                        : 'bg-[var(--bg-surface)] group-hover/row:bg-[var(--bg-muted)]/35'
+                                  }`
+                                : isCellColSelected
+                                  ? 'bg-[color-mix(in_srgb,var(--bg-app)_45%,var(--bg-surface))]'
+                                  : ''
+                            } ${isInRange ? 'bg-[var(--accent)]/[0.08]' : ''} ${
+                              isActive
+                                ? 'bg-[var(--accent)]/[0.04] ring-1 ring-inset ring-[var(--accent)]/50'
+                                : ''
+                            }`}
+                          >
+                            <div className="sedge-db-cell-content flex h-full w-full items-center overflow-hidden">
+                              {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  );
+                  });
+                })()}
+              </div>
+            ) : (
             <div style={{ height: `${rowVirtualizer.getTotalSize()}px`, position: 'relative' }}>
               {rowVirtualizer.getVirtualItems().map((vRow) => {
                 const row = rows[vRow.index]!;
@@ -4689,19 +5666,48 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                         }
                       }
 
+                      const isInRange =
+                        !draggingColId &&
+                        !draggingRowId &&
+                        Boolean(normalizedCellRange) &&
+                        isMultiCellRange &&
+                        vRow.index >= normalizedCellRange!.minRow &&
+                        vRow.index <= normalizedCellRange!.maxRow &&
+                        idx >= normalizedCellRange!.minCol &&
+                        idx <= normalizedCellRange!.maxCol;
+
                       return (
                         <div
                           key={cell.id}
                           data-row-index={vRow.index}
                           data-col-index={idx}
-                          onMouseDown={() => {
+                          onMouseDown={(e) => {
+                            if (e.button !== 0) return;
                             if (draggingColIdRef.current || draggingRowIdRef.current) return;
-                            setActiveCell({ rowIndex: vRow.index, colIndex: idx });
+                            if (e.shiftKey && activeCell) {
+                              e.preventDefault();
+                              setCellRange({
+                                startRow: activeCell.rowIndex,
+                                startCol: activeCell.colIndex,
+                                endRow: vRow.index,
+                                endCol: idx,
+                              });
+                            } else {
+                              setActiveCell({ rowIndex: vRow.index, colIndex: idx });
+                              setCellRange({
+                                startRow: vRow.index,
+                                startCol: idx,
+                                endRow: vRow.index,
+                                endCol: idx,
+                              });
+                              isSelectingRangeRef.current = true;
+                            }
                             if (selectedColumnId) setSelectedColumnId(null);
                           }}
                           style={{
                             width: `${cell.column.getSize()}px`,
                             left: stickyLeft !== undefined ? `${stickyLeft}px` : undefined,
+                            backgroundColor: row.original.cellColors?.[cell.column.id] || undefined,
                             transform: isCellColDragging
                               ? `translateX(${dragColOffsetX}px)`
                               : cellColShiftX !== 0
@@ -4723,14 +5729,20 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                                       ? 'shadow-[2px_0_6px_-2px_rgba(0,0,0,0.06)]'
                                       : ''
                                   } ${
-                                    isDragging || isSelected || isCellColSelected
+                                    isDragging || isSelected
                                       ? 'bg-[color-mix(in_srgb,var(--bg-muted)_78%,var(--bg-surface))]'
-                                      : 'bg-[var(--bg-surface)] group-hover/row:bg-[var(--bg-muted)]/35'
+                                      : isCellColSelected
+                                        ? 'bg-[color-mix(in_srgb,var(--bg-app)_45%,var(--bg-surface))]'
+                                        : 'bg-[var(--bg-surface)] group-hover/row:bg-[var(--bg-muted)]/35'
                                   }`
                                 : isCellColSelected
-                                  ? 'bg-[color-mix(in_srgb,var(--bg-muted)_78%,var(--bg-surface))]'
+                                  ? 'bg-[color-mix(in_srgb,var(--bg-app)_45%,var(--bg-surface))]'
                                   : ''
-                          } ${isActive ? 'bg-[var(--accent)]/[0.04] ring-1 ring-inset ring-[var(--accent)]/50' : ''}`}
+                          } ${isInRange ? 'bg-[var(--accent)]/[0.08]' : ''} ${
+                            isActive
+                              ? 'bg-[var(--accent)]/[0.04] ring-1 ring-inset ring-[var(--accent)]/50'
+                              : ''
+                          }`}
                         >
                           <div className="sedge-db-cell-content flex h-full w-full items-center overflow-hidden">
                             {flexRender(cell.column.columnDef.cell, cell.getContext())}
@@ -4742,6 +5754,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                 );
               })}
             </div>
+            )}
 
             {/* 仅在搜索/筛选无结果时展示提示，普通无记录直接依赖左下角「新建」 */}
             {rows.length === 0 && (quickSearch || filterCount > 0) && (
@@ -4930,6 +5943,100 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
             >
               <Eye className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" /> 打开详情
             </button>
+            {(normalizedCellRange || activeCell) && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const range = normalizedCellRange ?? {
+                      minRow: activeCell!.rowIndex,
+                      maxRow: activeCell!.rowIndex,
+                      minCol: activeCell!.colIndex,
+                      maxCol: activeCell!.colIndex,
+                    };
+                    const lines: string[] = [];
+                    for (let r = range.minRow; r <= range.maxRow; r++) {
+                      const rowObj = rows[r];
+                      if (!rowObj) continue;
+                      const cells: string[] = [];
+                      for (let c = range.minCol; c <= range.maxCol; c++) {
+                        const colObj = visibleColumns[c];
+                        if (!colObj) continue;
+                        cells.push(getCellPlainText(rowObj.original, colObj).replace(/\r?\n/g, ' '));
+                      }
+                      lines.push(cells.join('\t'));
+                    }
+                    if (lines.length > 0) {
+                      void navigator.clipboard?.writeText(lines.join('\n'));
+                    }
+                    setRowContextMenu(null);
+                  }}
+                  className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)]"
+                >
+                  <Copy className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                  <span className="flex-1">复制</span>
+                  <span className="text-[11px] text-[var(--fg-muted)]">Ctrl+C</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const range = normalizedCellRange ?? {
+                      minRow: activeCell!.rowIndex,
+                      maxRow: activeCell!.rowIndex,
+                      minCol: activeCell!.colIndex,
+                      maxCol: activeCell!.colIndex,
+                    };
+                    void navigator.clipboard
+                      ?.readText()
+                      .then((rawText) => {
+                        if (!rawText) return;
+                        const normalizedLines = rawText
+                          .replace(/\r\n/g, '\n')
+                          .replace(/\r/g, '\n')
+                          .split('\n');
+                        if (
+                          normalizedLines.length > 1 &&
+                          normalizedLines[normalizedLines.length - 1] === ''
+                        ) {
+                          normalizedLines.pop();
+                        }
+                        const matrix = normalizedLines.map((line) => line.split('\t'));
+                        const patchMap = new Map<string, Record<string, CellValue>>();
+                        for (let dr = 0; dr < matrix.length; dr++) {
+                          const rowObj = rows[range.minRow + dr];
+                          if (!rowObj) break;
+                          const rowCells = matrix[dr]!;
+                          for (let dc = 0; dc < rowCells.length; dc++) {
+                            const colObj = visibleColumns[range.minCol + dc];
+                            if (!colObj) break;
+                            const parsed = parsePastedCellValue(colObj, rowCells[dc] ?? '');
+                            if (parsed === undefined) continue;
+                            const existing = patchMap.get(rowObj.original.id) ?? {};
+                            existing[colObj.id] = parsed;
+                            patchMap.set(rowObj.original.id, existing);
+                          }
+                        }
+                        if (patchMap.size === 0) return;
+                        mutateBundle((repo) => {
+                          for (const [recId, vals] of patchMap) {
+                            for (const [colId, val] of Object.entries(vals)) {
+                              repo.updateCell(recId, colId, val);
+                            }
+                          }
+                        });
+                      })
+                      .catch(() => undefined);
+                    setRowContextMenu(null);
+                  }}
+                  className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)]"
+                >
+                  <Copy className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                  <span className="flex-1">粘贴</span>
+                  <span className="text-[11px] text-[var(--fg-muted)]">Ctrl+V</span>
+                </button>
+                <div className="my-1 border-t border-[var(--border-subtle)]" />
+              </>
+            )}
             <button
               type="button"
               onClick={() => {

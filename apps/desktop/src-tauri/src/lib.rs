@@ -744,6 +744,26 @@ async fn pick_and_read_asset_files(app: AppHandle) -> Result<Vec<PickedLocalAsse
 }
 
 #[tauri::command]
+async fn import_local_assets(
+    root_path: String,
+    file_paths: Vec<String>,
+) -> Result<Vec<SaveAssetResult>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let vault_root = PathBuf::from(root_path);
+        let mut results = Vec::with_capacity(file_paths.len());
+        for raw in file_paths {
+            let path = PathBuf::from(raw);
+            if path.is_file() {
+                results.push(assets::import_local_file_as_asset(&vault_root, &path)?);
+            }
+        }
+        Ok(results)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 async fn create_snapshot(root_path: String, reason: Option<String>) -> Result<SnapshotEntry, String> {
     tauri::async_runtime::spawn_blocking(move || {
         backup::create_snapshot(&PathBuf::from(root_path), reason)
@@ -1146,6 +1166,7 @@ pub fn run() {
             list_assets,
             delete_assets,
             pick_and_read_asset_files,
+            import_local_assets,
             create_snapshot,
             list_snapshots,
             restore_snapshot,
