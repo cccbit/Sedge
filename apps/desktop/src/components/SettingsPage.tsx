@@ -46,6 +46,7 @@ import {
   DOC_FONT_PRESETS,
   CODE_FONT_PRESETS,
   UI_SIZE_OPTIONS,
+  UI_ACCENT_COLOR_PRESETS,
   type UiFontPresetId,
   type DocFontPresetId,
   type CodeFontPresetId,
@@ -677,6 +678,9 @@ export function SettingsPage({
                 外观
               </h1>
 
+              <h2 className="mb-2.5 text-[0.8125rem] font-semibold text-[var(--fg-primary)]">
+                界面
+              </h2>
               <SettingsCard>
                 <SettingsRow title="外观">
                   <SegmentedControl
@@ -684,6 +688,40 @@ export function SettingsPage({
                     options={THEME_SEGMENT_OPTIONS}
                     onChange={(mode) => setAppThemeMode(mode)}
                   />
+                </SettingsRow>
+
+                <SettingsRow
+                  title="高亮色"
+                  description="控制界面中开关、选中状态、按钮等强调元素的高亮颜色。"
+                >
+                  <div className="flex items-center gap-2" role="radiogroup" aria-label="选择界面高亮色">
+                    {UI_ACCENT_COLOR_PRESETS.map((preset) => {
+                      const active = (uiTypo.accentColor ?? 'black') === preset.id;
+                      const swatch =
+                        resolvedAppColorScheme === 'dark' ? preset.swatchDark : preset.swatchLight;
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          role="radio"
+                          aria-checked={active}
+                          aria-label={preset.label}
+                          title={preset.label}
+                          onClick={() => updateUiTypo({ accentColor: preset.id })}
+                          className={`flex h-6 w-6 cursor-pointer items-center justify-center rounded-full border transition-all ${
+                            active
+                              ? 'border-[var(--fg-primary)] scale-110 shadow-xs'
+                              : 'border-transparent hover:scale-105'
+                          }`}
+                        >
+                          <span
+                            className="h-4 w-4 rounded-full border border-black/10 dark:border-white/15"
+                            style={{ backgroundColor: swatch }}
+                          />
+                        </button>
+                      );
+                    })}
+                  </div>
                 </SettingsRow>
 
                 <SettingsRow
@@ -710,12 +748,7 @@ export function SettingsPage({
                     onChange={(emojiStyle) => updateUiTypo({ emojiStyle })}
                   />
                 </SettingsRow>
-              </SettingsCard>
 
-              <h2 className="mb-2.5 mt-7 text-[0.8125rem] font-semibold text-[var(--fg-primary)]">
-                界面
-              </h2>
-              <SettingsCard>
                 <SettingsRow
                   title="界面字体"
                   description="侧栏、菜单和设置页用这个字体；文档用下面的「文档字体」。"
@@ -1220,6 +1253,22 @@ export function SettingsPage({
                       清除记录
                     </SettingsActionButton>
                   )}
+                </SettingsRow>
+              </SettingsCard>
+
+              <h2 className="mb-2.5 mt-7 text-[0.8125rem] font-semibold text-[var(--fg-primary)]">
+                数据库
+              </h2>
+              <SettingsCard>
+                <SettingsRow
+                  title="数据库头部信息"
+                  description="在数据库顶部显示图标、名称和简介。"
+                >
+                  <SettingsSwitch
+                    checked={uiTypo.showDatabaseHeader === true}
+                    ariaLabel="数据库头部信息"
+                    onChange={(showDatabaseHeader) => updateUiTypo({ showDatabaseHeader })}
+                  />
                 </SettingsRow>
               </SettingsCard>
             </>

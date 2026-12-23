@@ -731,10 +731,10 @@ export function RichDocumentEditor({
     } catch {
       setDocWidthOverride('inherit');
     }
-    if (relativePath) {
+    if (relativePath && initialIcon) {
       window.dispatchEvent(
         new CustomEvent('sedge:doc-icon-changed', {
-          detail: { relativePath, icon: initialIcon },
+          detail: { relativePath, icon: initialIcon, source: 'editor' },
         })
       );
     }
@@ -744,6 +744,27 @@ export function RichDocumentEditor({
       });
     }
   }, [relativePath, contentRevision]);
+
+  // 监听来自左侧栏的图标修改，实时同步并持久化到当前文档
+  useEffect(() => {
+    const onSidebarIconChanged = (e: Event) => {
+      const detail = (
+        e as CustomEvent<{ relativePath?: string; icon?: string; source?: string }>
+      ).detail;
+      if (detail?.source !== 'sidebar') return;
+      if (!detail.relativePath || detail.relativePath !== callbacksRef.current.relativePath) {
+        return;
+      }
+      const nextIcon = detail.icon?.trim() ?? '';
+      setDocIcon(nextIcon);
+      callbacksRef.current.icon = nextIcon;
+      persistDocMeta(nextIcon, callbacksRef.current.cover, callbacksRef.current.properties);
+    };
+    window.addEventListener('sedge:doc-icon-changed', onSidebarIconChanged);
+    return () => {
+      window.removeEventListener('sedge:doc-icon-changed', onSidebarIconChanged);
+    };
+  }, []);
 
   // 解析本地图片封面路径
   useEffect(() => {
@@ -836,7 +857,11 @@ export function RichDocumentEditor({
     if (callbacksRef.current.relativePath) {
       window.dispatchEvent(
         new CustomEvent('sedge:doc-icon-changed', {
-          detail: { relativePath: callbacksRef.current.relativePath, icon: nextIcon },
+          detail: {
+            relativePath: callbacksRef.current.relativePath,
+            icon: nextIcon,
+            source: 'editor',
+          },
         })
       );
     }
@@ -3826,7 +3851,7 @@ function navigateSlashMenuIndex(
                               setLinkError('请输入以 https://、http://、mailto:、/ 或 # 开头的地址');
                             }
                           }}
-                          className="rounded-lg bg-[var(--accent)] px-2.5 py-1 text-[11px] font-medium text-white hover:opacity-90 cursor-pointer"
+                          className="rounded-lg bg-[var(--accent)] px-2.5 py-1 text-[11px] font-medium text-[var(--accent-fg)] hover:opacity-90 cursor-pointer"
                         >
                           应用
                         </button>
@@ -5146,7 +5171,7 @@ function navigateSlashMenuIndex(
                       .run();
                     setMathDialogOpen(false);
                   }}
-                  className="h-8 rounded-lg bg-[var(--accent)] px-3.5 text-xs font-medium text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
+                  className="h-8 rounded-lg bg-[var(--accent)] px-3.5 text-xs font-medium text-[var(--accent-fg)] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
                 >
                   插入公式
                 </button>

@@ -2,6 +2,7 @@
 export type DocFontPresetId = 'theme' | 'sans' | 'serif' | 'pingfang';
 export type CodeFontPresetId = 'theme' | 'jetbrains' | 'cascadia' | 'sfmono';
 export type EmojiStyleId = 'fluent' | 'system';
+export type UiAccentColorId = 'black' | 'blue' | 'purple' | 'green' | 'orange' | 'rose';
 export type DocFontSizePresetId = 'small' | 'standard' | 'large' | 'xlarge' | 'custom';
 export type DocLineHeightPresetId = 'compact' | 'standard' | 'relaxed' | 'custom';
 export type DocParagraphSpacingPresetId = 'compact' | 'standard' | 'relaxed' | 'custom';
@@ -16,6 +17,7 @@ export interface UiTypographySettings {
   readonly fontFamilyCustom?: string;
   readonly fontSize: number;
   readonly windowTransparency?: boolean;
+  readonly accentColor?: UiAccentColorId;
   readonly emojiStyle?: EmojiStyleId;
   readonly docFontPreset?: DocFontPresetId;
   readonly docFontFamilyCustom?: string;
@@ -33,6 +35,7 @@ export interface UiTypographySettings {
   readonly docInfoShowCreated?: boolean;
   readonly docInfoShowUpdated?: boolean;
   readonly showDocProperties?: boolean;
+  readonly showDatabaseHeader?: boolean;
   readonly docOutlinePosition?: DocOutlinePositionId;
   readonly startupOpenMode?: StartupOpenModeId;
   readonly closeBehavior?: CloseBehaviorId;
@@ -128,10 +131,25 @@ export const UI_SIZE_OPTIONS: Array<{ label: string; value: number }> = [
   { label: '大', value: 18 },
 ];
 
+export const UI_ACCENT_COLOR_PRESETS: Array<{
+  id: UiAccentColorId;
+  label: string;
+  swatchLight: string;
+  swatchDark: string;
+}> = [
+  { id: 'black', label: '黑色', swatchLight: '#181a1f', swatchDark: '#eceef2' },
+  { id: 'blue', label: '蓝色', swatchLight: '#3b66f5', swatchDark: '#6d93ff' },
+  { id: 'purple', label: '紫色', swatchLight: '#7c52c9', swatchDark: '#b18ef0' },
+  { id: 'green', label: '绿色', swatchLight: '#258a66', swatchDark: '#52bd95' },
+  { id: 'orange', label: '橙色', swatchLight: '#c47d20', swatchDark: '#e2a44c' },
+  { id: 'rose', label: '玫红', swatchLight: '#d1476b', swatchDark: '#f07a98' },
+];
+
 const DEFAULT_UI_TYPOGRAPHY_SETTINGS: UiTypographySettings = {
   fontPreset: 'system',
   fontSize: 16,
   windowTransparency: true,
+  accentColor: 'black',
   emojiStyle: 'fluent',
   docFontPreset: 'theme',
   codeFontPreset: 'theme',
@@ -147,6 +165,7 @@ const DEFAULT_UI_TYPOGRAPHY_SETTINGS: UiTypographySettings = {
   docInfoShowCreated: true,
   docInfoShowUpdated: true,
   showDocProperties: false,
+  showDatabaseHeader: false,
   docOutlinePosition: 'left',
   startupOpenMode: 'last-doc',
   closeBehavior: 'tray',
@@ -171,6 +190,10 @@ export function loadUiTypographySettings(): UiTypographySettings {
       typeof parsed.fontSize === 'number' && parsed.fontSize >= 14 && parsed.fontSize <= 20
         ? parsed.fontSize
         : 16;
+    const accentColor: UiAccentColorId =
+      parsed.accentColor && UI_ACCENT_COLOR_PRESETS.some((p) => p.id === parsed.accentColor)
+        ? (parsed.accentColor as UiAccentColorId)
+        : 'black';
     const emojiStyle: EmojiStyleId = parsed.emojiStyle === 'system' ? 'system' : 'fluent';
     const docFontPreset = DOC_FONT_PRESETS.some((p) => p.id === parsed.docFontPreset)
       ? (parsed.docFontPreset as DocFontPresetId)
@@ -225,6 +248,7 @@ export function loadUiTypographySettings(): UiTypographySettings {
       fontFamilyCustom: typeof parsed.fontFamilyCustom === 'string' ? parsed.fontFamilyCustom.trim() : '',
       fontSize,
       windowTransparency: parsed.windowTransparency !== false,
+      accentColor,
       emojiStyle,
       docFontPreset,
       docFontFamilyCustom: typeof parsed.docFontFamilyCustom === 'string' ? parsed.docFontFamilyCustom.trim() : '',
@@ -242,6 +266,7 @@ export function loadUiTypographySettings(): UiTypographySettings {
       docInfoShowCreated: parsed.docInfoShowCreated !== false,
       docInfoShowUpdated: parsed.docInfoShowUpdated !== false,
       showDocProperties: parsed.showDocProperties === true,
+      showDatabaseHeader: parsed.showDatabaseHeader === true,
       docOutlinePosition,
       startupOpenMode,
       closeBehavior,
@@ -277,6 +302,16 @@ export function applyUiTypographySettings(settings: UiTypographySettings): void 
     uiCustom ? formatCustomFontStack(uiCustom, preset.stack) : preset.stack,
   );
   root.style.setProperty('--font-size-ui', `${settings.fontSize}px`);
+
+  const accentColor: UiAccentColorId =
+    settings.accentColor && UI_ACCENT_COLOR_PRESETS.some((p) => p.id === settings.accentColor)
+      ? settings.accentColor
+      : 'black';
+  if (accentColor === 'black') {
+    delete root.dataset.accent;
+  } else {
+    root.dataset.accent = accentColor;
+  }
 
   const emojiStyle: EmojiStyleId = settings.emojiStyle === 'system' ? 'system' : 'fluent';
   root.dataset.emojiStyle = emojiStyle;
@@ -373,6 +408,7 @@ export function applyUiTypographySettings(settings: UiTypographySettings): void 
   const docInfoShowCreated = settings.docInfoShowCreated !== false;
   const docInfoShowUpdated = settings.docInfoShowUpdated !== false;
   const showDocProperties = settings.showDocProperties === true;
+  const showDatabaseHeader = settings.showDatabaseHeader === true;
   const docOutlinePosition: DocOutlinePositionId = settings.docOutlinePosition ?? 'left';
 
   root.dataset.docTitleStyle = docTitleStyle;
@@ -380,6 +416,7 @@ export function applyUiTypographySettings(settings: UiTypographySettings): void 
   root.dataset.docInfoShowCreated = docInfoShowCreated ? 'true' : 'false';
   root.dataset.docInfoShowUpdated = docInfoShowUpdated ? 'true' : 'false';
   root.dataset.showDocProperties = showDocProperties ? 'true' : 'false';
+  root.dataset.showDatabaseHeader = showDatabaseHeader ? 'true' : 'false';
   root.dataset.docOutlinePosition = docOutlinePosition;
 
   window.dispatchEvent(
@@ -391,6 +428,7 @@ export function applyUiTypographySettings(settings: UiTypographySettings): void 
         docInfoShowCreated,
         docInfoShowUpdated,
         showDocProperties,
+        showDatabaseHeader,
         docOutlinePosition,
       },
     })

@@ -1,11 +1,11 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  AlignLeft,
   Calendar,
   Check,
   CheckSquare,
   ChevronDown,
+  CircleChevronDown,
   CircleDot,
   Clock,
   Coins,
@@ -22,10 +22,27 @@ import {
   QrCode,
   Sigma,
   Star,
-  Tag,
-  Type,
 } from 'lucide-react';
 import type { DatabaseColumnType } from './types';
+
+const TextTypeIcon: React.FC<{ className?: string }> = ({ className }) => (
+  <svg
+    viewBox='0 0 24 24'
+    fill='none'
+    stroke='currentColor'
+    strokeWidth='2'
+    strokeLinecap='round'
+    strokeLinejoin='round'
+    className={className}
+    aria-hidden='true'
+  >
+    <path d='M3.5 18 7.5 6l4 12' />
+    <path d='M4.9 14h5.2' />
+    <path d='M14.5 7.5h6' />
+    <path d='M15.5 12h5' />
+    <path d='M17 16.5h3.5' />
+  </svg>
+);
 
 export const ColumnTypeIcon: React.FC<{
   type: DatabaseColumnType;
@@ -33,13 +50,12 @@ export const ColumnTypeIcon: React.FC<{
 }> = ({ type, className = 'h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]' }) => {
   switch (type) {
     case 'title':
-      return <Type className={className} />;
     case 'text':
-      return <AlignLeft className={className} />;
+      return <TextTypeIcon className={className} />;
     case 'number':
       return <Hash className={className} />;
     case 'select':
-      return <Tag className={className} />;
+      return <CircleChevronDown className={className} />;
     case 'multi_select':
       return <ListChecks className={className} />;
     case 'status':
@@ -222,6 +238,7 @@ export interface DatabaseSelectOption<T extends string = string> {
   readonly description?: string;
   readonly icon?: React.ReactNode;
   readonly group?: string;
+  readonly disabled?: boolean;
 }
 
 export interface DatabaseSelectProps<T extends string = string> {
@@ -419,16 +436,21 @@ export function DatabaseSelect<T extends string = string>({
                   <button
                     type="button"
                     role="option"
+                    disabled={opt.disabled}
                     aria-selected={isSelected}
+                    aria-disabled={opt.disabled || undefined}
                     data-selected={isSelected ? 'true' : 'false'}
                     onClick={() => {
+                      if (opt.disabled) return;
                       onChange(opt.value);
                       setOpen(false);
                     }}
-                    className={`flex w-full items-center justify-between gap-3 rounded-lg px-2.5 py-1.5 text-left text-sm transition-colors cursor-pointer ${
-                      isSelected
-                        ? 'bg-[var(--accent-soft)] font-medium text-[var(--accent)]'
-                        : 'text-[var(--fg-primary)] hover:bg-[var(--bg-hover)]'
+                    className={`flex w-full items-center justify-between gap-3 rounded-lg px-2.5 py-1.5 text-left text-sm transition-colors ${
+                      opt.disabled
+                        ? 'cursor-not-allowed text-[var(--fg-muted)] opacity-45'
+                        : isSelected
+                          ? 'cursor-pointer bg-[var(--accent-soft)] font-medium text-[var(--accent)]'
+                          : 'cursor-pointer text-[var(--fg-primary)] hover:bg-[var(--bg-hover)]'
                     }`}
                   >
                     <div className="flex min-w-0 flex-1 items-center gap-2">

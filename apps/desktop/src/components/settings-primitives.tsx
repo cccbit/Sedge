@@ -115,8 +115,8 @@ export function SettingsSwitch({
       }`}
     >
       <span
-        className={`inline-block h-[18px] w-[18px] rounded-full bg-white shadow-xs transition-transform ${
-          checked ? 'translate-x-[18px]' : 'translate-x-[2px]'
+        className={`inline-block h-[18px] w-[18px] rounded-full shadow-xs transition-transform ${
+          checked ? 'translate-x-[18px] bg-[var(--accent-fg)]' : 'translate-x-[2px] bg-white'
         }`}
       />
     </button>

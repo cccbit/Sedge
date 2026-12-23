@@ -213,10 +213,10 @@ export function createEmptyDatabaseBundle(title = '未命名数据库'): Databas
       title,
       updatedAt: new Date().toISOString(),
       columns: [
-        { id: titleColId, name: '名称', type: 'title', width: 240 },
+        { id: titleColId, name: '文本', type: 'title', width: 240 },
         {
           id: statusColId,
-          name: '状态',
+          name: '单选',
           type: 'select',
           width: 120,
           options: [...DEFAULT_STATUS_OPTIONS],
@@ -234,9 +234,9 @@ export function createEmptyDatabaseBundle(title = '未命名数据库'): Databas
         { id: dateColId, name: '日期', type: 'date', width: 130 },
       ],
       views: [
-        { id: createUlid('view'), name: '全部记录', type: 'table' },
+        { id: createUlid('view'), name: '表格', type: 'table' },
         { id: createUlid('view'), name: '状态看板', type: 'kanban', groupByColumnId: statusColId },
-        { id: createUlid('view'), name: '卡片画廊', type: 'gallery' },
+        { id: createUlid('view'), name: '画册', type: 'gallery' },
       ],
     },
     records: [
@@ -413,7 +413,7 @@ export function parseDatabaseBundle(
     const columns =
       rawColumns.length > 0
         ? rawColumns.map(normalizeColumn)
-        : [{ id: 'col_title', name: '名称', type: 'title' as const, width: 240 }];
+        : [{ id: 'col_title', name: '文本', type: 'title' as const, width: 240 }];
 
     const rawViews = Array.isArray(rawSchema.views)
       ? (rawSchema.views as Record<string, unknown>[])
@@ -453,9 +453,27 @@ export function parseDatabaseBundle(
             rowHeight:
               v.rowHeight === 'compact' ||
               v.rowHeight === 'medium' ||
-              v.rowHeight === 'tall'
+              v.rowHeight === 'tall' ||
+              v.rowHeight === 'auto'
                 ? v.rowHeight
                 : 'normal',
+            rowColorConditions: Array.isArray(v.rowColorConditions)
+              ? (v.rowColorConditions as Array<Record<string, unknown>>)
+                  .filter(
+                    (c) =>
+                      typeof c?.id === 'string' &&
+                      typeof c?.color === 'string' &&
+                      typeof c?.columnId === 'string' &&
+                      typeof c?.operator === 'string'
+                  )
+                  .map((c) => ({
+                    id: c.id as string,
+                    color: c.color as string,
+                    columnId: c.columnId as string,
+                    operator: c.operator as FilterCondition['operator'],
+                    value: typeof c.value === 'string' ? c.value : '',
+                  }))
+              : [],
             hideEmptyGroups: v.hideEmptyGroups === true,
             galleryCoverColumnId:
               typeof v.galleryCoverColumnId === 'string' ? v.galleryCoverColumnId : undefined,
@@ -463,7 +481,7 @@ export function parseDatabaseBundle(
             galleryCardSize:
               v.galleryCardSize === 'sm' || v.galleryCardSize === 'lg' ? v.galleryCardSize : 'md',
           }))
-        : [{ id: 'v_table', name: '全部记录', type: 'table' }];
+        : [{ id: 'v_table', name: '表格', type: 'table' }];
 
     const rawRecords = Array.isArray(parsed.records)
       ? (parsed.records as Record<string, unknown>[])
@@ -631,7 +649,7 @@ function parseFiniteNumber(val: unknown): number | null {
   return null;
 }
 
-function matchesFilter(
+export function matchesFilter(
   record: DatabaseRecord,
   filter: FilterCondition,
   colMap: Map<string, DatabaseColumn>
@@ -924,18 +942,18 @@ export class JsonlDatabaseRepository implements DatabaseStorageRepository {
 
     if (agg === 'count') {
       const filled = records.filter((r) => isFilled(r.values[columnId])).length;
-      return `非空 ${filled}`;
+      return `填写 ${filled}`;
     }
 
     if (agg === 'count_empty') {
       const empty = records.filter((r) => !isFilled(r.values[columnId])).length;
-      return `为空 ${empty}`;
+      return `未填 ${empty}`;
     }
 
     if (agg === 'percent_filled') {
       if (records.length === 0) return '0%';
       const filled = records.filter((r) => isFilled(r.values[columnId])).length;
-      return `填充 ${Math.round((filled / records.length) * 100)}%`;
+      return `填写率 ${Math.round((filled / records.length) * 100)}%`;
     }
 
     if (agg === 'checked_count') {

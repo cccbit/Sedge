@@ -178,6 +178,7 @@ const EmbeddedDatabaseFrame: React.FC<EmbeddedDatabaseFrameProps> = ({
     <Suspense fallback={<div className="flex-1" />}>
       <LazyDatabaseEditor
         relativePath={targetPath}
+        showDatabaseHeader={document.documentElement.dataset.showDatabaseHeader === 'true'}
         rawContent={effectiveContent}
         contentRevision={openRevision}
         colorScheme={colorScheme}
@@ -243,6 +244,9 @@ export function StageViewer({
   );
   const [showDocProperties, setShowDocProperties] = useState<boolean>(
     () => document.documentElement.dataset.showDocProperties === 'true'
+  );
+  const [showDatabaseHeader, setShowDatabaseHeader] = useState<boolean>(
+    () => document.documentElement.dataset.showDatabaseHeader === 'true'
   );
   const [pageMenuOpen, setPageMenuOpen] = useState(false);
   const [pageMenuView, setPageMenuView] = useState<'main' | 'page-settings' | 'view'>('main');
@@ -337,6 +341,7 @@ export function StageViewer({
           docOutlinePosition?: 'left' | 'right' | 'off';
           showDocInfo?: boolean;
           showDocProperties?: boolean;
+          showDatabaseHeader?: boolean;
         }>
       ).detail;
       if (detail?.docOutlinePosition) {
@@ -347,6 +352,9 @@ export function StageViewer({
       }
       if (typeof detail?.showDocProperties === 'boolean') {
         setShowDocProperties(detail.showDocProperties);
+      }
+      if (typeof detail?.showDatabaseHeader === 'boolean') {
+        setShowDatabaseHeader(detail.showDatabaseHeader);
       }
     };
     window.addEventListener('sedge:doc-appearance-changed', onAppearanceChanged);
@@ -1246,6 +1254,7 @@ export function StageViewer({
           <Suspense fallback={<div className="flex-1" />}>
             <LazyDatabaseEditor
               relativePath={relativePath}
+              showDatabaseHeader={showDatabaseHeader}
               documentTitle={title}
               onRenameTitle={(nextTitle) => {
                 void renameNode(

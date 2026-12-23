@@ -1600,7 +1600,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
                   onClick={() => updateSingleSelected({ routing: r })}
                   className={`rounded px-2 py-0.5 text-[11px] ${
                     (singleSelected as CanvasConnectorElement).routing === r
-                      ? 'bg-[var(--accent)] text-white'
+                      ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
                       : 'hover:bg-[var(--bg-muted)] text-[var(--fg-secondary)]'
                   }`}
                 >
@@ -1917,7 +1917,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
                 onClick={() => setTool(item.id)}
                 className={`flex h-8 w-8 items-center justify-center rounded-xl transition-colors ${
                   active
-                    ? 'bg-[var(--accent)] text-white shadow-sm'
+                    ? 'bg-[var(--accent)] text-[var(--accent-fg)] shadow-sm'
                     : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-muted)]'
                 }`}
               >

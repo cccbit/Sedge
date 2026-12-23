@@ -37,9 +37,9 @@
   --border-default: rgba(15, 23, 42, 0.12);
   --border-strong: rgba(15, 23, 42, 0.2);
 
-  --accent: #3b66f5;
-  --accent-hover: #2d56e2;
-  --accent-soft: rgba(59, 102, 245, 0.1);
+  --accent: #181a1f;
+  --accent-hover: #2d3139;
+  --accent-soft: rgba(24, 26, 31, 0.08);
   --accent-fg: #ffffff;
 
   --danger: #d94343;
@@ -88,10 +88,10 @@
   --border-default: rgba(255, 255, 255, 0.13);
   --border-strong: rgba(255, 255, 255, 0.22);
 
-  --accent: #6d93ff;
-  --accent-hover: #83a4ff;
-  --accent-soft: rgba(109, 147, 255, 0.15);
-  --accent-fg: #0f1320;
+  --accent: #eceef2;
+  --accent-hover: #d5d9e2;
+  --accent-soft: rgba(236, 238, 242, 0.14);
+  --accent-fg: #111215;
 
   --danger: #f06565;
   --danger-soft: rgba(240, 101, 101, 0.14);
@@ -111,6 +111,72 @@
   --scrollbar-thumb: rgba(255, 255, 255, 0.26);
   --scrollbar-track: transparent;
   accent-color: var(--accent);
+}
+
+/* 界面高亮色预设（默认 black 已由 :root / [data-app-theme="dark"] 提供） */
+:root[data-accent="blue"] {
+  --accent: #3b66f5;
+  --accent-hover: #2d56e2;
+  --accent-soft: rgba(59, 102, 245, 0.1);
+  --accent-fg: #ffffff;
+}
+:root[data-app-theme="dark"][data-accent="blue"] {
+  --accent: #6d93ff;
+  --accent-hover: #83a4ff;
+  --accent-soft: rgba(109, 147, 255, 0.15);
+  --accent-fg: #0f1320;
+}
+
+:root[data-accent="purple"] {
+  --accent: #7c52c9;
+  --accent-hover: #6840b3;
+  --accent-soft: rgba(124, 82, 201, 0.1);
+  --accent-fg: #ffffff;
+}
+:root[data-app-theme="dark"][data-accent="purple"] {
+  --accent: #b18ef0;
+  --accent-hover: #c3a5f5;
+  --accent-soft: rgba(177, 142, 240, 0.16);
+  --accent-fg: #140f1f;
+}
+
+:root[data-accent="green"] {
+  --accent: #258a66;
+  --accent-hover: #1d7354;
+  --accent-soft: rgba(37, 138, 102, 0.1);
+  --accent-fg: #ffffff;
+}
+:root[data-app-theme="dark"][data-accent="green"] {
+  --accent: #52bd95;
+  --accent-hover: #6bcba7;
+  --accent-soft: rgba(82, 189, 149, 0.16);
+  --accent-fg: #0d1b15;
+}
+
+:root[data-accent="orange"] {
+  --accent: #c47d20;
+  --accent-hover: #a96917;
+  --accent-soft: rgba(196, 125, 32, 0.1);
+  --accent-fg: #ffffff;
+}
+:root[data-app-theme="dark"][data-accent="orange"] {
+  --accent: #e2a44c;
+  --accent-hover: #eab568;
+  --accent-soft: rgba(226, 164, 76, 0.16);
+  --accent-fg: #1f170b;
+}
+
+:root[data-accent="rose"] {
+  --accent: #d1476b;
+  --accent-hover: #b83759;
+  --accent-soft: rgba(209, 71, 107, 0.1);
+  --accent-fg: #ffffff;
+}
+:root[data-app-theme="dark"][data-accent="rose"] {
+  --accent: #f07a98;
+  --accent-hover: #f593ac;
+  --accent-soft: rgba(240, 122, 152, 0.16);
+  --accent-fg: #1f0e13;
 }
 
 html,
@@ -149,19 +215,19 @@ textarea,
   user-select: text;
 }
 
-/* 全局文本选中高亮：统一使用柔和淡蓝色（含行内代码） */
+/* 全局文本选中高亮：跟随界面高亮色设置（含行内代码） */
 ::selection {
-  background-color: rgba(59, 130, 246, 0.22);
+  background-color: color-mix(in srgb, var(--accent) 18%, transparent);
 }
 
 :root[data-app-theme="dark"] ::selection {
-  background-color: rgba(96, 165, 250, 0.3);
+  background-color: color-mix(in srgb, var(--accent) 28%, transparent);
 }
 
 .doc-theme-article code::selection,
 .doc-theme-article pre::selection,
 .doc-theme-article pre *::selection {
-  background-color: rgba(59, 130, 246, 0.26);
+  background-color: color-mix(in srgb, var(--accent) 22%, transparent);
 }
 
 /* 应用外壳：纯色通透底层（无彩色渐变，透出系统原生毛玻璃材质） */

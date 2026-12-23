@@ -717,7 +717,7 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
                 }}
                 className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 whitespace-nowrap transition-colors ${
                   doc.layout === item.id
-                    ? 'bg-[var(--accent)] text-white'
+                    ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
                     : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-muted)]'
                 }`}
               >
@@ -1009,7 +1009,7 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
                   }
                   className={`rounded-lg px-2.5 py-1 text-xs ${
                     ioModal.mode === 'export-opml'
-                      ? 'bg-[var(--accent)] text-white'
+                      ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
                       : 'bg-[var(--bg-muted)] text-[var(--fg-secondary)]'
                   }`}
                 >
@@ -1026,7 +1026,7 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
                   }
                   className={`rounded-lg px-2.5 py-1 text-xs ${
                     ioModal.mode === 'export-md'
-                      ? 'bg-[var(--accent)] text-white'
+                      ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
                       : 'bg-[var(--bg-muted)] text-[var(--fg-secondary)]'
                   }`}
                 >
@@ -1114,7 +1114,7 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
                         type="button"
                         disabled={!ioModal.text.trim()}
                         onClick={() => setConfirmOverwrite(true)}
-                        className="rounded-lg bg-[var(--accent)] px-3.5 py-1.5 font-medium text-white hover:opacity-90 disabled:opacity-40"
+                        className="rounded-lg bg-[var(--accent)] px-3.5 py-1.5 font-medium text-[var(--accent-fg)] hover:opacity-90 disabled:opacity-40"
                       >
                         导入覆盖…
                       </button>
@@ -1137,7 +1137,7 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
                           window.setTimeout(() => setCopiedIo(false), 2000);
                         });
                       }}
-                      className="rounded-lg bg-[var(--accent)] px-3.5 py-1.5 font-medium text-white hover:opacity-90"
+                      className="rounded-lg bg-[var(--accent)] px-3.5 py-1.5 font-medium text-[var(--accent-fg)] hover:opacity-90"
                     >
                       {copiedIo ? '已复制' : '复制全部内容'}
                     </button>

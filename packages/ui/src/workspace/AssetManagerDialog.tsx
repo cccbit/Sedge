@@ -424,7 +424,7 @@ export function AssetManagerDialog({
                           }}
                           className={`absolute right-3.5 top-3.5 z-10 flex h-5 w-5 items-center justify-center rounded-full border transition-all cursor-pointer ${
                             isChecked
-                              ? 'border-[var(--accent)] bg-[var(--accent)] text-white shadow-xs'
+                              ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-fg)] shadow-xs'
                               : 'border-white/80 bg-black/30 text-transparent opacity-0 group-hover:opacity-100'
                           }`}
                         >

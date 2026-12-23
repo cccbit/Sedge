@@ -212,7 +212,7 @@ export const DatabaseCalendarView: React.FC<{
                 <span
                   className={`inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1 text-[11px] tabular-nums ${
                     isToday
-                      ? 'bg-[var(--accent)] font-semibold text-white'
+                      ? 'bg-[var(--accent)] font-semibold text-[var(--accent-fg)]'
                       : cell.inMonth
                         ? 'text-[var(--fg-primary)]'
                         : 'text-[var(--fg-muted)]/60'

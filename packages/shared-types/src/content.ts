@@ -41,7 +41,7 @@ export const CONTENT_KIND_META: Record<ContentKind, ContentKindMeta> = {
     extension: '.table',
     isDirectoryContainer: true,
     supportsDocumentTheme: false,
-    description: '支持表格、看板、画廊的多视图结构化数据集',
+    description: '支持表格、看板、画册的多视图结构化数据集',
   },
   canvas: {
     kind: 'canvas',

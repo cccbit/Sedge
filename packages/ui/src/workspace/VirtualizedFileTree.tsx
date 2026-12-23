@@ -83,6 +83,12 @@ export interface VirtualizedFileTreeProps {
   readonly onMoveNode: (sourcePath: string, targetFolderPath: string) => void;
   readonly onTrashNode: (node: WorkspaceNode) => void;
   readonly onRevealInExplorer?: (relativePath: string) => void;
+  readonly onChangeIcon?: (relativePath: string, icon: string) => void;
+  readonly renderIconPicker?: (opts: {
+    selectedIcon: string;
+    onSelect: (icon: string) => void;
+    onRemove: () => void;
+  }) => React.ReactNode;
 }
 
 const ALL_KINDS: ContentKind[] = ['document', 'markdown', 'database', 'canvas', 'mindmap'];
@@ -126,14 +132,31 @@ export function VirtualizedFileTree({
   onMoveNode,
   onTrashNode,
   onRevealInExplorer,
+  onChangeIcon,
+  renderIconPicker,
 }: VirtualizedFileTreeProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const pendingRenameRef = useRef<WorkspaceNode | null>(null);
   const suppressNextClickRef = useRef(false);
   const [renamingPath, setRenamingPath] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
+  const [iconMenuPath, setIconMenuPath] = useState<string | null>(null);
   const [dragOverPath, setDragOverPath] = useState<string | null>(null);
   const [draggingState, setDraggingState] = useState<PointerDragState | null>(null);
+
+  const applyNodeIcon = (relativePath: string, nextIcon: string) => {
+    const trimmed = nextIcon.trim();
+    if (onChangeIcon) {
+      onChangeIcon(relativePath, trimmed);
+    } else if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('sedge:doc-icon-changed', {
+          detail: { relativePath, icon: trimmed, source: 'sidebar' },
+        })
+      );
+    }
+    setIconMenuPath(null);
+  };
 
   const pressSessionRef = useRef<{
     node: WorkspaceNode;
@@ -708,7 +731,7 @@ export function VirtualizedFileTree({
                             className={cn(
                               'flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-[4px] border transition-colors',
                               selectedPaths?.has(node.relativePath)
-                                ? 'border-[var(--accent)] bg-[var(--accent)] text-white'
+                                ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-fg)]'
                                 : 'border-[var(--border-strong)] bg-transparent'
                             )}
                           >
@@ -742,6 +765,59 @@ export function VirtualizedFileTree({
                             expanded={expanded}
                             className="text-[var(--sidebar-icon)]"
                           />
+                        ) : batchMode ? (
+                          documentIcons?.[node.relativePath] ? (
+                            <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center text-[14px] leading-none">
+                              {documentIcons[node.relativePath]}
+                            </span>
+                          ) : node.contentKind ? (
+                            <ContentKindIcon
+                              kind={node.contentKind}
+                              className="text-[var(--sidebar-icon)]"
+                            />
+                          ) : null
+                        ) : renderIconPicker ? (
+                          <DropdownMenu
+                            open={iconMenuPath === node.relativePath}
+                            onOpenChange={(nextOpen) => {
+                              setIconMenuPath(nextOpen ? node.relativePath : null);
+                            }}
+                          >
+                            <DropdownMenuTrigger asChild>
+                              <button
+                                type="button"
+                                title="点击修改图标"
+                                aria-label="修改文件图标"
+                                onPointerDown={(e) => e.stopPropagation()}
+                                onClick={(e) => e.stopPropagation()}
+                                className="flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded transition-colors hover:bg-[var(--bg-active)]"
+                              >
+                                {documentIcons?.[node.relativePath] ? (
+                                  <span className="inline-flex h-4 w-4 items-center justify-center text-[14px] leading-none">
+                                    {documentIcons[node.relativePath]}
+                                  </span>
+                                ) : node.contentKind ? (
+                                  <ContentKindIcon
+                                    kind={node.contentKind}
+                                    className="text-[var(--sidebar-icon)]"
+                                  />
+                                ) : null}
+                              </button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent
+                              align="start"
+                              sideOffset={6}
+                              onClick={(e) => e.stopPropagation()}
+                              onPointerDown={(e) => e.stopPropagation()}
+                              className="w-auto overflow-hidden p-0"
+                            >
+                              {renderIconPicker({
+                                selectedIcon: documentIcons?.[node.relativePath] ?? '',
+                                onSelect: (emoji) => applyNodeIcon(node.relativePath, emoji),
+                                onRemove: () => applyNodeIcon(node.relativePath, ''),
+                              })}
+                            </DropdownMenuContent>
+                          </DropdownMenu>
                         ) : documentIcons?.[node.relativePath] ? (
                           <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center text-[14px] leading-none">
                             {documentIcons[node.relativePath]}

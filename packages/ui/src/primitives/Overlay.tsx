@@ -291,8 +291,8 @@ export function Switch({
     >
       <SwitchPrimitive.Thumb
         className={cn(
-          'block h-3.5 w-3.5 rounded-full bg-white shadow transition-transform',
-          checked ? 'translate-x-[18px]' : 'translate-x-[2px]'
+          'block h-3.5 w-3.5 rounded-full shadow transition-transform',
+          checked ? 'translate-x-[18px] bg-[var(--accent-fg)]' : 'translate-x-[2px] bg-white'
         )}
       />
     </SwitchPrimitive.Root>

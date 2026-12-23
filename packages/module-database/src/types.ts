@@ -141,7 +141,15 @@ export interface GroupRule {
   direction: 'asc' | 'desc';
 }
 
-export type RowHeightType = 'compact' | 'normal' | 'medium' | 'tall';
+export type RowHeightType = 'compact' | 'normal' | 'medium' | 'tall' | 'auto';
+
+export interface RowColorCondition {
+  id: string;
+  color: string;
+  columnId: string;
+  operator: FilterOperator;
+  value: string;
+}
 
 export interface DatabaseView {
   id: string;
@@ -156,6 +164,7 @@ export interface DatabaseView {
   sorts?: SortRule[];
   wrapCells?: boolean;
   rowHeight?: RowHeightType;
+  rowColorConditions?: RowColorCondition[];
   hideEmptyGroups?: boolean;
   galleryCoverColumnId?: string;
   galleryCoverFit?: 'cover' | 'contain';

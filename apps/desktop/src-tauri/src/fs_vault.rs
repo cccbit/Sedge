@@ -1532,11 +1532,11 @@ fn default_content_for_kind(kind: &str, title: &str) -> String {
             "title": title,
             "updatedAt": ts,
             "columns": [
-                { "id": "col_title", "name": "名称", "type": "title", "width": 240 },
-                { "id": "col_status", "name": "状态", "type": "status", "width": 130 }
+                { "id": "col_title", "name": "文本", "type": "title", "width": 240 },
+                { "id": "col_status", "name": "单选", "type": "select", "width": 130 }
             ],
             "views": [
-                { "id": "view_table", "name": "全部记录", "type": "table" }
+                { "id": "view_table", "name": "表格", "type": "table" }
             ]
         }))
         .unwrap_or_default(),

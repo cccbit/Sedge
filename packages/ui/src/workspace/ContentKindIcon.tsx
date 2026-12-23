@@ -5,7 +5,6 @@ import {
   FolderOpen,
   GitFork,
   Shapes,
-  Table2,
 } from 'lucide-react';
 import type { ContentKind } from '@sedge/shared-types';
 import { cn } from '../primitives/cn';
@@ -43,6 +42,28 @@ function MarkdownIcon({ className }: { className?: string }) {
   );
 }
 
+function DatabaseIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.75}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={className}
+    >
+      {/* 外框尺寸与文档图标（Lucide FileText）保持一致：x=4..20, y=2..22 */}
+      <rect x="4" y="2" width="16" height="20" rx="2" />
+      {/* 内部网格：顶部合并表头行，第 2、3 行分为左窄右宽两列 */}
+      <line x1="9.5" y1="8" x2="9.5" y2="22" />
+      <line x1="4" y1="8" x2="20" y2="8" />
+      <line x1="4" y1="15" x2="20" y2="15" />
+    </svg>
+  );
+}
+
 export function ContentKindIcon({
   kind,
   className,
@@ -57,7 +78,7 @@ export function ContentKindIcon({
     case 'document':
       return <FileText className={cls} strokeWidth={1.75} />;
     case 'database':
-      return <Table2 className={cls} strokeWidth={1.75} />;
+      return <DatabaseIcon className={cls} />;
     case 'canvas':
       return <Shapes className={cls} strokeWidth={1.75} />;
     case 'mindmap':

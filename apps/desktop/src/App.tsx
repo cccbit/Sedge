@@ -49,6 +49,7 @@ import {
   WorkspaceTabBar,
   type FileTreeSortMode,
 } from '@sedge/ui';
+import { DatabaseEmojiPicker } from '@sedge/module-database';
 import { getPlatformAdapter } from './platform';
 import { isTauriRuntime, pickSaveZipDialog, revealNodeInExplorer } from './platform/tauri-adapter';
 import { useWorkspaceStore } from './store/workspace-store';
@@ -553,6 +554,56 @@ export function App() {
     };
   }, [rootPath, refreshAssets]);
 
+  // 处理来自附件面板 Ctrl+V / Cmd+V 粘贴的剪贴板截图或文件并自动归集
+  useEffect(() => {
+    const fileToBase64 = (file: File): Promise<string> =>
+      new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const result = typeof reader.result === 'string' ? reader.result : '';
+          const commaIdx = result.indexOf(',');
+          resolve(commaIdx >= 0 ? result.slice(commaIdx + 1) : result);
+        };
+        reader.onerror = () => reject(reader.error ?? new Error('读取剪贴板文件失败'));
+        reader.readAsDataURL(file);
+      });
+
+    const onImportPasted = (e: Event) => {
+      const custom = e as CustomEvent<{
+        files?: File[];
+        onSelect?: (assetSubPath: string, fileName: string) => void;
+      }>;
+      const files = custom.detail?.files;
+      const onSelect = custom.detail?.onSelect;
+      if (!files || files.length === 0 || !onSelect) return;
+      if (!rootPath) {
+        toast.error('工作空间未初始化');
+        return;
+      }
+      void (async () => {
+        try {
+          for (const file of files) {
+            const bytesBase64 = await fileToBase64(file);
+            const savedSubPath = await uploadAsset({
+              fileName: file.name,
+              mimeType: file.type || 'application/octet-stream',
+              bytesBase64,
+            });
+            onSelect(savedSubPath, file.name);
+          }
+          toast.success(`已粘贴并自动归集 ${files.length} 个附件`);
+        } catch (err) {
+          toast.error(`粘贴附件失败：${String(err)}`);
+        }
+      })();
+    };
+
+    window.addEventListener('sedge://import-pasted-assets', onImportPasted);
+    return () => {
+      window.removeEventListener('sedge://import-pasted-assets', onImportPasted);
+    };
+  }, [rootPath, uploadAsset]);
+
   const handleOpenAssetManager = () => {
     assetPickCallbackRef.current = null;
     setAssetDialogState({ open: true, mode: 'manager' });
@@ -963,6 +1014,13 @@ export function App() {
                   activePath={activeTabPath}
                   expandedFolders={expandedFolders}
                   documentIcons={documentIcons}
+                  renderIconPicker={({ selectedIcon, onSelect, onRemove }) => (
+                    <DatabaseEmojiPicker
+                      selectedEmoji={selectedIcon}
+                      onSelect={onSelect}
+                      onRemove={onRemove}
+                    />
+                  )}
                   sortMode={sortMode}
                   batchMode={batchMode}
                   selectedPaths={selectedPaths}
@@ -1247,7 +1305,7 @@ export function App() {
               </div>
             ) : (
               <div className="flex flex-1 flex-col items-center justify-center px-6 text-center">
-                <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--accent)] text-xl font-bold text-white shadow-sm">
+                <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--accent)] text-xl font-bold text-[var(--accent-fg)] shadow-sm">
                   S
                 </div>
                 <h2 className="text-base font-semibold tracking-tight text-[var(--fg-primary)]">

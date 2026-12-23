@@ -119,6 +119,22 @@ const OptionPickerCell: React.FC<{
       ? [rawVal]
       : [];
 
+  const [containerWidth, setContainerWidth] = useState<number>(0);
+
+  useEffect(() => {
+    if (!multiple || meta.wrapCells) return;
+    const el = triggerRef.current;
+    if (!el) return;
+    const update = () => {
+      setContainerWidth(el.clientWidth);
+    };
+    update();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [multiple, meta.wrapCells]);
+
   const trimmedQuery = query.trim();
   const filteredOptions = useMemo(() => {
     if (!trimmedQuery) return options;
@@ -157,6 +173,74 @@ const OptionPickerCell: React.FC<{
     setQuery('');
   };
 
+  const { visibleIds, overflowIds } = useMemo(() => {
+    if (!multiple || meta.wrapCells || selectedIds.length <= 1 || containerWidth <= 0) {
+      return { visibleIds: selectedIds, overflowIds: [] as string[] };
+    }
+    const available = Math.max(0, containerWidth - 8); // px-1 padding
+    const gap = 4; // gap-1
+    const pillPad = 16; // px-2 * 2
+    const minTruncatedPillWidth = 44; // 足够显示部分文字 + 省略号
+    const badgeBaseWidth = 28; // +N 标签预留宽度
+
+    const estimateLabelWidth = (text: string) => {
+      let w = 0;
+      for (const ch of text) {
+        w += /[^\x00-\xff]/.test(ch) ? 12 : 7;
+      }
+      return Math.ceil(w);
+    };
+
+    const pillWidths = selectedIds.map((id) => {
+      const opt = options.find((o) => o.id === id);
+      return estimateLabelWidth(opt?.label ?? id) + pillPad;
+    });
+
+    const totalAll =
+      pillWidths.reduce((sum, w) => sum + w, 0) + gap * Math.max(0, pillWidths.length - 1);
+    if (totalAll <= available) {
+      return { visibleIds: selectedIds, overflowIds: [] as string[] };
+    }
+
+    let used = 0;
+    let count = 0;
+    for (let i = 0; i < selectedIds.length; i++) {
+      const remainingAfter = selectedIds.length - (i + 1);
+      const badgeReserve = remainingAfter > 0 ? gap + badgeBaseWidth : 0;
+      const neededGap = i > 0 ? gap : 0;
+      const roomForThis = available - used - neededGap - badgeReserve;
+      const w = pillWidths[i]!;
+
+      if (i === 0) {
+        used += Math.min(w, Math.max(minTruncatedPillWidth, roomForThis));
+        count = 1;
+        if (w > roomForThis) break;
+      } else if (roomForThis >= w) {
+        used += neededGap + w;
+        count = i + 1;
+      } else if (roomForThis >= minTruncatedPillWidth) {
+        // 允许最后一个可见标签适度省略文字（如 business... +2）
+        used += neededGap + roomForThis;
+        count = i + 1;
+        break;
+      } else {
+        break;
+      }
+    }
+
+    return {
+      visibleIds: selectedIds.slice(0, count),
+      overflowIds: selectedIds.slice(count),
+    };
+  }, [multiple, meta.wrapCells, selectedIds, containerWidth, options]);
+
+  const overflowTitle = useMemo(() => {
+    if (overflowIds.length === 0) return undefined;
+    return overflowIds
+      .map((id) => options.find((o) => o.id === id)?.label ?? id)
+      .join('、');
+  }, [overflowIds, options]);
+
   return (
     <>
       <div
@@ -165,43 +249,56 @@ const OptionPickerCell: React.FC<{
           if (meta.disabled) return;
           setOpen((v) => !v);
         }}
-        className={`flex min-h-[30px] w-full flex-wrap items-center gap-1 rounded px-1 py-0.5 transition-colors ${
-          meta.disabled ? '' : 'cursor-pointer hover:bg-[var(--bg-muted)]/45'
-        }`}
+        className={`flex min-h-[30px] w-full items-center gap-1 overflow-hidden rounded px-1 py-0.5 transition-colors ${
+          meta.wrapCells ? 'flex-wrap' : 'flex-nowrap'
+        } ${meta.disabled ? '' : 'cursor-pointer hover:bg-[var(--bg-muted)]/45'}`}
       >
         {selectedIds.length === 0 ? (
           <span className="px-1 text-[1em] text-[var(--fg-muted)]/60">—</span>
         ) : (
-          selectedIds.map((id) => {
-            const opt = options.find((o) => o.id === id);
-            return (
+          <>
+            {visibleIds.map((id, idx) => {
+              const opt = options.find((o) => o.id === id);
+              const label = opt?.label ?? id;
+              const isLastVisible = idx === visibleIds.length - 1;
+              return (
+                <span
+                  key={id}
+                  title={label}
+                  className={`group/pill inline-flex max-w-full items-center gap-0.5 rounded-full border px-2 py-0.5 text-[0.85em] leading-snug ${
+                    isLastVisible && !meta.wrapCells ? 'min-w-0 shrink' : 'min-w-0 shrink-0'
+                  } ${PILL_COLOR_CLASSES[opt?.color ?? 'slate']}`}
+                >
+                  <span className="truncate">{label}</span>
+                  {multiple && !meta.disabled && meta.wrapCells && (
+                    <button
+                      type="button"
+                      aria-label="移除选项"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        meta.onCellChange(
+                          record.id,
+                          col.id,
+                          selectedIds.filter((x) => x !== id)
+                        );
+                      }}
+                      className="hidden shrink-0 rounded-full opacity-65 hover:opacity-100 group-hover/pill:inline-flex"
+                    >
+                      <X className="h-2.5 w-2.5" />
+                    </button>
+                  )}
+                </span>
+              );
+            })}
+            {overflowIds.length > 0 && (
               <span
-                key={id}
-                className={`inline-flex max-w-full items-center gap-1 rounded-md border px-1.5 py-0.5 text-[1em] leading-tight ${
-                  PILL_COLOR_CLASSES[opt?.color ?? 'slate']
-                }`}
+                title={overflowTitle}
+                className="inline-flex shrink-0 items-center rounded-full bg-[var(--bg-muted)] px-1.5 py-0.5 text-[0.85em] font-normal leading-snug tabular-nums text-[var(--fg-secondary)]"
               >
-                <span className="truncate">{opt?.label ?? id}</span>
-                {multiple && !meta.disabled && (
-                  <button
-                    type="button"
-                    aria-label="移除选项"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      meta.onCellChange(
-                        record.id,
-                        col.id,
-                        selectedIds.filter((x) => x !== id)
-                      );
-                    }}
-                    className="rounded-sm opacity-65 hover:opacity-100"
-                  >
-                    <X className="h-2.5 w-2.5" />
-                  </button>
-                )}
+                +{overflowIds.length}
               </span>
-            );
-          })
+            )}
+          </>
         )}
       </div>
 
@@ -214,10 +311,10 @@ const OptionPickerCell: React.FC<{
           setEditingOptId(null);
         }}
         minWidth={240}
-        className="w-60 p-2"
+        className="w-60 p-1.5 text-sm"
       >
-        <div className="mb-1.5 flex flex-wrap items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1 focus-within:border-[var(--accent)]">
-          <Search className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+        <div className="mb-1.5 flex h-8 items-center gap-1.5 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 transition-colors focus-within:border-[var(--accent)]">
+          <Search className="h-3.5 w-3.5 shrink-0 text-[var(--fg-muted)]" />
           <input
             type="text"
             autoFocus
@@ -236,31 +333,37 @@ const OptionPickerCell: React.FC<{
               }
             }}
             placeholder="搜索或新建选项…"
-            className="selectable-text min-w-0 flex-1 bg-transparent text-xs text-[var(--fg-primary)] outline-none placeholder:text-[var(--fg-muted)]"
+            className="selectable-text min-w-0 flex-1 bg-transparent text-sm text-[var(--fg-primary)] outline-none placeholder:text-[var(--fg-muted)]"
           />
           {query && (
             <button
               type="button"
               onClick={() => setQuery('')}
-              className="text-[var(--fg-muted)] hover:text-[var(--fg-primary)]"
+              className="rounded p-0.5 text-[var(--fg-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]"
             >
               <X className="h-3 w-3" />
             </button>
           )}
         </div>
 
-        <div className="sedge-scroll max-h-56 space-y-0.5 overflow-y-auto">
+        <div className="sedge-scroll max-h-60 space-y-0.5 overflow-y-auto">
           {filteredOptions.map((opt) => {
             const isSelected = selectedIds.includes(opt.id);
             const isEditing = editingOptId === opt.id;
             return (
               <div
                 key={opt.id}
-                className="group/opt rounded-lg px-1.5 py-1 hover:bg-[var(--bg-hover)]"
+                className={`group/opt rounded-lg transition-colors ${
+                  isEditing
+                    ? 'bg-[var(--bg-muted)]/45 p-2'
+                    : isSelected
+                      ? 'bg-[var(--accent-soft)]'
+                      : 'hover:bg-[var(--bg-hover)]'
+                }`}
               >
                 {isEditing ? (
-                  <div className="space-y-1.5 py-0.5">
-                    <div className="flex items-center gap-1">
+                  <div className="space-y-2">
+                    <div className="flex items-center gap-1.5">
                       <input
                         type="text"
                         autoFocus
@@ -276,7 +379,7 @@ const OptionPickerCell: React.FC<{
                             setEditingOptId(null);
                           }
                         }}
-                        className="selectable-text min-w-0 flex-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-1.5 py-0.5 text-xs outline-none focus:border-[var(--accent)]"
+                        className="selectable-text h-7 min-w-0 flex-1 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-2 text-xs text-[var(--fg-primary)] outline-none focus:border-[var(--accent)]"
                       />
                       <button
                         type="button"
@@ -285,7 +388,7 @@ const OptionPickerCell: React.FC<{
                           if (next) meta.onRenameOption(col.id, opt.id, next);
                           setEditingOptId(null);
                         }}
-                        className="rounded bg-[var(--accent)] px-1.5 py-0.5 text-[10.5px] text-white"
+                        className="h-7 shrink-0 rounded-lg bg-[var(--accent)] px-2.5 text-xs font-medium text-[var(--accent-fg)] transition-opacity hover:opacity-90"
                       >
                         保存
                       </button>
@@ -313,21 +416,21 @@ const OptionPickerCell: React.FC<{
                           meta.onDeleteOption(col.id, opt.id);
                           setEditingOptId(null);
                         }}
-                        className="rounded p-1 text-red-500 hover:bg-red-500/10"
+                        className="rounded-md p-1 text-red-500 transition-colors hover:bg-red-500/10"
                       >
-                        <Trash2 className="h-3 w-3" />
+                        <Trash2 className="h-3.5 w-3.5" />
                       </button>
                     </div>
                   </div>
                 ) : (
-                  <div className="flex items-center justify-between gap-1.5">
+                  <div className="flex items-center gap-1 px-2 py-1.5">
                     <button
                       type="button"
                       onClick={() => toggleOption(opt.id)}
-                      className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+                      className="flex min-w-0 flex-1 items-center justify-between gap-2 text-left cursor-pointer"
                     >
                       <span
-                        className={`inline-flex max-w-full truncate rounded-md border px-1.5 py-0.5 text-[11px] ${PILL_COLOR_CLASSES[opt.color]}`}
+                        className={`inline-flex max-w-full truncate rounded-full border px-2 py-0.5 text-[0.85em] leading-snug ${PILL_COLOR_CLASSES[opt.color]}`}
                       >
                         {opt.label}
                       </span>
@@ -338,11 +441,12 @@ const OptionPickerCell: React.FC<{
                     <button
                       type="button"
                       title="编辑名称与颜色"
-                      onClick={() => {
+                      onClick={(e) => {
+                        e.stopPropagation();
                         setEditingOptId(opt.id);
                         setEditingLabel(opt.label);
                       }}
-                      className="rounded p-1 text-[var(--sidebar-icon)] opacity-0 transition-opacity hover:bg-[var(--bg-muted)] group-hover/opt:opacity-100"
+                      className="rounded-md p-1 text-[var(--fg-muted)] opacity-0 transition-opacity hover:bg-[var(--bg-muted)] hover:text-[var(--fg-primary)] group-hover/opt:opacity-100"
                     >
                       <MoreHorizontal className="h-3.5 w-3.5" />
                     </button>
@@ -356,7 +460,7 @@ const OptionPickerCell: React.FC<{
             <button
               type="button"
               onClick={handleCreate}
-              className="flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-xs text-[var(--accent)] hover:bg-[var(--bg-hover)]"
+              className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm text-[var(--accent)] transition-colors hover:bg-[var(--bg-hover)]"
             >
               <Plus className="h-3.5 w-3.5 shrink-0" />
               <span className="truncate">创建「{trimmedQuery}」</span>
@@ -364,23 +468,25 @@ const OptionPickerCell: React.FC<{
           )}
 
           {filteredOptions.length === 0 && !trimmedQuery && (
-            <div className="px-2 py-3 text-center text-[11px] text-[var(--fg-muted)]">
+            <div className="px-2 py-4 text-center text-xs text-[var(--fg-muted)]">
               暂无选项，输入名称回车新建
             </div>
           )}
         </div>
 
         {!multiple && selectedIds.length > 0 && (
-          <button
-            type="button"
-            onClick={() => {
-              meta.onCellChange(record.id, col.id, '');
-              setOpen(false);
-            }}
-            className="mt-1.5 flex w-full items-center justify-center gap-1 border-t border-[var(--border-subtle)] pt-1.5 text-[11px] text-[var(--fg-muted)] hover:text-[var(--fg-primary)]"
-          >
-            清除选择
-          </button>
+          <div className="mt-1 border-t border-[var(--border-subtle)] pt-1">
+            <button
+              type="button"
+              onClick={() => {
+                meta.onCellChange(record.id, col.id, '');
+                setOpen(false);
+              }}
+              className="flex w-full items-center justify-center rounded-lg px-2 py-1.5 text-xs text-[var(--fg-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]"
+            >
+              清除选择
+            </button>
+          </div>
         )}
       </AnchoredPopover>
     </>
@@ -604,7 +710,7 @@ const DatePickerCell: React.FC<{
                 }}
                 className={`flex h-7 items-center justify-center rounded-md text-xs tabular-nums transition-colors ${
                   isSelected
-                    ? 'bg-[var(--accent)] font-medium text-white'
+                    ? 'bg-[var(--accent)] font-medium text-[var(--accent-fg)]'
                     : isToday
                       ? 'border border-[var(--accent)]/60 font-medium text-[var(--accent)] hover:bg-[var(--accent)]/10'
                       : 'text-[var(--fg-primary)] hover:bg-[var(--bg-hover)]'
@@ -922,6 +1028,68 @@ const AttachmentPickerCell: React.FC<{
     };
   }, [open, meta.disabled]);
 
+  // 附件面板展开时支持 Ctrl+V / Cmd+V 直接粘贴剪贴板截图或文件
+  useEffect(() => {
+    if (!open || meta.disabled) return;
+    const onPaste = (e: ClipboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      const clipboard = e.clipboardData;
+      if (!clipboard) return;
+      const files: File[] = [];
+      if (clipboard.items && clipboard.items.length > 0) {
+        for (const item of Array.from(clipboard.items)) {
+          if (item.kind === 'file') {
+            const f = item.getAsFile();
+            if (f) files.push(f);
+          }
+        }
+      } else if (clipboard.files && clipboard.files.length > 0) {
+        for (const f of Array.from(clipboard.files)) {
+          files.push(f);
+        }
+      }
+      if (files.length === 0) return;
+
+      e.preventDefault();
+      e.stopPropagation();
+
+      const now = new Date();
+      const pad = (n: number) => String(n).padStart(2, '0');
+      const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+      const normalizedFiles = files.map((file, idx) => {
+        const isGenericName =
+          !file.name || /^image\.(png|jpe?g|webp|gif|bmp)$/i.test(file.name);
+        if (!isGenericName) return file;
+        const ext = file.type?.split('/')[1]?.replace('jpeg', 'jpg') || 'png';
+        const suffix = files.length > 1 ? `-${idx + 1}` : '';
+        return new File([file], `screenshot-${stamp}${suffix}.${ext}`, {
+          type: file.type || 'image/png',
+        });
+      });
+
+      window.dispatchEvent(
+        new CustomEvent('sedge://import-pasted-assets', {
+          detail: {
+            files: normalizedFiles,
+            onSelect: (subPath: string) => appendRef.current(subPath),
+          },
+        })
+      );
+    };
+    window.addEventListener('paste', onPaste, true);
+    return () => {
+      window.removeEventListener('paste', onPaste, true);
+    };
+  }, [open, meta.disabled]);
+
   const triggerAssetPicker = () => {
     if (meta.disabled || !meta.onOpenAssetPicker) return;
     meta.onOpenAssetPicker((subPath) => {
@@ -1018,7 +1186,7 @@ const AttachmentPickerCell: React.FC<{
               </span>
               <span className="text-sm font-medium text-[var(--fg-primary)]">暂无附件</span>
               {!meta.disabled && meta.onOpenAssetPicker && (
-                <span className="text-xs text-[var(--fg-muted)]">点击选择或拖入文件添加</span>
+                <span className="text-xs text-[var(--fg-muted)]">点击选择、拖入或 Ctrl+V 粘贴添加</span>
               )}
             </button>
           ) : (
@@ -1447,7 +1615,7 @@ export const DatabaseCell: React.FC<DatabaseCellProps> = ({
           onClick={() => onCellChange(record.id, col.id, !checked)}
           className={`flex h-4 w-4 items-center justify-center rounded border transition-colors ${
             checked
-              ? 'border-[var(--accent)] bg-[var(--accent)] text-white'
+              ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-fg)]'
               : 'border-[var(--border-default)] bg-[var(--bg-surface)] hover:border-[var(--accent)]/60'
           } ${disabled ? 'cursor-default opacity-60' : 'cursor-pointer'}`}
         >
@@ -1577,13 +1745,21 @@ export const DatabaseCell: React.FC<DatabaseCellProps> = ({
   const textVal = typeof val === 'string' ? val : '';
   return (
     <div className="relative flex h-full w-full items-center">
-      {wrapCells && !inDrawer && col.type === 'text' ? (
+      {wrapCells && !inDrawer && (col.type === 'text' || col.type === 'title') ? (
         <textarea
-          rows={Math.max(1, Math.min(4, Math.ceil(textVal.length / 18)))}
+          data-role={col.type === 'title' ? 'title-input' : undefined}
+          rows={Math.max(
+            1,
+            textVal.split('\n').reduce((acc, line) => acc + Math.max(1, Math.ceil(line.length / 18)), 0)
+          )}
           disabled={disabled}
           value={textVal}
           onChange={(e) => onCellChange(record.id, col.id, e.target.value)}
-          className="selectable-text h-full w-full resize-none bg-transparent px-1.5 py-1 text-[1em] leading-relaxed text-[var(--fg-secondary)] outline-none"
+          className={`selectable-text min-h-[28px] w-full resize-none overflow-hidden bg-transparent px-1.5 py-1.5 text-[1em] leading-relaxed outline-none ${
+            col.type === 'title'
+              ? 'text-[var(--fg-primary)] group-hover/row:pr-12'
+              : 'text-[var(--fg-secondary)]'
+          }`}
         />
       ) : (
         <input
@@ -1605,7 +1781,7 @@ export const DatabaseCell: React.FC<DatabaseCellProps> = ({
           onClick={() => onOpenDetail(record.id)}
           className="pointer-events-none absolute right-1 shrink-0 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-1.5 py-0.5 text-[0.8125em] text-[var(--fg-secondary)] opacity-0 shadow-xs transition-opacity hover:border-[var(--border-default)] hover:text-[var(--fg-primary)] group-hover/row:pointer-events-auto group-hover/row:opacity-100"
         >
-          打开
+          查看
         </button>
       )}
     </div>

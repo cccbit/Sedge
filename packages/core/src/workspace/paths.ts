@@ -211,11 +211,11 @@ export function createInitialContentForKind(kind: ContentKind, title: string): s
           title,
           updatedAt: now,
           columns: [
-            { id: 'col_title', name: '名称', type: 'title', width: 240 },
+            { id: 'col_title', name: '文本', type: 'title', width: 240 },
             {
               id: 'col_status',
-              name: '状态',
-              type: 'status',
+              name: '单选',
+              type: 'select',
               width: 140,
               options: [
                 { id: 'opt_todo', label: '待开始', color: 'slate' },
@@ -226,7 +226,7 @@ export function createInitialContentForKind(kind: ContentKind, title: string): s
             { id: 'col_date', name: '日期', type: 'date', width: 150 },
           ],
           views: [
-            { id: 'view_table', name: '全部记录', type: 'table', sorts: [], filters: [] },
+            { id: 'view_table', name: '表格', type: 'table', sorts: [], filters: [] },
             { id: 'view_board', name: '状态看板', type: 'kanban', groupByColumnId: 'col_status', sorts: [], filters: [] },
           ],
         },
