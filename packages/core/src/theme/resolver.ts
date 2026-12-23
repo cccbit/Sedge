@@ -114,6 +114,8 @@ export function documentThemeToCssVariables(
     '--doc-table-header-bg': p.tableHeaderBackground,
     '--doc-table-stripe-bg': p.tableStripeBackground,
     '--doc-divider': p.dividerColor,
+    '--doc-video-icon': p.videoIconColor ?? '#8e51ff',
+    '--doc-video-icon-fold': p.videoIconFoldColor ?? '#c19fff',
     '--doc-font-body': layout.fontBody,
     '--doc-font-heading': layout.fontHeading,
     '--doc-font-mono': layout.fontMono,

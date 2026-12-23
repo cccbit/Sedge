@@ -984,6 +984,97 @@ fn reveal_in_explorer(root_path: String, relative_path: String) -> Result<(), St
     Ok(())
 }
 
+#[tauri::command]
+fn open_asset_with_default_app(root_path: String, relative_path: String) -> Result<(), String> {
+    let clean = fs_vault::normalize_rel_path(&relative_path)?;
+    if clean.is_empty() {
+        return Err("附件路径不能为空".to_string());
+    }
+    let vault_root = PathBuf::from(&root_path);
+    let target = if clean.starts_with(".assets/") {
+        fs_vault::safe_resolve_under(&vault_root, &clean)?
+    } else {
+        let notes_dir = vault_root.join(fs_vault::NOTES_DIR);
+        fs_vault::safe_resolve_under(&notes_dir, &clean)?
+    };
+    if !target.exists() {
+        return Err(format!("目标文件不存在: {}", target.display()));
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        let canonical = std::fs::canonicalize(&target).unwrap_or_else(|_| target.clone());
+        let win_path = canonical
+            .to_string_lossy()
+            .trim_start_matches(r"\\?\")
+            .replace('/', r"\");
+        std::process::Command::new("explorer.exe")
+            .raw_arg(format!("\"{}\"", win_path))
+            .spawn()
+            .map_err(|e| format!("调用系统默认程序打开失败: {}", e))?;
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(&target)
+            .spawn()
+            .map_err(|e| format!("调用系统默认程序打开失败: {}", e))?;
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(&target)
+            .spawn()
+            .map_err(|e| format!("调用系统默认程序打开失败: {}", e))?;
+    }
+
+    Ok(())
+}
+
+#[tauri::command]
+fn open_external_url(url: String) -> Result<(), String> {
+    let clean = url.trim();
+    if clean.is_empty() {
+        return Err("链接地址不能为空".to_string());
+    }
+    let lower = clean.to_ascii_lowercase();
+    if !lower.starts_with("http://")
+        && !lower.starts_with("https://")
+        && !lower.starts_with("mailto:")
+    {
+        return Err("仅支持打开 http://、https:// 或 mailto: 链接".to_string());
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("rundll32")
+            .args(["url.dll,FileProtocolHandler", clean])
+            .spawn()
+            .map_err(|e| format!("打开系统浏览器失败: {}", e))?;
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(clean)
+            .spawn()
+            .map_err(|e| format!("打开系统浏览器失败: {}", e))?;
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(clean)
+            .spawn()
+            .map_err(|e| format!("打开系统浏览器失败: {}", e))?;
+    }
+
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let default_hook = std::panic::take_hook();
@@ -1180,6 +1271,8 @@ pub fn run() {
             clear_all_doc_versions,
             validate_and_restore_vault_zip,
             reveal_in_explorer,
+            open_asset_with_default_app,
+            open_external_url,
         ])
         .run(tauri::generate_context!())
         .expect("启动 Sedge 桌面应用失败");

@@ -29,6 +29,7 @@ import {
   ChevronLeft,
   ChevronRight,
   ChevronUp,
+  ClipboardPaste,
   Copy,
   Download,
   Eye,
@@ -2086,16 +2087,16 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
         text = formatAutoNumber(
           col.autoNumberRules ?? DEFAULT_AUTO_NUMBER_RULES,
           (recordIndexMap.get(record.id) ?? 0) + 1,
-          record.createdAt
+          record.createdAt ?? Date.now()
         );
       } else if (col.type === 'attachment') {
         text = Array.isArray(val) && val.length > 0 ? `${val.length} 个附件` : '';
       } else if (col.type === 'relation') {
         text = Array.isArray(val) && val.length > 0 ? `${val.length} 条关联` : '';
       } else if (col.type === 'created_time') {
-        text = record.createdAt ? record.createdAt.slice(0, 10) : '';
+        text = record.createdAt ? new Date(record.createdAt).toISOString().slice(0, 10) : '';
       } else if (col.type === 'updated_time') {
-        text = record.updatedAt ? record.updatedAt.slice(0, 10) : '';
+        text = record.updatedAt ? new Date(record.updatedAt).toISOString().slice(0, 10) : '';
       } else if (col.type === 'date') {
         text = typeof val === 'string' && val ? val.slice(0, 10) : '';
       } else {
@@ -2210,11 +2211,11 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
         return formatAutoNumber(
           col.autoNumberRules ?? DEFAULT_AUTO_NUMBER_RULES,
           (recordIndexMap.get(record.id) ?? 0) + 1,
-          record.createdAt
+          record.createdAt ?? Date.now()
         );
       }
-      if (col.type === 'created_time') return record.createdAt ?? '';
-      if (col.type === 'updated_time') return record.updatedAt ?? '';
+      if (col.type === 'created_time') return record.createdAt ? new Date(record.createdAt).toISOString() : '';
+      if (col.type === 'updated_time') return record.updatedAt ? new Date(record.updatedAt).toISOString() : '';
       if (col.type === 'date') return typeof val === 'string' ? val : '';
       return formatCellToString(col, val);
     },
@@ -2442,11 +2443,13 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
       if (patchMap.size === 0) return;
       e.preventDefault();
       mutateBundle((repo) => {
+        let next = bundleRef.current;
         for (const [recId, vals] of patchMap) {
           for (const [colId, val] of Object.entries(vals)) {
-            repo.updateCell(recId, colId, val);
+            next = repo.mutateCell(recId, colId, val);
           }
         }
+        return next;
       });
     };
 
@@ -6538,11 +6541,13 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                         }
                         if (patchMap.size === 0) return;
                         mutateBundle((repo) => {
+                          let next = bundleRef.current;
                           for (const [recId, vals] of patchMap) {
                             for (const [colId, val] of Object.entries(vals)) {
-                              repo.updateCell(recId, colId, val);
+                              next = repo.mutateCell(recId, colId, val);
                             }
                           }
+                          return next;
                         });
                       })
                       .catch(() => undefined);
@@ -6550,7 +6555,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                   }}
                   className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)]"
                 >
-                  <Copy className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                  <ClipboardPaste className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                   <span className="flex-1">粘贴</span>
                   <span className="text-[11px] text-[var(--fg-muted)]">Ctrl+V</span>
                 </button>

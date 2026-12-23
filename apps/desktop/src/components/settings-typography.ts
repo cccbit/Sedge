@@ -44,6 +44,10 @@ export interface UiTypographySettings {
   readonly docHistoryAutoSave?: boolean;
   readonly docHistoryMaxCount?: number;
   readonly docHistoryIntervalMinutes?: number;
+  readonly codeBlockWordWrap?: boolean;
+  readonly codeBlockIndent?: '4spaces' | '2spaces' | 'tab';
+  readonly tableStripedRows?: boolean;
+  readonly enableIdeographicCommaSlash?: boolean;
 }
 
 const UI_TYPOGRAPHY_STORAGE_KEY = 'sedge_ui_typography_v2';
@@ -174,6 +178,10 @@ const DEFAULT_UI_TYPOGRAPHY_SETTINGS: UiTypographySettings = {
   docHistoryAutoSave: true,
   docHistoryMaxCount: 20,
   docHistoryIntervalMinutes: 3,
+  codeBlockWordWrap: false,
+  codeBlockIndent: '4spaces',
+  tableStripedRows: false,
+  enableIdeographicCommaSlash: true,
 };
 
 export function loadUiTypographySettings(): UiTypographySettings {
@@ -282,6 +290,13 @@ export function loadUiTypographySettings(): UiTypographySettings {
         Number.isFinite(parsed.docHistoryIntervalMinutes)
           ? Math.max(1, Math.min(60, Math.floor(parsed.docHistoryIntervalMinutes)))
           : 3,
+      codeBlockWordWrap: parsed.codeBlockWordWrap === true,
+      codeBlockIndent:
+        parsed.codeBlockIndent === '2spaces' || parsed.codeBlockIndent === 'tab'
+          ? parsed.codeBlockIndent
+          : '4spaces',
+      tableStripedRows: parsed.tableStripedRows === true,
+      enableIdeographicCommaSlash: parsed.enableIdeographicCommaSlash !== false,
     };
   } catch {
     return { ...DEFAULT_UI_TYPOGRAPHY_SETTINGS };
@@ -322,6 +337,20 @@ export function applyUiTypographySettings(settings: UiTypographySettings): void 
   } else {
     delete root.dataset.opaqueWindow;
   }
+
+  if (settings.tableStripedRows === true) {
+    root.dataset.tableStripedRows = 'true';
+  } else {
+    delete root.dataset.tableStripedRows;
+  }
+
+  const enableIdeographicCommaSlash = settings.enableIdeographicCommaSlash !== false;
+  root.dataset.ideographicCommaSlash = enableIdeographicCommaSlash ? 'true' : 'false';
+  window.dispatchEvent(
+    new CustomEvent('sedge:ideographic-comma-slash-changed', {
+      detail: enableIdeographicCommaSlash,
+    }),
+  );
 
   const docCustom = settings.docFontFamilyCustom?.trim();
   const docPreset = DOC_FONT_PRESETS.find((p) => p.id === settings.docFontPreset);

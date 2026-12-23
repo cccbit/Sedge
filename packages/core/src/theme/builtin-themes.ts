@@ -53,6 +53,8 @@ export const BUILTIN_DOCUMENT_THEMES: readonly DocumentThemeDefinition[] = [
       tableHeaderBackground: '#f7f8fa',
       tableStripeBackground: '#fbfcfd',
       dividerColor: '#eceef2',
+      videoIconColor: '#8e51ff',
+      videoIconFoldColor: '#c19fff',
     },
     dark: {
       background: '#16181d',
@@ -71,6 +73,8 @@ export const BUILTIN_DOCUMENT_THEMES: readonly DocumentThemeDefinition[] = [
       tableHeaderBackground: '#1d2027',
       tableStripeBackground: '#191c22',
       dividerColor: '#252932',
+      videoIconColor: '#8e51ff',
+      videoIconFoldColor: '#c19fff',
     },
   },
   {

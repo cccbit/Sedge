@@ -319,9 +319,28 @@ function SedgeImageNodeView({
         if (cropping) setCropping(false);
       }
     };
-    document.addEventListener('mousedown', onDocDown);
-    return () => document.removeEventListener('mousedown', onDocDown);
+    document.addEventListener('mousedown', onDocDown, true);
+    return () => document.removeEventListener('mousedown', onDocDown, true);
   }, [active, cropping]);
+
+  useEffect(() => {
+    if (!active) return;
+    const onSelectionUpdate = () => {
+      if (!editingCaption && !cropping && !selected) {
+        setActive(false);
+      }
+    };
+    editor.on('selectionUpdate', onSelectionUpdate);
+    return () => {
+      editor.off('selectionUpdate', onSelectionUpdate);
+    };
+  }, [editor, active, selected, editingCaption, cropping]);
+
+  useEffect(() => {
+    if (!selected && active && !editingCaption && !cropping && editor.state.selection.empty) {
+      setActive(false);
+    }
+  }, [selected, active, editingCaption, cropping, editor]);
 
   const startCropDrag = (mode: CropDragMode, e: React.PointerEvent) => {
     const box = imgBoxRef.current;
@@ -505,7 +524,7 @@ function SedgeImageNodeView({
         {editor.isEditable && resolvedSrc && !cropping && (
           <div
             onMouseDown={(e) => e.stopPropagation()}
-            className={`absolute bottom-full left-1/2 z-20 -translate-x-1/2 pb-2.5 transition-opacity ${
+            className={`absolute bottom-full z-40 pb-2.5 transition-opacity ${align === 'left' ? 'left-0' : align === 'right' ? 'right-0' : 'left-1/2 -translate-x-1/2'} ${
               isSelected ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto'
             }`}
           >
@@ -616,7 +635,7 @@ function SedgeImageNodeView({
         {editor.isEditable && resolvedSrc && cropping && (
           <div
             onMouseDown={(e) => e.stopPropagation()}
-            className="absolute bottom-full left-1/2 z-30 -translate-x-1/2 pb-2.5"
+            className={`absolute bottom-full z-40 pb-2.5 ${align === 'left' ? 'left-0' : align === 'right' ? 'right-0' : 'left-1/2 -translate-x-1/2'}`}
           >
             <div className="flex items-center gap-1 whitespace-nowrap rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] px-2 py-1.5 text-[12.5px] text-[var(--fg-primary)] shadow-[var(--shadow-lg)]">
             {(['free', '1:1', '4:3', '16:9'] as const).map((ratioKey) => (
@@ -905,10 +924,12 @@ export const SedgeImageNode = Node.create<SedgeImageNodeOptions>({
 });
 
 /* ============================================================================
-   7. SedgeVideoNode 视频块（仅存相对路径，支持内嵌播放、对齐、宽度调节与下载）
+   7. SedgeVideoNode 兼容旧版视频块（统一按附件卡片/文字视图处理，不再支持内嵌播放与宽高/对齐调节）
    ============================================================================ */
 export interface SedgeVideoNodeOptions {
   resolveAssetUrl?: (assetSubPath: string) => Promise<string | null>;
+  onRevealAsset?: (assetSubPath: string) => void;
+  onOpenAsset?: (assetSubPath: string) => void;
 }
 
 function formatBytesLabel(bytes: number): string {
@@ -916,172 +937,6 @@ function formatBytesLabel(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-function SedgeVideoNodeView({
-  node,
-  updateAttributes,
-  deleteNode,
-  extension,
-  editor,
-  selected,
-}: NodeViewProps) {
-  const assetPath = String(node.attrs.assetPath ?? '');
-  const fileName = String(node.attrs.fileName ?? '') || assetPath.split('/').pop() || '视频';
-  const widthPercent = Number(node.attrs.widthPercent ?? 100);
-  const align = (node.attrs.align as 'left' | 'center' | 'right') || 'center';
-  const [resolvedSrc, setResolvedSrc] = useState<string | null>(null);
-  const [loadFailed, setLoadFailed] = useState(false);
-  const resolver = (extension.options as SedgeVideoNodeOptions).resolveAssetUrl;
-
-  useEffect(() => {
-    let cancelled = false;
-    const sub = extractAssetSubPathFromRef(assetPath);
-    if (!sub) {
-      if (assetPath.startsWith('http://') || assetPath.startsWith('https://') || assetPath.startsWith('data:')) {
-        setResolvedSrc(assetPath);
-        setLoadFailed(false);
-      } else {
-        setResolvedSrc(null);
-        setLoadFailed(true);
-      }
-      return;
-    }
-    if (!resolver) return;
-    void resolver(sub)
-      .then((url) => {
-        if (cancelled) return;
-        setResolvedSrc(url);
-        setLoadFailed(!url);
-      })
-      .catch(() => {
-        if (!cancelled) setLoadFailed(true);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [assetPath, resolver]);
-
-  const alignClass =
-    align === 'left' ? 'mr-auto ml-0' : align === 'right' ? 'ml-auto mr-0' : 'mx-auto';
-  const presets = [50, 75, 100];
-
-  const handleDownload = () => {
-    if (!resolvedSrc) return;
-    const a = document.createElement('a');
-    a.href = resolvedSrc;
-    a.download = fileName;
-    a.click();
-  };
-
-  return (
-    <NodeViewWrapper
-      className="my-3"
-      data-block-id={node.attrs.blockId ?? undefined}
-      contentEditable={false}
-    >
-      <div
-        className={`group relative ${alignClass}`}
-        style={{ width: `${Math.max(30, Math.min(100, widthPercent))}%` }}
-      >
-        {editor.isEditable && (
-          <div
-            className={`absolute bottom-full left-1/2 z-20 -translate-x-1/2 pb-2.5 transition-opacity ${
-              selected ? 'opacity-100' : 'opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto'
-            }`}
-          >
-            <div className="flex items-center gap-1 whitespace-nowrap rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] px-2 py-1.5 text-[12.5px] text-[var(--fg-primary)] shadow-[var(--shadow-lg)]">
-            <button
-              type="button"
-              title="左对齐"
-              onClick={() => updateAttributes({ align: 'left' })}
-              className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors cursor-pointer ${
-                align === 'left' ? 'bg-[var(--bg-hover)] text-[var(--fg-primary)]' : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)]'
-              }`}
-            >
-              <AlignLeft className="h-[18px] w-[18px]" />
-            </button>
-            <button
-              type="button"
-              title="居中对齐"
-              onClick={() => updateAttributes({ align: 'center' })}
-              className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors cursor-pointer ${
-                align === 'center' ? 'bg-[var(--bg-hover)] text-[var(--fg-primary)]' : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)]'
-              }`}
-            >
-              <AlignCenter className="h-[18px] w-[18px]" />
-            </button>
-            <button
-              type="button"
-              title="右对齐"
-              onClick={() => updateAttributes({ align: 'right' })}
-              className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors cursor-pointer ${
-                align === 'right' ? 'bg-[var(--bg-hover)] text-[var(--fg-primary)]' : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)]'
-              }`}
-            >
-              <AlignRight className="h-[18px] w-[18px]" />
-            </button>
-            <span className="mx-1 h-5 w-px bg-[var(--border-subtle)]" />
-            {presets.map((pct) => (
-              <button
-                key={pct}
-                type="button"
-                onClick={() => updateAttributes({ widthPercent: pct })}
-                className={`h-8 rounded-lg px-2 text-[12.5px] font-medium transition-colors cursor-pointer ${
-                  widthPercent === pct
-                    ? 'bg-[var(--bg-hover)] text-[var(--fg-primary)] font-semibold'
-                    : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)]'
-                }`}
-              >
-                {pct}%
-              </button>
-            ))}
-            <span className="mx-1 h-5 w-px bg-[var(--border-subtle)]" />
-            {resolvedSrc && (
-              <button
-                type="button"
-                title="下载视频"
-                onClick={handleDownload}
-                className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
-              >
-                <Download className="h-[18px] w-[18px]" />
-              </button>
-            )}
-            <button
-              type="button"
-              title="删除视频"
-              onClick={() => deleteNode()}
-              className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--fg-secondary)] transition-colors hover:bg-red-500/10 hover:text-red-500 cursor-pointer"
-            >
-              <Trash2 className="h-[18px] w-[18px]" />
-            </button>
-            </div>
-          </div>
-        )}
-
-        <div
-          className={`overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-black/90 transition-shadow ${
-            selected ? 'ring-[1.5px] ring-[#2563eb]' : 'group-hover:ring-1 group-hover:ring-[#2563eb]/60'
-          }`}
-        >
-          {resolvedSrc ? (
-            <video
-              src={resolvedSrc}
-              controls
-              playsInline
-              preload="metadata"
-              className="block max-h-[540px] w-full bg-black"
-            />
-          ) : (
-            <div className="flex w-full items-center justify-center gap-2 bg-[var(--bg-muted)]/60 px-4 py-10 text-xs text-[var(--fg-muted)]">
-              <FileVideo className="h-4 w-4" />
-              <span>{loadFailed ? `无法加载视频：${fileName}` : `正在读取本地视频「${fileName}」…`}</span>
-            </div>
-          )}
-        </div>
-      </div>
-    </NodeViewWrapper>
-  );
 }
 
 export const SedgeVideoNode = Node.create<SedgeVideoNodeOptions>({
@@ -1092,6 +947,8 @@ export const SedgeVideoNode = Node.create<SedgeVideoNodeOptions>({
   addOptions() {
     return {
       resolveAssetUrl: undefined,
+      onRevealAsset: undefined,
+      onOpenAsset: undefined,
     };
   },
 
@@ -1099,10 +956,12 @@ export const SedgeVideoNode = Node.create<SedgeVideoNodeOptions>({
     return {
       assetPath: { default: '' },
       fileName: { default: '' },
+      mimeType: { default: '' },
       caption: { default: '' },
       widthPercent: { default: 100 },
       align: { default: 'center' },
       sizeBytes: { default: 0 },
+      viewMode: { default: 'card' },
     };
   },
 
@@ -1115,7 +974,7 @@ export const SedgeVideoNode = Node.create<SedgeVideoNodeOptions>({
   },
 
   addNodeView() {
-    return ReactNodeViewRenderer(SedgeVideoNodeView);
+    return ReactNodeViewRenderer(SedgeFileNodeView);
   },
 });
 
@@ -1125,6 +984,13 @@ export const SedgeVideoNode = Node.create<SedgeVideoNodeOptions>({
 export interface SedgeFileNodeOptions {
   resolveAssetUrl?: (assetSubPath: string) => Promise<string | null>;
   onRevealAsset?: (assetSubPath: string) => void;
+  onOpenAsset?: (assetSubPath: string) => void;
+}
+
+function isVideoAttachment(fileName: string, mimeType: string): boolean {
+  if (mimeType.toLowerCase().startsWith('video/')) return true;
+  const ext = fileName.split('.').pop()?.toLowerCase() ?? '';
+  return ['mp4', 'webm', 'mov', 'mkv', 'm4v', 'ogv', 'avi', 'flv', 'wmv'].includes(ext);
 }
 
 function pickFileIcon(fileName: string, mimeType: string) {
@@ -1170,13 +1036,24 @@ function SedgeFileNodeView({
         setActive(false);
       }
     };
-    document.addEventListener('mousedown', onDocDown);
-    return () => document.removeEventListener('mousedown', onDocDown);
-  }, [active]);
+    const onSelectionUpdate = () => {
+      if (!selected) {
+        setActive(false);
+      }
+    };
+    document.addEventListener('mousedown', onDocDown, true);
+    editor.on('selectionUpdate', onSelectionUpdate);
+    return () => {
+      document.removeEventListener('mousedown', onDocDown, true);
+      editor.off('selectionUpdate', onSelectionUpdate);
+    };
+  }, [active, editor, selected]);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const options = extension.options as SedgeFileNodeOptions;
   const resolver = options.resolveAssetUrl;
   const onRevealAsset = options.onRevealAsset;
+  const onOpenAsset = options.onOpenAsset;
+  const isVideo = isVideoAttachment(fileName, String(node.attrs.mimeType ?? ''));
 
   const sizeLabel = formatBytesLabel(sizeBytes);
   const isSelected = selected || active;
@@ -1217,6 +1094,15 @@ function SedgeFileNodeView({
     void handleDownload();
   };
 
+  const handlePlay = () => {
+    const sub = extractAssetSubPathFromRef(assetPath);
+    if (sub && onOpenAsset) {
+      onOpenAsset(sub);
+      return;
+    }
+    handleReveal();
+  };
+
   return (
     <NodeViewWrapper
       className="my-2.5"
@@ -1232,7 +1118,7 @@ function SedgeFileNodeView({
         {editor.isEditable && (
           <div
             onMouseDown={(e) => e.stopPropagation()}
-            className={`absolute bottom-full z-20 pb-2.5 transition-opacity ${
+            className={`absolute bottom-full z-40 pb-2.5 transition-opacity ${
               viewMode === 'text' ? 'left-0' : 'left-1/2 -translate-x-1/2'
             } ${
               isSelected
@@ -1310,28 +1196,52 @@ function SedgeFileNodeView({
           <div
             onDoubleClick={(e) => {
               e.stopPropagation();
-              handleReveal();
+              if (isVideo) {
+                handlePlay();
+              } else {
+                handleReveal();
+              }
             }}
             className={`inline-flex max-w-full cursor-pointer items-center gap-2 rounded-md px-1.5 py-0.5 transition-colors hover:bg-[var(--bg-hover)] ${
               isSelected ? 'ring-[1.5px] ring-[#2563eb]' : ''
             }`}
-            title={`${fileName}${sizeLabel ? ` (${sizeLabel})` : ''} · 双击打开位置`}
+            title={`${fileName}${sizeLabel ? ` (${sizeLabel})` : ''} · ${isVideo ? '双击使用系统播放器播放' : '双击打开位置'}`}
           >
-            <svg
-              viewBox="0 0 36 40"
-              fill="none"
-              aria-hidden="true"
-              className="h-4 w-3.5 shrink-0"
-            >
-              <path
-                d="M6 2C3.79086 2 2 3.79086 2 6V34C2 36.2091 3.79086 38 6 38H30C32.2091 38 34 36.2091 34 34V12L24 2H6Z"
-                fill="#8E96A0"
-              />
-              <path d="M24 2V9C24 10.6569 25.3431 12 27 12H34L24 2Z" fill="#C4CAD1" />
-              <rect x="8" y="18" width="20" height="2.6" rx="1.3" fill="white" fillOpacity="0.92" />
-              <rect x="8" y="23.5" width="20" height="2.6" rx="1.3" fill="white" fillOpacity="0.92" />
-              <rect x="8" y="29" width="13" height="2.6" rx="1.3" fill="white" fillOpacity="0.92" />
-            </svg>
+            {isVideo ? (
+              <svg
+                viewBox="0 0 36 40"
+                fill="none"
+                aria-hidden="true"
+                className="h-4 w-3.5 shrink-0"
+              >
+                <path
+                  d="M6 2C3.79086 2 2 3.79086 2 6V34C2 36.2091 3.79086 38 6 38H30C32.2091 38 34 36.2091 34 34V12L24 2H6Z"
+                  fill="var(--doc-video-icon, #8e51ff)"
+                />
+                <path d="M24 2V9C24 10.6569 25.3431 12 27 12H34L24 2Z" fill="var(--doc-video-icon-fold, #c19fff)" />
+                <path
+                  d="M14.2 19.6C14.2 18.77 15.12 18.27 15.82 18.72L23.5 23.62C24.15 24.03 24.15 24.97 23.5 25.38L15.82 30.28C15.12 30.73 14.2 30.23 14.2 29.4V19.6Z"
+                  fill="white"
+                  fillOpacity="0.96"
+                />
+              </svg>
+            ) : (
+              <svg
+                viewBox="0 0 36 40"
+                fill="none"
+                aria-hidden="true"
+                className="h-4 w-3.5 shrink-0"
+              >
+                <path
+                  d="M6 2C3.79086 2 2 3.79086 2 6V34C2 36.2091 3.79086 38 6 38H30C32.2091 38 34 36.2091 34 34V12L24 2H6Z"
+                  fill="#8E96A0"
+                />
+                <path d="M24 2V9C24 10.6569 25.3431 12 27 12H34L24 2Z" fill="#C4CAD1" />
+                <rect x="8" y="18" width="20" height="2.6" rx="1.3" fill="white" fillOpacity="0.92" />
+                <rect x="8" y="23.5" width="20" height="2.6" rx="1.3" fill="white" fillOpacity="0.92" />
+                <rect x="8" y="29" width="13" height="2.6" rx="1.3" fill="white" fillOpacity="0.92" />
+              </svg>
+            )}
             <span className="truncate text-[14px] font-normal text-[#3b6ff5] hover:underline dark:text-[#60a5fa]">
               {fileName}
             </span>
@@ -1343,22 +1253,43 @@ function SedgeFileNodeView({
             }`}
           >
             <div className="flex min-w-0 items-center gap-3">
-              {/* 简约圆角文档图标 */}
-              <svg
-                viewBox="0 0 36 40"
-                fill="none"
-                aria-hidden="true"
-                className="h-9 w-8 shrink-0"
-              >
-                <path
-                  d="M6 2C3.79086 2 2 3.79086 2 6V34C2 36.2091 3.79086 38 6 38H30C32.2091 38 34 36.2091 34 34V12L24 2H6Z"
-                  fill="#8E96A0"
-                />
-                <path d="M24 2V9C24 10.6569 25.3431 12 27 12H34L24 2Z" fill="#C4CAD1" />
-                <rect x="8" y="18" width="20" height="2.6" rx="1.3" fill="white" fillOpacity="0.92" />
-                <rect x="8" y="23.5" width="20" height="2.6" rx="1.3" fill="white" fillOpacity="0.92" />
-                <rect x="8" y="29" width="13" height="2.6" rx="1.3" fill="white" fillOpacity="0.92" />
-              </svg>
+              {isVideo ? (
+                /* 简约圆角视频文件图标 */
+                <svg
+                  viewBox="0 0 36 40"
+                  fill="none"
+                  aria-hidden="true"
+                  className="h-9 w-8 shrink-0"
+                >
+                  <path
+                    d="M6 2C3.79086 2 2 3.79086 2 6V34C2 36.2091 3.79086 38 6 38H30C32.2091 38 34 36.2091 34 34V12L24 2H6Z"
+                    fill="var(--doc-video-icon, #8e51ff)"
+                  />
+                  <path d="M24 2V9C24 10.6569 25.3431 12 27 12H34L24 2Z" fill="var(--doc-video-icon-fold, #c19fff)" />
+                  <path
+                    d="M14.2 19.6C14.2 18.77 15.12 18.27 15.82 18.72L23.5 23.62C24.15 24.03 24.15 24.97 23.5 25.38L15.82 30.28C15.12 30.73 14.2 30.23 14.2 29.4V19.6Z"
+                    fill="white"
+                    fillOpacity="0.96"
+                  />
+                </svg>
+              ) : (
+                /* 简约圆角文档图标 */
+                <svg
+                  viewBox="0 0 36 40"
+                  fill="none"
+                  aria-hidden="true"
+                  className="h-9 w-8 shrink-0"
+                >
+                  <path
+                    d="M6 2C3.79086 2 2 3.79086 2 6V34C2 36.2091 3.79086 38 6 38H30C32.2091 38 34 36.2091 34 34V12L24 2H6Z"
+                    fill="#8E96A0"
+                  />
+                  <path d="M24 2V9C24 10.6569 25.3431 12 27 12H34L24 2Z" fill="#C4CAD1" />
+                  <rect x="8" y="18" width="20" height="2.6" rx="1.3" fill="white" fillOpacity="0.92" />
+                  <rect x="8" y="23.5" width="20" height="2.6" rx="1.3" fill="white" fillOpacity="0.92" />
+                  <rect x="8" y="29" width="13" height="2.6" rx="1.3" fill="white" fillOpacity="0.92" />
+                </svg>
+              )}
               <div className="min-w-0">
                 <div
                   className="truncate text-[13.5px] font-medium leading-snug text-[var(--fg-primary)]"
@@ -1373,18 +1304,45 @@ function SedgeFileNodeView({
               </div>
             </div>
 
-            <button
-              type="button"
-              title="在资源管理器中显示"
-              aria-label="在资源管理器中显示"
-              onClick={(e) => {
-                e.stopPropagation();
-                handleReveal();
-              }}
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[var(--sidebar-icon)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
-            >
-              <Eye className="h-[18px] w-[18px]" />
-            </button>
+            {isVideo ? (
+              <button
+                type="button"
+                title="使用系统播放器播放"
+                aria-label="使用系统播放器播放"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handlePlay();
+                }}
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[var(--sidebar-icon)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+              >
+                <svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.9"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                  className="h-[18px] w-[18px]"
+                >
+                  <circle cx="12" cy="12" r="9.25" />
+                  <polygon points="10.2 8.2 16 12 10.2 15.8 10.2 8.2" />
+                </svg>
+              </button>
+            ) : (
+              <button
+                type="button"
+                title="在资源管理器中显示"
+                aria-label="在资源管理器中显示"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleReveal();
+                }}
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[var(--sidebar-icon)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+              >
+                <Eye className="h-[18px] w-[18px]" />
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -1401,6 +1359,7 @@ export const SedgeFileNode = Node.create<SedgeFileNodeOptions>({
     return {
       resolveAssetUrl: undefined,
       onRevealAsset: undefined,
+      onOpenAsset: undefined,
     };
   },
 

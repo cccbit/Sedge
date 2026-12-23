@@ -224,10 +224,18 @@ textarea,
   background-color: color-mix(in srgb, var(--accent) 28%, transparent);
 }
 
+.doc-theme-article ::selection {
+  background-color: color-mix(in srgb, var(--doc-accent, var(--accent)) 18%, transparent);
+}
+
+:root[data-app-theme="dark"] .doc-theme-article ::selection {
+  background-color: color-mix(in srgb, var(--doc-accent, var(--accent)) 28%, transparent);
+}
+
 .doc-theme-article code::selection,
 .doc-theme-article pre::selection,
 .doc-theme-article pre *::selection {
-  background-color: color-mix(in srgb, var(--accent) 22%, transparent);
+  background-color: color-mix(in srgb, var(--doc-accent, var(--accent)) 22%, transparent);
 }
 
 /* 应用外壳：纯色通透底层（无彩色渐变，透出系统原生毛玻璃材质） */
@@ -453,6 +461,7 @@ textarea,
   color: var(--doc-accent);
   text-decoration: none;
   border-bottom: 1px solid color-mix(in srgb, var(--doc-accent) 35%, transparent);
+  cursor: pointer;
   transition: border-color 120ms ease;
 }
 
@@ -462,12 +471,32 @@ textarea,
 }
 
 .doc-theme-article blockquote {
-  margin: 1.1em 0;
-  padding: 0.75em 1.1em;
-  color: var(--doc-quote-fg);
-  background: var(--doc-quote-bg);
-  border-left: 3px solid var(--doc-quote-border);
-  border-radius: 0 6px 6px 0;
+  position: relative;
+  margin: 0.9em 0;
+  padding: 0 0 0 0.95em;
+  color: var(--fg-secondary);
+  background: transparent;
+  border-left: none;
+  border-radius: 0;
+}
+
+.doc-theme-article blockquote::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0.2em;
+  bottom: 0.2em;
+  width: 2.5px;
+  border-radius: 999px;
+  background-color: color-mix(in srgb, var(--fg-muted) 65%, transparent);
+}
+
+.doc-theme-article blockquote > p {
+  margin: 0 !important;
+}
+
+.doc-theme-article blockquote > p + p {
+  margin-top: 0.45em !important;
 }
 
 .doc-theme-scope[data-quote-style="card"] .doc-theme-article blockquote {
@@ -477,9 +506,13 @@ textarea,
   padding: 0.9em 1.2em;
 }
 
+.doc-theme-scope[data-quote-style="card"] .doc-theme-article blockquote::before {
+  content: none;
+}
+
 .doc-theme-scope[data-quote-style="minimal"] .doc-theme-article blockquote {
   background: transparent;
-  border-left: 2px solid var(--doc-quote-border);
+  border-left: none;
   padding: 0.25em 0 0.25em 1.1em;
   font-style: italic;
 }
@@ -585,12 +618,12 @@ textarea,
   font-weight: 600;
 }
 
-.doc-theme-article tbody tr:nth-child(even) {
+html[data-table-striped-rows="true"] .doc-theme-article tbody tr:nth-child(even) {
   background: var(--doc-table-stripe-bg);
 }
 
 .doc-theme-article hr {
   border: none;
   border-top: 1px solid var(--doc-divider);
-  margin: 1.8em 0;
+  margin: 1.2em 0;
 }

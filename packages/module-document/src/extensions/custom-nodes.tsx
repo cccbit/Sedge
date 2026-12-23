@@ -19,12 +19,15 @@ import {
   Info,
   Lightbulb,
   MessageSquareText,
+  Palette,
+  RefreshCw,
   Sparkles,
   Sigma,
   Table2,
   Trash2,
 } from 'lucide-react';
 import { DocEmojiView, EmojiPickerPopover } from '../EmojiPickerPopover';
+import { TEXT_COLORS } from '../color-picker-panel';
 import { RichDocColorSchemeContext } from './context';
 export { RichDocColorSchemeContext };
 export {
@@ -39,6 +42,13 @@ export {
   SedgeCodeBlockNode,
   type SedgeCodeBlockOptions,
 } from './code-block-node';
+export {
+  ColumnsNode,
+  ColumnNode,
+  ColumnPickerPopover,
+  createColumnsContent,
+  type ColumnPickerPopoverProps,
+} from './columns-node';
 const BLOCK_ID_TYPES = [
   'paragraph',
   'heading',
@@ -54,6 +64,7 @@ const BLOCK_ID_TYPES = [
   'sedgeImage',
   'sedgeVideo',
   'sedgeFile',
+  'columns',
   'databaseEmbed',
   'table',
   'horizontalRule',
@@ -215,7 +226,7 @@ const HIGHLIGHT_BLOCK_PALETTES: Record<
 > = {
   amber: {
     label: '暖橙',
-    light: { bg: '#fff6e8', border: '#f7d5a8', dot: '#f59e0b' },
+    light: { bg: '#fff5eb', border: '#ffba6b', dot: '#ffba6b' },
     dark: { bg: 'rgba(245, 158, 11, 0.14)', border: 'rgba(245, 158, 11, 0.34)', dot: '#fbbf24' },
   },
   blue: {
@@ -245,6 +256,55 @@ const HIGHLIGHT_BLOCK_PALETTES: Record<
   },
 };
 
+const HIGHLIGHT_BORDER_COLORS: Array<{ label: string; value: string }> = [
+  { label: '无边框', value: 'none' },
+  { label: '灰', value: '#dee0e3' },
+  { label: '红', value: '#f98e8b' },
+  { label: '橙', value: '#ffba6b' },
+  { label: '黄', value: '#fff67a' },
+  { label: '绿', value: '#8ee085' },
+  { label: '蓝', value: '#82a7fc' },
+  { label: '紫', value: '#ad82f7' },
+];
+
+const HIGHLIGHT_BG_COLOR_ROWS: Array<Array<{ label: string; value: string }>> = [
+  [
+    { label: '无背景', value: '' },
+    { label: '浅灰', value: '#f5f6f7' },
+    { label: '浅红', value: '#fef1f1' },
+    { label: '浅橙', value: '#fff5eb' },
+    { label: '浅黄', value: '#fefff0' },
+    { label: '浅绿', value: '#f0fbef' },
+    { label: '浅蓝', value: '#f0f4ff' },
+    { label: '浅紫', value: '#f6f1fe' },
+  ],
+  [
+    { label: '中灰', value: '#f2f3f5' },
+    { label: '深灰', value: '#eff0f1' },
+    { label: '红', value: '#fde2e2' },
+    { label: '橙', value: '#feead2' },
+    { label: '黄', value: '#ffffcc' },
+    { label: '绿', value: '#d9f5d6' },
+    { label: '蓝', value: '#e1eaff' },
+    { label: '紫', value: '#ece2fe' },
+  ],
+];
+
+const HIGHLIGHT_RANDOM_SCHEMES: Array<{
+  colorKey: HighlightColorKey;
+  textColor: string;
+  borderColor: string;
+  bgColor: string;
+}> = [
+  { colorKey: 'amber', textColor: '', borderColor: '#ffba6b', bgColor: '#fff5eb' },
+  { colorKey: 'red', textColor: '#d83931', borderColor: '#f98e8b', bgColor: '#fef1f1' },
+  { colorKey: 'green', textColor: '#2ea121', borderColor: '#8ee085', bgColor: '#f0fbef' },
+  { colorKey: 'blue', textColor: '#245bdb', borderColor: '#82a7fc', bgColor: '#f0f4ff' },
+  { colorKey: 'purple', textColor: '#6425d0', borderColor: '#ad82f7', bgColor: '#f6f1fe' },
+  { colorKey: 'amber', textColor: '#dc9b04', borderColor: '#fff67a', bgColor: '#fefff0' },
+  { colorKey: 'gray', textColor: '', borderColor: '#dee0e3', bgColor: '#f5f6f7' },
+];
+
 function HighlightBlockNodeView({ node, updateAttributes, editor }: NodeViewProps) {
   const colorScheme = useContext(RichDocColorSchemeContext);
   const rawColor = String(node.attrs.color ?? 'amber');
@@ -252,11 +312,34 @@ function HighlightBlockNodeView({ node, updateAttributes, editor }: NodeViewProp
     rawColor in HIGHLIGHT_BLOCK_PALETTES ? (rawColor as HighlightColorKey) : 'amber';
   const palette = HIGHLIGHT_BLOCK_PALETTES[colorKey][colorScheme];
   const emoji = String(node.attrs.emoji ?? '🐵');
+
+  const rawTextColor = String(node.attrs.textColor ?? '');
+  const rawBorderColor = String(node.attrs.borderColor ?? '');
+  const rawBgColor = String(node.attrs.bgColor ?? '');
+
+  const resolvedTextColor = rawTextColor || undefined;
+  const resolvedBorderColor =
+    rawBorderColor === 'none' ? 'transparent' : rawBorderColor || palette.border;
+  const resolvedBgColor =
+    rawBgColor === 'none' ? 'transparent' : rawBgColor || palette.bg;
+
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [toolbarOpen, setToolbarOpen] = useState(false);
+  const [colorPanelOpen, setColorPanelOpen] = useState(false);
   const [emojiStyle, setEmojiStyle] = useState<'fluent' | 'system'>(() =>
     document.documentElement.dataset.emojiStyle === 'system' ? 'system' : 'fluent'
   );
+  const wrapperRef = useRef<HTMLDivElement | null>(null);
   const pickerRef = useRef<HTMLDivElement | null>(null);
+  const toolbarRef = useRef<HTMLDivElement | null>(null);
+  const hoverCloseTimerRef = useRef<number | null>(null);
+
+  const clearHoverCloseTimer = () => {
+    if (hoverCloseTimerRef.current !== null) {
+      window.clearTimeout(hoverCloseTimerRef.current);
+      hoverCloseTimerRef.current = null;
+    }
+  };
 
   useEffect(() => {
     const onStyleChanged = (e: Event) => {
@@ -264,7 +347,10 @@ function HighlightBlockNodeView({ node, updateAttributes, editor }: NodeViewProp
       setEmojiStyle(detail === 'system' ? 'system' : 'fluent');
     };
     window.addEventListener('sedge:emoji-style-changed', onStyleChanged);
-    return () => window.removeEventListener('sedge:emoji-style-changed', onStyleChanged);
+    return () => {
+      clearHoverCloseTimer();
+      window.removeEventListener('sedge:emoji-style-changed', onStyleChanged);
+    };
   }, []);
 
   useEffect(() => {
@@ -278,11 +364,73 @@ function HighlightBlockNodeView({ node, updateAttributes, editor }: NodeViewProp
     return () => document.removeEventListener('mousedown', onMouseDown);
   }, [pickerOpen]);
 
+  useEffect(() => {
+    if (!toolbarOpen && !colorPanelOpen) return;
+    const onMouseDown = (e: MouseEvent) => {
+      const target = e.target as globalThis.Node;
+      if (wrapperRef.current?.contains(target) || toolbarRef.current?.contains(target)) {
+        return;
+      }
+      setColorPanelOpen(false);
+      setToolbarOpen(false);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setColorPanelOpen(false);
+        setToolbarOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onMouseDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onMouseDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [toolbarOpen, colorPanelOpen]);
+
+  const normText = rawTextColor.trim().toLowerCase();
+  const normBorder = rawBorderColor.trim().toLowerCase();
+  const normBg = rawBgColor.trim().toLowerCase();
+
+  const handleRandomScheme = () => {
+    const candidates = HIGHLIGHT_RANDOM_SCHEMES.filter(
+      (s) =>
+        s.textColor.toLowerCase() !== normText ||
+        s.borderColor.toLowerCase() !== normBorder ||
+        s.bgColor.toLowerCase() !== normBg
+    );
+    const pool = candidates.length > 0 ? candidates : HIGHLIGHT_RANDOM_SCHEMES;
+    const picked = pool[Math.floor(Math.random() * pool.length)];
+    if (!picked) return;
+    updateAttributes({
+      color: picked.colorKey,
+      textColor: picked.textColor,
+      borderColor: picked.borderColor,
+      bgColor: picked.bgColor,
+    });
+  };
+
+  const stopAll = (e: React.SyntheticEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+  };
+
   return (
     <NodeViewWrapper
-      className="sedge-rt-highlight group/hl relative"
-      style={{ backgroundColor: palette.bg, borderColor: palette.border }}
+      ref={wrapperRef}
+      className={`sedge-rt-highlight group/hl relative ${toolbarOpen || colorPanelOpen ? 'z-30' : ''}`}
+      style={{
+        backgroundColor: resolvedBgColor,
+        borderColor: resolvedBorderColor,
+        color: resolvedTextColor,
+      }}
       data-block-id={node.attrs.blockId ?? undefined}
+      onMouseDown={() => {
+        if (editor.isEditable) setToolbarOpen(true);
+      }}
+      onClick={() => {
+        if (editor.isEditable) setToolbarOpen(true);
+      }}
     >
       <div ref={pickerRef} className="sedge-rt-highlight-emoji-wrap relative" contentEditable={false}>
         <button
@@ -290,6 +438,7 @@ function HighlightBlockNodeView({ node, updateAttributes, editor }: NodeViewProp
           disabled={!editor.isEditable}
           onClick={() => {
             if (!editor.isEditable) return;
+            setColorPanelOpen(false);
             setPickerOpen((v) => !v);
           }}
           title="点击更换图标"
@@ -316,28 +465,184 @@ function HighlightBlockNodeView({ node, updateAttributes, editor }: NodeViewProp
 
       <NodeViewContent className="sedge-rt-highlight-body" />
 
-      {editor.isEditable && (
+      {editor.isEditable && toolbarOpen && (
         <div
+          ref={toolbarRef}
           contentEditable={false}
-          className="absolute right-2.5 top-2 flex items-center gap-1 rounded-full bg-[var(--bg-elevated)]/90 px-1.5 py-1 opacity-0 shadow-xs ring-1 ring-[var(--border-subtle)] transition-opacity group-hover/hl:opacity-100"
+          onPointerDown={stopAll}
+          onMouseDown={stopAll}
+          onMouseUp={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
+          className="absolute bottom-full left-1/2 z-40 mb-1.5 -translate-x-1/2 select-none font-[family-name:var(--font-ui)]"
         >
-          {(Object.keys(HIGHLIGHT_BLOCK_PALETTES) as HighlightColorKey[]).map((key) => {
-            const swatch = HIGHLIGHT_BLOCK_PALETTES[key][colorScheme];
-            const active = key === colorKey;
-            return (
+          <div className="flex items-center gap-1 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 text-[var(--fg-primary)] shadow-[var(--shadow-lg)]">
+            <div
+              className="relative"
+              onMouseEnter={() => {
+                clearHoverCloseTimer();
+                setColorPanelOpen(true);
+              }}
+              onMouseLeave={() => {
+                clearHoverCloseTimer();
+                hoverCloseTimerRef.current = window.setTimeout(() => {
+                  setColorPanelOpen(false);
+                }, 160);
+              }}
+            >
               <button
-                key={key}
                 type="button"
-                title={HIGHLIGHT_BLOCK_PALETTES[key].label}
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => updateAttributes({ color: key })}
-                style={{ backgroundColor: swatch.dot }}
-                className={`h-3.5 w-3.5 rounded-full transition-transform cursor-pointer ${
-                  active ? 'scale-110 ring-2 ring-[var(--fg-primary)]/40 ring-offset-1' : 'opacity-75 hover:opacity-100'
+                title="高亮块颜色"
+                aria-label="高亮块颜色"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  clearHoverCloseTimer();
+                  setColorPanelOpen((v) => !v);
+                }}
+                className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors cursor-pointer ${
+                  colorPanelOpen
+                    ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                    : 'text-[var(--fg-primary)] hover:bg-[var(--bg-hover)]'
                 }`}
-              />
-            );
-          })}
+              >
+                <Palette className="h-[18px] w-[18px]" />
+              </button>
+
+              {colorPanelOpen && (
+                <div
+                  onMouseEnter={clearHoverCloseTimer}
+                  onMouseLeave={() => {
+                    clearHoverCloseTimer();
+                    hoverCloseTimerRef.current = window.setTimeout(() => {
+                      setColorPanelOpen(false);
+                    }, 160);
+                  }}
+                  onPointerDown={stopAll}
+                  onMouseDown={stopAll}
+                  onMouseUp={(e) => e.stopPropagation()}
+                  onClick={(e) => e.stopPropagation()}
+                  className="absolute left-1/2 top-full z-50 mt-2 w-[264px] -translate-x-1/2 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-3 font-[family-name:var(--font-ui)] text-[var(--fg-primary)] shadow-[var(--shadow-xl)]"
+                >
+                  <div className="mb-2 flex items-center justify-between gap-2">
+                    <span className="text-[12px] font-medium text-[var(--fg-secondary)]">字体颜色</span>
+                    <button
+                      type="button"
+                      title="随机切换一组配色方案"
+                      onClick={handleRandomScheme}
+                      className="inline-flex items-center gap-1 rounded px-1 py-0.5 text-[12px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)] cursor-pointer"
+                    >
+                      <RefreshCw className="h-3.5 w-3.5" />
+                      <span>随机</span>
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-8 gap-1.5">
+                    {TEXT_COLORS.map((c) => {
+                      const isActive = normText === c.value.toLowerCase();
+                      return (
+                        <button
+                          key={c.label}
+                          type="button"
+                          title={`字体颜色：${c.label}`}
+                          onClick={() => updateAttributes({ textColor: c.value })}
+                          className={`flex h-7 w-7 items-center justify-center rounded-md border bg-[var(--bg-surface)] text-[14px] font-medium transition-colors cursor-pointer ${
+                            isActive
+                              ? 'border-[var(--accent)] ring-1 ring-[var(--accent)]/40'
+                              : 'border-[var(--border-default)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)]'
+                          }`}
+                          style={{ color: c.value || 'var(--fg-primary)' }}
+                        >
+                          A
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="mb-2 mt-3 text-[12px] font-medium text-[var(--fg-secondary)]">边框颜色</div>
+                  <div className="grid grid-cols-8 gap-1.5">
+                    {HIGHLIGHT_BORDER_COLORS.map((c) => {
+                      const isNone = c.value === 'none';
+                      const isActive =
+                        normBorder === c.value.toLowerCase() ||
+                        (!normBorder && palette.border.toLowerCase() === c.value.toLowerCase());
+                      return (
+                        <button
+                          key={c.label}
+                          type="button"
+                          title={`边框颜色：${c.label}`}
+                          onClick={() => updateAttributes({ borderColor: c.value })}
+                          className={`relative flex h-7 w-7 items-center justify-center rounded-md border transition-transform cursor-pointer hover:scale-[1.04] ${
+                            isActive
+                              ? 'border-[var(--accent)] ring-1 ring-[var(--accent)]/40'
+                              : isNone
+                              ? 'border-[var(--border-default)] bg-[var(--bg-surface)] hover:border-[var(--border-strong)]'
+                              : 'border-transparent hover:border-[var(--border-strong)]'
+                          }`}
+                          style={isNone ? undefined : { backgroundColor: c.value }}
+                        >
+                          {isNone && (
+                            <svg viewBox="0 0 20 20" className="h-4 w-4 text-[var(--fg-muted)]" aria-hidden="true">
+                              <line x1="3" y1="17" x2="17" y2="3" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+                            </svg>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="mb-2 mt-3 text-[12px] font-medium text-[var(--fg-secondary)]">填充颜色</div>
+                  <div className="space-y-1.5">
+                    {HIGHLIGHT_BG_COLOR_ROWS.map((row, rowIdx) => (
+                      <div key={rowIdx} className="grid grid-cols-8 gap-1.5">
+                        {row.map((c) => {
+                          const targetVal = c.value || 'none';
+                          const isNone = !c.value;
+                          const isActive =
+                            normBg === targetVal.toLowerCase() ||
+                            (!normBg && Boolean(c.value) && palette.bg.toLowerCase() === c.value.toLowerCase());
+                          return (
+                            <button
+                              key={c.label}
+                              type="button"
+                              title={`填充颜色：${c.label}`}
+                              onClick={() => updateAttributes({ bgColor: targetVal })}
+                              className={`relative flex h-7 w-7 items-center justify-center rounded-md border transition-transform cursor-pointer hover:scale-[1.04] ${
+                                isActive
+                                  ? 'border-[var(--accent)] ring-1 ring-[var(--accent)]/40'
+                                  : isNone
+                                  ? 'border-[var(--border-default)] bg-[var(--bg-surface)] hover:border-[var(--border-strong)]'
+                                  : 'border-transparent hover:border-[var(--border-strong)]'
+                              }`}
+                              style={isNone ? undefined : { backgroundColor: c.value }}
+                            >
+                              {isNone && (
+                                <svg viewBox="0 0 20 20" className="h-4 w-4 text-[var(--fg-muted)]" aria-hidden="true">
+                                  <line x1="3" y1="17" x2="17" y2="3" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+                                </svg>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    ))}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateAttributes({
+                        color: 'amber',
+                        textColor: '',
+                        borderColor: '',
+                        bgColor: '',
+                      })
+                    }
+                    className="mt-3 flex h-8 w-full items-center justify-center rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] text-[12.5px] font-medium text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                  >
+                    恢复默认
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
         </div>
       )}
     </NodeViewWrapper>
@@ -364,6 +669,24 @@ export const HighlightBlockNode = Node.create({
           return raw in HIGHLIGHT_BLOCK_PALETTES ? raw : 'amber';
         },
         renderHTML: (attributes) => ({ 'data-color': String(attributes.color ?? 'amber') }),
+      },
+      textColor: {
+        default: '',
+        parseHTML: (element) => element.getAttribute('data-text-color') || '',
+        renderHTML: (attributes) =>
+          attributes.textColor ? { 'data-text-color': String(attributes.textColor) } : {},
+      },
+      borderColor: {
+        default: '',
+        parseHTML: (element) => element.getAttribute('data-border-color') || '',
+        renderHTML: (attributes) =>
+          attributes.borderColor ? { 'data-border-color': String(attributes.borderColor) } : {},
+      },
+      bgColor: {
+        default: '',
+        parseHTML: (element) => element.getAttribute('data-bg-color') || '',
+        renderHTML: (attributes) =>
+          attributes.bgColor ? { 'data-bg-color': String(attributes.bgColor) } : {},
       },
     };
   },

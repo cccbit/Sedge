@@ -1,4 +1,4 @@
-﻿import React from 'react';
+import React from 'react';
 
 export const TEXT_COLORS = [
   { label: '默认', value: '' },

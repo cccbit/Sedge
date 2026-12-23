@@ -59,6 +59,7 @@ import {
   exportCsvWithDialog,
   exportMarkdownWithDialog,
   isTauriRuntime,
+  openAssetWithDefaultApp,
   revealNodeInExplorer,
 } from '../platform/tauri-adapter';
 import { getPlatformAdapter } from '../platform';
@@ -191,6 +192,15 @@ const EmbeddedDatabaseFrame: React.FC<EmbeddedDatabaseFrameProps> = ({
             ? (subPath) => {
                 void revealNodeInExplorer(rootPath, `.assets/${subPath}`).catch((err) =>
                   toast.error(`打开附件位置失败：${String(err)}`)
+                );
+              }
+            : undefined
+        }
+        onOpenAsset={
+          isTauriRuntime() && rootPath
+            ? (subPath) => {
+                void openAssetWithDefaultApp(rootPath, `.assets/${subPath}`).catch((err) =>
+                  toast.error(`使用系统程序打开失败：${String(err)}`)
                 );
               }
             : undefined
@@ -590,7 +600,7 @@ export function StageViewer({
           </button>
 
           {pageMenuOpen && (
-            <div className="absolute right-0 top-full z-50 mt-1.5 w-[264px] rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 font-[family-name:var(--font-ui)] text-[13px] text-[var(--fg-primary)] shadow-xl">
+            <div className="absolute right-0 top-full z-50 mt-1.5 w-[264px] rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 font-[family-name:var(--font-ui)] text-sm text-[var(--fg-primary)] shadow-xl">
               {pageMenuView === 'main' && (
                 <div className="space-y-0.5">
                   {isTextDocument && (
@@ -1192,6 +1202,15 @@ export function StageViewer({
                         }
                       : undefined
                   }
+                  onOpenAsset={
+                    isTauriRuntime() && rootPath
+                      ? (subPath) => {
+                          void openAssetWithDefaultApp(rootPath, `.assets/${subPath}`).catch((err) =>
+                            toast.error(`使用系统程序打开失败：${String(err)}`)
+                          );
+                        }
+                      : undefined
+                  }
                   onOpenAssetPicker={onOpenAssetPicker}
                   renderEmbeddedDatabase={({ targetPath: dbPath }) => (
                     <EmbeddedDatabaseFrame
@@ -1283,6 +1302,15 @@ export function StageViewer({
                   ? (subPath) => {
                       void revealNodeInExplorer(rootPath, `.assets/${subPath}`).catch((err) =>
                         toast.error(`打开附件位置失败：${String(err)}`)
+                      );
+                    }
+                  : undefined
+              }
+              onOpenAsset={
+                isTauriRuntime() && rootPath
+                  ? (subPath) => {
+                      void openAssetWithDefaultApp(rootPath, `.assets/${subPath}`).catch((err) =>
+                        toast.error(`使用系统程序打开失败：${String(err)}`)
                       );
                     }
                   : undefined

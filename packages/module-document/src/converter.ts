@@ -504,6 +504,17 @@ export function richDocumentToMarkdownWithReport(
           blocks.push(formatted);
           break;
         }
+        case 'columns': {
+          const cols = (node.content ?? []).map((col) => renderBlocks(col.content)).filter(Boolean);
+          if (cols.length > 0) {
+            blocks.push(cols.join('\n\n---\n\n'));
+          }
+          break;
+        }
+        case 'column': {
+          blocks.push(renderBlocks(node.content));
+          break;
+        }
         case 'detailsBlock': {
           counts.detailsState += 1;
           const summary = String(node.attrs?.summary ?? '展开详情');
@@ -534,8 +545,8 @@ export function richDocumentToMarkdownWithReport(
         }
         case 'sedgeVideo': {
           const assetPath = String(node.attrs?.assetPath ?? '');
-          const fileName = String(node.attrs?.fileName ?? '') || '视频';
-          blocks.push(`<video src="${assetPath}" controls width="100%" title="${fileName}"></video>`);
+          const fileName = String(node.attrs?.fileName ?? '') || assetPath.split('/').pop() || '附件';
+          blocks.push(`[📎 ${fileName}](${assetPath})`);
           break;
         }
         case 'sedgeFile': {

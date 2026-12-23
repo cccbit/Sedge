@@ -1,6 +1,7 @@
 import {
   CURRENT_DATABASE_SCHEMA_VERSION,
   type AggregationType,
+  type AutoNumberDateFormat,
   type CellValue,
   type DatabaseBundle,
   type DatabaseColumn,
@@ -333,7 +334,7 @@ function normalizeColumn(raw: Record<string, unknown>): DatabaseColumn {
             r.dateFormat === 'YYYY/MM/DD' ||
             r.dateFormat === 'YYYYMM' ||
             r.dateFormat === 'YYMMDD'
-              ? r.dateFormat
+              ? (r.dateFormat as AutoNumberDateFormat)
               : undefined,
         }))
     : undefined;

@@ -93,6 +93,10 @@ export async function revealNodeInExplorer(rootPath: string, relativePath: strin
   await invoke<void>('reveal_in_explorer', { rootPath, relativePath });
 }
 
+export async function openAssetWithDefaultApp(rootPath: string, relativePath: string): Promise<void> {
+  await invoke<void>('open_asset_with_default_app', { rootPath, relativePath });
+}
+
 export async function pickSaveZipDialog(defaultFileName: string): Promise<string | null> {
   const selected = await saveDialog({
     title: '导出为压缩包',

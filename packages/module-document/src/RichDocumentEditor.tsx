@@ -1,6 +1,6 @@
 ﻿import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Extension, type JSONContent } from '@tiptap/core';
-import { Plugin, PluginKey } from '@tiptap/pm/state';
+import { Plugin, PluginKey, TextSelection } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import { EditorContent, useEditor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
@@ -23,6 +23,8 @@ import {
   AlignLeft,
   AlignRight,
   ArrowDown,
+  ArrowLeft,
+  ArrowRight,
   ArrowUp,
   Bold,
   CaseSensitive,
@@ -36,19 +38,21 @@ import {
   Clock,
   Code,
   Code2,
+  Columns2,
   Copy,
   Database,
+  Eraser,
   FileOutput,
-  FileVideo,
   GripVertical,
   Heading1,
   Heading2,
   Heading3,
   Heading4,
   Heading5,
-  Highlighter,
   Image as ImageIcon,
   ImagePlus,
+  IndentDecrease,
+  IndentIncrease,
   Info,
   Italic,
   Link2,
@@ -58,6 +62,8 @@ import {
   MoreHorizontal,
   Paintbrush,
   Palette,
+  PanelLeft,
+  PanelTop,
   Paperclip,
   Pilcrow,
   Plus,
@@ -73,10 +79,13 @@ import {
   SmilePlus,
   Strikethrough,
   Table as TableIcon,
+  TableCellsMerge,
+  TableCellsSplit,
   TextSelect,
   Trash2,
   Underline as UnderlineIcon,
   Undo2,
+  WrapText,
   X,
 } from 'lucide-react';
 import {
@@ -89,6 +98,9 @@ import {
 import type { LinkSuggestionItem } from '@sedge/shared-types';
 import {
   CalloutNode,
+  ColumnNode,
+  ColumnPickerPopover,
+  ColumnsNode,
   DatabaseEmbedNode,
   DetailsBlockNode,
   DocRefNode,
@@ -100,8 +112,11 @@ import {
   SedgeImageNode,
   SedgeVideoNode,
   UniqueBlockId,
+  createColumnsContent,
 } from './extensions/custom-nodes';
 import { DocEmojiView, EmojiPickerPopover } from './EmojiPickerPopover';
+import { TableOverlayControls } from './TableOverlayControls';
+import { LinkEditPanel, LinkHoverToolbar, openExternalUrl } from './LinkHoverToolbar';
 import {
   parseAndMigrateRichDocument,
   serializeRichDocument,
@@ -110,6 +125,98 @@ import {
 import katex from 'katex';
 import DOMPurify from 'dompurify';
 import './document-editor.css';
+
+const HighlightBlockIcon: React.FC<{ className?: string }> = ({ className }) => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    className={className}
+    aria-hidden="true"
+  >
+    <rect x="4" y="4.5" width="16" height="6.5" rx="1.8" />
+    <line x1="4" y1="15" x2="18.5" y2="15" />
+    <line x1="4" y1="19.5" x2="11.5" y2="19.5" />
+  </svg>
+);
+
+const CodeBlockMenuIcon: React.FC<{ className?: string }> = ({ className }) => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2.1"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    className={className}
+    aria-hidden="true"
+  >
+    <path d="M9 5H8a2 2 0 0 0-2 2v3a2 2 0 0 1-2 2 2 2 0 0 1 2 2v3a2 2 0 0 0 2 2h1" />
+    <path d="M15 5h1a2 2 0 0 1 2 2v3a2 2 0 0 0 2 2 2 2 0 0 0-2 2v3a2 2 0 0 1-2 2h-1" />
+  </svg>
+);
+
+const QuoteMenuIcon: React.FC<{ className?: string }> = ({ className }) => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="currentColor"
+    className={className}
+    aria-hidden="true"
+  >
+    <path d="M9.6 6.2c-2.6 1.5-4.3 4-4.3 7 0 2.5 1.5 4.3 3.7 4.3 1.9 0 3.3-1.4 3.3-3.2 0-1.8-1.3-3.1-3-3.1-.4 0-.8.1-1.1.2.4-1.5 1.3-2.9 2.7-3.8l-1.3-1.4zm8.2 0c-2.6 1.5-4.3 4-4.3 7 0 2.5 1.5 4.3 3.7 4.3 1.9 0 3.3-1.4 3.3-3.2 0-1.8-1.3-3.1-3-3.1-.4 0-.8.1-1.1.2.4-1.5 1.3-2.9 2.7-3.8l-1.3-1.4z" />
+  </svg>
+);
+
+const DividerMenuIcon: React.FC<{ className?: string }> = ({ className }) => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2.1"
+    strokeLinecap="round"
+    className={className}
+    aria-hidden="true"
+  >
+    <line x1="4" y1="6.5" x2="7.2" y2="6.5" />
+    <line x1="10.4" y1="6.5" x2="13.6" y2="6.5" />
+    <line x1="16.8" y1="6.5" x2="20" y2="6.5" />
+    <line x1="4" y1="12" x2="20" y2="12" />
+    <line x1="4" y1="17.5" x2="7.2" y2="17.5" />
+    <line x1="10.4" y1="17.5" x2="13.6" y2="17.5" />
+    <line x1="16.8" y1="17.5" x2="20" y2="17.5" />
+  </svg>
+);
+
+const LinkMenuIcon: React.FC<{ className?: string }> = ({ className }) => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2.1"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    className={className}
+    aria-hidden="true"
+  >
+    <g transform="translate(12 12) rotate(-45)">
+      <path d="M-1.8 3.1H-4.6a3.1 3.1 0 0 1 0-6.2h2.8" />
+      <path d="M1.8-3.1h2.8a3.1 3.1 0 0 1 0 6.2H1.8" />
+      <line x1="-3.4" y1="0" x2="3.4" y2="0" />
+    </g>
+  </svg>
+);
+
+const HIGHLIGHT_BLOCK_EMOJIS = [
+  '💡', '📌', '🔥', '⭐', '✨', '🎯', '🚀', '📝', '🎉', '❤️',
+  '🐵', '🐱', '🐶', '🦊', '🐼', '🍀', '🌈', '☀️', '⚡', '💎',
+];
+
+function pickRandomHighlightEmoji(): string {
+  return HIGHLIGHT_BLOCK_EMOJIS[Math.floor(Math.random() * HIGHLIGHT_BLOCK_EMOJIS.length)] ?? '💡';
+}
 
 export interface RichDocumentEditorProps {
   readonly relativePath: string;
@@ -130,6 +237,7 @@ export interface RichDocumentEditorProps {
   }) => Promise<string>;
   readonly resolveAssetUrl: (assetSubPath: string) => Promise<string | null>;
   readonly onRevealAsset?: (assetSubPath: string) => void;
+  readonly onOpenAsset?: (assetSubPath: string) => void;
   readonly onOpenAssetPicker?: (onSelectAsset: (assetSubPath: string, fileName: string) => void) => void;
   readonly onRequestConvertToMarkdown?: (currentJson: string) => void;
   /** 上报标题行中心相对编辑区顶部的垂直位置，用于对齐大纲展开/收起按钮 */
@@ -384,6 +492,37 @@ const BlockTextAlign = Extension.create({
               return { style: `text-align: ${String(align)}` };
             },
           },
+          indent: {
+            default: 0,
+            parseHTML: (element: HTMLElement) => {
+              const raw = element.style.paddingLeft || element.style.marginLeft || '';
+              const px = Number.parseFloat(raw);
+              if (Number.isFinite(px) && px > 0) {
+                return Math.min(8, Math.round(px / 24));
+              }
+              return 0;
+            },
+            renderHTML: (attributes: Record<string, unknown>) => {
+              const level = Number(attributes.indent ?? 0);
+              if (!Number.isFinite(level) || level <= 0) return {};
+              return { style: `padding-left: ${Math.min(8, Math.round(level)) * 24}px` };
+            },
+          },
+        },
+      },
+      {
+        types: ['tableCell', 'tableHeader'],
+        attributes: {
+          wrapText: {
+            default: true,
+            parseHTML: (element: HTMLElement) => element.style.whiteSpace !== 'nowrap',
+            renderHTML: (attributes: Record<string, unknown>) => {
+              if (attributes.wrapText === false) {
+                return { style: 'white-space: nowrap' };
+              }
+              return {};
+            },
+          },
         },
       },
     ];
@@ -413,6 +552,7 @@ export function RichDocumentEditor({
   onUploadAsset,
   resolveAssetUrl,
   onRevealAsset,
+  onOpenAsset,
   onOpenAssetPicker,
   onRequestConvertToMarkdown,
   onOutlineAnchorChange,
@@ -460,6 +600,8 @@ export function RichDocumentEditor({
   );
 
   const [triggerPopup, setTriggerPopup] = useState<TriggerPopupState | null>(null);
+  const [slashColumnPicker, setSlashColumnPicker] = useState<{ top: number; left: number } | null>(null);
+  const [ctxColumnPickerOpen, setCtxColumnPickerOpen] = useState(false);
   const [bubblePos, setBubblePos] = useState<BubbleToolbarPos | null>(null);
   const [bubbleColorOpen, setBubbleColorOpen] = useState(false);
   const [bubbleAlignOpen, setBubbleAlignOpen] = useState(false);
@@ -482,6 +624,22 @@ export function RichDocumentEditor({
   useEffect(() => {
     linkPopoverOpenRef.current = linkPopoverOpen;
   }, [linkPopoverOpen]);
+  const [slashLinkDialog, setSlashLinkDialog] = useState<{
+    from: number;
+    top: number;
+    left: number;
+    placement: 'top' | 'bottom';
+  } | null>(null);
+  const slashLinkRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!slashLinkDialog) return;
+    const onOutside = (e: MouseEvent) => {
+      if (slashLinkRef.current?.contains(e.target as globalThis.Node)) return;
+      setSlashLinkDialog(null);
+    };
+    window.addEventListener('mousedown', onOutside);
+    return () => window.removeEventListener('mousedown', onOutside);
+  }, [slashLinkDialog]);
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [mathDialogOpen, setMathDialogOpen] = useState(false);
   const [mathInputValue, setMathInputValue] = useState('');
@@ -500,6 +658,12 @@ export function RichDocumentEditor({
   const [blockSubmenu, setBlockSubmenu] = useState<'align' | 'color' | 'insertBelow' | null>(null);
   const [draggingBlockIdx, setDraggingBlockIdx] = useState<number | null>(null);
   const draggingBlockIdxRef = useRef<number | null>(null);
+  const dropIndicatorRef = useRef<{
+    top: number;
+    left: number;
+    width: number;
+    insertBeforeIdx: number;
+  } | null>(null);
   const [dropIndicator, setDropIndicator] = useState<{
     top: number;
     left: number;
@@ -616,6 +780,7 @@ export function RichDocumentEditor({
     onUploadAsset,
     resolveAssetUrl,
     onRevealAsset,
+    onOpenAsset,
     onOpenAssetPicker,
     renderEmbeddedDatabase,
   });
@@ -632,6 +797,7 @@ export function RichDocumentEditor({
     onUploadAsset,
     resolveAssetUrl,
     onRevealAsset,
+    onOpenAsset,
     onOpenAssetPicker,
     renderEmbeddedDatabase,
   };
@@ -673,7 +839,13 @@ export function RichDocumentEditor({
     parsedInitial.readOnly,
   ]);
 
-  // 同步设置-外观中的 Fluent / 系统 表情样式与文档外观选项
+  const ideographicCommaSlashEnabledRef = useRef<boolean>(
+    typeof document !== 'undefined'
+      ? document.documentElement.dataset.ideographicCommaSlash !== 'false'
+      : true
+  );
+
+  // 同步设置-外观中的 Fluent / 系统 表情样式、文档外观选项与编辑开关
   useEffect(() => {
     const onStyleChanged = (e: Event) => {
       const detail = (e as CustomEvent<'fluent' | 'system'>).detail;
@@ -695,11 +867,17 @@ export function RichDocumentEditor({
       if (typeof detail?.docInfoShowUpdated === 'boolean') setDocInfoShowUpdated(detail.docInfoShowUpdated);
       if (typeof detail?.showDocProperties === 'boolean') setShowDocProperties(detail.showDocProperties);
     };
+    const onIdeographicCommaSlashChanged = (e: Event) => {
+      const detail = (e as CustomEvent<boolean>).detail;
+      ideographicCommaSlashEnabledRef.current = detail !== false;
+    };
     window.addEventListener('sedge:emoji-style-changed', onStyleChanged);
     window.addEventListener('sedge:doc-appearance-changed', onAppearanceChanged);
+    window.addEventListener('sedge:ideographic-comma-slash-changed', onIdeographicCommaSlashChanged);
     return () => {
       window.removeEventListener('sedge:emoji-style-changed', onStyleChanged);
       window.removeEventListener('sedge:doc-appearance-changed', onAppearanceChanged);
+      window.removeEventListener('sedge:ideographic-comma-slash-changed', onIdeographicCommaSlashChanged);
     };
   }, []);
 
@@ -879,7 +1057,6 @@ export function RichDocumentEditor({
   const effectiveTitleStyle = titleStyleOverride ?? docTitleStyle;
   const effectivePageWidth = pageWidthOverride ?? docWidthOverride;
 
-  const videoInputRef = useRef<HTMLInputElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [findBarOpen, setFindBarOpen] = useState(false);
   const [showReplaceRow, setShowReplaceRow] = useState(false);
@@ -889,11 +1066,6 @@ export function RichDocumentEditor({
   const [findMatchIndex, setFindMatchIndex] = useState(0);
   const [findMatches, setFindMatches] = useState<Array<{ from: number; to: number }>>([]);
   const findInputRef = useRef<HTMLInputElement | null>(null);
-
-  const isVideoFile = (file: File): boolean => {
-    if (file.type.startsWith('video/')) return true;
-    return /\.(mp4|webm|mov|mkv|m4v|ogv|avi)$/i.test(file.name);
-  };
 
   const insertImageBlock = (assetSubPath: string, _fileName: string) => {
     const ed = editorRef.current;
@@ -908,18 +1080,6 @@ export function RichDocumentEditor({
       .run();
   };
 
-  const insertVideoBlock = (assetSubPath: string, fileName: string, sizeBytes = 0) => {
-    const ed = editorRef.current;
-    if (!ed || ed.isDestroyed) return;
-    const relPath = computeAssetRelativePath(callbacksRef.current.relativePath, assetSubPath);
-    ed.chain()
-      .focus()
-      .insertContent({
-        type: 'sedgeVideo',
-        attrs: { assetPath: relPath, fileName, widthPercent: 100, align: 'center', sizeBytes },
-      })
-      .run();
-  };
 
   const insertFileBlock = (assetSubPath: string, fileName: string, mimeType = '', sizeBytes = 0) => {
     const ed = editorRef.current;
@@ -977,16 +1137,11 @@ export function RichDocumentEditor({
         });
         if (callbacksRef.current.relativePath !== originPath) continue;
         const kind =
-          preferredKind ??
-          (file.type.startsWith('image/')
+          preferredKind === 'image' || (!preferredKind && file.type.startsWith('image/'))
             ? 'image'
-            : isVideoFile(file)
-            ? 'video'
-            : 'file');
+            : 'file';
         if (kind === 'image') {
           insertImageBlock(assetSubPath, file.name || '图片');
-        } else if (kind === 'video') {
-          insertVideoBlock(assetSubPath, file.name || '视频', file.size);
         } else {
           insertFileBlock(assetSubPath, file.name || '附件文件', file.type || '', file.size);
         }
@@ -1045,7 +1200,7 @@ export function RichDocumentEditor({
         Link.configure({ openOnClick: false, autolink: true }),
         StandaloneTaskList,
         TaskItem.configure({ nested: true }),
-        Table.configure({ resizable: false }),
+        Table.configure({ resizable: true }),
         TableRow,
         TableHeader,
         TableCell,
@@ -1059,11 +1214,16 @@ export function RichDocumentEditor({
         }),
         SedgeVideoNode.configure({
           resolveAssetUrl: (subPath) => callbacksRef.current.resolveAssetUrl(subPath),
+          onRevealAsset: (subPath) => callbacksRef.current.onRevealAsset?.(subPath),
+          onOpenAsset: (subPath) => callbacksRef.current.onOpenAsset?.(subPath),
         }),
         SedgeFileNode.configure({
           resolveAssetUrl: (subPath) => callbacksRef.current.resolveAssetUrl(subPath),
           onRevealAsset: (subPath) => callbacksRef.current.onRevealAsset?.(subPath),
+          onOpenAsset: (subPath) => callbacksRef.current.onOpenAsset?.(subPath),
         }),
+        ColumnsNode,
+        ColumnNode,
         DocRefNode.configure({
           onOpenLink: (target) => callbacksRef.current.onOpenLink(target),
         }),
@@ -1080,6 +1240,17 @@ export function RichDocumentEditor({
         },
         transformPastedText(text) {
           return normalizePastedText(text);
+        },
+        handleClick(_view, _pos, event) {
+          const target = event.target as HTMLElement | null;
+          const anchor = target?.closest('a[href]') as HTMLAnchorElement | null;
+          if (!anchor) return false;
+          if (anchor.hasAttribute('data-doc-ref') || anchor.closest('[data-doc-ref]')) return false;
+          const href = anchor.getAttribute('href') ?? '';
+          if (!href) return false;
+          event.preventDefault();
+          openExternalUrl(href);
+          return true;
         },
         handlePaste(_view, event) {
           if (readOnlyRef.current) return false;
@@ -1151,14 +1322,10 @@ export function RichDocumentEditor({
     window.setTimeout(() => findInputRef.current?.focus(), 20);
   }, [findReplaceRequest]);
 
-  // 外部触发插入视频或文件
+  // 外部触发插入视频或文件（统一按附件处理）
   useEffect(() => {
     if (!insertMediaRequest || effectiveReadOnly) return;
-    if (insertMediaRequest.kind === 'video') {
-      videoInputRef.current?.click();
-    } else {
-      fileInputRef.current?.click();
-    }
+    fileInputRef.current?.click();
   }, [insertMediaRequest, effectiveReadOnly]);
 
   // 快捷键 Ctrl/Cmd+F 查找、Ctrl/Cmd+H 查找替换、Ctrl/Cmd+S 立即刷新序列化
@@ -1341,8 +1508,11 @@ export function RichDocumentEditor({
     const textBefore = $from.parent.textBetween(0, $from.parentOffset, undefined, '\ufffc');
 
     const wikiMatch = /\[\[([^\]\n]*)$/.exec(textBefore);
-    // 同时兼容英文 "/" 与中文输入法下的顿号 "、"
-    const slashMatch = /(?:^|\s)[/、]([a-zA-Z0-9\u4e00-\u9fa5_-]*)$/.exec(textBefore);
+    // 根据设置开关决定是否同时兼容中文顿号 "、"
+    const slashPattern = ideographicCommaSlashEnabledRef.current
+      ? /(?:^|\s)[/、]([a-zA-Z0-9\u4e00-\u9fa5_-]*)$/
+      : /(?:^|\s)\/([a-zA-Z0-9\u4e00-\u9fa5_-]*)$/;
+    const slashMatch = slashPattern.exec(textBefore);
 
     if (!wikiMatch && !slashMatch) {
       setTriggerPopup((prev) => (prev === null ? prev : null));
@@ -1683,7 +1853,7 @@ export function RichDocumentEditor({
       {
         id: 'task',
         group: 'basic',
-        title: '待办清单',
+        title: '任务',
         keywords: ['todo', 'task', 'check', '任务', '待办'],
         icon: CheckSquare,
         run: () => {
@@ -1696,7 +1866,7 @@ export function RichDocumentEditor({
         group: 'basic',
         title: '引用块',
         keywords: ['quote', 'blockquote', '引用'],
-        icon: Quote,
+        icon: QuoteMenuIcon,
         run: () => {
           clearTrigger();
           editor.chain().focus().toggleBlockquote().run();
@@ -1707,7 +1877,7 @@ export function RichDocumentEditor({
         group: 'basic',
         title: '分割线',
         keywords: ['hr', 'divider', '分割线'],
-        icon: Minus,
+        icon: DividerMenuIcon,
         run: () => {
           clearTrigger();
           editor.chain().focus().setHorizontalRule().run();
@@ -1718,7 +1888,7 @@ export function RichDocumentEditor({
         group: 'basic',
         title: '高亮块',
         keywords: ['highlight', 'callout', 'emoji', '高亮', '高亮块', '卡片'],
-        icon: Highlighter,
+        icon: HighlightBlockIcon,
         run: () => {
           clearTrigger();
           editor
@@ -1726,7 +1896,7 @@ export function RichDocumentEditor({
             .focus()
             .insertContent({
               type: 'highlightBlock',
-              attrs: { emoji: '🐵', color: 'amber' },
+              attrs: { emoji: pickRandomHighlightEmoji(), color: 'amber' },
               content: [{ type: 'paragraph' }],
             })
             .run();
@@ -1737,35 +1907,42 @@ export function RichDocumentEditor({
         group: 'basic',
         title: '超链接',
         keywords: ['link', 'url', 'href', '链接', '超链接'],
-        icon: Link2,
+        icon: LinkMenuIcon,
         run: () => {
           const fromPos = triggerPopup ? triggerPopup.from : editor.state.selection.from;
+          let top = triggerPopup ? triggerPopup.top : 0;
+          let left = triggerPopup ? triggerPopup.left : 0;
+          const placement: 'top' | 'bottom' = triggerPopup ? triggerPopup.placement : 'bottom';
+          if (!triggerPopup && containerRef.current) {
+            const hostRect = containerRef.current.getBoundingClientRect();
+            const coords = editor.view.coordsAtPos(fromPos);
+            top = Math.round(coords.bottom - hostRect.top + 6);
+            left = Math.round(Math.max(0, coords.left - hostRect.left));
+          }
+          const maxLeft = containerRef.current
+            ? Math.max(0, containerRef.current.getBoundingClientRect().width - 388)
+            : left;
           clearTrigger();
-          const label = '链接文本';
-          editor
-            .chain()
-            .focus()
-            .insertContent({
-              type: 'text',
-              text: label,
-              marks: [{ type: 'link', attrs: { href: 'https://' } }],
-            })
-            .setTextSelection({ from: fromPos, to: fromPos + label.length })
-            .run();
+          setSlashLinkDialog({
+            from: fromPos,
+            top,
+            left: Math.round(Math.min(Math.max(0, left), maxLeft)),
+            placement,
+          });
         },
       },
-      // 常用（图标 + 文字）
       {
         id: 'code',
-        group: 'common',
+        group: 'basic',
         title: '代码块',
         keywords: ['code', 'codeblock', '代码'],
-        icon: Code2,
+        icon: CodeBlockMenuIcon,
         run: () => {
           clearTrigger();
           editor.chain().focus().toggleCodeBlock().run();
         },
       },
+      // 常用（图标 + 文字）
       {
         id: 'table',
         group: 'common',
@@ -1774,7 +1951,7 @@ export function RichDocumentEditor({
         icon: TableIcon,
         run: () => {
           clearTrigger();
-          editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run();
+          editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: false }).run();
         },
       },
       {
@@ -1791,25 +1968,26 @@ export function RichDocumentEditor({
         },
       },
       {
-        id: 'video',
-        group: 'common',
-        title: '视频',
-        keywords: ['video', 'mp4', 'movie', 'media', '视频'],
-        icon: FileVideo,
-        run: () => {
-          clearTrigger();
-          videoInputRef.current?.click();
-        },
-      },
-      {
         id: 'file',
         group: 'common',
-        title: '文件',
-        keywords: ['file', 'attachment', 'pdf', 'zip', '文件', '附件'],
+        title: '视频及文件',
+        keywords: ['file', 'attachment', 'video', 'mp4', 'movie', 'media', 'pdf', 'zip', '视频', '文件', '附件'],
         icon: Paperclip,
         run: () => {
           clearTrigger();
           fileInputRef.current?.click();
+        },
+      },
+      {
+        id: 'columns',
+        group: 'common',
+        title: '分栏',
+        keywords: ['columns', 'column', 'layout', 'grid', '分栏', '多栏', '两栏', '三栏'],
+        icon: Columns2,
+        run: () => {
+          clearTrigger();
+          setSlashColumnPicker(null);
+          editor.chain().focus().insertContent(createColumnsContent(2)).run();
         },
       },
       {
@@ -2139,6 +2317,63 @@ function navigateSlashMenuIndex(
     return true;
   };
 
+  const openQuickInsertForBlock = (idx: number, anchorEl?: HTMLElement | null): void => {
+    if (!editor || !containerRef.current) return;
+    const info = getTopLevelBlockRange(idx);
+    if (!info) return;
+    const innerPos = Math.min(info.start + 1, editor.state.doc.content.size);
+    editor.chain().setTextSelection(innerPos).focus().run();
+    setBlockMenuOpen(false);
+    setBlockSubmenu(null);
+    const hostEl = containerRef.current;
+    const hostRect = hostEl.getBoundingClientRect();
+    let anchorRect: { left: number; right: number; top: number; bottom: number };
+    if (anchorEl) {
+      anchorRect = anchorEl.getBoundingClientRect();
+    } else {
+      try {
+        const c = editor.view.coordsAtPos(innerPos);
+        anchorRect = { left: c.left, right: c.left, top: c.top, bottom: c.bottom };
+      } catch {
+        return;
+      }
+    }
+    const vpRect = scrollViewportRef.current?.getBoundingClientRect() ?? hostRect;
+    const spaceBelow = vpRect.bottom - anchorRect.top - 12;
+    const spaceAbove = anchorRect.bottom - vpRect.top - 12;
+    const placement: 'top' | 'bottom' =
+      spaceBelow < 288 && spaceAbove > spaceBelow ? 'top' : 'bottom';
+    const maxHeight = Math.max(
+      120,
+      Math.min(288, Math.floor(placement === 'top' ? spaceAbove : spaceBelow))
+    );
+    const popupTop = anchorEl
+      ? placement === 'top'
+        ? anchorRect.bottom - hostRect.top
+        : anchorRect.top - hostRect.top
+      : placement === 'top'
+        ? anchorRect.top - hostRect.top - 4
+        : anchorRect.bottom - hostRect.top + 4;
+    const preferredLeft = anchorEl
+      ? anchorRect.right - hostRect.left + 6
+      : anchorRect.left - hostRect.left;
+    const popupLeft = Math.max(
+      8,
+      Math.min(preferredLeft, Math.max(8, hostRect.width - 288))
+    );
+    setTriggerPopup({
+      kind: 'slash',
+      from: innerPos,
+      to: innerPos,
+      query: '',
+      top: popupTop,
+      left: popupLeft,
+      placement,
+      maxHeight,
+    });
+    setSelectedIndex(0);
+  };
+
   const convertHoveredBlockTo = (
     idx: number,
     target:
@@ -2313,7 +2548,7 @@ function navigateSlashMenuIndex(
         .focus()
         .insertContentAt(insertPos, { type: 'paragraph' })
         .setTextSelection(insertPos + 1)
-        .insertTable({ rows: 3, cols: 3, withHeaderRow: true })
+        .insertTable({ rows: 3, cols: 3, withHeaderRow: false })
         .run();
       closeBlockMenu();
       return;
@@ -2351,7 +2586,7 @@ function navigateSlashMenuIndex(
       case 'highlightBlock':
         content = {
           type: 'highlightBlock',
-          attrs: { emoji: '🐵', color: 'amber' },
+          attrs: { emoji: pickRandomHighlightEmoji(), color: 'amber' },
           content: [{ type: 'paragraph' }],
         };
         break;
@@ -2474,8 +2709,8 @@ function navigateSlashMenuIndex(
     const isMultiCell = Boolean(
       sel.$anchorCell && sel.$headCell && sel.$anchorCell.pos !== sel.$headCell.pos
     );
-    // 右键直接点击单元格且当前非多单元格选区时，自动定位光标到该单元格以便行/列操作准确生效
-    if (clickedCell && !isMultiCell && editor.isEditable) {
+    // 右键直接点击单元格且当前无多单元格或文本选区时，自动定位光标到该单元格以便行/列操作准确生效
+    if (clickedCell && !isMultiCell && editor.state.selection.empty && editor.isEditable) {
       const posInfo = editor.view.posAtCoords({ left: e.clientX, top: e.clientY });
       if (posInfo && typeof posInfo.pos === 'number') {
         try {
@@ -2665,9 +2900,34 @@ function navigateSlashMenuIndex(
     }
   };
 
+  const adjustBlockIndent = (delta: 1 | -1) => {
+    closeCtxMenu();
+    if (!editor || !editor.isEditable) return;
+    if (editor.isActive('taskItem')) {
+      if (delta > 0) {
+        editor.chain().focus().sinkListItem('taskItem').run();
+      } else {
+        editor.chain().focus().liftListItem('taskItem').run();
+      }
+      return;
+    }
+    if (editor.isActive('listItem')) {
+      if (delta > 0) {
+        editor.chain().focus().sinkListItem('listItem').run();
+      } else {
+        editor.chain().focus().liftListItem('listItem').run();
+      }
+      return;
+    }
+    const nodeType = editor.isActive('heading') ? 'heading' : 'paragraph';
+    const current = Number(editor.getAttributes(nodeType).indent ?? 0) || 0;
+    const next = Math.max(0, Math.min(8, current + delta));
+    editor.chain().focus().updateAttributes(nodeType, { indent: next }).run();
+  };
+
   // 跟踪鼠标悬停的顶层块以定位左侧拖拽句柄
   const handleArticleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (!editor || !editor.isEditable || blockMenuOpen) return;
+    if (!editor || !editor.isEditable || blockMenuOpen || draggingBlockIdxRef.current !== null) return;
     const proseDom = editor.view.dom;
     const hostRect = containerRef.current?.getBoundingClientRect();
     if (!hostRect) return;
@@ -2701,6 +2961,306 @@ function navigateSlashMenuIndex(
         return;
       }
     }
+  };
+
+  // 使用 Pointer Events 实现左侧块按钮流畅拖拽排序（实体块跟手 + 邻居让位过渡 + 落点平滑吸附）
+  const startBlockHandlePointerDrag = (
+    blockIndex: number,
+    e: React.PointerEvent<HTMLButtonElement>
+  ) => {
+    if (!editor || !editor.isEditable || e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+
+    const startX = e.clientX;
+    const startY = e.clientY;
+    let startedDrag = false;
+    let settling = false;
+    let rafId = 0;
+    let ghostEl: HTMLDivElement | null = null;
+    let blocks: HTMLElement[] = [];
+    let baseRects: DOMRect[] = [];
+    let draggedRect: DOMRect | null = null;
+    let grabOffsetX = 0;
+    let grabOffsetY = 0;
+    let shiftPx = 0;
+    let latestClientX = startX;
+    let latestClientY = startY;
+    let currentInsertBefore = blockIndex;
+    let originalStyles: Array<{
+      transform: string;
+      transition: string;
+      opacity: string;
+      willChange: string;
+    }> = [];
+
+    const EASE = 'cubic-bezier(0.22, 1, 0.36, 1)';
+
+    const cleanupDom = () => {
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      if (ghostEl) {
+        ghostEl.remove();
+        ghostEl = null;
+      }
+      blocks.forEach((el, i) => {
+        const prev = originalStyles[i];
+        if (!prev) return;
+        el.style.transform = prev.transform;
+        el.style.transition = prev.transition;
+        el.style.opacity = prev.opacity;
+        el.style.willChange = prev.willChange;
+      });
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+    };
+
+    const applySiblingShifts = (insertBeforeIdx: number) => {
+      blocks.forEach((el, i) => {
+        if (i === blockIndex) return;
+        let dy = 0;
+        if (insertBeforeIdx > blockIndex + 1 && i > blockIndex && i < insertBeforeIdx) {
+          dy = -shiftPx;
+        } else if (insertBeforeIdx < blockIndex && i >= insertBeforeIdx && i < blockIndex) {
+          dy = shiftPx;
+        }
+        el.style.transform = dy === 0 ? 'translate3d(0, 0, 0)' : `translate3d(0, ${dy}px, 0)`;
+      });
+    };
+
+    const updateIndicatorAndShifts = (clientY: number) => {
+      const host = containerRef.current;
+      if (!host || baseRects.length === 0) return;
+      const hostRect = host.getBoundingClientRect();
+
+      let insertBeforeIdx = baseRects.length;
+      let lineTop = Math.round(baseRects[baseRects.length - 1]!.bottom - hostRect.top + 1);
+      let lineLeft = Math.round(baseRects[baseRects.length - 1]!.left - hostRect.left);
+      let lineWidth = Math.round(baseRects[baseRects.length - 1]!.width);
+
+      for (let i = 0; i < baseRects.length; i += 1) {
+        const rect = baseRects[i]!;
+        if (clientY <= rect.top + rect.height / 2) {
+          insertBeforeIdx = i;
+          lineTop = Math.round(rect.top - hostRect.top - 1);
+          lineLeft = Math.round(rect.left - hostRect.left);
+          lineWidth = Math.round(rect.width);
+          break;
+        }
+      }
+
+      if (insertBeforeIdx !== currentInsertBefore) {
+        currentInsertBefore = insertBeforeIdx;
+        applySiblingShifts(insertBeforeIdx);
+      }
+
+      const next = {
+        top: lineTop,
+        left: lineLeft,
+        width: lineWidth,
+        insertBeforeIdx,
+      };
+      dropIndicatorRef.current = next;
+      setDropIndicator((prev) =>
+        prev &&
+        prev.insertBeforeIdx === next.insertBeforeIdx &&
+        prev.top === next.top &&
+        prev.width === next.width
+          ? prev
+          : next
+      );
+    };
+
+    const createGhostClone = (targetEl: HTMLElement, rect: DOMRect, host: HTMLElement) => {
+      const cs = window.getComputedStyle(targetEl);
+      const hostBg = window.getComputedStyle(host).backgroundColor;
+      const wrapper = document.createElement('div');
+      wrapper.setAttribute('aria-hidden', 'true');
+      wrapper.style.position = 'fixed';
+      wrapper.style.left = '0px';
+      wrapper.style.top = '0px';
+      wrapper.style.width = `${Math.round(rect.width + 16)}px`;
+      wrapper.style.margin = '0';
+      wrapper.style.padding = '4px 8px';
+      wrapper.style.borderRadius = '10px';
+      wrapper.style.pointerEvents = 'none';
+      wrapper.style.zIndex = '9999';
+      wrapper.style.opacity = '0.95';
+      wrapper.style.willChange = 'transform';
+      wrapper.style.boxSizing = 'border-box';
+      wrapper.style.backgroundColor =
+        hostBg && hostBg !== 'rgba(0, 0, 0, 0)' && hostBg !== 'transparent'
+          ? hostBg
+          : colorScheme === 'dark'
+            ? '#1e1f24'
+            : '#ffffff';
+      wrapper.style.boxShadow =
+        colorScheme === 'dark'
+          ? '0 16px 40px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.08)'
+          : '0 14px 34px rgba(15, 23, 42, 0.14), 0 0 0 1px rgba(15, 23, 42, 0.06)';
+      wrapper.style.fontFamily = cs.fontFamily;
+      wrapper.style.fontSize = cs.fontSize;
+      wrapper.style.fontWeight = cs.fontWeight;
+      wrapper.style.lineHeight = cs.lineHeight;
+      wrapper.style.color = cs.color;
+      wrapper.style.letterSpacing = cs.letterSpacing;
+      wrapper.style.transition = `box-shadow 160ms ${EASE}, opacity 160ms ease`;
+
+      const clone = targetEl.cloneNode(true) as HTMLElement;
+      clone.removeAttribute('id');
+      clone.removeAttribute('contenteditable');
+      clone.style.margin = '0';
+      clone.style.opacity = '1';
+      clone.style.transform = 'none';
+      clone.querySelectorAll('[id]').forEach((n) => n.removeAttribute('id'));
+      clone.querySelectorAll('[contenteditable]').forEach((n) => n.removeAttribute('contenteditable'));
+      wrapper.appendChild(clone);
+
+      const initX = rect.left - 8;
+      const initY = rect.top - 4;
+      wrapper.style.transform = `translate3d(${initX}px, ${initY}px, 0) scale(1.012)`;
+      document.body.appendChild(wrapper);
+      return wrapper;
+    };
+
+    const onMove = (ev: PointerEvent) => {
+      if (settling) return;
+      latestClientX = ev.clientX;
+      latestClientY = ev.clientY;
+
+      if (!startedDrag) {
+        if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < 4) return;
+        const host = containerRef.current;
+        if (!host) return;
+        blocks = Array.from(editor.view.dom.children) as HTMLElement[];
+        const targetEl = blocks[blockIndex];
+        if (!targetEl) return;
+
+        startedDrag = true;
+        draggingBlockIdxRef.current = blockIndex;
+        setDraggingBlockIdx(blockIndex);
+        setBlockMenuOpen(false);
+        setBlockSubmenu(null);
+        document.body.style.cursor = 'grabbing';
+        document.body.style.userSelect = 'none';
+
+        baseRects = blocks.map((el) => el.getBoundingClientRect());
+        draggedRect = baseRects[blockIndex]!;
+        grabOffsetX = startX - (draggedRect.left - 8);
+        grabOffsetY = startY - (draggedRect.top - 4);
+
+        const nextSiblingRect = baseRects[blockIndex + 1];
+        const prevSiblingRect = baseRects[blockIndex - 1];
+        const estimatedGap = nextSiblingRect
+          ? Math.max(0, nextSiblingRect.top - draggedRect.bottom)
+          : prevSiblingRect
+            ? Math.max(0, draggedRect.top - prevSiblingRect.bottom)
+            : 8;
+        shiftPx = Math.round(draggedRect.height + estimatedGap);
+
+        originalStyles = blocks.map((el) => ({
+          transform: el.style.transform,
+          transition: el.style.transition,
+          opacity: el.style.opacity,
+          willChange: el.style.willChange,
+        }));
+
+        blocks.forEach((el, i) => {
+          el.style.willChange = 'transform';
+          if (i === blockIndex) {
+            el.style.transition = `opacity 140ms ease`;
+            el.style.opacity = '0.22';
+          } else {
+            el.style.transition = `transform 200ms ${EASE}`;
+            el.style.transform = 'translate3d(0, 0, 0)';
+          }
+        });
+
+        const hostRect = host.getBoundingClientRect();
+        setDraggingSourceRect({
+          top: Math.round(draggedRect.top - hostRect.top - 2),
+          left: Math.round(draggedRect.left - hostRect.left - 6),
+          width: Math.round(draggedRect.width + 12),
+          height: Math.round(draggedRect.height + 4),
+        });
+
+        ghostEl = createGhostClone(targetEl, draggedRect, host);
+      }
+
+      if (rafId) cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(() => {
+        if (ghostEl) {
+          const x = latestClientX - grabOffsetX;
+          const y = latestClientY - grabOffsetY;
+          ghostEl.style.transform = `translate3d(${x}px, ${y}px, 0) scale(1.012)`;
+        }
+        updateIndicatorAndShifts(latestClientY);
+      });
+    };
+
+    const onUp = () => {
+      if (settling) return;
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+
+      if (!startedDrag) {
+        focusTopLevelBlock(blockIndex);
+        setBlockSubmenu(null);
+        setBlockMenuOpen((v) => !v);
+        return;
+      }
+
+      settling = true;
+      const indicator = dropIndicatorRef.current;
+      const insertBeforeIdx = indicator?.insertBeforeIdx ?? blockIndex;
+      const shouldMove = insertBeforeIdx !== blockIndex && insertBeforeIdx !== blockIndex + 1;
+      const toIdx = shouldMove
+        ? insertBeforeIdx > blockIndex
+          ? insertBeforeIdx - 1
+          : insertBeforeIdx
+        : blockIndex;
+
+      if (ghostEl && draggedRect) {
+        let targetViewportY = draggedRect.top - 4;
+        if (shouldMove) {
+          if (insertBeforeIdx < baseRects.length) {
+            const refRect = baseRects[insertBeforeIdx]!;
+            targetViewportY =
+              insertBeforeIdx > blockIndex
+                ? refRect.top - shiftPx - 4
+                : refRect.top - 4;
+          } else {
+            const lastRect = baseRects[baseRects.length - 1]!;
+            targetViewportY = lastRect.bottom - draggedRect.height - 4;
+          }
+        }
+        const targetViewportX = draggedRect.left - 8;
+        ghostEl.style.transition = `transform 180ms ${EASE}, opacity 180ms ease, box-shadow 180ms ease`;
+        ghostEl.style.transform = `translate3d(${targetViewportX}px, ${targetViewportY}px, 0) scale(1)`;
+        ghostEl.style.opacity = '0.88';
+        ghostEl.style.boxShadow = '0 2px 8px rgba(15, 23, 42, 0.06)';
+      }
+
+      setDropIndicator(null);
+      setDraggingSourceRect(null);
+
+      window.setTimeout(() => {
+        cleanupDom();
+        if (shouldMove) {
+          moveTopLevelBlock(blockIndex, toIdx);
+        }
+        draggingBlockIdxRef.current = null;
+        dropIndicatorRef.current = null;
+        setDraggingBlockIdx(null);
+      }, 185);
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
   };
 
   if (!editor) return null;
@@ -2756,19 +3316,7 @@ function navigateSlashMenuIndex(
         </div>
       )}
 
-      {/* 隐藏的视频与通用文件选择器 */}
-      <input
-        ref={videoInputRef}
-        type="file"
-        accept="video/*,.mp4,.webm,.mov,.mkv,.m4v,.ogv,.avi"
-        multiple
-        className="hidden"
-        onChange={(e) => {
-          const picked = Array.from(e.target.files ?? []);
-          e.target.value = '';
-          if (picked.length > 0) void handleUploadAndInsertMedia(picked, 'video');
-        }}
-      />
+      {/* 隐藏的视频及通用文件选择器 */}
       <input
         ref={fileInputRef}
         type="file"
@@ -2933,7 +3481,7 @@ function navigateSlashMenuIndex(
         ref={scrollViewportRef}
         className="sedge-scroll relative flex min-h-0 flex-1 flex-col overflow-y-auto"
         onMouseLeave={() => {
-          if (!blockMenuOpen) setHoveredBlock(null);
+          if (!blockMenuOpen && draggingBlockIdxRef.current === null) setHoveredBlock(null);
         }}
       >
         {/* 文档封面横幅：顶部全宽铺满展示 */}
@@ -2985,6 +3533,23 @@ function navigateSlashMenuIndex(
           ref={containerRef}
           onContextMenu={handleEditorContextMenu}
           onMouseMove={handleArticleMouseMove}
+          onMouseDownCapture={(e) => {
+            if (e.button !== 2 || !editor || editor.isDestroyed) return;
+            const target = e.target as HTMLElement | null;
+            if (!target?.closest('td, th')) return;
+            const sel = editor.state.selection as typeof editor.state.selection & {
+              $anchorCell?: { pos: number };
+              $headCell?: { pos: number };
+            };
+            const isMultiCell = Boolean(
+              sel.$anchorCell && sel.$headCell && sel.$anchorCell.pos !== sel.$headCell.pos
+            );
+            // 多单元格选区或非空文本选区下右键时，阻止 ProseMirror 收到 mousedown 以免清空高亮
+            if (isMultiCell || !editor.state.selection.empty) {
+              e.preventDefault();
+              e.stopPropagation();
+            }
+          }}
           onMouseDown={(e) => {
             if (e.button !== 0 || !editor || !editor.isEditable || blockMenuOpen) return;
             const target = e.target as HTMLElement | null;
@@ -3001,6 +3566,23 @@ function navigateSlashMenuIndex(
               e.preventDefault();
               handleBlankAreaClick();
             }
+          }}
+          onClick={() => {
+            if (!editor || editor.isDestroyed || !editor.isEditable) return;
+            // 等待 ProseMirror 处理完本次点击，若落入块间 gapcursor（如表格与分割线之间），立即插入真实空段落并定位光标
+            window.setTimeout(() => {
+              if (!editor || editor.isDestroyed || !editor.isEditable) return;
+              const { state, view } = editor;
+              const selJson = state.selection.toJSON() as { type?: string };
+              if (selJson.type !== 'gapcursor') return;
+              const paragraphType = state.schema.nodes.paragraph;
+              if (!paragraphType) return;
+              const pos = state.selection.from;
+              const tr = state.tr.insert(pos, paragraphType.create());
+              tr.setSelection(TextSelection.near(tr.doc.resolve(Math.min(pos + 1, tr.doc.content.size))));
+              view.dispatch(tr);
+              view.focus();
+            }, 0);
           }}
           onDragOver={(e) => {
             const activeDragIdx = draggingBlockIdxRef.current;
@@ -3075,11 +3657,11 @@ function navigateSlashMenuIndex(
               className={`pointer-events-none absolute z-10 rounded-[6px] transition-all duration-100 ${
                 blockMenuOpen
                   ? colorScheme === 'dark'
-                    ? 'bg-[#60a5fa]/22 ring-1 ring-[#60a5fa]/35'
-                    : 'bg-[#3b82f6]/14 ring-1 ring-[#3b82f6]/22'
+                    ? 'bg-[color-mix(in_srgb,var(--doc-accent,var(--accent))_22%,transparent)] ring-1 ring-[color-mix(in_srgb,var(--doc-accent,var(--accent))_35%,transparent)]'
+                    : 'bg-[color-mix(in_srgb,var(--doc-accent,var(--accent))_14%,transparent)] ring-1 ring-[color-mix(in_srgb,var(--doc-accent,var(--accent))_22%,transparent)]'
                   : colorScheme === 'dark'
-                    ? 'bg-[#60a5fa]/12'
-                    : 'bg-[#3b82f6]/8'
+                    ? 'bg-[color-mix(in_srgb,var(--doc-accent,var(--accent))_12%,transparent)]'
+                    : 'bg-[color-mix(in_srgb,var(--doc-accent,var(--accent))_8%,transparent)]'
               }`}
             />
           )}
@@ -3096,8 +3678,8 @@ function navigateSlashMenuIndex(
               }}
               className={`pointer-events-none absolute z-10 rounded-[6px] border border-dashed transition-all duration-100 ${
                 colorScheme === 'dark'
-                  ? 'border-[#60a5fa]/60 bg-[#60a5fa]/12'
-                  : 'border-[#3b82f6]/55 bg-[#3b82f6]/8'
+                  ? 'border-[color-mix(in_srgb,var(--doc-accent,var(--accent))_60%,transparent)] bg-[color-mix(in_srgb,var(--doc-accent,var(--accent))_12%,transparent)]'
+                  : 'border-[color-mix(in_srgb,var(--doc-accent,var(--accent))_55%,transparent)] bg-[color-mix(in_srgb,var(--doc-accent,var(--accent))_8%,transparent)]'
               }`}
             />
           )}
@@ -3111,16 +3693,25 @@ function navigateSlashMenuIndex(
                 left: `${dropIndicator.left}px`,
                 width: `${dropIndicator.width}px`,
               }}
-              className="pointer-events-none absolute z-30 -translate-y-1/2 flex items-center"
+              className="pointer-events-none absolute z-30 -translate-y-1/2 flex items-center transition-all duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]"
             >
-              <span className="-ml-1.5 h-2.5 w-2.5 shrink-0 rounded-full border-2 border-[#3b82f6] bg-[var(--doc-bg,var(--bg-surface))]" />
-              <span className="h-[2.5px] flex-1 rounded-full bg-[#3b82f6] shadow-[0_0_6px_rgba(59,130,246,0.45)]" />
+              <span className="-ml-1.5 h-2.5 w-2.5 shrink-0 rounded-full border-2 border-[var(--doc-accent,var(--accent))] bg-[var(--doc-bg,var(--bg-surface))]" />
+              <span className="h-[2.5px] flex-1 rounded-full bg-[var(--doc-accent,var(--accent))] shadow-[0_0_6px_color-mix(in_srgb,var(--doc-accent,var(--accent))_45%,transparent)]" />
             </div>
           )}
 
           {/* 左侧块级排序句柄与飞书风格块样式/快捷操作面板 */}
           {hoveredBlock && editor.isEditable && (() => {
             const currentMeta = getBlockStyleMeta(hoveredBlock.index);
+            const topNode =
+              hoveredBlock.index >= 0 && hoveredBlock.index < editor.state.doc.childCount
+                ? editor.state.doc.child(hoveredBlock.index)
+                : null;
+            const isEmptyParagraph =
+              Boolean(topNode) &&
+              topNode!.type.name === 'paragraph' &&
+              topNode!.textContent.length === 0 &&
+              topNode!.childCount === 0;
             const blockCount = editor.state.doc.childCount;
             const row1Items: Array<{ id: 'paragraph' | 'h1' | 'h2' | 'h3' | 'h4' | 'h5'; label: string; title: string }> = [
               { id: 'paragraph', label: 'T', title: '正文' },
@@ -3133,13 +3724,13 @@ function navigateSlashMenuIndex(
             const row2Items: Array<{
               id: 'orderedList' | 'bulletList' | 'taskList' | 'codeBlock' | 'blockquote' | 'callout';
               title: string;
-              icon: React.ComponentType<{ className?: string }>;
+              icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
             }> = [
               { id: 'orderedList', title: '有序列表', icon: ListOrdered },
               { id: 'bulletList', title: '无序列表', icon: List },
-              { id: 'taskList', title: '待办清单', icon: CheckSquare },
-              { id: 'codeBlock', title: '代码块', icon: Code2 },
-              { id: 'blockquote', title: '引用', icon: Quote },
+              { id: 'taskList', title: '任务', icon: CheckSquare },
+              { id: 'codeBlock', title: '代码块', icon: CodeBlockMenuIcon },
+              { id: 'blockquote', title: '引用', icon: QuoteMenuIcon },
               { id: 'callout', title: '提示框', icon: Info },
             ];
 
@@ -3148,60 +3739,36 @@ function navigateSlashMenuIndex(
                 ref={blockMenuRef}
                 data-block-menu-root="true"
                 style={{ top: `${hoveredBlock.top}px`, left: 0 }}
-                className="pointer-events-none absolute z-30 flex flex-col items-start select-none"
+                className={`pointer-events-none absolute flex flex-col items-start select-none ${
+                  blockMenuOpen ? 'z-50' : 'z-20'
+                }`}
               >
                 <div
                   style={{ width: `${Math.max(40, hoveredBlock.left)}px` }}
                   className="flex justify-end"
                 >
+                {isEmptyParagraph ? (
+                  <button
+                    type="button"
+                    onMouseEnter={(e) => {
+                      setBlockHandleHovered(true);
+                      openQuickInsertForBlock(hoveredBlock.index, e.currentTarget);
+                    }}
+                    onMouseLeave={() => setBlockHandleHovered(false)}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={(e) => openQuickInsertForBlock(hoveredBlock.index, e.currentTarget)}
+                    title="快速插入内容"
+                    aria-label="快速插入内容"
+                    className="pointer-events-auto flex h-6 w-6 items-center justify-center rounded-md border border-[var(--border-default)] bg-[var(--bg-elevated)] text-[var(--fg-secondary)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                  </button>
+                ) : (
                 <button
                   type="button"
-                  draggable
                   onMouseEnter={() => setBlockHandleHovered(true)}
                   onMouseLeave={() => setBlockHandleHovered(false)}
-                  onDragStart={(e) => {
-                    draggingBlockIdxRef.current = hoveredBlock.index;
-                    setDraggingBlockIdx(hoveredBlock.index);
-                    setBlockMenuOpen(false);
-                    setBlockSubmenu(null);
-                    e.dataTransfer.effectAllowed = 'move';
-                    // 使用自定义 MIME，绝不写入 text/plain，避免编辑器原生拖放将其当成数字插入
-                    e.dataTransfer.setData('application/x-sedge-block-idx', String(hoveredBlock.index));
-                    const host = containerRef.current;
-                    const targetEl = (editor.view.dom as HTMLElement).children[hoveredBlock.index] as
-                      | HTMLElement
-                      | undefined;
-                    if (host && targetEl) {
-                      const hostRect = host.getBoundingClientRect();
-                      const rect = targetEl.getBoundingClientRect();
-                      setDraggingSourceRect({
-                        top: Math.round(rect.top - hostRect.top - 2),
-                        left: Math.round(rect.left - hostRect.left - 6),
-                        width: Math.round(rect.width + 12),
-                        height: Math.round(rect.height + 4),
-                      });
-                      try {
-                        e.dataTransfer.setDragImage(
-                          targetEl,
-                          16,
-                          Math.min(20, Math.round(rect.height / 2))
-                        );
-                      } catch {
-                        // ignore setDragImage errors on unsupported elements
-                      }
-                    }
-                  }}
-                  onDragEnd={() => {
-                    draggingBlockIdxRef.current = null;
-                    setDraggingBlockIdx(null);
-                    setDropIndicator(null);
-                    setDraggingSourceRect(null);
-                  }}
-                  onClick={() => {
-                    focusTopLevelBlock(hoveredBlock.index);
-                    setBlockSubmenu(null);
-                    setBlockMenuOpen((v) => !v);
-                  }}
+                  onPointerDown={(e) => startBlockHandlePointerDrag(hoveredBlock.index, e)}
                   title={`当前块：${currentMeta.label}（点击切换样式与常用操作，拖拽排序）`}
                   className={`pointer-events-auto flex h-6 items-center gap-0.5 rounded-md border px-1 transition-colors cursor-grab active:cursor-grabbing ${
                     blockMenuOpen
@@ -3209,15 +3776,16 @@ function navigateSlashMenuIndex(
                       : 'border-transparent text-[var(--fg-muted)] hover:border-[var(--border-subtle)] hover:bg-[var(--bg-elevated)] hover:text-[var(--fg-primary)]'
                   }`}
                 >
-                  <span className="min-w-[14px] text-center text-[11px] font-semibold leading-none text-[var(--accent)]">
+                  <span className="min-w-[14px] text-center text-[11px] font-semibold leading-none text-[var(--doc-accent,var(--accent))]">
                     {currentMeta.badge}
                   </span>
                   <GripVertical className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                 </button>
+                )}
                 </div>
 
                 {blockMenuOpen && (
-                  <div className="pointer-events-auto ml-1.5 mt-1.5 w-[236px] rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 font-[family-name:var(--font-ui)] text-[13px] leading-normal text-[var(--fg-primary)] shadow-[var(--shadow-xl)]">
+                  <div className="pointer-events-auto ml-1.5 mt-1.5 w-[236px] rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] px-1.5 pb-1.5 pt-2.5 font-[family-name:var(--font-ui)] text-sm leading-normal text-[var(--fg-primary)] shadow-xl">
                     {/* 第一行：正文 + H1-H5 快速切换 */}
                     <div className="grid grid-cols-6 gap-0.5">
                       {row1Items.map((item) => {
@@ -3228,10 +3796,10 @@ function navigateSlashMenuIndex(
                             type="button"
                             title={item.title}
                             onClick={() => convertHoveredBlockTo(hoveredBlock.index, item.id)}
-                            className={`flex h-7 items-center justify-center rounded-md text-[12px] font-medium transition-colors cursor-pointer ${
+                            className={`mx-auto flex h-6 w-7 items-center justify-center rounded-md text-[12px] font-medium [-webkit-text-stroke:0.25px_currentColor] transition-colors cursor-pointer ${
                               active
-                                ? 'bg-[var(--accent-soft)] text-[var(--accent)] font-semibold'
-                                : 'text-[var(--fg-primary)] hover:bg-[var(--bg-hover)]'
+                                ? 'bg-[color-mix(in_srgb,var(--doc-accent,var(--accent))_12%,transparent)] text-[var(--doc-accent,var(--accent))]'
+                                : 'text-[var(--fg-primary)] hover:bg-[color-mix(in_srgb,var(--doc-accent,var(--accent))_10%,transparent)] hover:text-[var(--doc-accent,var(--accent))]'
                             }`}
                           >
                             {item.label}
@@ -3251,13 +3819,13 @@ function navigateSlashMenuIndex(
                             type="button"
                             title={item.title}
                             onClick={() => convertHoveredBlockTo(hoveredBlock.index, item.id)}
-                            className={`flex h-7 items-center justify-center rounded-md transition-colors cursor-pointer ${
+                            className={`mx-auto flex h-6 w-7 items-center justify-center rounded-md transition-colors cursor-pointer ${
                               active
-                                ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-                                : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
+                                ? 'bg-[color-mix(in_srgb,var(--doc-accent,var(--accent))_12%,transparent)] text-[var(--doc-accent,var(--accent))]'
+                                : 'text-[var(--sidebar-icon)] hover:bg-[color-mix(in_srgb,var(--doc-accent,var(--accent))_10%,transparent)] hover:text-[var(--doc-accent,var(--accent))]'
                             }`}
                           >
-                            <Icon className="h-3.5 w-3.5" />
+                            <Icon className="h-3.5 w-3.5" strokeWidth={2.2} />
                           </button>
                         );
                       })}
@@ -3273,14 +3841,14 @@ function navigateSlashMenuIndex(
                       <button
                         type="button"
                         onClick={() => setBlockSubmenu((v) => (v === 'align' ? null : 'align'))}
-                        className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                       >
                         <AlignLeft className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                         <span className="flex-1">缩进和对齐</span>
                         <ChevronRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
                       </button>
                       {blockSubmenu === 'align' && (
-                        <div className="absolute left-full top-0 z-50 ml-1.5 w-36 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1 shadow-[var(--shadow-xl)]">
+                        <div className="absolute left-full top-0 z-50 ml-1.5 w-36 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 shadow-xl">
                           <button
                             type="button"
                             onClick={() => {
@@ -3288,7 +3856,7 @@ function navigateSlashMenuIndex(
                               setBlockAlignment('left');
                               closeBlockMenu();
                             }}
-                            className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                           >
                             <AlignLeft className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                             左对齐
@@ -3300,7 +3868,7 @@ function navigateSlashMenuIndex(
                               setBlockAlignment('center');
                               closeBlockMenu();
                             }}
-                            className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                           >
                             <AlignCenter className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                             居中对齐
@@ -3312,7 +3880,7 @@ function navigateSlashMenuIndex(
                               setBlockAlignment('right');
                               closeBlockMenu();
                             }}
-                            className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                           >
                             <AlignRight className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                             右对齐
@@ -3324,7 +3892,7 @@ function navigateSlashMenuIndex(
                               setBlockAlignment('justify');
                               closeBlockMenu();
                             }}
-                            className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                           >
                             <AlignJustify className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                             两端对齐
@@ -3332,21 +3900,27 @@ function navigateSlashMenuIndex(
                           <div className="my-1 h-px bg-[var(--border-subtle)]" />
                           <button
                             type="button"
-                            disabled={hoveredBlock.index <= 0}
-                            onClick={() => moveTopLevelBlock(hoveredBlock.index, hoveredBlock.index - 1)}
-                            className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)] disabled:opacity-40 cursor-pointer"
+                            onClick={() => {
+                              focusTopLevelBlock(hoveredBlock.index);
+                              adjustBlockIndent(1);
+                              closeBlockMenu();
+                            }}
+                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                           >
-                            <ArrowUp className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                            上移一块
+                            <IndentIncrease className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                            增加缩进
                           </button>
                           <button
                             type="button"
-                            disabled={hoveredBlock.index >= blockCount - 1}
-                            onClick={() => moveTopLevelBlock(hoveredBlock.index, hoveredBlock.index + 1)}
-                            className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)] disabled:opacity-40 cursor-pointer"
+                            onClick={() => {
+                              focusTopLevelBlock(hoveredBlock.index);
+                              adjustBlockIndent(-1);
+                              closeBlockMenu();
+                            }}
+                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                           >
-                            <ArrowDown className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                            下移一块
+                            <IndentDecrease className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                            减少缩进
                           </button>
                         </div>
                       )}
@@ -3360,7 +3934,7 @@ function navigateSlashMenuIndex(
                       <button
                         type="button"
                         onClick={() => setBlockSubmenu((v) => (v === 'color' ? null : 'color'))}
-                        className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                       >
                         <Palette className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                         <span className="flex-1">颜色</span>
@@ -3386,7 +3960,7 @@ function navigateSlashMenuIndex(
                       type="button"
                       onMouseEnter={() => setBlockSubmenu(null)}
                       onClick={() => cutHoveredBlock(hoveredBlock.index)}
-                      className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                     >
                       <Scissors className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                       剪切
@@ -3395,7 +3969,7 @@ function navigateSlashMenuIndex(
                       type="button"
                       onMouseEnter={() => setBlockSubmenu(null)}
                       onClick={() => copyHoveredBlock(hoveredBlock.index)}
-                      className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                     >
                       <Copy className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                       复制
@@ -3408,7 +3982,7 @@ function navigateSlashMenuIndex(
                         captureCurrentFormat();
                         closeBlockMenu();
                       }}
-                      className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                     >
                       <Paintbrush className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                       {formatPainterStyle ? '取消格式刷' : '格式刷'}
@@ -3417,7 +3991,7 @@ function navigateSlashMenuIndex(
                       type="button"
                       onMouseEnter={() => setBlockSubmenu(null)}
                       onClick={() => duplicateTopLevelBlock(hoveredBlock.index)}
-                      className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                     >
                       <Repeat2 className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                       创建副本
@@ -3426,7 +4000,7 @@ function navigateSlashMenuIndex(
                       type="button"
                       onMouseEnter={() => setBlockSubmenu(null)}
                       onClick={() => deleteTopLevelBlock(hoveredBlock.index)}
-                      className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[var(--danger)] hover:bg-[var(--danger-soft)] cursor-pointer"
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-red-500 hover:bg-red-500/10 cursor-pointer"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                       删除
@@ -3444,18 +4018,18 @@ function navigateSlashMenuIndex(
                         onClick={() =>
                           setBlockSubmenu((v) => (v === 'insertBelow' ? null : 'insertBelow'))
                         }
-                        className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                       >
                         <PlusSquare className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                         <span className="flex-1">在下方添加</span>
                         <ChevronRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
                       </button>
                       {blockSubmenu === 'insertBelow' && (
-                        <div className="absolute bottom-0 left-full z-50 ml-1.5 w-40 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1 shadow-[var(--shadow-xl)]">
+                        <div className="absolute bottom-0 left-full z-50 ml-1.5 w-40 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 shadow-xl">
                           <button
                             type="button"
                             onClick={() => insertBlockBelow(hoveredBlock.index, 'paragraph')}
-                            className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                           >
                             <Pilcrow className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                             正文段落
@@ -3463,7 +4037,7 @@ function navigateSlashMenuIndex(
                           <button
                             type="button"
                             onClick={() => insertBlockBelow(hoveredBlock.index, 'h2')}
-                            className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                           >
                             <Heading2 className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                             二级标题
@@ -3471,7 +4045,7 @@ function navigateSlashMenuIndex(
                           <button
                             type="button"
                             onClick={() => insertBlockBelow(hoveredBlock.index, 'bulletList')}
-                            className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                           >
                             <List className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                             无序列表
@@ -3479,23 +4053,23 @@ function navigateSlashMenuIndex(
                           <button
                             type="button"
                             onClick={() => insertBlockBelow(hoveredBlock.index, 'taskList')}
-                            className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                           >
                             <CheckSquare className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                            待办清单
+                            任务
                           </button>
                           <button
                             type="button"
                             onClick={() => insertBlockBelow(hoveredBlock.index, 'codeBlock')}
-                            className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                           >
-                            <Code2 className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                            <CodeBlockMenuIcon className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                             代码块
                           </button>
                           <button
                             type="button"
                             onClick={() => insertBlockBelow(hoveredBlock.index, 'table')}
-                            className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                           >
                             <TableIcon className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                             表格
@@ -3503,15 +4077,15 @@ function navigateSlashMenuIndex(
                           <button
                             type="button"
                             onClick={() => insertBlockBelow(hoveredBlock.index, 'highlightBlock')}
-                            className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                           >
-                            <Highlighter className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                            <HighlightBlockIcon className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                             高亮块
                           </button>
                           <button
                             type="button"
                             onClick={() => insertBlockBelow(hoveredBlock.index, 'callout')}
-                            className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                           >
                             <Info className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                             提示框
@@ -3519,9 +4093,9 @@ function navigateSlashMenuIndex(
                           <button
                             type="button"
                             onClick={() => insertBlockBelow(hoveredBlock.index, 'hr')}
-                            className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                           >
-                            <Minus className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                            <DividerMenuIcon className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                             分割线
                           </button>
                         </div>
@@ -3681,7 +4255,7 @@ function navigateSlashMenuIndex(
                         setLinkPopoverOpen(false);
                         setBubbleAlignOpen((v) => !v);
                       }}
-                      title="对齐方式"
+                      title="缩进和对齐"
                       className={`flex h-8 items-center gap-0.5 rounded-lg border px-1.5 transition-colors cursor-pointer ${
                         bubbleAlignOpen
                           ? 'border-[var(--border-strong)] bg-[var(--bg-hover)]'
@@ -3718,6 +4292,23 @@ function navigateSlashMenuIndex(
                             <Icon className="h-[18px] w-[18px]" />
                           </button>
                         ))}
+                        <span className="mx-0.5 h-5 w-px bg-[var(--border-subtle)]" />
+                        <button
+                          type="button"
+                          title="增加缩进"
+                          onClick={() => adjustBlockIndent(1)}
+                          className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--sidebar-icon)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                        >
+                          <IndentIncrease className="h-[18px] w-[18px]" />
+                        </button>
+                        <button
+                          type="button"
+                          title="减少缩进"
+                          onClick={() => adjustBlockIndent(-1)}
+                          className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--sidebar-icon)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                        >
+                          <IndentDecrease className="h-[18px] w-[18px]" />
+                        </button>
                       </div>
                     )}
                   </div>
@@ -4094,8 +4685,8 @@ function navigateSlashMenuIndex(
                   )}
                 </button>
                 {docInfoMenuOpen && (
-                  <div className="absolute left-0 top-full z-40 mt-1.5 w-48 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 font-[family-name:var(--font-ui)] text-[12.5px] text-[var(--fg-primary)] shadow-[var(--shadow-xl)]">
-                    <div className="px-2 py-1 text-[11px] font-medium text-[var(--fg-muted)]">
+                  <div className="absolute left-0 top-full z-40 mt-1.5 w-48 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 font-[family-name:var(--font-ui)] text-sm text-[var(--fg-primary)] shadow-xl">
+                    <div className="px-2 py-1 text-xs font-medium text-[var(--fg-muted)]">
                       显示文档信息
                     </div>
                     <button
@@ -4125,7 +4716,7 @@ function navigateSlashMenuIndex(
                         setDocInfoMenuOpen(false);
                         persistDocInfoSettings({ showDocInfo: false });
                       }}
-                      className="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-[var(--danger)] transition-colors hover:bg-[var(--danger-soft)] cursor-pointer"
+                      className="flex w-full items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-left text-red-500 transition-colors hover:bg-red-500/10 cursor-pointer"
                     >
                       <X className="h-3.5 w-3.5" />
                       <span>关闭文档信息</span>
@@ -4205,7 +4796,7 @@ function navigateSlashMenuIndex(
                     style={{ top: `${propCtxMenu.y}px`, left: `${propCtxMenu.x}px` }}
                     onMouseDown={(e) => e.stopPropagation()}
                     onContextMenu={(e) => e.preventDefault()}
-                    className="fixed z-50 w-36 rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1 font-[family-name:var(--font-ui)] text-[13px] leading-normal text-[var(--fg-primary)] shadow-[var(--shadow-xl)] select-none"
+                    className="fixed z-50 w-36 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 font-[family-name:var(--font-ui)] text-sm leading-normal text-[var(--fg-primary)] shadow-xl select-none"
                   >
                     <button
                       type="button"
@@ -4215,7 +4806,7 @@ function navigateSlashMenuIndex(
                         const next = docProperties.filter((_, i) => i !== targetIdx);
                         updateDocProperties(next);
                       }}
-                      className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[var(--danger)] hover:bg-[var(--danger-soft)] cursor-pointer"
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-red-500 hover:bg-red-500/10 cursor-pointer"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                       <span>删除</span>
@@ -4239,6 +4830,51 @@ function navigateSlashMenuIndex(
           {/* 编辑器正文内容 */}
           <EditorContent editor={editor} />
 
+          {/* 表格增强操作浮层（行列边界中线点插入 + 导轨快捷菜单） */}
+          <TableOverlayControls editor={editor} containerRef={containerRef} />
+
+          {/* 超链接悬停浮动工具条 */}
+          <LinkHoverToolbar editor={editor} containerRef={containerRef} />
+
+          {/* "/" 快捷面板插入超链接编辑框 */}
+          {slashLinkDialog && (
+            <div
+              ref={slashLinkRef}
+              contentEditable={false}
+              onMouseDown={(e) => e.stopPropagation()}
+              style={{
+                top: `${slashLinkDialog.top}px`,
+                left: `${slashLinkDialog.left}px`,
+                ...(slashLinkDialog.placement === 'top' ? { transform: 'translateY(-100%)' } : {}),
+              }}
+              className="absolute z-40 select-none"
+            >
+              <LinkEditPanel
+                autoFocusField="text"
+                onConfirm={({ text, url }) => {
+                  const insertPos = Math.min(
+                    Math.max(0, slashLinkDialog.from),
+                    editor.state.doc.content.size
+                  );
+                  setSlashLinkDialog(null);
+                  editor
+                    .chain()
+                    .focus()
+                    .insertContentAt(insertPos, {
+                      type: 'text',
+                      text,
+                      marks: [{ type: 'link', attrs: { href: url } }],
+                    })
+                    .run();
+                }}
+                onCancel={() => {
+                  setSlashLinkDialog(null);
+                  editor.chain().focus().run();
+                }}
+              />
+            </div>
+          )}
+
           {/* "/" 斜杠命令菜单 与 "[[" 文档引用联想浮层 */}
           {triggerPopup && (
             <div
@@ -4252,7 +4888,7 @@ function navigateSlashMenuIndex(
                 e.preventDefault();
                 e.stopPropagation();
               }}
-              className="absolute z-30 w-[280px] overflow-hidden rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 font-[family-name:var(--font-ui)] text-xs text-[var(--fg-primary)] shadow-[var(--shadow-xl)]"
+              className="absolute z-30 w-[280px] overflow-hidden rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] font-[family-name:var(--font-ui)] text-sm text-[var(--fg-primary)] shadow-xl"
             >
               {triggerPopup.kind === 'slash' ? (() => {
                 const basicItems = filteredSlashItems
@@ -4265,7 +4901,7 @@ function navigateSlashMenuIndex(
                 return (
                   <div
                     style={{ maxHeight: `${triggerPopup.maxHeight}px` }}
-                    className="sedge-scroll overflow-y-auto"
+                    className="sedge-scroll overflow-y-auto px-1.5 pb-1.5 pt-2"
                   >
                     {filteredSlashItems.length === 0 ? (
                       <div className="px-2 py-3 text-center text-[var(--fg-muted)]">
@@ -4275,20 +4911,22 @@ function navigateSlashMenuIndex(
                       <>
                         {basicItems.length > 0 && (
                           <div>
-                            <div className="px-1.5 pb-1 pt-0.5 text-[11px] font-medium text-[var(--fg-muted)]">
+                            <div className="px-1.5 pb-1 pt-0.5 text-xs font-medium text-[var(--fg-muted)]">
                               基础
                             </div>
                             <div className="grid grid-cols-6 gap-1">
                               {basicItems.map(({ cmd, flatIdx }) => {
                                 const Icon = cmd.icon;
+                                const headingMatch = /^h([1-5])$/.exec(cmd.id);
+                                const isActive = flatIdx === selectedIndex;
                                 return (
                                   <button
                                     key={cmd.id}
                                     type="button"
                                     title={cmd.title}
-                                    data-slash-active={flatIdx === selectedIndex ? 'true' : undefined}
+                                    data-slash-active={isActive ? 'true' : undefined}
                                     ref={
-                                      flatIdx === selectedIndex
+                                      isActive
                                         ? (el) => el?.scrollIntoView({ block: 'nearest' })
                                         : undefined
                                     }
@@ -4297,13 +4935,19 @@ function navigateSlashMenuIndex(
                                       e.preventDefault();
                                       cmd.run();
                                     }}
-                                    className={`flex h-9 w-full items-center justify-center rounded-lg transition-colors cursor-pointer ${
-                                      flatIdx === selectedIndex
-                                        ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-                                        : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
+                                    className={`mx-auto flex h-7 w-8 items-center justify-center rounded-lg font-medium [-webkit-text-stroke:0.25px_currentColor] transition-colors cursor-pointer ${
+                                      isActive
+                                        ? 'bg-[color-mix(in_srgb,var(--doc-accent,var(--accent))_12%,transparent)] text-[var(--doc-accent,var(--accent))]'
+                                        : 'text-[var(--sidebar-icon)] hover:bg-[color-mix(in_srgb,var(--doc-accent,var(--accent))_10%,transparent)] hover:text-[var(--doc-accent,var(--accent))]'
                                     }`}
                                   >
-                                    <Icon className="h-[19px] w-[19px]" strokeWidth={2.2} />
+                                    {headingMatch ? (
+                                      <span className="text-[12px] leading-none">
+                                        H{headingMatch[1]}
+                                      </span>
+                                    ) : (
+                                      <Icon className="h-4 w-4" strokeWidth={2.2} />
+                                    )}
                                   </button>
                                 );
                               })}
@@ -4317,12 +4961,13 @@ function navigateSlashMenuIndex(
 
                         {commonItems.length > 0 && (
                           <div>
-                            <div className="px-1.5 pb-1 pt-0.5 text-[11px] font-medium text-[var(--fg-muted)]">
+                            <div className="px-1.5 pb-1 pt-0.5 text-xs font-medium text-[var(--fg-muted)]">
                               常用
                             </div>
                             <div className="space-y-0.5">
                               {commonItems.map(({ cmd, flatIdx }) => {
                                 const Icon = cmd.icon;
+                                const isColumns = cmd.id === 'columns';
                                 return (
                                   <button
                                     key={cmd.id}
@@ -4333,7 +4978,21 @@ function navigateSlashMenuIndex(
                                         ? (el) => el?.scrollIntoView({ block: 'nearest' })
                                         : undefined
                                     }
-                                    onMouseEnter={() => setSelectedIndex(flatIdx)}
+                                    onMouseEnter={(e) => {
+                                      setSelectedIndex(flatIdx);
+                                      if (isColumns) {
+                                        const r = e.currentTarget.getBoundingClientRect();
+                                        const popupEl = e.currentTarget.closest('[data-trigger-popup]');
+                                        const pr = popupEl ? popupEl.getBoundingClientRect() : r;
+                                        const fitsRight = pr.right + 196 <= window.innerWidth;
+                                        setSlashColumnPicker({
+                                          top: Math.max(8, Math.min(r.top - 10, window.innerHeight - 130)),
+                                          left: fitsRight ? pr.right + 6 : Math.max(8, pr.left - 190),
+                                        });
+                                      } else {
+                                        setSlashColumnPicker(null);
+                                      }
+                                    }}
                                     onMouseDown={(e) => {
                                       e.preventDefault();
                                       cmd.run();
@@ -4344,8 +5003,11 @@ function navigateSlashMenuIndex(
                                         : 'text-[var(--fg-primary)] hover:bg-[var(--bg-hover)]'
                                     }`}
                                   >
-                                    <Icon className="h-4 w-4 shrink-0 text-[var(--fg-secondary)]" />
-                                    <span className="truncate text-[13px]">{cmd.title}</span>
+                                    <Icon className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" strokeWidth={2.2} />
+                                    <span className="flex-1 truncate">{cmd.title}</span>
+                                    {isColumns && (
+                                      <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--fg-muted)]" />
+                                    )}
                                   </button>
                                 );
                               })}
@@ -4358,10 +5020,10 @@ function navigateSlashMenuIndex(
                 );
               })() : (
                 <>
-                  <div className="px-2 py-1 text-[10.5px] font-medium text-[var(--fg-muted)]">
+                  <div className="px-3.5 pb-1 pt-2.5 text-xs font-medium text-[var(--fg-muted)]">
                     关联工作空间文档
                   </div>
-                  <div className="sedge-scroll max-h-60 overflow-y-auto">
+                  <div className="sedge-scroll max-h-60 overflow-y-auto px-1.5 pb-1.5">
                     {filteredWikiItems.length === 0 ? (
                       <div className="px-2 py-3 text-center text-[var(--fg-muted)]">
                         未找到匹配文档
@@ -4399,13 +5061,30 @@ function navigateSlashMenuIndex(
             </div>
           )}
 
-          {/* 拖拽排序放置指示提示 */}
-          {draggingBlockIdx !== null && dropIndicator && (
-            <div className="pointer-events-none fixed bottom-6 left-1/2 z-40 -translate-x-1/2 rounded-full border border-[var(--border-default)] bg-[var(--bg-elevated)] px-3 py-1 text-xs shadow-[var(--shadow-md)]">
-              <span className="inline-flex items-center gap-1.5 text-[var(--fg-secondary)]">
-                <GripVertical className="h-3.5 w-3.5 text-[#3b82f6]" />
-                松开鼠标放置到蓝线位置
-              </span>
+          {triggerPopup && triggerPopup.kind === 'slash' && slashColumnPicker && (
+            <div
+              data-trigger-popup="true"
+              style={{
+                position: 'fixed',
+                top: `${slashColumnPicker.top}px`,
+                left: `${slashColumnPicker.left}px`,
+                zIndex: 60,
+              }}
+              onMouseLeave={() => setSlashColumnPicker(null)}
+            >
+              <ColumnPickerPopover
+                onSelect={(cols) => {
+                  const range = { from: triggerPopup.from, to: triggerPopup.to };
+                  setSlashColumnPicker(null);
+                  setTriggerPopup(null);
+                  editor
+                    .chain()
+                    .focus()
+                    .deleteRange(range)
+                    .insertContent(createColumnsContent(cols))
+                    .run();
+                }}
+              />
             </div>
           )}
 
@@ -4415,198 +5094,333 @@ function navigateSlashMenuIndex(
               style={{ top: `${ctxMenu.y}px`, left: `${ctxMenu.x}px` }}
               onMouseDown={(e) => e.stopPropagation()}
               onContextMenu={(e) => e.preventDefault()}
-              className="fixed z-50 w-48 rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1 font-[family-name:var(--font-ui)] text-sm leading-normal text-[var(--fg-primary)] shadow-[var(--shadow-xl)] select-none"
+              className="fixed z-50 w-48 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 font-[family-name:var(--font-ui)] text-sm leading-normal text-[var(--fg-primary)] shadow-xl select-none"
             >
-              {ctxMenu.hasSelection && (
-                <>
-                  <button
-                    type="button"
-                    onClick={handleCtxCopy}
-                    className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
-                  >
-                    <Copy className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                    <span className="flex-1">复制</span>
-                    <span className="text-[0.8125em] text-[var(--fg-muted)]">Ctrl+C</span>
-                  </button>
-                  {editor.isEditable && (
-                    <button
-                      type="button"
-                      onClick={handleCtxCut}
-                      className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
-                    >
-                      <Scissors className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                      <span className="flex-1">剪切</span>
-                      <span className="text-[0.8125em] text-[var(--fg-muted)]">Ctrl+X</span>
-                    </button>
-                  )}
-                </>
-              )}
-
-              {ctxMenu.canPaste && editor.isEditable && (
-                <button
-                  type="button"
-                  onClick={() => void handleCtxPaste()}
-                  className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
-                >
-                  <ClipboardPaste className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                  <span className="flex-1">粘贴</span>
-                  <span className="text-[0.8125em] text-[var(--fg-muted)]">Ctrl+V</span>
-                </button>
-              )}
-
-              <button
-                type="button"
-                onClick={handleCtxSelectAll}
-                className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
-              >
-                <TextSelect className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                <span className="flex-1">全选</span>
-                <span className="text-[10.5px] text-[var(--fg-muted)]">Ctrl+A</span>
-              </button>
-
-              {editor.isEditable && (
-                <>
-                  {/* 表格单元格右键专属编辑菜单 */}
-                  {ctxMenu.isInTable && (
+              {ctxMenu.isInTable && editor.isEditable ? (
+                (() => {
+                  const isCellWrapped =
+                    editor.getAttributes('tableCell').wrapText !== false &&
+                    editor.getAttributes('tableHeader').wrapText !== false;
+                  let isHeaderRow = false;
+                  let isHeaderCol = false;
+                  {
+                    const { $from } = editor.state.selection;
+                    for (let d = $from.depth; d > 0; d -= 1) {
+                      const node = $from.node(d);
+                      if (node.type.name === 'table' && node.childCount > 0) {
+                        const firstRow = node.child(0);
+                        if (firstRow.childCount > 0) {
+                          isHeaderRow = true;
+                          firstRow.forEach((cell) => {
+                            if (cell.type.name !== 'tableHeader') isHeaderRow = false;
+                          });
+                        }
+                        const startRowIdx = node.childCount > 1 && isHeaderRow ? 1 : 0;
+                        isHeaderCol = true;
+                        for (let r = startRowIdx; r < node.childCount; r += 1) {
+                          const row = node.child(r);
+                          if (row.childCount === 0 || row.child(0).type.name !== 'tableHeader') {
+                            isHeaderCol = false;
+                            break;
+                          }
+                        }
+                        break;
+                      }
+                    }
+                  }
+                  const clearSelectedCellsContent = () => {
+                    const { state, view } = editor;
+                    const { selection } = state;
+                    const selWithCells = selection as typeof selection & {
+                      forEachCell?: (fn: (node: { content: { size: number } }, pos: number) => void) => void;
+                    };
+                    const paragraphType = state.schema.nodes.paragraph;
+                    if (!paragraphType) return;
+                    let tr = state.tr;
+                    if (typeof selWithCells.forEachCell === 'function') {
+                      const cells: Array<{ pos: number; size: number }> = [];
+                      selWithCells.forEachCell((cellNode, pos) => {
+                        cells.push({ pos, size: cellNode.content.size });
+                      });
+                      // 从后往前替换，避免位置偏移
+                      cells.sort((a, b) => b.pos - a.pos);
+                      for (const c of cells) {
+                        tr = tr.replaceWith(c.pos + 1, c.pos + 1 + c.size, paragraphType.create());
+                      }
+                    } else {
+                      const { $from } = selection;
+                      for (let d = $from.depth; d > 0; d -= 1) {
+                        const node = $from.node(d);
+                        if (node.type.name === 'tableCell' || node.type.name === 'tableHeader') {
+                          const start = $from.start(d);
+                          const end = $from.end(d);
+                          tr = tr.replaceWith(start, end, paragraphType.create());
+                          break;
+                        }
+                      }
+                    }
+                    view.dispatch(tr);
+                    view.focus();
+                  };
+                  return (
                     <>
-                      <div className="my-1 h-px bg-[var(--border-subtle)]" />
-                      <div
-                        className="relative"
-                        onMouseEnter={() => setActiveSubmenu('table')}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          closeCtxMenu();
+                          editor.chain().focus().addRowBefore().run();
+                        }}
+                        className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                       >
+                        <ArrowUp className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                        <span>在上方插入行</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          closeCtxMenu();
+                          editor.chain().focus().addRowAfter().run();
+                        }}
+                        className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                      >
+                        <ArrowDown className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                        <span>在下方插入行</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          closeCtxMenu();
+                          editor.chain().focus().addColumnBefore().run();
+                        }}
+                        className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                      >
+                        <ArrowLeft className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                        <span>在左侧插入列</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          closeCtxMenu();
+                          editor.chain().focus().addColumnAfter().run();
+                        }}
+                        className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                      >
+                        <ArrowRight className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                        <span>在右侧插入列</span>
+                      </button>
+                      <div className="my-1 h-px bg-[var(--border-subtle)]" />
+                      {editor.can().mergeCells() && (
                         <button
                           type="button"
-                          onClick={() => setActiveSubmenu((v) => (v === 'table' ? null : 'table'))}
+                          onClick={() => {
+                            closeCtxMenu();
+                            editor.chain().focus().mergeCells().run();
+                          }}
                           className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
-                          <TableIcon className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                          <span className="flex-1">表格操作</span>
-                          <ChevronRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                          <TableCellsMerge className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                          <span>合并单元格</span>
                         </button>
-                        {activeSubmenu === 'table' && (
-                          <div
-                            className={`absolute top-0 z-50 w-44 rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1 shadow-[var(--shadow-xl)] ${
-                              ctxMenu.x + 390 > window.innerWidth ? 'right-full mr-1' : 'left-full ml-1'
+                      )}
+                      {editor.can().splitCell() && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            closeCtxMenu();
+                            editor.chain().focus().splitCell().run();
+                          }}
+                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                        >
+                          <TableCellsSplit className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                          <span>拆分单元格</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={isHeaderRow}
+                        onClick={() => {
+                          closeCtxMenu();
+                          editor.chain().focus().toggleHeaderRow().run();
+                        }}
+                        className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                      >
+                        <PanelTop className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                        <span className="flex-1">标题行</span>
+                        <span
+                          aria-hidden="true"
+                          className={`relative inline-flex h-[18px] w-[32px] shrink-0 items-center rounded-full p-[2px] transition-colors ${
+                            isHeaderRow
+                              ? 'bg-[var(--fg-primary)]'
+                              : 'bg-[var(--border-strong,var(--border-default))]'
+                          }`}
+                        >
+                          <span
+                            className={`block h-[14px] w-[14px] rounded-full bg-[var(--bg-elevated)] shadow-sm transition-transform ${
+                              isHeaderRow ? 'translate-x-[14px]' : 'translate-x-0'
                             }`}
-                          >
-                            <button
-                              type="button"
-                              onClick={() => {
-                                closeCtxMenu();
-                                editor.chain().focus().addRowBefore().run();
-                              }}
-                              className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
-                            >
-                              在上方插入行
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                closeCtxMenu();
-                                editor.chain().focus().addRowAfter().run();
-                              }}
-                              className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
-                            >
-                              在下方插入行
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                closeCtxMenu();
-                                editor.chain().focus().addColumnBefore().run();
-                              }}
-                              className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
-                            >
-                              在左侧插入列
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                closeCtxMenu();
-                                editor.chain().focus().addColumnAfter().run();
-                              }}
-                              className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
-                            >
-                              在右侧插入列
-                            </button>
-                            <div className="my-1 h-px bg-[var(--border-subtle)]" />
-                            {editor.can().mergeCells() && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  closeCtxMenu();
-                                  editor.chain().focus().mergeCells().run();
-                                }}
-                                className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
-                              >
-                                合并单元格
-                              </button>
-                            )}
-                            {editor.can().splitCell() && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  closeCtxMenu();
-                                  editor.chain().focus().splitCell().run();
-                                }}
-                                className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
-                              >
-                                拆分单元格
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => {
-                                closeCtxMenu();
-                                editor.chain().focus().toggleHeaderRow().run();
-                              }}
-                              className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
-                            >
-                              切换表头行
-                            </button>
-                            <div className="my-1 h-px bg-[var(--border-subtle)]" />
-                            <button
-                              type="button"
-                              onClick={() => {
-                                closeCtxMenu();
-                                editor.chain().focus().deleteRow().run();
-                              }}
-                              className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[var(--danger)] hover:bg-[var(--danger-soft)] cursor-pointer"
-                            >
-                              删除当前行
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                closeCtxMenu();
-                                editor.chain().focus().deleteColumn().run();
-                              }}
-                              className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[var(--danger)] hover:bg-[var(--danger-soft)] cursor-pointer"
-                            >
-                              删除当前列
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                closeCtxMenu();
-                                editor.chain().focus().deleteTable().run();
-                              }}
-                              className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[var(--danger)] hover:bg-[var(--danger-soft)] cursor-pointer"
-                            >
-                              删除表格
-                            </button>
-                          </div>
-                        )}
-                      </div>
+                          />
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={isHeaderCol}
+                        onClick={() => {
+                          closeCtxMenu();
+                          editor.chain().focus().toggleHeaderColumn().run();
+                        }}
+                        className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                      >
+                        <PanelLeft className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                        <span className="flex-1">标题列</span>
+                        <span
+                          aria-hidden="true"
+                          className={`relative inline-flex h-[18px] w-[32px] shrink-0 items-center rounded-full p-[2px] transition-colors ${
+                            isHeaderCol
+                              ? 'bg-[var(--fg-primary)]'
+                              : 'bg-[var(--border-strong,var(--border-default))]'
+                          }`}
+                        >
+                          <span
+                            className={`block h-[14px] w-[14px] rounded-full bg-[var(--bg-elevated)] shadow-sm transition-transform ${
+                              isHeaderCol ? 'translate-x-[14px]' : 'translate-x-0'
+                            }`}
+                          />
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={isCellWrapped}
+                        onClick={() => {
+                          closeCtxMenu();
+                          editor.chain().focus().setCellAttribute('wrapText', !isCellWrapped).run();
+                        }}
+                        className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                      >
+                        <WrapText className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                        <span className="flex-1">自动换行</span>
+                        <span
+                          aria-hidden="true"
+                          className={`relative inline-flex h-[18px] w-[32px] shrink-0 items-center rounded-full p-[2px] transition-colors ${
+                            isCellWrapped
+                              ? 'bg-[var(--fg-primary)]'
+                              : 'bg-[var(--border-strong,var(--border-default))]'
+                          }`}
+                        >
+                          <span
+                            className={`block h-[14px] w-[14px] rounded-full bg-[var(--bg-elevated)] shadow-sm transition-transform ${
+                              isCellWrapped ? 'translate-x-[14px]' : 'translate-x-0'
+                            }`}
+                          />
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          closeCtxMenu();
+                          clearSelectedCellsContent();
+                        }}
+                        className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                      >
+                        <Eraser className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                        <span>清空内容</span>
+                      </button>
+                      <div className="my-1 h-px bg-[var(--border-subtle)]" />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          closeCtxMenu();
+                          editor.chain().focus().deleteRow().run();
+                        }}
+                        className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-red-500 hover:bg-red-500/10 cursor-pointer"
+                      >
+                        <Trash2 className="h-3.5 w-3.5 shrink-0" />
+                        <span>删除当前行</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          closeCtxMenu();
+                          editor.chain().focus().deleteColumn().run();
+                        }}
+                        className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-red-500 hover:bg-red-500/10 cursor-pointer"
+                      >
+                        <Trash2 className="h-3.5 w-3.5 shrink-0" />
+                        <span>删除当前列</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          closeCtxMenu();
+                          editor.chain().focus().deleteTable().run();
+                        }}
+                        className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-red-500 hover:bg-red-500/10 cursor-pointer"
+                      >
+                        <Trash2 className="h-3.5 w-3.5 shrink-0" />
+                        <span>删除表格</span>
+                      </button>
+                    </>
+                  );
+                })()
+              ) : (
+                <>
+                  {ctxMenu.hasSelection && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={handleCtxCopy}
+                        className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                      >
+                        <Copy className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                        <span className="flex-1">复制</span>
+                        <span className="text-[11px] text-[var(--fg-muted)]">Ctrl+C</span>
+                      </button>
+                      {editor.isEditable && (
+                        <button
+                          type="button"
+                          onClick={handleCtxCut}
+                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                        >
+                          <Scissors className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                          <span className="flex-1">剪切</span>
+                          <span className="text-[11px] text-[var(--fg-muted)]">Ctrl+X</span>
+                        </button>
+                      )}
                     </>
                   )}
 
-                  <div className="my-1 h-px bg-[var(--border-subtle)]" />
+                  {ctxMenu.canPaste && editor.isEditable && (
+                    <button
+                      type="button"
+                      onClick={() => void handleCtxPaste()}
+                      className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                    >
+                      <ClipboardPaste className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                      <span className="flex-1">粘贴</span>
+                      <span className="text-[11px] text-[var(--fg-muted)]">Ctrl+V</span>
+                    </button>
+                  )}
 
-                  {/* 插入子菜单 */}
-                  <div
-                    className="relative"
-                    onMouseEnter={() => setActiveSubmenu('insert')}
+                  <button
+                    type="button"
+                    onClick={handleCtxSelectAll}
+                    className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                  >
+                    <TextSelect className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                    <span className="flex-1">全选</span>
+                    <span className="text-[11px] text-[var(--fg-muted)]">Ctrl+A</span>
+                  </button>
+
+                  {editor.isEditable && (
+                    <>
+                      <div className="my-1 h-px bg-[var(--border-subtle)]" />
+
+                      {/* 插入子菜单 */}
+                      <div
+                        className="relative"
+                        onMouseEnter={() => setActiveSubmenu('insert')}
                   >
                     <button
                       type="button"
@@ -4619,7 +5433,7 @@ function navigateSlashMenuIndex(
                     </button>
                     {activeSubmenu === 'insert' && (
                       <div
-                        className={`absolute top-0 z-50 w-44 rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1 shadow-[var(--shadow-xl)] ${
+                        className={`absolute top-0 z-50 w-44 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 shadow-xl ${
                           ctxMenu.x + 390 > window.innerWidth ? 'right-full mr-1' : 'left-full ml-1'
                         }`}
                       >
@@ -4642,23 +5456,12 @@ function navigateSlashMenuIndex(
                           type="button"
                           onClick={() => {
                             closeCtxMenu();
-                            videoInputRef.current?.click();
-                          }}
-                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
-                        >
-                          <FileVideo className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                          视频
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            closeCtxMenu();
                             fileInputRef.current?.click();
                           }}
                           className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
                           <Paperclip className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                          文件
+                          视频及文件
                         </button>
                         <button
                           type="button"
@@ -4675,13 +5478,42 @@ function navigateSlashMenuIndex(
                           type="button"
                           onClick={() => {
                             closeCtxMenu();
-                            editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run();
+                            editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: false }).run();
                           }}
                           className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
                           <TableIcon className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                           表格
                         </button>
+                        <div
+                          className="relative"
+                          onMouseEnter={() => setCtxColumnPickerOpen(true)}
+                          onMouseLeave={() => setCtxColumnPickerOpen(false)}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => {
+                              closeCtxMenu();
+                              setCtxColumnPickerOpen(false);
+                              editor.chain().focus().insertContent(createColumnsContent(2)).run();
+                            }}
+                            className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                          >
+                            <Columns2 className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                            <span className="flex-1">分栏</span>
+                            <ChevronRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                          </button>
+                          {ctxColumnPickerOpen && (
+                            <ColumnPickerPopover
+                              className="absolute left-full top-0 z-50 ml-1"
+                              onSelect={(cols) => {
+                                closeCtxMenu();
+                                setCtxColumnPickerOpen(false);
+                                editor.chain().focus().insertContent(createColumnsContent(cols)).run();
+                              }}
+                            />
+                          )}
+                        </div>
                         <button
                           type="button"
                           onClick={() => {
@@ -4744,7 +5576,7 @@ function navigateSlashMenuIndex(
                           }}
                           className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
-                          <ChevronRightSquare className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                          <ChevronRightSquare className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                           折叠块
                         </button>
                       </div>
@@ -4767,7 +5599,7 @@ function navigateSlashMenuIndex(
                     </button>
                     {activeSubmenu === 'convert' && (
                       <div
-                        className={`absolute top-0 z-50 w-44 rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1 shadow-[var(--shadow-xl)] ${
+                        className={`absolute top-0 z-50 w-44 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 shadow-xl ${
                           ctxMenu.x + 390 > window.innerWidth ? 'right-full mr-1' : 'left-full ml-1'
                         }`}
                       >
@@ -4847,7 +5679,7 @@ function navigateSlashMenuIndex(
                           className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
                           <CheckSquare className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                          待办清单
+                          任务
                         </button>
                         <button
                           type="button"
@@ -4875,7 +5707,7 @@ function navigateSlashMenuIndex(
                     )}
                   </div>
 
-                  {/* 对齐子菜单 */}
+                  {/* 缩进和对齐子菜单 */}
                   <div
                     className="relative"
                     onMouseEnter={() => setActiveSubmenu('align')}
@@ -4886,12 +5718,12 @@ function navigateSlashMenuIndex(
                       className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                     >
                       <AlignLeft className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                      <span className="flex-1">对齐</span>
+                      <span className="flex-1">缩进和对齐</span>
                       <ChevronRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
                     </button>
                     {activeSubmenu === 'align' && (
                       <div
-                        className={`absolute top-0 z-50 w-36 rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1 shadow-[var(--shadow-xl)] ${
+                        className={`absolute top-0 z-50 w-36 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 shadow-xl ${
                           ctxMenu.x + 390 > window.innerWidth ? 'right-full mr-1' : 'left-full ml-1'
                         }`}
                       >
@@ -4927,6 +5759,29 @@ function navigateSlashMenuIndex(
                           <AlignJustify className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                           两端对齐
                         </button>
+                        <div className="my-1 h-px bg-[var(--border-subtle)]" />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            adjustBlockIndent(1);
+                            closeCtxMenu();
+                          }}
+                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                        >
+                          <IndentIncrease className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                          增加缩进
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            adjustBlockIndent(-1);
+                            closeCtxMenu();
+                          }}
+                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                        >
+                          <IndentDecrease className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                          减少缩进
+                        </button>
                       </div>
                     )}
                   </div>
@@ -4959,6 +5814,8 @@ function navigateSlashMenuIndex(
                     <ArrowDown className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                     下移块
                   </button>
+                    </>
+                  )}
                 </>
               )}
             </div>

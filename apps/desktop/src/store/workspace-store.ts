@@ -1398,11 +1398,6 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
 
       const adapter = getPlatformAdapter();
       await adapter.renameOrMoveNode(rootPath, node.relativePath, nextRelPath);
-      if (node.nodeType === 'folder') {
-        moveAutoUntitledPath(node.relativePath, nextRelPath);
-      } else {
-        unmarkAutoUntitledPath(node.relativePath);
-      }
       const docMetaStore = await adapter.readDocumentMetadataStore(rootPath);
 
       const mapPath = (p: string) => {
@@ -1461,6 +1456,11 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
         };
       });
       await get().refreshTreeAndStatus();
+      if (node.nodeType === 'folder') {
+        moveAutoUntitledPath(node.relativePath, nextRelPath);
+      } else {
+        unmarkAutoUntitledPath(node.relativePath);
+      }
       const active = get().activeTabPath;
       if (active) {
         const backlinks = await adapter.getBacklinks(rootPath, active);
@@ -1477,7 +1477,6 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
 
       const adapter = getPlatformAdapter();
       await adapter.renameOrMoveNode(rootPath, sourcePath, nextRelPath);
-      moveAutoUntitledPath(sourcePath, nextRelPath);
       const docMetaStore = await adapter.readDocumentMetadataStore(rootPath);
 
       const mapPath = (p: string) => {
@@ -1520,6 +1519,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
         };
       });
       await get().refreshTreeAndStatus();
+      moveAutoUntitledPath(sourcePath, nextRelPath);
       const active = get().activeTabPath;
       if (active) {
         const backlinks = await adapter.getBacklinks(rootPath, active);

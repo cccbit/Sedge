@@ -294,8 +294,8 @@ function resolveColumnValue(
 ): FormulaValue {
   const col = columns.find((c) => c.name === refName || c.id === refName);
   if (!col) throw new Error(`未找到字段: ${refName}`);
-  if (col.type === 'created_time') return new Date(record.createdAt).toISOString();
-  if (col.type === 'updated_time') return new Date(record.updatedAt).toISOString();
+  if (col.type === 'created_time') return record.createdAt ? new Date(record.createdAt).toISOString() : '';
+  if (col.type === 'updated_time') return record.updatedAt ? new Date(record.updatedAt).toISOString() : '';
   if (col.type === 'formula') {
     if (visited.has(col.id)) throw new Error('公式存在循环引用');
     visited.add(col.id);

@@ -1094,6 +1094,64 @@ export function SettingsPage({
               </SettingsCard>
 
               <h2 className="mb-2.5 mt-7 text-[0.8125rem] font-semibold text-[var(--fg-primary)]">
+                文档
+              </h2>
+              <SettingsCard>
+                <SettingsRow
+                  title="表格中启用条纹行"
+                  description="在文档表格的偶数行显示交替背景色，便于横向阅读。"
+                >
+                  <SettingsSwitch
+                    checked={uiTypo.tableStripedRows === true}
+                    ariaLabel="表格中启用条纹行"
+                    onChange={(tableStripedRows) => updateUiTypo({ tableStripedRows })}
+                  />
+                </SettingsRow>
+                <SettingsRow
+                  title="启用顿号快捷插入"
+                  description="输入顿号「、」时，快速唤起内容插入功能。"
+                >
+                  <SettingsSwitch
+                    checked={uiTypo.enableIdeographicCommaSlash !== false}
+                    ariaLabel="启用顿号快捷插入"
+                    onChange={(enableIdeographicCommaSlash) =>
+                      updateUiTypo({ enableIdeographicCommaSlash })
+                    }
+                  />
+                </SettingsRow>
+              </SettingsCard>
+
+              <h2 className="mb-2.5 mt-7 text-[0.8125rem] font-semibold text-[var(--fg-primary)]">
+                代码块
+              </h2>
+              <SettingsCard>
+                <SettingsRow
+                  title="代码块自动换行"
+                  description="长行代码超出容器宽度时自动折行显示（单个代码块仍可单独切换）。"
+                >
+                  <SettingsSwitch
+                    checked={uiTypo.codeBlockWordWrap === true}
+                    ariaLabel="代码块自动换行"
+                    onChange={(codeBlockWordWrap) => updateUiTypo({ codeBlockWordWrap })}
+                  />
+                </SettingsRow>
+                <SettingsRow
+                  title="代码缩进"
+                  description="在代码块内按 Tab 键时插入的缩进字符。"
+                >
+                  <SegmentedControl
+                    value={uiTypo.codeBlockIndent ?? '4spaces'}
+                    options={[
+                      { value: '4spaces', label: '4 个空格' },
+                      { value: '2spaces', label: '2 个空格' },
+                      { value: 'tab', label: '制表符' },
+                    ]}
+                    onChange={(codeBlockIndent) => updateUiTypo({ codeBlockIndent })}
+                  />
+                </SettingsRow>
+              </SettingsCard>
+
+              <h2 className="mb-2.5 mt-7 text-[0.8125rem] font-semibold text-[var(--fg-primary)]">
                 版本历史
               </h2>
               <SettingsCard>

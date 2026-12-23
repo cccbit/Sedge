@@ -91,7 +91,7 @@ function getFileNameFromRef(ref: string): string {
     decoded = rawName;
   }
   const match = ASSET_PREFIX_RE.exec(decoded);
-  return match ? match[1] : decoded;
+  return match?.[1] ?? decoded;
 }
 
 /* ———— 选项单选/多选浮层 ———— */
@@ -550,7 +550,7 @@ function formatDateDisplay(
 }
 
 function formatTimestampDisplay(
-  isoTs: string,
+  isoTs: string | number,
   dateFormat: DatabaseColumn['dateFormat'] = 'YYYY/MM/DD',
   includeTime = true
 ): string {
@@ -1669,7 +1669,7 @@ export const DatabaseCell: React.FC<DatabaseCellProps> = ({
     const text =
       typeof val === 'string' && val.trim().length > 0
         ? val
-        : formatAutoNumber(col.autoNumberRules, seq, record.createdAt);
+        : formatAutoNumber(col.autoNumberRules, seq, record.createdAt ?? Date.now());
     return (
       <span className="block truncate px-1.5 font-mono text-[1em] tabular-nums text-[var(--fg-secondary)]">
         {text}

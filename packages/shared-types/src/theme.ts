@@ -25,6 +25,8 @@ export interface DocumentThemePalette {
   readonly tableHeaderBackground: string;
   readonly tableStripeBackground: string;
   readonly dividerColor: string;
+  readonly videoIconColor?: string;
+  readonly videoIconFoldColor?: string;
 }
 
 export interface DocumentThemeTypographyAndLayout {
