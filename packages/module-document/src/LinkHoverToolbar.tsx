@@ -3,7 +3,7 @@ import type { Editor } from '@tiptap/core';
 import { TextSelection } from '@tiptap/pm/state';
 import { Check, PencilLine } from 'lucide-react';
 
-const LINK_RULE_HINT = '请输入以 https://、http://、mailto:、/ 或 # 开头的地址';
+export const LINK_RULE_HINT = '请输入以 https://、http://、mailto:、/ 或 # 开头的地址';
 
 const UnlinkSlashIcon: React.FC<{ className?: string }> = ({ className }) => (
   <svg

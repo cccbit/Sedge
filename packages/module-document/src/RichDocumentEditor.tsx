@@ -32,7 +32,6 @@ import {
   CheckSquare,
   ChevronDown,
   ChevronRight,
-  ChevronRightSquare,
   ChevronUp,
   ClipboardPaste,
   Clock,
@@ -40,8 +39,8 @@ import {
   Code2,
   Columns2,
   Copy,
-  Database,
   Eraser,
+  ExternalLink,
   FileOutput,
   GripVertical,
   Heading1,
@@ -53,13 +52,14 @@ import {
   ImagePlus,
   IndentDecrease,
   IndentIncrease,
-  Info,
   Italic,
+  Layers,
   Link2,
   List,
   ListOrdered,
   Minus,
   MoreHorizontal,
+  MousePointerClick,
   Paintbrush,
   Palette,
   PanelLeft,
@@ -74,7 +74,6 @@ import {
   Scissors,
   Search,
   ShieldAlert,
-  Sigma,
   SlidersHorizontal,
   SmilePlus,
   Strikethrough,
@@ -92,31 +91,46 @@ import {
   AUTO_UNTITLED_CHANGED_EVENT,
   computeAssetRelativePath,
   formatAutoUntitledDisplayName,
+  inferContentKindFromPath,
   isAutoUntitledPath,
   stripContentExtension,
 } from '@sedge/core';
-import type { LinkSuggestionItem } from '@sedge/shared-types';
+import { CONTENT_KIND_META, type ContentKind, type LinkSuggestionItem } from '@sedge/shared-types';
 import {
+  ACTION_BUTTON_COLORS,
+  ActionButtonNode,
   CalloutNode,
+  type ActionButtonColorId,
+  type ActionButtonKind,
   ColumnNode,
   ColumnPickerPopover,
   ColumnsNode,
   DatabaseEmbedNode,
   DetailsBlockNode,
   DocRefNode,
+  DocumentEmbedNode,
+  EmbedKindIcon,
   HighlightBlockNode,
   MathBlockNode,
   RichDocColorSchemeContext,
   SedgeCodeBlockNode,
+  SedgeFileInlineNode,
   SedgeFileNode,
   SedgeImageNode,
   SedgeVideoNode,
   UniqueBlockId,
   createColumnsContent,
+  type EmbeddedDocumentRenderParams,
 } from './extensions/custom-nodes';
 import { DocEmojiView, EmojiPickerPopover } from './EmojiPickerPopover';
 import { TableOverlayControls } from './TableOverlayControls';
-import { LinkEditPanel, LinkHoverToolbar, openExternalUrl } from './LinkHoverToolbar';
+import {
+  LINK_RULE_HINT,
+  LinkEditPanel,
+  LinkHoverToolbar,
+  normalizeLinkHref,
+  openExternalUrl,
+} from './LinkHoverToolbar';
 import {
   parseAndMigrateRichDocument,
   serializeRichDocument,
@@ -254,12 +268,18 @@ export interface RichDocumentEditorProps {
   readonly findReplaceRequest?: { mode: 'find' | 'replace'; token: number } | null;
   /** 外部请求插入本地视频或文件 */
   readonly insertMediaRequest?: { kind: 'video' | 'file'; token: number } | null;
-  /** 渲染嵌入在正文中的数据库节点 */
+  /** 是否作为内嵌文档渲染（隐藏底部大留白等） */
+  readonly embedded?: boolean;
+  /** 渲染嵌入在正文中的任意类型文档（文档/Markdown/数据库/画板/导图） */
+  readonly renderEmbeddedDocument?: (params: EmbeddedDocumentRenderParams) => React.ReactNode;
+  /** 兼容旧版：渲染嵌入在正文中的数据库节点 */
   readonly renderEmbeddedDatabase?: (params: {
     targetPath: string;
     label: string;
     onOpenFull: () => void;
   }) => React.ReactNode;
+  /** 点击文档内「创建副本」按钮时的回调 */
+  readonly onDuplicateDocument?: () => void;
 }
 
 interface SlashCommandItem {
@@ -269,6 +289,60 @@ interface SlashCommandItem {
   readonly keywords: string[];
   readonly icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
   readonly run: () => void;
+}
+
+function FormulaFxIcon({
+  className,
+  strokeWidth = 2,
+}: {
+  className?: string;
+  strokeWidth?: number;
+}) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={strokeWidth}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={className}
+    >
+      {/* 斜体 f */}
+      <path d="M14.2 3.8c-1.05-1.2-2.95-1.05-3.85.5-.55.95-.95 2.7-1.35 5.2L7 19c-.4 1.8-1.7 2.8-3.3 2.35-.4-.12-.7-.3-.95-.55" />
+      <path d="M4.6 10.2h8.1" />
+      {/* 下标斜体 x */}
+      <path d="M12.6 13.9l6.3 7" />
+      <path d="M19 13.9l-6.4 7" />
+    </svg>
+  );
+}
+
+function ToggleListIcon({
+  className,
+  strokeWidth = 2,
+}: {
+  className?: string;
+  strokeWidth?: number;
+}) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={strokeWidth}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={className}
+    >
+      <path d="M4.5 5.2L9.2 8L4.5 10.8Z" fill="currentColor" stroke="none" />
+      <line x1="12" y1="8" x2="20" y2="8" />
+      <path d="M4.5 13.2L9.2 16L4.5 18.8Z" fill="currentColor" stroke="none" />
+      <line x1="12" y1="16" x2="20" y2="16" />
+    </svg>
+  );
 }
 
 interface TriggerPopupState {
@@ -563,8 +637,13 @@ export function RichDocumentEditor({
   titleStyleOverride,
   findReplaceRequest,
   insertMediaRequest,
+  embedded = false,
+  renderEmbeddedDocument,
   renderEmbeddedDatabase,
+  onDuplicateDocument,
 }: RichDocumentEditorProps) {
+  const onDuplicateDocumentRef = useRef(onDuplicateDocument);
+  onDuplicateDocumentRef.current = onDuplicateDocument;
   const title = useMemo(
     () => documentTitle ?? stripContentExtension(relativePath.split('/').pop() ?? relativePath),
     [documentTitle, relativePath]
@@ -601,6 +680,69 @@ export function RichDocumentEditor({
 
   const [triggerPopup, setTriggerPopup] = useState<TriggerPopupState | null>(null);
   const [slashColumnPicker, setSlashColumnPicker] = useState<{ top: number; left: number } | null>(null);
+  const [slashButtonMenu, setSlashButtonMenu] = useState<{ top: number; left: number } | null>(null);
+  const [buttonDialog, setButtonDialog] = useState<{
+    range: { from: number; to: number } | null;
+    buttonType: ActionButtonKind;
+    label: string;
+    color: ActionButtonColorId;
+    url: string;
+    urlError: string | null;
+    top: number;
+    left: number;
+    placement: 'top' | 'bottom';
+  } | null>(null);
+  const [buttonTypeMenuOpen, setButtonTypeMenuOpen] = useState(false);
+  const buttonDialogRef = useRef<HTMLDivElement | null>(null);
+  const buttonLabelInputRef = useRef<HTMLInputElement | null>(null);
+  const buttonUrlInputRef = useRef<HTMLInputElement | null>(null);
+  const openButtonDialog = (
+    buttonType: ActionButtonKind,
+    range: { from: number; to: number } | null
+  ) => {
+    const top = triggerPopup?.top ?? 80;
+    const left = triggerPopup?.left ?? 24;
+    const placement = triggerPopup?.placement ?? 'bottom';
+    setSlashButtonMenu(null);
+    setSlashColumnPicker(null);
+    setTriggerPopup(null);
+    setButtonTypeMenuOpen(false);
+    setButtonDialog({
+      range,
+      buttonType,
+      label: buttonType === 'duplicate' ? '创建副本' : '打开超链接',
+      color: 'blue-soft',
+      url: '',
+      urlError: null,
+      top,
+      left,
+      placement,
+    });
+    requestAnimationFrame(() => buttonLabelInputRef.current?.focus());
+  };
+  useEffect(() => {
+    if (!buttonDialog) {
+      setButtonTypeMenuOpen(false);
+      return;
+    }
+    const onDown = (e: MouseEvent) => {
+      if (buttonDialogRef.current && !buttonDialogRef.current.contains(e.target as globalThis.Node)) {
+        setButtonDialog(null);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setButtonDialog(null);
+    };
+    const timer = window.setTimeout(() => {
+      window.addEventListener('mousedown', onDown);
+    }, 0);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [buttonDialog]);
   const [ctxColumnPickerOpen, setCtxColumnPickerOpen] = useState(false);
   const [bubblePos, setBubblePos] = useState<BubbleToolbarPos | null>(null);
   const [bubbleColorOpen, setBubbleColorOpen] = useState(false);
@@ -641,11 +783,25 @@ export function RichDocumentEditor({
     return () => window.removeEventListener('mousedown', onOutside);
   }, [slashLinkDialog]);
   const [selectedIndex, setSelectedIndex] = useState(0);
+  const slashNavByKeyboardRef = useRef(false);
+  useEffect(() => {
+    if (!slashNavByKeyboardRef.current) return;
+    slashNavByKeyboardRef.current = false;
+    const activeEl = containerRef.current?.querySelector(
+      '[data-trigger-popup="true"] [data-slash-active="true"]'
+    ) as HTMLElement | null;
+    activeEl?.scrollIntoView({ block: 'nearest' });
+  }, [selectedIndex]);
   const [mathDialogOpen, setMathDialogOpen] = useState(false);
   const [mathInputValue, setMathInputValue] = useState('');
   const mathInputRef = useRef<HTMLTextAreaElement | null>(null);
-  const [dbPickerOpen, setDbPickerOpen] = useState(false);
-  const [dbPickerQuery, setDbPickerQuery] = useState('');
+  const [embedPickerOpen, setEmbedPickerOpen] = useState(false);
+  const [embedPickerQuery, setEmbedPickerQuery] = useState('');
+  const [embedPickerPos, setEmbedPickerPos] = useState<{
+    top: number;
+    left: number;
+    placement: 'top' | 'bottom';
+  } | null>(null);
   const [hoveredBlock, setHoveredBlock] = useState<HoveredBlockState | null>(null);
   const [blockMenuOpen, setBlockMenuOpen] = useState(false);
   const [blockHandleHovered, setBlockHandleHovered] = useState(false);
@@ -782,6 +938,7 @@ export function RichDocumentEditor({
     onRevealAsset,
     onOpenAsset,
     onOpenAssetPicker,
+    renderEmbeddedDocument,
     renderEmbeddedDatabase,
   });
   callbacksRef.current = {
@@ -799,6 +956,7 @@ export function RichDocumentEditor({
     onRevealAsset,
     onOpenAsset,
     onOpenAssetPicker,
+    renderEmbeddedDocument,
     renderEmbeddedDatabase,
   };
 
@@ -1209,6 +1367,11 @@ export function RichDocumentEditor({
         HighlightBlockNode,
         DetailsBlockNode,
         MathBlockNode,
+        ActionButtonNode.configure({
+          onDuplicateDocument: onDuplicateDocument
+            ? () => onDuplicateDocumentRef.current?.()
+            : undefined,
+        }),
         SedgeImageNode.configure({
           resolveAssetUrl: (subPath) => callbacksRef.current.resolveAssetUrl(subPath),
         }),
@@ -1222,13 +1385,27 @@ export function RichDocumentEditor({
           onRevealAsset: (subPath) => callbacksRef.current.onRevealAsset?.(subPath),
           onOpenAsset: (subPath) => callbacksRef.current.onOpenAsset?.(subPath),
         }),
+        SedgeFileInlineNode.configure({
+          resolveAssetUrl: (subPath) => callbacksRef.current.resolveAssetUrl(subPath),
+          onRevealAsset: (subPath) => callbacksRef.current.onRevealAsset?.(subPath),
+          onOpenAsset: (subPath) => callbacksRef.current.onOpenAsset?.(subPath),
+        }),
         ColumnsNode,
         ColumnNode,
         DocRefNode.configure({
           onOpenLink: (target) => callbacksRef.current.onOpenLink(target),
         }),
+        DocumentEmbedNode.configure({
+          onOpenLink: (target) => callbacksRef.current.onOpenLink(target),
+          renderEmbeddedDocument: (params) =>
+            callbacksRef.current.renderEmbeddedDocument?.(params),
+          renderEmbeddedDatabase: (params) =>
+            callbacksRef.current.renderEmbeddedDatabase?.(params),
+        }),
         DatabaseEmbedNode.configure({
           onOpenLink: (target) => callbacksRef.current.onOpenLink(target),
+          renderEmbeddedDocument: (params) =>
+            callbacksRef.current.renderEmbeddedDocument?.(params),
           renderEmbeddedDatabase: (params) =>
             callbacksRef.current.renderEmbeddedDatabase?.(params),
         }),
@@ -1491,7 +1668,11 @@ export function RichDocumentEditor({
   }, [editor, rawContent, title, locked]);
 
   // 检测段内 "/" 斜杠命令或 "[[" 文档双链联想触发器
-  const detectTriggerPopup = (ed: NonNullable<typeof editor>, ignoreComposing = false) => {
+  const detectTriggerPopup = (
+    ed: NonNullable<typeof editor>,
+    ignoreComposing = false,
+    allowOpen = true
+  ) => {
     if (ed.isDestroyed || !ed.isEditable || (!ignoreComposing && ed.view.composing)) {
       if (ed.isDestroyed || !ed.isEditable) {
         setTriggerPopup((prev) => (prev === null ? prev : null));
@@ -1565,7 +1746,7 @@ export function RichDocumentEditor({
 
     if (slashMatch) {
       const slashOffset = /^\s/.test(slashMatch[0]) ? slashMatch[0].length - 1 : slashMatch[0].length;
-      setTriggerPopup({
+      const nextState: TriggerPopupState = {
         kind: 'slash',
         from: from - slashOffset,
         to: from,
@@ -1574,7 +1755,14 @@ export function RichDocumentEditor({
         left: popupLeft,
         placement,
         maxHeight,
-      });
+      };
+      if (!allowOpen) {
+        // 仅在文档内容实际变更（如输入 /）或浮层已处于打开状态时更新；
+        // 光标点击/移动到已有单个 "/" 的行时不主动唤出快速插入面板。
+        setTriggerPopup((prev) => (prev && prev.kind === 'slash' ? nextState : prev === null ? prev : null));
+        return;
+      }
+      setTriggerPopup(nextState);
       setSelectedIndex(0);
     }
   };
@@ -1648,14 +1836,18 @@ export function RichDocumentEditor({
   // 每次文本变更也刷新斜杠/双链浮层与选区浮动工具栏
   useEffect(() => {
     if (!editor) return;
-    const handleTx = () => {
-      detectTriggerPopup(editor);
+    const handleTx = ({ transaction }: { transaction: { docChanged: boolean } }) => {
+      detectTriggerPopup(editor, false, transaction.docChanged);
+      updateBubbleToolbar(editor);
+    };
+    const handleSelectionUpdate = () => {
+      detectTriggerPopup(editor, false, false);
       updateBubbleToolbar(editor);
     };
     const handleCompositionEnd = () => {
       requestAnimationFrame(() => {
         if (!editor.isDestroyed) {
-          detectTriggerPopup(editor, true);
+          detectTriggerPopup(editor, true, true);
         }
       });
     };
@@ -1668,12 +1860,12 @@ export function RichDocumentEditor({
     };
     const dom = editor.view.dom;
     editor.on('transaction', handleTx);
-    editor.on('selectionUpdate', handleTx);
+    editor.on('selectionUpdate', handleSelectionUpdate);
     editor.on('blur', handleBlur);
     dom.addEventListener('compositionend', handleCompositionEnd);
     return () => {
       editor.off('transaction', handleTx);
-      editor.off('selectionUpdate', handleTx);
+      editor.off('selectionUpdate', handleSelectionUpdate);
       editor.off('blur', handleBlur);
       dom.removeEventListener('compositionend', handleCompositionEnd);
     };
@@ -1979,6 +2171,47 @@ export function RichDocumentEditor({
         },
       },
       {
+        id: 'documentEmbed',
+        group: 'common',
+        title: '嵌入文档',
+        keywords: [
+          'embed',
+          'document',
+          'doc',
+          'markdown',
+          'md',
+          'database',
+          'db',
+          'table',
+          'canvas',
+          'whiteboard',
+          'mindmap',
+          'flowchart',
+          '嵌入',
+          '文档',
+          '数据库',
+          '多维表',
+          '画板',
+          '导图',
+          '思维导图',
+          '流程图',
+        ],
+        icon: Layers,
+        run: () => {
+          const anchor = triggerPopup
+            ? {
+                top: triggerPopup.top,
+                left: triggerPopup.left,
+                placement: triggerPopup.placement,
+              }
+            : null;
+          clearTrigger();
+          setEmbedPickerQuery('');
+          setEmbedPickerPos(anchor);
+          setEmbedPickerOpen(true);
+        },
+      },
+      {
         id: 'columns',
         group: 'common',
         title: '分栏',
@@ -1991,30 +2224,11 @@ export function RichDocumentEditor({
         },
       },
       {
-        id: 'callout',
-        group: 'common',
-        title: '提示块',
-        keywords: ['callout', 'note', 'tip', 'warning', '提示', '说明'],
-        icon: Info,
-        run: () => {
-          clearTrigger();
-          editor
-            .chain()
-            .focus()
-            .insertContent({
-              type: 'callout',
-              attrs: { calloutType: 'note' },
-              content: [{ type: 'paragraph', content: [{ type: 'text', text: '在此输入提示内容…' }] }],
-            })
-            .run();
-        },
-      },
-      {
         id: 'details',
         group: 'common',
-        title: '折叠详情',
-        keywords: ['details', 'toggle', 'collapse', '折叠', '详情'],
-        icon: ChevronRightSquare,
+        title: '折叠列表',
+        keywords: ['details', 'toggle', 'collapse', '折叠', '折叠列表', '详情'],
+        icon: ToggleListIcon,
         run: () => {
           clearTrigger();
           editor
@@ -2022,8 +2236,8 @@ export function RichDocumentEditor({
             .focus()
             .insertContent({
               type: 'detailsBlock',
-              attrs: { summary: '点击展开详细说明', open: true },
-              content: [{ type: 'paragraph', content: [{ type: 'text', text: '折叠区域正文内容…' }] }],
+              attrs: { summary: '折叠列表', open: true },
+              content: [{ type: 'paragraph' }],
             })
             .run();
         },
@@ -2031,9 +2245,9 @@ export function RichDocumentEditor({
       {
         id: 'math',
         group: 'common',
-        title: '数学公式',
-        keywords: ['math', 'latex', 'katex', '公式'],
-        icon: Sigma,
+        title: '公式',
+        keywords: ['math', 'formula', 'fx', 'latex', 'katex', '公式', '数学公式'],
+        icon: FormulaFxIcon,
         run: () => {
           clearTrigger();
           setMathInputValue('');
@@ -2042,15 +2256,14 @@ export function RichDocumentEditor({
         },
       },
       {
-        id: 'databaseEmbed',
+        id: 'button',
         group: 'common',
-        title: '嵌入数据库',
-        keywords: ['database', 'db', 'table', 'embed', '数据库', '嵌入', '多维表'],
-        icon: Database,
+        title: '按钮',
+        keywords: ['button', 'action', 'link', 'duplicate', 'copy', '按钮', '超链接', '打开超链接', '创建副本'],
+        icon: MousePointerClick,
         run: () => {
-          clearTrigger();
-          setDbPickerQuery('');
-          setDbPickerOpen(true);
+          const range = triggerPopup ? { from: triggerPopup.from, to: triggerPopup.to } : null;
+          openButtonDialog('link', range);
         },
       },
     ];
@@ -2189,6 +2402,7 @@ function navigateSlashMenuIndex(
           const basicCount = filteredSlashItems.filter((item) => item.group === 'basic').length;
           const commonCount = filteredSlashItems.length - basicCount;
           const dir = e.key;
+          slashNavByKeyboardRef.current = true;
           setSelectedIndex((i) => navigateSlashMenuIndex(i, dir, basicCount, commonCount));
           return;
         }
@@ -2276,7 +2490,7 @@ function navigateSlashMenuIndex(
     return { start, end: start + node.nodeSize, node };
   };
 
-  const getBlockStyleMeta = (idx: number): { id: string; badge: string; label: string } => {
+  const getBlockStyleMeta = (idx: number): { id: string; badge: React.ReactNode; label: string } => {
     const info = getTopLevelBlockRange(idx);
     if (!info) return { id: 'paragraph', badge: 'T', label: '正文' };
     const { node } = info;
@@ -2301,6 +2515,25 @@ function navigateSlashMenuIndex(
         return { id: 'highlightBlock', badge: '✦', label: '高亮块' };
       case 'table':
         return { id: 'table', badge: '田', label: '表格' };
+      case 'documentEmbed':
+      case 'databaseEmbed': {
+        const rawKind = node.attrs.contentKind;
+        const targetPath = String(node.attrs.targetPath ?? '');
+        const kind: ContentKind =
+          rawKind === 'document' ||
+          rawKind === 'markdown' ||
+          rawKind === 'database' ||
+          rawKind === 'canvas' ||
+          rawKind === 'mindmap'
+            ? rawKind
+            : (targetPath ? inferContentKindFromPath(targetPath) : null) ??
+              (node.type.name === 'databaseEmbed' ? 'database' : 'document');
+        return {
+          id: 'documentEmbed',
+          badge: <EmbedKindIcon kind={kind} className="h-3.5 w-3.5" />,
+          label: `嵌入${CONTENT_KIND_META[kind]?.shortLabel ?? '文档'}`,
+        };
+      }
       case 'horizontalRule':
         return { id: 'hr', badge: '—', label: '分割线' };
       default:
@@ -2388,32 +2621,10 @@ function navigateSlashMenuIndex(
       | 'taskList'
       | 'codeBlock'
       | 'blockquote'
-      | 'callout'
   ) => {
     if (!editor || !editor.isEditable) return;
     const info = getTopLevelBlockRange(idx);
     if (!info) return;
-    if (target === 'callout') {
-      if (info.node.type.name !== 'callout') {
-        const text = info.node.textContent;
-        editor
-          .chain()
-          .focus()
-          .deleteRange({ from: info.start, to: info.end })
-          .insertContentAt(info.start, {
-            type: 'callout',
-            attrs: { calloutType: 'note' },
-            content: [
-              text
-                ? { type: 'paragraph', content: [{ type: 'text', text }] }
-                : { type: 'paragraph' },
-            ],
-          })
-          .run();
-      }
-      closeBlockMenu();
-      return;
-    }
     focusTopLevelBlock(idx);
     const chain = editor.chain().focus();
     switch (target) {
@@ -2535,7 +2746,6 @@ function navigateSlashMenuIndex(
       | 'codeBlock'
       | 'table'
       | 'hr'
-      | 'callout'
       | 'highlightBlock'
   ) => {
     if (!editor || !editor.isEditable) return;
@@ -2575,13 +2785,6 @@ function navigateSlashMenuIndex(
         break;
       case 'hr':
         content = { type: 'horizontalRule' };
-        break;
-      case 'callout':
-        content = {
-          type: 'callout',
-          attrs: { calloutType: 'note' },
-          content: [{ type: 'paragraph' }],
-        };
         break;
       case 'highlightBlock':
         content = {
@@ -2927,7 +3130,17 @@ function navigateSlashMenuIndex(
 
   // 跟踪鼠标悬停的顶层块以定位左侧拖拽句柄
   const handleArticleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (!editor || !editor.isEditable || blockMenuOpen || draggingBlockIdxRef.current !== null) return;
+    if (
+      !editor ||
+      !editor.isEditable ||
+      blockMenuOpen ||
+      triggerPopup !== null ||
+      embedPickerOpen ||
+      ctxMenu !== null ||
+      draggingBlockIdxRef.current !== null
+    ) {
+      return;
+    }
     const proseDom = editor.view.dom;
     const hostRect = containerRef.current?.getBoundingClientRect();
     if (!hostRect) return;
@@ -3481,7 +3694,15 @@ function navigateSlashMenuIndex(
         ref={scrollViewportRef}
         className="sedge-scroll relative flex min-h-0 flex-1 flex-col overflow-y-auto"
         onMouseLeave={() => {
-          if (!blockMenuOpen && draggingBlockIdxRef.current === null) setHoveredBlock(null);
+          if (
+            !blockMenuOpen &&
+            triggerPopup === null &&
+            !embedPickerOpen &&
+            ctxMenu === null &&
+            draggingBlockIdxRef.current === null
+          ) {
+            setHoveredBlock(null);
+          }
         }}
       >
         {/* 文档封面横幅：顶部全宽铺满展示 */}
@@ -3642,6 +3863,7 @@ function navigateSlashMenuIndex(
                 }
               : undefined
           }
+          data-embedded={embedded ? 'true' : undefined}
           className="doc-theme-article sedge-rt-editor relative w-full"
         >
           {/* 点击或悬停左侧块图标时，对应右侧整块显示淡蓝色高亮遮罩 */}
@@ -3722,7 +3944,7 @@ function navigateSlashMenuIndex(
               { id: 'h5', label: 'H5', title: '五级标题' },
             ];
             const row2Items: Array<{
-              id: 'orderedList' | 'bulletList' | 'taskList' | 'codeBlock' | 'blockquote' | 'callout';
+              id: 'orderedList' | 'bulletList' | 'taskList' | 'codeBlock' | 'blockquote';
               title: string;
               icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
             }> = [
@@ -3731,7 +3953,6 @@ function navigateSlashMenuIndex(
               { id: 'taskList', title: '任务', icon: CheckSquare },
               { id: 'codeBlock', title: '代码块', icon: CodeBlockMenuIcon },
               { id: 'blockquote', title: '引用', icon: QuoteMenuIcon },
-              { id: 'callout', title: '提示框', icon: Info },
             ];
 
             return (
@@ -3776,7 +3997,7 @@ function navigateSlashMenuIndex(
                       : 'border-transparent text-[var(--fg-muted)] hover:border-[var(--border-subtle)] hover:bg-[var(--bg-elevated)] hover:text-[var(--fg-primary)]'
                   }`}
                 >
-                  <span className="min-w-[14px] text-center text-[11px] font-semibold leading-none text-[var(--doc-accent,var(--accent))]">
+                  <span className="flex min-w-[14px] items-center justify-center text-center text-[11px] font-semibold leading-none text-[var(--doc-accent,var(--accent))]">
                     {currentMeta.badge}
                   </span>
                   <GripVertical className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
@@ -4081,14 +4302,6 @@ function navigateSlashMenuIndex(
                           >
                             <HighlightBlockIcon className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                             高亮块
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => insertBlockBelow(hoveredBlock.index, 'callout')}
-                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
-                          >
-                            <Info className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                            提示框
                           </button>
                           <button
                             type="button"
@@ -4458,6 +4671,7 @@ function navigateSlashMenuIndex(
 
 
           {/* 添加图标 / 添加封面操作栏与标题输入区 */}
+          {!embedded && (
           <div ref={headerPickerRef} className="group/doc-header relative mb-3">
 
             {/* 标题上方快捷操作栏：添加图标 / 添加封面 / 文档属性（悬停标题区淡入，保持阅读画面纯净） */}
@@ -4826,6 +5040,7 @@ function navigateSlashMenuIndex(
               </div>
             )}
           </div>
+          )}
 
           {/* 编辑器正文内容 */}
           <EditorContent editor={editor} />
@@ -4925,11 +5140,6 @@ function navigateSlashMenuIndex(
                                     type="button"
                                     title={cmd.title}
                                     data-slash-active={isActive ? 'true' : undefined}
-                                    ref={
-                                      isActive
-                                        ? (el) => el?.scrollIntoView({ block: 'nearest' })
-                                        : undefined
-                                    }
                                     onMouseEnter={() => setSelectedIndex(flatIdx)}
                                     onMouseDown={(e) => {
                                       e.preventDefault();
@@ -4968,16 +5178,12 @@ function navigateSlashMenuIndex(
                               {commonItems.map(({ cmd, flatIdx }) => {
                                 const Icon = cmd.icon;
                                 const isColumns = cmd.id === 'columns';
+                                const isButton = cmd.id === 'button';
                                 return (
                                   <button
                                     key={cmd.id}
                                     type="button"
                                     data-slash-active={flatIdx === selectedIndex ? 'true' : undefined}
-                                    ref={
-                                      flatIdx === selectedIndex
-                                        ? (el) => el?.scrollIntoView({ block: 'nearest' })
-                                        : undefined
-                                    }
                                     onMouseEnter={(e) => {
                                       setSelectedIndex(flatIdx);
                                       if (isColumns) {
@@ -4985,12 +5191,24 @@ function navigateSlashMenuIndex(
                                         const popupEl = e.currentTarget.closest('[data-trigger-popup]');
                                         const pr = popupEl ? popupEl.getBoundingClientRect() : r;
                                         const fitsRight = pr.right + 196 <= window.innerWidth;
+                                        setSlashButtonMenu(null);
                                         setSlashColumnPicker({
                                           top: Math.max(8, Math.min(r.top - 10, window.innerHeight - 130)),
                                           left: fitsRight ? pr.right + 6 : Math.max(8, pr.left - 190),
                                         });
+                                      } else if (isButton) {
+                                        const r = e.currentTarget.getBoundingClientRect();
+                                        const popupEl = e.currentTarget.closest('[data-trigger-popup]');
+                                        const pr = popupEl ? popupEl.getBoundingClientRect() : r;
+                                        const fitsRight = pr.right + 172 <= window.innerWidth;
+                                        setSlashColumnPicker(null);
+                                        setSlashButtonMenu({
+                                          top: Math.max(8, Math.min(r.top - 6, window.innerHeight - 110)),
+                                          left: fitsRight ? pr.right + 6 : Math.max(8, pr.left - 166),
+                                        });
                                       } else {
                                         setSlashColumnPicker(null);
+                                        setSlashButtonMenu(null);
                                       }
                                     }}
                                     onMouseDown={(e) => {
@@ -5005,7 +5223,7 @@ function navigateSlashMenuIndex(
                                   >
                                     <Icon className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" strokeWidth={2.2} />
                                     <span className="flex-1 truncate">{cmd.title}</span>
-                                    {isColumns && (
+                                    {(isColumns || isButton) && (
                                       <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--fg-muted)]" />
                                     )}
                                   </button>
@@ -5085,6 +5303,51 @@ function navigateSlashMenuIndex(
                     .run();
                 }}
               />
+            </div>
+          )}
+
+          {triggerPopup && triggerPopup.kind === 'slash' && slashButtonMenu && (
+            <div
+              data-trigger-popup="true"
+              style={{
+                position: 'fixed',
+                top: `${slashButtonMenu.top}px`,
+                left: `${slashButtonMenu.left}px`,
+                zIndex: 60,
+              }}
+              onMouseDown={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+              }}
+              onMouseLeave={() => setSlashButtonMenu(null)}
+              className="w-40 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 font-[family-name:var(--font-ui)] text-sm text-[var(--fg-primary)] shadow-xl select-none"
+            >
+              <button
+                type="button"
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  const range = { from: triggerPopup.from, to: triggerPopup.to };
+                  openButtonDialog('link', range);
+                }}
+                className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+              >
+                <ExternalLink className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                打开超链接
+              </button>
+              <button
+                type="button"
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  const range = { from: triggerPopup.from, to: triggerPopup.to };
+                  openButtonDialog('duplicate', range);
+                }}
+                className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+              >
+                <Copy className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                创建副本
+              </button>
             </div>
           )}
 
@@ -5546,23 +5809,8 @@ function navigateSlashMenuIndex(
                           }}
                           className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
-                          <Sigma className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                          数学公式
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            closeCtxMenu();
-                            editor.chain().focus().insertContent({
-                              type: 'callout',
-                              attrs: { tone: 'note', title: '提示' },
-                              content: [{ type: 'paragraph' }],
-                            }).run();
-                          }}
-                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
-                        >
-                          <Info className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                          提示框
+                          <FormulaFxIcon className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                          公式
                         </button>
                         <button
                           type="button"
@@ -5570,14 +5818,14 @@ function navigateSlashMenuIndex(
                             closeCtxMenu();
                             editor.chain().focus().insertContent({
                               type: 'detailsBlock',
-                              attrs: { summary: '点击展开详情', open: true },
+                              attrs: { summary: '折叠列表', open: true },
                               content: [{ type: 'paragraph' }],
                             }).run();
                           }}
                           className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
-                          <ChevronRightSquare className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                          折叠块
+                          <ToggleListIcon className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                          折叠列表
                         </button>
                       </div>
                     )}
@@ -5820,10 +6068,365 @@ function navigateSlashMenuIndex(
               )}
             </div>
           )}
+
+          {/* 创建按钮浮层面板（参照截图样式，与斜杠菜单同一相对定位容器 containerRef） */}
+          {buttonDialog && (() => {
+            const submitButtonDialog = () => {
+              let nextUrl = '';
+              if (buttonDialog.buttonType === 'link') {
+                const normalized = normalizeLinkHref(buttonDialog.url);
+                if (!normalized) {
+                  setButtonDialog((prev) =>
+                    prev
+                      ? {
+                          ...prev,
+                          urlError: prev.url.trim() ? LINK_RULE_HINT : '请输入链接地址',
+                        }
+                      : prev
+                  );
+                  requestAnimationFrame(() => buttonUrlInputRef.current?.focus());
+                  return;
+                }
+                nextUrl = normalized;
+              }
+              const nextLabel =
+                buttonDialog.label.trim() ||
+                (buttonDialog.buttonType === 'duplicate' ? '创建副本' : '打开超链接');
+              const chain = editor.chain().focus();
+              if (buttonDialog.range) {
+                chain.deleteRange(buttonDialog.range);
+              }
+              chain
+                .insertContent({
+                  type: 'actionButton',
+                  attrs: {
+                    buttonType: buttonDialog.buttonType,
+                    label: nextLabel,
+                    color: buttonDialog.color,
+                    url: nextUrl,
+                  },
+                })
+                .run();
+              setButtonDialog(null);
+            };
+            const canSubmitButton =
+              buttonDialog.buttonType !== 'link' || normalizeLinkHref(buttonDialog.url) !== null;
+            return (
+              <div
+                ref={buttonDialogRef}
+                data-trigger-popup="true"
+                onMouseDown={(e) => e.stopPropagation()}
+                style={{
+                  top: `${buttonDialog.top}px`,
+                  left: `${buttonDialog.left}px`,
+                  ...(buttonDialog.placement === 'top' ? { transform: 'translateY(-100%)' } : {}),
+                }}
+                className="absolute z-[60] w-[272px] rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-3 font-[family-name:var(--font-ui)] text-[var(--fg-primary)] shadow-[var(--shadow-lg)]"
+              >
+                <div className="space-y-2.5">
+                  <label className="block space-y-1">
+                    <span className="block text-xs font-medium text-[var(--fg-secondary)]">按钮文字</span>
+                    <input
+                      ref={buttonLabelInputRef}
+                      type="text"
+                      value={buttonDialog.label}
+                      onChange={(e) =>
+                        setButtonDialog((prev) => (prev ? { ...prev, label: e.target.value } : prev))
+                      }
+                      onKeyDown={(e) => {
+                        if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                        if (e.key === 'Escape') {
+                          e.preventDefault();
+                          setButtonDialog(null);
+                        } else if (e.key === 'Enter') {
+                          e.preventDefault();
+                          submitButtonDialog();
+                        }
+                      }}
+                      placeholder={
+                        buttonDialog.buttonType === 'duplicate' ? '创建副本' : '打开超链接'
+                      }
+                      className="h-8 w-full rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 text-[12.5px] text-[var(--fg-primary)] outline-none placeholder:text-[var(--fg-muted)] focus:border-[var(--accent)]"
+                    />
+                  </label>
+
+                  <div className="space-y-1">
+                    <span className="block text-xs font-medium text-[var(--fg-secondary)]">按钮颜色</span>
+                    <div className="grid grid-cols-8 gap-1.5">
+                      {ACTION_BUTTON_COLORS.map((preset) => {
+                        const active = buttonDialog.color === preset.id;
+                        return (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            onClick={() =>
+                              setButtonDialog((prev) =>
+                                prev ? { ...prev, color: preset.id } : prev
+                              )
+                            }
+                            title={preset.label}
+                            aria-label={preset.label}
+                            style={{
+                              backgroundColor: preset.swatch,
+                              borderColor: active ? preset.activeRing : preset.swatchBorder,
+                            }}
+                            className={`h-6 w-6 rounded-md transition-transform cursor-pointer ${
+                              active ? 'border-2' : 'border hover:scale-105'
+                            }`}
+                          />
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1">
+                    <span className="block text-xs font-medium text-[var(--fg-secondary)]">执行操作</span>
+                    <div className="relative">
+                      <button
+                        type="button"
+                        onClick={() => setButtonTypeMenuOpen((v) => !v)}
+                        className={`flex h-8 w-full items-center justify-between rounded-lg border bg-[var(--bg-surface)] px-2.5 text-[12.5px] text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer ${
+                          buttonTypeMenuOpen ? 'border-[var(--accent)]' : 'border-[var(--border-default)]'
+                        }`}
+                      >
+                        <span>{buttonDialog.buttonType === 'duplicate' ? '创建副本' : '打开超链接'}</span>
+                        <ChevronDown
+                          className={`h-3.5 w-3.5 text-[var(--fg-muted)] transition-transform ${
+                            buttonTypeMenuOpen ? 'rotate-180' : ''
+                          }`}
+                        />
+                      </button>
+                      {buttonTypeMenuOpen && (
+                        <div className="absolute left-0 right-0 top-full z-50 mt-1 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1 shadow-[var(--shadow-lg)]">
+                          {(
+                            [
+                              { value: 'link', label: '打开超链接' },
+                              { value: 'duplicate', label: '创建副本' },
+                            ] as const
+                          ).map((opt) => {
+                            const selected = buttonDialog.buttonType === opt.value;
+                            return (
+                              <button
+                                key={opt.value}
+                                type="button"
+                                onClick={() => {
+                                  setButtonDialog((prev) => {
+                                    if (!prev) return prev;
+                                    const nextLabel =
+                                      prev.label === '打开超链接' ||
+                                      prev.label === '创建副本' ||
+                                      !prev.label.trim()
+                                        ? opt.label
+                                        : prev.label;
+                                    return { ...prev, buttonType: opt.value, label: nextLabel, urlError: null };
+                                  });
+                                  setButtonTypeMenuOpen(false);
+                                }}
+                                className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-[12.5px] transition-colors cursor-pointer ${
+                                  selected
+                                    ? 'bg-[var(--accent-soft)] font-medium text-[var(--fg-primary)]'
+                                    : 'text-[var(--fg-primary)] hover:bg-[var(--bg-hover)]'
+                                }`}
+                              >
+                                <span>{opt.label}</span>
+                                {selected && <Check className="h-3.5 w-3.5 text-[var(--accent)]" />}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {buttonDialog.buttonType === 'link' && (
+                    <label className="block space-y-1">
+                      <span className="block text-xs font-medium text-[var(--fg-secondary)]">超链接地址</span>
+                      <input
+                        ref={buttonUrlInputRef}
+                        type="text"
+                        value={buttonDialog.url}
+                        onChange={(e) =>
+                          setButtonDialog((prev) =>
+                            prev ? { ...prev, url: e.target.value, urlError: null } : prev
+                          )
+                        }
+                        onKeyDown={(e) => {
+                          if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                          if (e.key === 'Escape') {
+                            e.preventDefault();
+                            setButtonDialog(null);
+                          } else if (e.key === 'Enter') {
+                            e.preventDefault();
+                            submitButtonDialog();
+                          }
+                        }}
+                        placeholder="请输入链接地址"
+                        className={`h-8 w-full rounded-lg border bg-[var(--bg-surface)] px-2.5 text-[12.5px] text-[var(--fg-primary)] outline-none placeholder:text-[var(--fg-muted)] ${
+                          buttonDialog.urlError
+                            ? 'border-[var(--danger)] focus:border-[var(--danger)]'
+                            : 'border-[var(--border-default)] focus:border-[var(--accent)]'
+                        }`}
+                      />
+                      {buttonDialog.urlError && (
+                        <span className="block text-[11px] leading-snug text-[var(--danger)]">
+                          {buttonDialog.urlError}
+                        </span>
+                      )}
+                    </label>
+                  )}
+                </div>
+
+                <div className="mt-3 flex items-center justify-end gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setButtonDialog(null)}
+                    className="h-7 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-3 text-xs font-medium text-[var(--fg-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                  >
+                    取消
+                  </button>
+                  <button
+                    type="button"
+                    onClick={submitButtonDialog}
+                    className={`h-7 rounded-lg bg-[var(--accent)] px-3 text-xs font-medium text-[var(--accent-fg)] transition-opacity cursor-pointer ${
+                      canSubmitButton ? 'hover:opacity-90' : 'opacity-45 hover:opacity-60'
+                    }`}
+                  >
+                    确定
+                  </button>
+                </div>
+              </div>
+            );
+          })()}
+
+          {/* 嵌入文档选择面板（与斜杠菜单同一相对定位容器 containerRef） */}
+          {embedPickerOpen && (() => {
+            const kw = embedPickerQuery.trim().toLowerCase();
+            const allEmbeddable = linkSuggestions
+              .filter((s) => s.relativePath !== relativePath)
+              .slice()
+              .sort((a, b) => (b.updatedAtMs ?? 0) - (a.updatedAtMs ?? 0));
+            const matched = allEmbeddable.filter((s) => {
+              if (!kw) return true;
+              const kind: ContentKind = s.contentKind ?? inferContentKindFromPath(s.relativePath) ?? 'document';
+              const meta = CONTENT_KIND_META[kind];
+              return (
+                s.title.toLowerCase().includes(kw) ||
+                s.relativePath.toLowerCase().includes(kw) ||
+                (meta?.label.toLowerCase().includes(kw) ?? false) ||
+                (meta?.shortLabel.toLowerCase().includes(kw) ?? false)
+              );
+            });
+            const filtered = kw ? matched : matched.slice(0, 10);
+            const insertEmbedItem = (item: LinkSuggestionItem) => {
+              const kind: ContentKind = item.contentKind ?? inferContentKindFromPath(item.relativePath) ?? 'document';
+              editor
+                ?.chain()
+                .focus()
+                .insertContent({
+                  type: 'documentEmbed',
+                  attrs: {
+                    targetPath: item.relativePath,
+                    label: item.title,
+                    contentKind: kind,
+                    height: kind === 'canvas' || kind === 'mindmap' ? 420 : 380,
+                  },
+                })
+                .run();
+              setEmbedPickerOpen(false);
+            };
+            const getParentFolder = (relPath: string): string => {
+              const normalized = relPath.replace(/\\/g, '/');
+              const idx = normalized.lastIndexOf('/');
+              return idx > 0 ? normalized.slice(0, idx) : '';
+            };
+            return (
+              <>
+                <div
+                  className="fixed inset-0 z-[119]"
+                  onMouseDown={() => setEmbedPickerOpen(false)}
+                />
+                <div
+                  className="absolute z-[120] w-[300px] max-w-[calc(100%-24px)] overflow-hidden rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] font-[family-name:var(--font-ui)] shadow-[var(--shadow-lg)]"
+                  style={
+                    embedPickerPos
+                      ? {
+                          top: `${embedPickerPos.top}px`,
+                          left: `${embedPickerPos.left}px`,
+                          ...(embedPickerPos.placement === 'top'
+                            ? { transform: 'translateY(-100%)' }
+                            : {}),
+                        }
+                      : { top: '80px', left: '24px' }
+                  }
+                >
+                  <div className="flex items-center gap-2 border-b border-[var(--border-subtle)] px-3 py-2">
+                    <Search className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                    <input
+                      type="text"
+                      autoFocus
+                      value={embedPickerQuery}
+                      onChange={(e) => setEmbedPickerQuery(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape') {
+                          setEmbedPickerOpen(false);
+                        } else if (e.key === 'Enter' && filtered[0]) {
+                          e.preventDefault();
+                          insertEmbedItem(filtered[0]);
+                        }
+                      }}
+                      placeholder="搜索文档…"
+                      className="selectable-text min-w-0 flex-1 bg-transparent text-xs text-[var(--fg-primary)] outline-none placeholder:text-[var(--fg-muted)]"
+                    />
+                  </div>
+                  <div className="sedge-scroll max-h-64 space-y-0.5 overflow-y-auto p-1.5">
+                    {filtered.length === 0 ? (
+                      <div className="py-5 text-center text-xs text-[var(--fg-muted)]">
+                        {allEmbeddable.length > 0
+                          ? '未找到匹配的文档'
+                          : '当前知识库暂无可嵌入的其他文档'}
+                      </div>
+                    ) : (
+                      filtered.map((item) => {
+                        const kind: ContentKind = item.contentKind ?? inferContentKindFromPath(item.relativePath) ?? 'document';
+                        const meta = CONTENT_KIND_META[kind];
+                        const folderPath = getParentFolder(item.relativePath);
+                        return (
+                          <button
+                            key={item.relativePath}
+                            type="button"
+                            onClick={() => insertEmbedItem(item)}
+                            className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                          >
+                            <EmbedKindIcon
+                              kind={kind}
+                              className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]"
+                            />
+                            <div className="min-w-0 flex-1">
+                              <div className="truncate text-xs font-medium text-[var(--fg-primary)]">
+                                {item.title}
+                              </div>
+                              {folderPath ? (
+                                <div className="truncate text-[10.5px] text-[var(--fg-muted)]">
+                                  {folderPath}
+                                </div>
+                              ) : null}
+                            </div>
+                            <span className="shrink-0 rounded bg-[var(--bg-hover)] px-1.5 py-0.5 text-[10px] text-[var(--fg-muted)]">
+                              {meta?.shortLabel ?? '文档'}
+                            </span>
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+              </>
+            );
+          })()}
         </div>
 
         {/* 文档底部空白区域：点击即可快速在末尾新起一行并定位光标 */}
-        {editor.isEditable && (
+        {editor.isEditable && !embedded && (
           <div
             onMouseDown={(e) => {
               if (e.button !== 0) return;
@@ -5835,102 +6438,6 @@ function navigateSlashMenuIndex(
         )}
       </div>
 
-      {/* 数学公式输入弹窗：先输入并实时预览，确认后再插入正文 */}
-      {/* 嵌入数据库选择弹窗 */}
-      {dbPickerOpen && (
-        <div
-          className="fixed inset-0 z-[120] flex items-center justify-center bg-black/35 p-4 backdrop-blur-[2px]"
-          onMouseDown={(e) => {
-            if (e.target === e.currentTarget) setDbPickerOpen(false);
-          }}
-        >
-          <div className="w-full max-w-md overflow-hidden rounded-2xl border border-[var(--border-default)] bg-[var(--bg-elevated)] shadow-2xl">
-            <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-4 py-3">
-              <div className="flex items-center gap-2 text-sm font-semibold text-[var(--fg-primary)]">
-                <Database className="h-4 w-4 text-[var(--sidebar-icon)]" />
-                <span>嵌入数据库</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setDbPickerOpen(false)}
-                className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--fg-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <div className="p-3">
-              <div className="mb-2 flex items-center gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 focus-within:border-[var(--accent)]">
-                <Search className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
-                <input
-                  type="text"
-                  autoFocus
-                  value={dbPickerQuery}
-                  onChange={(e) => setDbPickerQuery(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Escape') setDbPickerOpen(false);
-                  }}
-                  placeholder="搜索数据库…"
-                  className="selectable-text min-w-0 flex-1 bg-transparent text-xs text-[var(--fg-primary)] outline-none placeholder:text-[var(--fg-muted)]"
-                />
-              </div>
-              <div className="sedge-scroll max-h-64 space-y-0.5 overflow-y-auto">
-                {(() => {
-                  const kw = dbPickerQuery.trim().toLowerCase();
-                  const dbs = linkSuggestions.filter(
-                    (s) =>
-                      s.contentKind === 'database' &&
-                      (!kw ||
-                        s.title.toLowerCase().includes(kw) ||
-                        s.relativePath.toLowerCase().includes(kw))
-                  );
-                  if (dbs.length === 0) {
-                    return (
-                      <div className="py-6 text-center text-xs text-[var(--fg-muted)]">
-                        {linkSuggestions.some((s) => s.contentKind === 'database')
-                          ? '未找到匹配的数据库'
-                          : '当前知识库暂无数据库，请先在左侧栏新建数据库'}
-                      </div>
-                    );
-                  }
-                  return dbs.map((db) => (
-                    <button
-                      key={db.relativePath}
-                      type="button"
-                      onClick={() => {
-                        editor
-                          ?.chain()
-                          .focus()
-                          .insertContent({
-                            type: 'databaseEmbed',
-                            attrs: {
-                              targetPath: db.relativePath,
-                              label: db.title,
-                              height: 380,
-                            },
-                          })
-                          .run();
-                        setDbPickerOpen(false);
-                      }}
-                      className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
-                    >
-                      <Database className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
-                      <div className="min-w-0 flex-1">
-                        <div className="truncate text-xs font-medium text-[var(--fg-primary)]">
-                          {db.title}
-                        </div>
-                        <div className="truncate text-[10.5px] text-[var(--fg-muted)]">
-                          {db.relativePath}
-                        </div>
-                      </div>
-                    </button>
-                  ));
-                })()}
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
       {mathDialogOpen && (
         <div
           className="fixed inset-0 z-[120] flex items-center justify-center bg-black/35 p-4 backdrop-blur-[2px]"
@@ -5941,8 +6448,8 @@ function navigateSlashMenuIndex(
           <div className="w-full max-w-lg rounded-2xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-4 font-[family-name:var(--font-ui)] text-[var(--fg-primary)] shadow-2xl">
             <div className="mb-3 flex items-center justify-between">
               <div className="flex items-center gap-2 text-sm font-semibold">
-                <Sigma className="h-4 w-4 text-[var(--accent)]" />
-                <span>插入数学公式（LaTeX）</span>
+                <FormulaFxIcon className="h-4 w-4 text-[var(--accent)]" />
+                <span>插入公式（LaTeX）</span>
               </div>
               <button
                 type="button"

@@ -11,29 +11,40 @@ import katex from 'katex';
 import DOMPurify from 'dompurify';
 import {
   AlertTriangle,
+  AppWindow,
+  Check,
   ChevronDown,
   ChevronRight,
+  Copy,
+  CreditCard,
   ExternalLink,
   FileText,
   Flame,
+  GitFork,
   Info,
   Lightbulb,
+  Link2,
   MessageSquareText,
   Palette,
+  Pencil,
   RefreshCw,
+  Shapes,
   Sparkles,
   Sigma,
-  Table2,
   Trash2,
 } from 'lucide-react';
+import { inferContentKindFromPath } from '@sedge/core';
+import { CONTENT_KIND_META, type ContentKind } from '@sedge/shared-types';
 import { DocEmojiView, EmojiPickerPopover } from '../EmojiPickerPopover';
 import { TEXT_COLORS } from '../color-picker-panel';
+import { LINK_RULE_HINT, normalizeLinkHref, openExternalUrl } from '../LinkHoverToolbar';
 import { RichDocColorSchemeContext } from './context';
 export { RichDocColorSchemeContext };
 export {
   SedgeImageNode,
   SedgeVideoNode,
   SedgeFileNode,
+  SedgeFileInlineNode,
   type SedgeImageNodeOptions,
   type SedgeVideoNodeOptions,
   type SedgeFileNodeOptions,
@@ -65,7 +76,9 @@ const BLOCK_ID_TYPES = [
   'sedgeVideo',
   'sedgeFile',
   'columns',
+  'documentEmbed',
   'databaseEmbed',
+  'actionButton',
   'table',
   'horizontalRule',
 ];
@@ -755,17 +768,18 @@ export const HighlightBlockNode = Node.create({
 });
 
 /* ============================================================================
-   2. Details 折叠详情块节点
+   2. Details 折叠列表节点
    ============================================================================ */
 function DetailsNodeView({ node, updateAttributes, editor }: NodeViewProps) {
   const attrOpen = Boolean(node.attrs.open ?? true);
   const [localReadOnlyOpen, setLocalReadOnlyOpen] = useState(attrOpen);
   const isOpen = editor.isEditable ? attrOpen : localReadOnlyOpen;
-  const summary = String(node.attrs.summary ?? '点击展开详情');
+  const summary = String(node.attrs.summary ?? '');
 
   return (
     <NodeViewWrapper
       className="sedge-rt-details"
+      data-open={isOpen ? 'true' : 'false'}
       data-block-id={node.attrs.blockId ?? undefined}
     >
       <div className="sedge-rt-details-header" contentEditable={false}>
@@ -778,22 +792,25 @@ function DetailsNodeView({ node, updateAttributes, editor }: NodeViewProps) {
               setLocalReadOnlyOpen((v) => !v);
             }
           }}
-          className="flex h-5 w-5 shrink-0 items-center justify-center rounded hover:bg-[var(--bg-hover)] cursor-pointer"
-          aria-label={isOpen ? '折叠详情块' : '展开详情块'}
+          className="sedge-rt-details-toggle"
+          aria-label={isOpen ? '折叠列表' : '展开列表'}
         >
-          {isOpen ? (
-            <ChevronDown className="h-3.5 w-3.5" />
-          ) : (
-            <ChevronRight className="h-3.5 w-3.5" />
-          )}
+          <svg
+            viewBox="0 0 12 12"
+            fill="currentColor"
+            aria-hidden="true"
+            className={`h-2.5 w-2.5 transition-transform duration-150 ${isOpen ? 'rotate-90' : ''}`}
+          >
+            <path d="M3.5 2L9.5 6L3.5 10Z" />
+          </svg>
         </button>
         <input
           type="text"
           value={summary}
           readOnly={!editor.isEditable}
           onChange={(e) => updateAttributes({ summary: e.target.value })}
-          placeholder="输入折叠标题…"
-          className="min-w-0 flex-1 bg-transparent text-[13.5px] font-medium outline-none"
+          placeholder="输入折叠列表标题…"
+          className="sedge-rt-details-title"
         />
       </div>
       <div className={isOpen ? 'sedge-rt-details-body' : 'hidden'}>
@@ -811,7 +828,7 @@ export const DetailsBlockNode = Node.create({
 
   addAttributes() {
     return {
-      summary: { default: '折叠详情标题' },
+      summary: { default: '折叠列表' },
       open: { default: true },
     };
   },
@@ -958,13 +975,72 @@ export interface DocRefNodeOptions {
   onOpenLink?: (targetPath: string) => void;
 }
 
-function DocRefNodeView({ node, extension }: NodeViewProps) {
+function DocRefNodeView({ node, editor, extension, getPos, deleteNode, selected }: NodeViewProps) {
   const targetPath = String(node.attrs.targetPath ?? '');
   const label = String(node.attrs.label ?? targetPath);
+  const contentKind = resolveEmbedContentKind(node.attrs.contentKind, targetPath);
+  const embedHeight = Number(node.attrs.embedHeight ?? 0) || (contentKind === 'canvas' || contentKind === 'mindmap' ? 420 : 380);
   const onOpenLink = (extension.options as DocRefNodeOptions).onOpenLink;
 
+  const [hovered, setHovered] = useState(false);
+  const hideTimerRef = useRef<number | null>(null);
+
+  const clearHideTimer = () => {
+    if (hideTimerRef.current !== null) {
+      window.clearTimeout(hideTimerRef.current);
+      hideTimerRef.current = null;
+    }
+  };
+
+  const handleMouseEnter = () => {
+    clearHideTimer();
+    setHovered(true);
+  };
+
+  const handleMouseLeave = () => {
+    clearHideTimer();
+    hideTimerRef.current = window.setTimeout(() => {
+      setHovered(false);
+    }, 180);
+  };
+
+  useEffect(() => {
+    return () => {
+      clearHideTimer();
+    };
+  }, []);
+
+  const showToolbar = Boolean(selected) || hovered;
+
+  const switchToEmbedBlock = (targetMode: 'preview' | 'card') => {
+    const pos = typeof getPos === 'function' ? getPos() : null;
+    if (typeof pos !== 'number') return;
+    editor
+      .chain()
+      .focus()
+      .insertContentAt(
+        { from: pos, to: pos + node.nodeSize },
+        {
+          type: 'documentEmbed',
+          attrs: {
+            targetPath,
+            label,
+            contentKind,
+            viewMode: targetMode,
+            height: embedHeight,
+          },
+        }
+      )
+      .run();
+  };
+
   return (
-    <NodeViewWrapper as="span" className="inline-block align-baseline">
+    <NodeViewWrapper
+      as="span"
+      onMouseEnter={handleMouseEnter}
+      onMouseLeave={handleMouseLeave}
+      className="relative inline-flex items-baseline align-baseline"
+    >
       <button
         type="button"
         contentEditable={false}
@@ -972,12 +1048,102 @@ function DocRefNodeView({ node, extension }: NodeViewProps) {
           e.preventDefault();
           onOpenLink?.(targetPath);
         }}
-        title={`打开工作空间文档：notes/${targetPath}`}
-        className="sedge-rt-docref"
+        title={`打开：${label}`}
+        className="inline-flex cursor-pointer items-center gap-2 rounded-md px-1.5 py-0.5 align-middle font-normal text-[var(--doc-accent,var(--accent))] transition-colors hover:bg-[var(--bg-hover)] hover:underline"
+        style={{
+          fontFamily: 'var(--doc-font-body, var(--font-ui))',
+          fontSize: 'var(--doc-font-size, 15px)',
+          lineHeight: 'inherit',
+        }}
       >
-        <FileText className="h-3 w-3 shrink-0 opacity-75" />
-        <span>{label}</span>
+        <EmbedKindIcon
+          kind={contentKind}
+          className="h-4 w-4 shrink-0 text-[var(--doc-accent,var(--accent))]"
+        />
+        <span className="truncate">{label}</span>
       </button>
+
+      {editor.isEditable && (
+        <span
+          contentEditable={false}
+          onMouseEnter={handleMouseEnter}
+          onMouseLeave={handleMouseLeave}
+          className={`absolute bottom-full left-0 z-40 pb-1.5 transition-opacity ${
+            showToolbar
+              ? 'opacity-100 pointer-events-auto'
+              : 'pointer-events-none opacity-0 focus-within:pointer-events-auto focus-within:opacity-100'
+          }`}
+        >
+        <span className="flex items-center gap-1 whitespace-nowrap rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 font-[family-name:var(--font-ui)] text-[var(--fg-primary)] shadow-[var(--shadow-lg)]">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              switchToEmbedBlock('preview');
+            }}
+            title="预览视图"
+            aria-label="预览视图"
+            className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)]"
+          >
+            <AppWindow className="h-[18px] w-[18px]" strokeWidth={1.75} />
+          </button>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              switchToEmbedBlock('card');
+            }}
+            title="卡片视图"
+            aria-label="卡片视图"
+            className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)]"
+          >
+            <CreditCard className="h-[18px] w-[18px]" strokeWidth={1.75} />
+          </button>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+            }}
+            title="链接视图"
+            aria-label="链接视图"
+            aria-pressed="true"
+            className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg bg-[var(--bg-hover)] text-[var(--fg-primary)] transition-colors"
+          >
+            <Link2 className="h-[18px] w-[18px]" strokeWidth={1.75} />
+          </button>
+          <span className="mx-1 h-5 w-px shrink-0 bg-[var(--border-subtle)]" />
+          <button
+            type="button"
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              onOpenLink?.(targetPath);
+            }}
+            title="在新标签页打开原文档"
+            aria-label="在新标签页打开原文档"
+            className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)]"
+          >
+            <ExternalLink className="h-[18px] w-[18px]" strokeWidth={1.75} />
+          </button>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              deleteNode();
+            }}
+            title="移除引用"
+            aria-label="移除引用"
+            className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-[var(--fg-primary)] transition-colors hover:bg-red-500/10 hover:text-red-500"
+          >
+            <Trash2 className="h-[18px] w-[18px]" strokeWidth={1.75} />
+          </button>
+        </span>
+        </span>
+      )}
     </NodeViewWrapper>
   );
 }
@@ -999,6 +1165,7 @@ export const DocRefNode = Node.create<DocRefNodeOptions>({
       targetPath: { default: '' },
       label: { default: '' },
       contentKind: { default: 'markdown' },
+      embedHeight: { default: 0 },
     };
   },
 
@@ -1016,10 +1183,20 @@ export const DocRefNode = Node.create<DocRefNodeOptions>({
 });
 
 /* ============================================================================
-   6. DatabaseEmbedNode 内嵌数据库块节点
+   6. DocumentEmbedNode 内嵌文档块节点（支持文档/Markdown/数据库/画板/导图）
    ============================================================================ */
-export interface DatabaseEmbedNodeOptions {
+export interface EmbeddedDocumentRenderParams {
+  targetPath: string;
+  label: string;
+  contentKind: ContentKind;
+  onOpenFull: () => void;
+  viewMode?: 'preview' | 'card';
+}
+
+export interface DocumentEmbedNodeOptions {
   onOpenLink?: (targetPath: string) => void;
+  renderEmbeddedDocument?: (params: EmbeddedDocumentRenderParams) => React.ReactNode;
+  /** 兼容旧版仅支持嵌入数据库的回调 */
   renderEmbeddedDatabase?: (params: {
     targetPath: string;
     label: string;
@@ -1027,79 +1204,440 @@ export interface DatabaseEmbedNodeOptions {
   }) => React.ReactNode;
 }
 
-function DatabaseEmbedNodeView({ node, extension, deleteNode }: NodeViewProps) {
+/** 兼容旧版类型名 */
+export type DatabaseEmbedNodeOptions = DocumentEmbedNodeOptions;
+
+export function EmbedKindIcon({ kind, className }: { kind: ContentKind; className?: string }) {
+  const cls = className ?? 'h-4 w-4 shrink-0 text-[var(--sidebar-icon)]';
+  switch (kind) {
+    case 'markdown':
+      return (
+        <svg
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth={1.75}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+          className={cls}
+        >
+          <path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z" />
+          <path d="M14 2v4a2 2 0 0 0 2 2h4" />
+          <path d="M7.25 17.5V12L9.4 15L11.55 12V17.5" strokeWidth={1.5} />
+          <path
+            d="M13.45 12H14.65C15.95 12 16.75 13.05 16.75 14.75C16.75 16.45 15.95 17.5 14.65 17.5H13.45V12Z"
+            strokeWidth={1.5}
+          />
+        </svg>
+      );
+    case 'database':
+      return (
+        <svg
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth={1.75}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+          className={cls}
+        >
+          <rect x="4" y="2" width="16" height="20" rx="2" />
+          <line x1="9.5" y1="8" x2="9.5" y2="22" />
+          <line x1="4" y1="8" x2="20" y2="8" />
+          <line x1="4" y1="15" x2="20" y2="15" />
+        </svg>
+      );
+    case 'canvas':
+      return (
+        <svg
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth={1.75}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+          className={cls}
+        >
+          <path d="M4 15.2V4a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v4.6" />
+          <path d="M5.4 19.6c1.4-2.2 2.9-2.2 3.7-.3.7 1.7 2 1.7 3-.1" strokeWidth={1.65} />
+          <path
+            d="M20.2 12.6 15.2 17.6 12.8 18.1 13.3 15.7 18.3 10.7a1.34 1.34 0 0 1 1.9 1.9Z"
+            fill="currentColor"
+            stroke="none"
+          />
+        </svg>
+      );
+    case 'mindmap':
+      return (
+        <svg
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth={1.75}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+          className={cls}
+        >
+          <rect x="4" y="2" width="16" height="20" rx="2" />
+          <path d="M7.2 12H8.8" strokeWidth={1.65} />
+          <path d="M8.8 12C9.6 9.3 10.7 8.2 12.2 8.2H16.6" strokeWidth={1.65} />
+          <path d="M8.8 12C9.6 14.7 10.7 15.8 12.2 15.8H16.6" strokeWidth={1.65} />
+          <path d="M12.2 12H16.6" strokeWidth={1.65} />
+        </svg>
+      );
+    case 'document':
+    default:
+      return (
+        <svg
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth={1.75}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+          className={cls}
+        >
+          <path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z" />
+          <path d="M14 2v4a2 2 0 0 0 2 2h4" />
+          <path d="M8 9h2" />
+          <path d="M8 13h8" />
+          <path d="M8 17h8" />
+        </svg>
+      );
+  }
+}
+
+function resolveEmbedContentKind(rawKind: unknown, targetPath: string): ContentKind {
+  if (
+    rawKind === 'document' ||
+    rawKind === 'markdown' ||
+    rawKind === 'database' ||
+    rawKind === 'canvas' ||
+    rawKind === 'mindmap'
+  ) {
+    return rawKind;
+  }
+  return (targetPath ? inferContentKindFromPath(targetPath) : null) ?? 'document';
+}
+
+type EmbedViewMode = 'preview' | 'card' | 'link';
+
+function resolveEmbedViewMode(raw: unknown): EmbedViewMode {
+  if (raw === 'card' || raw === 'link' || raw === 'preview') return raw;
+  return 'preview';
+}
+
+function DocumentEmbedNodeView({ node, editor, extension, getPos, deleteNode, updateAttributes, selected }: NodeViewProps) {
   const targetPath = String(node.attrs.targetPath ?? '');
-  const label = String(node.attrs.label ?? (targetPath.split('/').pop() || '数据库'));
-  const height = Number(node.attrs.height ?? 380);
-  const opts = extension.options as DatabaseEmbedNodeOptions;
+  const contentKind = resolveEmbedContentKind(node.attrs.contentKind, targetPath);
+  const kindMeta = CONTENT_KIND_META[contentKind];
+  const viewMode = resolveEmbedViewMode(node.attrs.viewMode);
+  const defaultHeight = contentKind === 'canvas' || contentKind === 'mindmap' ? 420 : 380;
+  const savedHeight = Number(node.attrs.height ?? defaultHeight);
+  const label = String(
+    node.attrs.label ?? (targetPath.split('/').pop() || kindMeta?.shortLabel || '文档')
+  );
+  const opts = extension.options as DocumentEmbedNodeOptions;
+
+  const [dragHeight, setDragHeight] = useState<number | null>(null);
+  const effectiveHeight = Math.max(220, Math.min(840, dragHeight ?? savedHeight));
 
   const handleOpenFull = () => {
     if (targetPath) opts.onOpenLink?.(targetPath);
   };
 
+  const convertToInlineLink = () => {
+    const pos = typeof getPos === 'function' ? getPos() : null;
+    if (typeof pos !== 'number') {
+      updateAttributes({ viewMode: 'link' });
+      return;
+    }
+    editor
+      .chain()
+      .focus()
+      .insertContentAt(
+        { from: pos, to: pos + node.nodeSize },
+        {
+          type: 'paragraph',
+          content: [
+            {
+              type: 'docRef',
+              attrs: {
+                targetPath,
+                label,
+                contentKind,
+                embedHeight: savedHeight,
+              },
+            },
+          ],
+        }
+      )
+      .run();
+  };
+
+  const handleResizeMouseDown = (e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const startY = e.clientY;
+    const startH = effectiveHeight;
+    let latestH = startH;
+
+    const onMove = (ev: MouseEvent) => {
+      latestH = Math.max(220, Math.min(840, Math.round(startH + (ev.clientY - startY))));
+      setDragHeight(latestH);
+    };
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+      setDragHeight(null);
+      if (latestH !== savedHeight) {
+        updateAttributes({ height: latestH });
+      }
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
+
+  const viewButtons: Array<{
+    id: EmbedViewMode;
+    title: string;
+    icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
+  }> = [
+    { id: 'preview', title: '预览视图', icon: AppWindow },
+    { id: 'card', title: '卡片视图', icon: CreditCard },
+    { id: 'link', title: '链接视图', icon: Link2 },
+  ];
+
+  const actionControls = (
+    <div
+      className={`flex shrink-0 items-center gap-0.5 transition-opacity ${
+        selected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 focus-within:opacity-100'
+      }`}
+    >
+      {viewButtons.map((btn) => {
+        const Icon = btn.icon;
+        const active = viewMode === btn.id;
+        return (
+          <button
+            key={btn.id}
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              if (active) return;
+              if (btn.id === 'link') {
+                convertToInlineLink();
+              } else {
+                updateAttributes({ viewMode: btn.id });
+              }
+            }}
+            title={btn.title}
+            aria-label={btn.title}
+            aria-pressed={active}
+            className={`flex h-6 w-6 items-center justify-center rounded-md transition-colors cursor-pointer ${
+              active
+                ? 'bg-[var(--bg-hover)] text-[var(--fg-primary)]'
+                : 'text-[var(--sidebar-icon)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
+            }`}
+          >
+            <Icon className="h-3.5 w-3.5" strokeWidth={1.75} />
+          </button>
+        );
+      })}
+      <div className="mx-1 h-3.5 w-px bg-[var(--border-subtle)]" />
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          handleOpenFull();
+        }}
+        title="在新标签页打开原文档"
+        aria-label="在新标签页打开原文档"
+        className="flex h-6 w-6 items-center justify-center rounded-md text-[var(--sidebar-icon)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
+      >
+        <ExternalLink className="h-3.5 w-3.5" strokeWidth={1.75} />
+      </button>
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          deleteNode();
+        }}
+        title="移除嵌入（不会删除原文档）"
+        aria-label="移除嵌入"
+        className="flex h-6 w-6 items-center justify-center rounded-md text-[var(--sidebar-icon)] transition-colors hover:bg-red-500/10 hover:text-red-500 cursor-pointer"
+      >
+        <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+      </button>
+    </div>
+  );
+
+  if (viewMode === 'link') {
+    return (
+      <NodeViewWrapper
+        as="div"
+        contentEditable={false}
+        className="group my-2 inline-flex max-w-full items-center gap-1.5"
+      >
+        <button
+          type="button"
+          onClick={handleOpenFull}
+          className="inline-flex min-w-0 cursor-pointer items-center gap-2 rounded-md px-1.5 py-0.5 text-left font-normal text-[var(--doc-accent,var(--accent))] transition-colors hover:bg-[var(--bg-hover)] hover:underline"
+          style={{
+            fontFamily: 'var(--doc-font-body, var(--font-ui))',
+            fontSize: 'var(--doc-font-size, 15px)',
+            lineHeight: 'inherit',
+          }}
+        >
+          <EmbedKindIcon
+            kind={contentKind}
+            className="h-4 w-4 shrink-0 text-[var(--doc-accent,var(--accent))]"
+          />
+          <span className="truncate">{label}</span>
+        </button>
+        {actionControls}
+      </NodeViewWrapper>
+    );
+  }
+
+  if (viewMode === 'card') {
+    const cardSnippet = opts.renderEmbeddedDocument
+      ? opts.renderEmbeddedDocument({
+          targetPath,
+          label,
+          contentKind,
+          onOpenFull: handleOpenFull,
+          viewMode: 'card',
+        })
+      : null;
+
+    return (
+      <NodeViewWrapper
+        as="div"
+        contentEditable={false}
+        onClick={handleOpenFull}
+        className="group my-3 flex w-fit min-w-[260px] max-w-[min(420px,100%)] items-center justify-between gap-4 rounded-lg border border-[var(--doc-border,var(--border-default))] bg-[var(--bg-surface)] px-3.5 py-2.5 transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-elevated)] cursor-pointer"
+      >
+        <div className="flex min-w-0 flex-col">
+          <div className="flex min-w-0 items-center gap-2">
+            <EmbedKindIcon
+              kind={contentKind}
+              className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]"
+            />
+            <span
+              className="truncate font-medium leading-snug text-[var(--fg-primary)]"
+              style={{
+                fontFamily: 'var(--doc-font-body, var(--font-ui))',
+                fontSize: 'var(--doc-font-size, 15px)',
+              }}
+            >
+              {label}
+            </span>
+            <span className="shrink-0 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-app)] px-1.5 py-0.5 text-[10.5px] leading-none text-[var(--fg-muted)]">
+              {kindMeta?.shortLabel ?? '文档'}
+            </span>
+          </div>
+          {cardSnippet ? (
+            <div className="mt-1 min-w-0 truncate pl-6 text-[12px] leading-snug text-[var(--fg-muted)] empty:hidden">
+              {cardSnippet}
+            </div>
+          ) : null}
+        </div>
+        {actionControls}
+      </NodeViewWrapper>
+    );
+  }
+
+  const renderedBody = opts.renderEmbeddedDocument
+    ? opts.renderEmbeddedDocument({
+        targetPath,
+        label,
+        contentKind,
+        onOpenFull: handleOpenFull,
+        viewMode: 'preview',
+      })
+    : contentKind === 'database' && opts.renderEmbeddedDatabase
+      ? opts.renderEmbeddedDatabase({
+          targetPath,
+          label,
+          onOpenFull: handleOpenFull,
+        })
+      : null;
+
   return (
     <NodeViewWrapper
       as="div"
       contentEditable={false}
-      className="my-4 overflow-hidden rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] shadow-xs"
+      className="group my-3.5 overflow-hidden rounded-lg border border-[var(--doc-border,var(--border-default))] bg-[var(--bg-surface)]"
     >
-      <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-app)]/70 px-3 py-1.5 text-xs">
-        <div className="flex min-w-0 items-center gap-1.5">
-          <Table2 className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
-          <span className="truncate font-medium text-[var(--fg-primary)]">{label}</span>
-          <span className="truncate text-[10.5px] text-[var(--fg-muted)]">{targetPath}</span>
-        </div>
-        <div className="flex shrink-0 items-center gap-1">
-          <button
-            type="button"
-            onClick={handleOpenFull}
-            title="在新标签页打开完整数据库"
-            className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
+      <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-1.5">
+        <div className="flex min-w-0 items-center gap-2">
+          <EmbedKindIcon
+            kind={contentKind}
+            className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]"
+          />
+          <span
+            className="truncate font-medium text-[var(--fg-primary)]"
+            style={{
+              fontFamily: 'var(--doc-font-body, var(--font-ui))',
+              fontSize: 'var(--doc-font-size, 15px)',
+            }}
           >
-            <ExternalLink className="h-3 w-3 text-[var(--sidebar-icon)]" />
-            打开
-          </button>
-          <button
-            type="button"
-            onClick={() => deleteNode()}
-            title="移除嵌入（不会删除原数据库文件）"
-            className="rounded-md p-1 text-[var(--fg-muted)] hover:bg-red-500/10 hover:text-red-500 cursor-pointer"
-          >
-            <Trash2 className="h-3 w-3" />
-          </button>
+            {label}
+          </span>
+          <span className="shrink-0 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-app)] px-1.5 py-0.5 text-[10.5px] leading-none text-[var(--fg-muted)]">
+            {kindMeta?.shortLabel ?? '文档'}
+          </span>
         </div>
+        {actionControls}
       </div>
 
       <div
-        className="relative flex w-full flex-col overflow-hidden"
-        style={{ height: `${Math.max(220, Math.min(720, height))}px` }}
+        className="relative flex w-full flex-col overflow-hidden bg-[var(--bg-surface)]"
+        style={{ height: `${effectiveHeight}px` }}
       >
-        {opts.renderEmbeddedDatabase ? (
-          opts.renderEmbeddedDatabase({
-            targetPath,
-            label,
-            onOpenFull: handleOpenFull,
-          })
-        ) : (
+        {renderedBody ?? (
           <div className="flex flex-1 flex-col items-center justify-center gap-2 text-xs text-[var(--fg-muted)]">
-            <Table2 className="h-6 w-6 opacity-50" />
-            <span>{label}</span>
+            <EmbedKindIcon kind={contentKind} className="h-6 w-6 opacity-50" />
+            <span
+              style={{
+                fontFamily: 'var(--doc-font-body, var(--font-ui))',
+                fontSize: 'var(--doc-font-size, 15px)',
+              }}
+            >
+              {label}
+            </span>
             <button
               type="button"
               onClick={handleOpenFull}
               className="rounded-md border border-[var(--border-subtle)] px-2.5 py-1 text-[11px] text-[var(--fg-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
             >
-              点击打开数据库
+              点击打开{kindMeta?.shortLabel ?? '文档'}
             </button>
           </div>
         )}
+      </div>
+
+      {/* 底部拖拽调节高度手柄 */}
+      <div
+        role="separator"
+        aria-orientation="horizontal"
+        title="拖拽调整嵌入窗口高度"
+        onMouseDown={handleResizeMouseDown}
+        className="group flex h-2 w-full cursor-ns-resize items-center justify-center border-t border-[var(--border-subtle)] bg-[var(--bg-elevated)] transition-colors hover:bg-[var(--bg-hover)]"
+      >
+        <div className="h-0.5 w-10 rounded-full bg-[var(--border-default)] transition-colors group-hover:bg-[var(--fg-muted)]" />
       </div>
     </NodeViewWrapper>
   );
 }
 
-export const DatabaseEmbedNode = Node.create<DatabaseEmbedNodeOptions>({
-  name: 'databaseEmbed',
+export const DocumentEmbedNode = Node.create<DocumentEmbedNodeOptions>({
+  name: 'documentEmbed',
   group: 'block',
   atom: true,
   draggable: true,
@@ -1107,6 +1645,7 @@ export const DatabaseEmbedNode = Node.create<DatabaseEmbedNodeOptions>({
   addOptions() {
     return {
       onOpenLink: undefined,
+      renderEmbeddedDocument: undefined,
       renderEmbeddedDatabase: undefined,
     };
   },
@@ -1115,6 +1654,46 @@ export const DatabaseEmbedNode = Node.create<DatabaseEmbedNodeOptions>({
     return {
       targetPath: { default: '' },
       label: { default: '' },
+      contentKind: { default: '' },
+      viewMode: { default: 'preview' },
+      height: { default: 380 },
+    };
+  },
+
+  parseHTML() {
+    return [{ tag: 'div[data-sedge-doc-embed]' }];
+  },
+
+  renderHTML({ HTMLAttributes }) {
+    return ['div', mergeAttributes(HTMLAttributes, { 'data-sedge-doc-embed': '' })];
+  },
+
+  addNodeView() {
+    return ReactNodeViewRenderer(DocumentEmbedNodeView);
+  },
+});
+
+/** 兼容旧版 .doc.json 中已保存的 databaseEmbed 节点 */
+export const DatabaseEmbedNode = Node.create<DocumentEmbedNodeOptions>({
+  name: 'databaseEmbed',
+  group: 'block',
+  atom: true,
+  draggable: true,
+
+  addOptions() {
+    return {
+      onOpenLink: undefined,
+      renderEmbeddedDocument: undefined,
+      renderEmbeddedDatabase: undefined,
+    };
+  },
+
+  addAttributes() {
+    return {
+      targetPath: { default: '' },
+      label: { default: '' },
+      contentKind: { default: 'database' },
+      viewMode: { default: 'preview' },
       height: { default: 380 },
     };
   },
@@ -1128,6 +1707,535 @@ export const DatabaseEmbedNode = Node.create<DatabaseEmbedNodeOptions>({
   },
 
   addNodeView() {
-    return ReactNodeViewRenderer(DatabaseEmbedNodeView);
+    return ReactNodeViewRenderer(DocumentEmbedNodeView);
+  },
+});
+
+/* ============================================================================
+   6. ActionButton 交互按钮块节点（打开超链接 / 创建副本）
+   ============================================================================ */
+export interface ActionButtonNodeOptions {
+  onDuplicateDocument?: () => void;
+}
+
+export type ActionButtonKind = 'link' | 'duplicate';
+export type ActionButtonColorId =
+  | 'red-soft'
+  | 'orange-soft'
+  | 'green-soft'
+  | 'cyan-soft'
+  | 'blue-soft'
+  | 'pink-soft'
+  | 'purple-soft'
+  | 'gray-soft'
+  | 'red'
+  | 'orange'
+  | 'green'
+  | 'cyan'
+  | 'blue'
+  | 'pink'
+  | 'purple'
+  | 'dark';
+
+export interface ActionButtonColorPreset {
+  readonly id: ActionButtonColorId;
+  readonly label: string;
+  readonly swatch: string;
+  readonly swatchBorder: string;
+  readonly activeRing: string;
+  readonly buttonStyle: React.CSSProperties;
+}
+
+export const ACTION_BUTTON_COLORS: readonly ActionButtonColorPreset[] = [
+  // Row 1: 8 浅色柔彩按钮
+  {
+    id: 'red-soft',
+    label: '浅红',
+    swatch: '#fde4e4',
+    swatchBorder: '#f7c5c5',
+    activeRing: '#ef4444',
+    buttonStyle: { backgroundColor: '#fde4e4', borderColor: '#f5bcbc', color: '#c82d2d' },
+  },
+  {
+    id: 'orange-soft',
+    label: '浅橙',
+    swatch: '#feebd6',
+    swatchBorder: '#f9d3ab',
+    activeRing: '#f97316',
+    buttonStyle: { backgroundColor: '#feebd6', borderColor: '#f7c998', color: '#c45508' },
+  },
+  {
+    id: 'green-soft',
+    label: '浅绿',
+    swatch: '#d7f7e7',
+    swatchBorder: '#aaeac9',
+    activeRing: '#10b981',
+    buttonStyle: { backgroundColor: '#d7f7e7', borderColor: '#9be4be', color: '#0c7c4d' },
+  },
+  {
+    id: 'cyan-soft',
+    label: '浅青',
+    swatch: '#d6f7fc',
+    swatchBorder: '#a8eaf4',
+    activeRing: '#06b6d4',
+    buttonStyle: { backgroundColor: '#d6f7fc', borderColor: '#97e3f0', color: '#0a7a91' },
+  },
+  {
+    id: 'blue-soft',
+    label: '浅蓝',
+    swatch: '#e3ecfd',
+    swatchBorder: '#b8cffb',
+    activeRing: '#2563eb',
+    buttonStyle: { backgroundColor: '#e3ecfd', borderColor: '#b0c9fb', color: '#1d56d8' },
+  },
+  {
+    id: 'pink-soft',
+    label: '浅粉',
+    swatch: '#fae1ee',
+    swatchBorder: '#f2bdd8',
+    activeRing: '#ec4899',
+    buttonStyle: { backgroundColor: '#fae1ee', borderColor: '#efb0d1', color: '#be2672' },
+  },
+  {
+    id: 'purple-soft',
+    label: '浅紫',
+    swatch: '#ebe6fd',
+    swatchBorder: '#d2c8fb',
+    activeRing: '#7c3aed',
+    buttonStyle: { backgroundColor: '#ebe6fd', borderColor: '#c9bdf9', color: '#5f35d4' },
+  },
+  {
+    id: 'gray-soft',
+    label: '浅灰',
+    swatch: '#efefef',
+    swatchBorder: '#d9dce1',
+    activeRing: '#4b5563',
+    buttonStyle: {
+      backgroundColor: 'var(--bg-muted)',
+      borderColor: 'var(--border-default)',
+      color: 'var(--fg-primary)',
+    },
+  },
+  // Row 2: 8 深色实心按钮
+  {
+    id: 'red',
+    label: '红色',
+    swatch: '#f52e31',
+    swatchBorder: '#f52e31',
+    activeRing: '#b91c1c',
+    buttonStyle: { backgroundColor: '#f52e31', borderColor: '#e22326', color: '#ffffff' },
+  },
+  {
+    id: 'orange',
+    label: '橙色',
+    swatch: '#fb6404',
+    swatchBorder: '#fb6404',
+    activeRing: '#c2410c',
+    buttonStyle: { backgroundColor: '#fb6404', borderColor: '#e65800', color: '#ffffff' },
+  },
+  {
+    id: 'green',
+    label: '绿色',
+    swatch: '#00a968',
+    swatchBorder: '#00a968',
+    activeRing: '#047857',
+    buttonStyle: { backgroundColor: '#00a968', borderColor: '#00935a', color: '#ffffff' },
+  },
+  {
+    id: 'cyan',
+    label: '青色',
+    swatch: '#00b1d2',
+    swatchBorder: '#00b1d2',
+    activeRing: '#0e7490',
+    buttonStyle: { backgroundColor: '#00b1d2', borderColor: '#009bb9', color: '#ffffff' },
+  },
+  {
+    id: 'blue',
+    label: '蓝色',
+    swatch: '#327cf6',
+    swatchBorder: '#327cf6',
+    activeRing: '#1d4ed8',
+    buttonStyle: { backgroundColor: '#327cf6', borderColor: '#256de4', color: '#ffffff' },
+  },
+  {
+    id: 'pink',
+    label: '粉色',
+    swatch: '#f02f8b',
+    swatchBorder: '#f02f8b',
+    activeRing: '#be185d',
+    buttonStyle: { backgroundColor: '#f02f8b', borderColor: '#db227b', color: '#ffffff' },
+  },
+  {
+    id: 'purple',
+    label: '紫色',
+    swatch: '#8b45f9',
+    swatchBorder: '#8b45f9',
+    activeRing: '#6d28d9',
+    buttonStyle: { backgroundColor: '#8b45f9', borderColor: '#7933e6', color: '#ffffff' },
+  },
+  {
+    id: 'dark',
+    label: '深灰',
+    swatch: '#2d3135',
+    swatchBorder: '#2d3135',
+    activeRing: '#111827',
+    buttonStyle: { backgroundColor: '#2d3135', borderColor: '#1f2326', color: '#ffffff' },
+  },
+];
+
+const LEGACY_BUTTON_COLOR_MAP: Record<string, ActionButtonColorId> = {
+  default: 'blue-soft',
+  amber: 'orange',
+  rose: 'red',
+};
+
+export function getActionButtonColorPreset(color: unknown): ActionButtonColorPreset {
+  const raw = String(color ?? 'blue-soft');
+  const key = LEGACY_BUTTON_COLOR_MAP[raw] ?? raw;
+  return (
+    ACTION_BUTTON_COLORS.find((item) => item.id === key) ??
+    ACTION_BUTTON_COLORS.find((item) => item.id === 'blue-soft')!
+  );
+}
+
+function normalizeActionUrl(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) return trimmed;
+  return `https://${trimmed}`;
+}
+
+function ActionButtonNodeView({ node, updateAttributes, editor, extension }: NodeViewProps) {
+  const opts = extension.options as ActionButtonNodeOptions;
+  const buttonType: ActionButtonKind = node.attrs.buttonType === 'duplicate' ? 'duplicate' : 'link';
+  const defaultLabel = buttonType === 'duplicate' ? '创建副本' : '打开超链接';
+  const label = String(node.attrs.label || defaultLabel);
+  const url = String(node.attrs.url ?? '');
+  const colorPreset = getActionButtonColorPreset(node.attrs.color);
+
+  const [configOpen, setConfigOpen] = useState(false);
+  const [typeMenuOpen, setTypeMenuOpen] = useState(false);
+  const [draftType, setDraftType] = useState<ActionButtonKind>(buttonType);
+  const [draftLabel, setDraftLabel] = useState(label);
+  const [draftColor, setDraftColor] = useState<ActionButtonColorId>(colorPreset.id);
+  const [draftUrl, setDraftUrl] = useState(url);
+  const [urlError, setUrlError] = useState<string | null>(null);
+  const [hint, setHint] = useState<string | null>(null);
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+  const urlInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!configOpen) {
+      setTypeMenuOpen(false);
+      return;
+    }
+    const onDown = (e: MouseEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as globalThis.Node)) {
+        setConfigOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setConfigOpen(false);
+    };
+    window.addEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [configOpen]);
+
+  useEffect(() => {
+    if (!hint) return;
+    const timer = window.setTimeout(() => setHint(null), 2200);
+    return () => window.clearTimeout(timer);
+  }, [hint]);
+
+  const openConfig = () => {
+    setDraftType(buttonType);
+    setDraftLabel(label);
+    setDraftColor(colorPreset.id);
+    setDraftUrl(url);
+    setUrlError(null);
+    setTypeMenuOpen(false);
+    setConfigOpen(true);
+    requestAnimationFrame(() => urlInputRef.current?.focus());
+  };
+
+  const saveConfig = () => {
+    let nextUrl = '';
+    if (draftType === 'link') {
+      const normalized = normalizeLinkHref(draftUrl);
+      if (!normalized) {
+        setUrlError(draftUrl.trim() ? LINK_RULE_HINT : '请输入链接地址');
+        requestAnimationFrame(() => urlInputRef.current?.focus());
+        return;
+      }
+      nextUrl = normalized;
+    }
+    const nextLabel = draftLabel.trim() || (draftType === 'duplicate' ? '创建副本' : '打开超链接');
+    updateAttributes({
+      buttonType: draftType,
+      label: nextLabel,
+      color: draftColor,
+      url: nextUrl,
+    });
+    setUrlError(null);
+    setConfigOpen(false);
+  };
+
+  const handlePrimaryClick = () => {
+    if (buttonType === 'link') {
+      const target = normalizeLinkHref(url);
+      if (!target) {
+        if (editor.isEditable) {
+          openConfig();
+        } else {
+          setHint('未设置链接');
+        }
+        return;
+      }
+      openExternalUrl(target);
+      return;
+    }
+    if (opts.onDuplicateDocument) {
+      opts.onDuplicateDocument();
+    } else {
+      setHint('暂未绑定副本操作');
+    }
+  };
+
+  return (
+    <NodeViewWrapper
+      className="my-2"
+      data-block-id={node.attrs.blockId ?? undefined}
+      contentEditable={false}
+    >
+      <div ref={wrapRef} className="group/action-btn relative inline-flex items-center gap-1.5">
+        <button
+          type="button"
+          onClick={handlePrimaryClick}
+          style={colorPreset.buttonStyle}
+          className="inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-[13px] font-medium shadow-xs transition-[filter] hover:brightness-95 cursor-pointer"
+          title={buttonType === 'link' && url ? normalizeActionUrl(url) : undefined}
+        >
+          {buttonType === 'duplicate' ? (
+            <Copy className="h-3.5 w-3.5 shrink-0 opacity-85" />
+          ) : (
+            <ExternalLink className="h-3.5 w-3.5 shrink-0 opacity-85" />
+          )}
+          <span>{label}</span>
+        </button>
+
+        {editor.isEditable && !configOpen && (
+          <div
+            onMouseDown={(e) => e.stopPropagation()}
+            className="pointer-events-none invisible absolute bottom-full left-1/2 z-30 -translate-x-1/2 pb-1.5 opacity-0 transition-opacity duration-150 group-hover/action-btn:pointer-events-auto group-hover/action-btn:visible group-hover/action-btn:opacity-100"
+          >
+            <div className="flex items-center gap-1 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 text-[var(--fg-primary)] shadow-[var(--shadow-lg)]">
+              <button
+                type="button"
+                onClick={openConfig}
+                title="编辑"
+                aria-label="编辑"
+                className="flex h-8 w-8 items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+              >
+                <Pencil className="h-[18px] w-[18px]" />
+              </button>
+            </div>
+          </div>
+        )}
+
+        {hint && (
+          <span className="text-[12px] text-[var(--fg-muted)]">{hint}</span>
+        )}
+
+        {configOpen && (
+          <div
+            onMouseDown={(e) => e.stopPropagation()}
+            className="absolute left-0 top-full z-40 mt-1.5 w-[272px] rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-3 font-[family-name:var(--font-ui)] text-[var(--fg-primary)] shadow-[var(--shadow-lg)]"
+          >
+            <div className="space-y-2.5">
+              <label className="block space-y-1">
+                <span className="block text-xs font-medium text-[var(--fg-secondary)]">按钮文字</span>
+                <input
+                  type="text"
+                  value={draftLabel}
+                  onChange={(e) => setDraftLabel(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') saveConfig();
+                  }}
+                  placeholder={draftType === 'duplicate' ? '创建副本' : '打开超链接'}
+                  className="h-8 w-full rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 text-[12.5px] text-[var(--fg-primary)] outline-none placeholder:text-[var(--fg-muted)] focus:border-[var(--accent)]"
+                />
+              </label>
+
+              <div className="space-y-1">
+                <span className="block text-xs font-medium text-[var(--fg-secondary)]">按钮颜色</span>
+                <div className="grid grid-cols-8 gap-1.5">
+                  {ACTION_BUTTON_COLORS.map((preset) => {
+                    const active = draftColor === preset.id;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() => setDraftColor(preset.id)}
+                        title={preset.label}
+                        aria-label={preset.label}
+                        style={{
+                          backgroundColor: preset.swatch,
+                          borderColor: active ? preset.activeRing : preset.swatchBorder,
+                        }}
+                        className={`h-6 w-6 rounded-md transition-transform cursor-pointer ${
+                          active ? 'border-2' : 'border hover:scale-105'
+                        }`}
+                      />
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <span className="block text-xs font-medium text-[var(--fg-secondary)]">执行操作</span>
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => setTypeMenuOpen((v) => !v)}
+                    className={`flex h-8 w-full items-center justify-between rounded-lg border bg-[var(--bg-surface)] px-2.5 text-[12.5px] text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer ${
+                      typeMenuOpen ? 'border-[var(--accent)]' : 'border-[var(--border-default)]'
+                    }`}
+                  >
+                    <span>{draftType === 'duplicate' ? '创建副本' : '打开超链接'}</span>
+                    <ChevronDown
+                      className={`h-3.5 w-3.5 text-[var(--fg-muted)] transition-transform ${
+                        typeMenuOpen ? 'rotate-180' : ''
+                      }`}
+                    />
+                  </button>
+                  {typeMenuOpen && (
+                    <div className="absolute left-0 right-0 top-full z-50 mt-1 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1 shadow-[var(--shadow-lg)]">
+                      {(
+                        [
+                          { value: 'link', label: '打开超链接' },
+                          { value: 'duplicate', label: '创建副本' },
+                        ] as const
+                      ).map((opt) => {
+                        const selected = draftType === opt.value;
+                        return (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            onClick={() => {
+                              setDraftType(opt.value);
+                              setUrlError(null);
+                              if (draftLabel === '打开超链接' || draftLabel === '创建副本' || !draftLabel.trim()) {
+                                setDraftLabel(opt.label);
+                              }
+                              setTypeMenuOpen(false);
+                            }}
+                            className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-[12.5px] transition-colors cursor-pointer ${
+                              selected
+                                ? 'bg-[var(--accent-soft)] font-medium text-[var(--fg-primary)]'
+                                : 'text-[var(--fg-primary)] hover:bg-[var(--bg-hover)]'
+                            }`}
+                          >
+                            <span>{opt.label}</span>
+                            {selected && <Check className="h-3.5 w-3.5 text-[var(--accent)]" />}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {draftType === 'link' && (
+                <label className="block space-y-1">
+                  <span className="block text-xs font-medium text-[var(--fg-secondary)]">超链接地址</span>
+                  <input
+                    ref={urlInputRef}
+                    type="text"
+                    value={draftUrl}
+                    onChange={(e) => {
+                      setDraftUrl(e.target.value);
+                      if (urlError) setUrlError(null);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') saveConfig();
+                    }}
+                    placeholder="请输入链接地址"
+                    className={`h-8 w-full rounded-lg border bg-[var(--bg-surface)] px-2.5 text-[12.5px] text-[var(--fg-primary)] outline-none placeholder:text-[var(--fg-muted)] ${
+                      urlError
+                        ? 'border-[var(--danger)] focus:border-[var(--danger)]'
+                        : 'border-[var(--border-default)] focus:border-[var(--accent)]'
+                    }`}
+                  />
+                  {urlError && (
+                    <span className="block text-[11px] leading-snug text-[var(--danger)]">
+                      {urlError}
+                    </span>
+                  )}
+                </label>
+              )}
+            </div>
+
+            <div className="mt-3 flex items-center justify-end gap-1.5">
+              <button
+                type="button"
+                onClick={() => setConfigOpen(false)}
+                className="h-7 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-3 text-xs font-medium text-[var(--fg-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                onClick={saveConfig}
+                className={`h-7 rounded-lg bg-[var(--accent)] px-3 text-xs font-medium text-[var(--accent-fg)] transition-opacity cursor-pointer ${
+                  draftType === 'link' && !normalizeLinkHref(draftUrl)
+                    ? 'opacity-45 hover:opacity-60'
+                    : 'hover:opacity-90'
+                }`}
+              >
+                确定
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    </NodeViewWrapper>
+  );
+}
+
+export const ActionButtonNode = Node.create<ActionButtonNodeOptions>({
+  name: 'actionButton',
+  group: 'block',
+  atom: true,
+  draggable: true,
+
+  addOptions() {
+    return {
+      onDuplicateDocument: undefined,
+    };
+  },
+
+  addAttributes() {
+    return {
+      buttonType: { default: 'link' },
+      label: { default: '打开超链接' },
+      color: { default: 'blue-soft' },
+      url: { default: '' },
+    };
+  },
+
+  parseHTML() {
+    return [{ tag: 'div[data-sedge-action-button]' }];
+  },
+
+  renderHTML({ HTMLAttributes }) {
+    return ['div', mergeAttributes(HTMLAttributes, { 'data-sedge-action-button': '' })];
+  },
+
+  addNodeView() {
+    return ReactNodeViewRenderer(ActionButtonNodeView);
   },
 });

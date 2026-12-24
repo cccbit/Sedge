@@ -38,7 +38,7 @@ import {
   resolveDocumentTheme,
   stripContentExtension,
 } from '@sedge/core';
-import type { ContentKind, WorkspaceNode } from '@sedge/shared-types';
+import { CONTENT_KIND_META, type ContentKind, type LinkSuggestionItem, type WorkspaceNode } from '@sedge/shared-types';
 import {
   Button,
   EditorErrorBoundary,
@@ -86,29 +86,232 @@ const LazyDatabaseEditor = lazy(() =>
   import('@sedge/module-database').then((m) => ({ default: m.DatabaseEditor }))
 );
 
-interface EmbeddedDatabaseFrameProps {
+const MAX_EMBED_DEPTH = 3;
+
+interface EmbeddedDocumentFrameProps {
   readonly rootPath: string | null;
   readonly targetPath: string;
+  readonly contentKind?: ContentKind;
   readonly colorScheme: 'light' | 'dark';
-  readonly linkSuggestions: readonly {
-    readonly relativePath: string;
-    readonly title: string;
-    readonly contentKind?: string;
-  }[];
+  readonly appColorScheme: 'light' | 'dark';
+  readonly preferredLinkFormat: 'relative-markdown' | 'wikilink';
+  readonly linkSuggestions: LinkSuggestionItem[];
+  readonly ancestorPaths: readonly string[];
   readonly onOpenLink: (path: string) => void;
+  readonly onUploadAsset: (file: {
+    fileName: string;
+    mimeType: string;
+    bytesBase64: string;
+  }) => Promise<string>;
   readonly resolveAssetUrl: (assetSubPath: string) => Promise<string | null>;
   readonly onOpenAssetPicker?: (onSelect: (assetSubPath: string, fileName: string) => void) => void;
 }
 
-const EmbeddedDatabaseFrame: React.FC<EmbeddedDatabaseFrameProps> = ({
+function collectTipTapText(node: unknown, out: string[]): void {
+  if (!node || typeof node !== 'object') return;
+  if (out.join(' ').length > 160) return;
+  const obj = node as Record<string, unknown>;
+  if (typeof obj.text === 'string' && obj.text.trim()) {
+    out.push(obj.text.trim());
+  }
+  if (Array.isArray(obj.content)) {
+    for (const child of obj.content) {
+      collectTipTapText(child, out);
+      if (out.join(' ').length > 160) break;
+    }
+  }
+}
+
+function stripMarkdownToLine(raw: string): string {
+  const withoutFm = raw.replace(/^---\s*\r?\n[\s\S]*?\r?\n---\s*(?:\r?\n|$)/, '');
+  const lines = withoutFm
+    .split(/\r?\n/)
+    .map((line) =>
+      line
+        .replace(/```[\s\S]*?```/g, ' ')
+        .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
+        .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+        .replace(/^[#>*\-+]+\s+/, '')
+        .replace(/^\d+\.\s+/, '')
+        .replace(/[`*_~]/g, '')
+        .replace(/\s+/g, ' ')
+        .trim()
+    )
+    .filter((line) => line && !line.startsWith('```') && !line.startsWith('|'));
+  return lines.join(' ').slice(0, 140).trim();
+}
+
+function extractEmbeddedSnippet(rawContent: string, kind: ContentKind): string {
+  const trimmed = rawContent.trim();
+  if (!trimmed) return '';
+  if (kind === 'markdown') {
+    return stripMarkdownToLine(trimmed);
+  }
+  try {
+    const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+    if (kind === 'document') {
+      const parts: string[] = [];
+      const docRoot = parsed.body ?? parsed.doc ?? parsed;
+      collectTipTapText(docRoot, parts);
+      return parts.join(' ').replace(/\s+/g, ' ').slice(0, 140).trim();
+    }
+    if (kind === 'database') {
+      const schema = parsed.schema as
+        | {
+            columns?: Array<{
+              id?: string;
+              type?: string;
+              options?: Array<{ id?: string; label?: string }>;
+            }>;
+          }
+        | undefined;
+      const columns = Array.isArray(schema?.columns) ? schema.columns : [];
+      const records = Array.isArray(parsed.records)
+        ? parsed.records
+        : Array.isArray(parsed.rows)
+          ? parsed.rows
+          : [];
+      const texts: string[] = [];
+      const pushValue = (
+        v: unknown,
+        col?: { type?: string; options?: Array<{ id?: string; label?: string }> }
+      ) => {
+        if (typeof v === 'string') {
+          const s = v.trim().replace(/\s+/g, ' ');
+          if (!s) return;
+          if (col?.options?.length) {
+            const opt = col.options.find((o) => o.id === s);
+            if (opt?.label?.trim()) {
+              texts.push(opt.label.trim());
+              return;
+            }
+          }
+          texts.push(s);
+        } else if (typeof v === 'number' && Number.isFinite(v)) {
+          texts.push(String(v));
+        } else if (Array.isArray(v)) {
+          for (const item of v) {
+            pushValue(item, col);
+            if (texts.join(' · ').length > 140) break;
+          }
+        }
+      };
+      for (const row of records) {
+        if (!row || typeof row !== 'object') continue;
+        const r = row as Record<string, unknown>;
+        const cells = (r.values ?? r.cells ?? {}) as Record<string, unknown>;
+        if (columns.length > 0) {
+          for (const col of columns) {
+            if (!col.id) continue;
+            if (col.type === 'checkbox' || col.type === 'attachment') continue;
+            pushValue(cells[col.id], col);
+            if (texts.join(' · ').length > 140) break;
+          }
+        } else {
+          for (const v of Object.values(cells)) {
+            pushValue(v);
+            if (texts.join(' · ').length > 140) break;
+          }
+        }
+        if (texts.join(' · ').length > 140) break;
+      }
+      return texts.join(' · ').slice(0, 140).trim();
+    }
+    if (kind === 'mindmap') {
+      const labels: string[] = [];
+      const walk = (n: unknown) => {
+        if (!n || typeof n !== 'object' || labels.length >= 6) return;
+        const o = n as Record<string, unknown>;
+        const txt = o.text ?? o.label ?? o.title;
+        if (typeof txt === 'string' && txt.trim()) labels.push(txt.trim());
+        const kids = o.children ?? o.nodes;
+        if (Array.isArray(kids)) {
+          for (const k of kids) walk(k);
+        }
+      };
+      walk(parsed.root ?? parsed.data ?? parsed);
+      return labels.join(' · ').slice(0, 140).trim();
+    }
+    if (kind === 'canvas') {
+      const elements = parsed.elements;
+      const texts: string[] = [];
+      if (elements && typeof elements === 'object') {
+        const list = Array.isArray(elements) ? elements : Object.values(elements);
+        for (const el of list) {
+          if (!el || typeof el !== 'object') continue;
+          const o = el as Record<string, unknown>;
+          const txt = o.text ?? o.label ?? o.title;
+          if (typeof txt === 'string' && txt.trim()) {
+            texts.push(txt.trim().replace(/\s+/g, ' '));
+            if (texts.join(' · ').length > 140) break;
+          }
+        }
+      }
+      return texts.join(' · ').slice(0, 140).trim();
+    }
+  } catch {
+    if (kind === 'document') {
+      return stripMarkdownToLine(trimmed);
+    }
+  }
+  return '';
+}
+
+const EmbeddedDocumentSnippet: React.FC<{
+  readonly rootPath: string | null;
+  readonly targetPath: string;
+  readonly contentKind: ContentKind;
+}> = ({ rootPath, targetPath, contentKind }) => {
+  const openContent = useWorkspaceStore((s) => s.documentContents[targetPath]);
+  const [diskContent, setDiskContent] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (openContent !== undefined || !rootPath || !targetPath) return;
+    let active = true;
+    void getPlatformAdapter()
+      .readDocumentText(rootPath, targetPath)
+      .then((text) => {
+        if (active) setDiskContent(text);
+      })
+      .catch(() => {
+        if (active) setDiskContent('');
+      });
+    return () => {
+      active = false;
+    };
+  }, [openContent, rootPath, targetPath]);
+
+  const raw = openContent !== undefined ? openContent : diskContent;
+  const snippet = useMemo(() => {
+    if (raw === null) return '';
+    return extractEmbeddedSnippet(raw, contentKind);
+  }, [raw, contentKind]);
+
+  if (!snippet) {
+    return null;
+  }
+  return <span>{snippet}</span>;
+};
+
+const EmbeddedDocumentFrame: React.FC<EmbeddedDocumentFrameProps> = ({
   rootPath,
   targetPath,
+  contentKind,
   colorScheme,
+  appColorScheme,
+  preferredLinkFormat,
   linkSuggestions,
+  ancestorPaths,
   onOpenLink,
+  onUploadAsset,
   resolveAssetUrl,
   onOpenAssetPicker,
 }) => {
+  const resolvedKind: ContentKind = contentKind ?? inferContentKindFromPath(targetPath) ?? 'document';
+  const kindLabel = CONTENT_KIND_META[resolvedKind]?.shortLabel ?? '文档';
+  const isCycle = ancestorPaths.includes(targetPath);
+  const isTooDeep = ancestorPaths.length >= MAX_EMBED_DEPTH;
+
   const openContent = useWorkspaceStore((s) => s.documentContents[targetPath]);
   const openRevision = useWorkspaceStore((s) => s.contentRevisions[targetPath] ?? 0);
   const updateDocumentDraft = useWorkspaceStore((s) => s.updateDocumentDraft);
@@ -118,8 +321,9 @@ const EmbeddedDatabaseFrame: React.FC<EmbeddedDatabaseFrameProps> = ({
   const saveTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
-    if (openContent !== undefined || !rootPath || !targetPath) return;
+    if (isCycle || isTooDeep || openContent !== undefined || !rootPath || !targetPath) return;
     let active = true;
+    setDiskContent(null);
     setLoadError(null);
     void getPlatformAdapter()
       .readDocumentText(rootPath, targetPath)
@@ -127,12 +331,12 @@ const EmbeddedDatabaseFrame: React.FC<EmbeddedDatabaseFrameProps> = ({
         if (active) setDiskContent(text);
       })
       .catch((err) => {
-        if (active) setLoadError(`加载数据库失败：${String(err)}`);
+        if (active) setLoadError(`加载${kindLabel}失败：${String(err)}`);
       });
     return () => {
       active = false;
     };
-  }, [openContent, rootPath, targetPath]);
+  }, [isCycle, isTooDeep, kindLabel, openContent, rootPath, targetPath]);
 
   useEffect(() => {
     return () => {
@@ -143,22 +347,52 @@ const EmbeddedDatabaseFrame: React.FC<EmbeddedDatabaseFrameProps> = ({
   const effectiveContent = openContent !== undefined ? openContent : diskContent;
 
   const handleChange = useCallback(
-    (nextJson: string) => {
+    (nextContent: string) => {
       if (openContent !== undefined) {
-        updateDocumentDraft(targetPath, nextJson);
+        updateDocumentDraft(targetPath, nextContent);
         return;
       }
-      setDiskContent(nextJson);
+      setDiskContent(nextContent);
       if (!rootPath) return;
       if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current);
       saveTimerRef.current = window.setTimeout(() => {
         void getPlatformAdapter()
-          .writeDocumentText(rootPath, targetPath, nextJson)
-          .catch((err) => toast.error(`保存内嵌数据库失败：${String(err)}`));
+          .writeDocumentText(rootPath, targetPath, nextContent)
+          .catch((err) => toast.error(`保存内嵌${kindLabel}失败：${String(err)}`));
       }, 400);
     },
-    [openContent, rootPath, targetPath, updateDocumentDraft]
+    [kindLabel, openContent, rootPath, targetPath, updateDocumentDraft]
   );
+
+  if (isCycle) {
+    return (
+      <div className="flex flex-1 flex-col items-center justify-center gap-2 p-4 text-xs text-[var(--fg-muted)]">
+        <span>检测到循环嵌套，无法在此处递归显示「{targetPath}」</span>
+        <button
+          type="button"
+          onClick={() => onOpenLink(targetPath)}
+          className="rounded-md border border-[var(--border-subtle)] px-2.5 py-1 text-[11px] text-[var(--fg-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+        >
+          打开原文档
+        </button>
+      </div>
+    );
+  }
+
+  if (isTooDeep) {
+    return (
+      <div className="flex flex-1 flex-col items-center justify-center gap-2 p-4 text-xs text-[var(--fg-muted)]">
+        <span>已达到最大嵌套层级（{MAX_EMBED_DEPTH} 层），请点击打开查看完整内容</span>
+        <button
+          type="button"
+          onClick={() => onOpenLink(targetPath)}
+          className="rounded-md border border-[var(--border-subtle)] px-2.5 py-1 text-[11px] text-[var(--fg-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+        >
+          打开原文档
+        </button>
+      </div>
+    );
+  }
 
   if (loadError) {
     return (
@@ -170,44 +404,143 @@ const EmbeddedDatabaseFrame: React.FC<EmbeddedDatabaseFrameProps> = ({
   if (effectiveContent === null) {
     return (
       <div className="flex flex-1 items-center justify-center p-4 text-xs text-[var(--fg-muted)]">
-        正在加载数据库…
+        正在加载{kindLabel}…
       </div>
     );
   }
 
+  const docTitle = stripContentExtension(targetPath.split('/').pop() ?? targetPath);
+  const nextAncestors = [...ancestorPaths, targetPath];
+  const handleRevealAsset =
+    isTauriRuntime() && rootPath
+      ? (subPath: string) => {
+          void revealNodeInExplorer(rootPath, `.assets/${subPath}`).catch((err) =>
+            toast.error(`打开附件位置失败：${String(err)}`)
+          );
+        }
+      : undefined;
+  const handleOpenAsset =
+    isTauriRuntime() && rootPath
+      ? (subPath: string) => {
+          void openAssetWithDefaultApp(rootPath, `.assets/${subPath}`).catch((err) =>
+            toast.error(`使用系统程序打开失败：${String(err)}`)
+          );
+        }
+      : undefined;
+
   return (
-    <Suspense fallback={<div className="flex-1" />}>
-      <LazyDatabaseEditor
-        relativePath={targetPath}
-        showDatabaseHeader={document.documentElement.dataset.showDatabaseHeader === 'true'}
-        rawContent={effectiveContent}
-        contentRevision={openRevision}
-        colorScheme={colorScheme}
-        linkSuggestions={linkSuggestions}
-        onChange={handleChange}
-        onOpenLink={onOpenLink}
-        resolveAssetUrl={resolveAssetUrl}
-        onRevealAsset={
-          isTauriRuntime() && rootPath
-            ? (subPath) => {
-                void revealNodeInExplorer(rootPath, `.assets/${subPath}`).catch((err) =>
-                  toast.error(`打开附件位置失败：${String(err)}`)
-                );
+    <EditorErrorBoundary resetKey={`${targetPath}:${openRevision}`}>
+      <Suspense fallback={<div className="flex-1" />}>
+        {resolvedKind === 'database' ? (
+          <LazyDatabaseEditor
+            relativePath={targetPath}
+            showDatabaseHeader={document.documentElement.dataset.showDatabaseHeader === 'true'}
+            compactToolbar
+            rawContent={effectiveContent}
+            contentRevision={openRevision}
+            colorScheme={appColorScheme}
+            linkSuggestions={linkSuggestions}
+            onChange={handleChange}
+            onOpenLink={onOpenLink}
+            resolveAssetUrl={resolveAssetUrl}
+            onRevealAsset={handleRevealAsset}
+            onOpenAssetPicker={onOpenAssetPicker}
+          />
+        ) : resolvedKind === 'canvas' ? (
+          <LazyCanvasEditor
+            relativePath={targetPath}
+            rawContent={effectiveContent}
+            contentRevision={openRevision}
+            colorScheme={appColorScheme}
+            linkSuggestions={linkSuggestions}
+            onChange={handleChange}
+            onOpenLink={onOpenLink}
+            onUploadAsset={onUploadAsset}
+            resolveAssetUrl={resolveAssetUrl}
+            onOpenAssetPicker={onOpenAssetPicker}
+          />
+        ) : resolvedKind === 'mindmap' ? (
+          <LazyMindmapEditor
+            relativePath={targetPath}
+            rawContent={effectiveContent}
+            contentRevision={openRevision}
+            colorScheme={appColorScheme}
+            linkSuggestions={linkSuggestions}
+            onChange={handleChange}
+            onOpenLink={onOpenLink}
+          />
+        ) : resolvedKind === 'markdown' ? (
+          <div className="sedge-scroll flex min-h-0 flex-1 flex-col overflow-y-auto">
+            <LazyMarkdownEditor
+              relativePath={targetPath}
+              documentTitle={docTitle}
+              content={effectiveContent}
+              contentRevision={openRevision}
+              colorScheme={colorScheme}
+              preferredLinkFormat={preferredLinkFormat}
+              linkSuggestions={linkSuggestions}
+              onChange={handleChange}
+              onOpenLink={onOpenLink}
+              onUploadAsset={onUploadAsset}
+              resolveAssetUrl={resolveAssetUrl}
+              onOpenAssetPicker={onOpenAssetPicker}
+              embedded
+              titleStyleOverride="hidden"
+              pageWidthOverride="full"
+            />
+          </div>
+        ) : (
+          <div className="sedge-scroll flex min-h-0 flex-1 flex-col overflow-y-auto">
+            <LazyRichDocumentEditor
+              relativePath={targetPath}
+              documentTitle={docTitle}
+              rawContent={effectiveContent}
+              contentRevision={openRevision}
+              colorScheme={colorScheme}
+              linkSuggestions={linkSuggestions}
+              onChange={handleChange}
+              onOpenLink={onOpenLink}
+              onUploadAsset={onUploadAsset}
+              resolveAssetUrl={resolveAssetUrl}
+              onRevealAsset={handleRevealAsset}
+              onOpenAsset={handleOpenAsset}
+              onOpenAssetPicker={onOpenAssetPicker}
+              embedded
+              titleStyleOverride="hidden"
+              pageWidthOverride="full"
+              renderEmbeddedDocument={({
+                targetPath: nestedPath,
+                contentKind: nestedKind,
+                viewMode: nestedViewMode,
+              }) =>
+                nestedViewMode === 'card' ? (
+                  <EmbeddedDocumentSnippet
+                    rootPath={rootPath}
+                    targetPath={nestedPath}
+                    contentKind={nestedKind}
+                  />
+                ) : (
+                  <EmbeddedDocumentFrame
+                    rootPath={rootPath}
+                    targetPath={nestedPath}
+                    contentKind={nestedKind}
+                    colorScheme={colorScheme}
+                    appColorScheme={appColorScheme}
+                    preferredLinkFormat={preferredLinkFormat}
+                    linkSuggestions={linkSuggestions}
+                    ancestorPaths={nextAncestors}
+                    onOpenLink={onOpenLink}
+                    onUploadAsset={onUploadAsset}
+                    resolveAssetUrl={resolveAssetUrl}
+                    onOpenAssetPicker={onOpenAssetPicker}
+                  />
+                )
               }
-            : undefined
-        }
-        onOpenAsset={
-          isTauriRuntime() && rootPath
-            ? (subPath) => {
-                void openAssetWithDefaultApp(rootPath, `.assets/${subPath}`).catch((err) =>
-                  toast.error(`使用系统程序打开失败：${String(err)}`)
-                );
-              }
-            : undefined
-        }
-        onOpenAssetPicker={onOpenAssetPicker}
-      />
-    </Suspense>
+            />
+          </div>
+        )}
+      </Suspense>
+    </EditorErrorBoundary>
   );
 };
 
@@ -1212,17 +1545,34 @@ export function StageViewer({
                       : undefined
                   }
                   onOpenAssetPicker={onOpenAssetPicker}
-                  renderEmbeddedDatabase={({ targetPath: dbPath }) => (
-                    <EmbeddedDatabaseFrame
-                      rootPath={rootPath}
-                      targetPath={dbPath}
-                      colorScheme={resolvedTheme.effectiveColorScheme}
-                      linkSuggestions={linkSuggestions}
-                      onOpenLink={handleOpenLink}
-                      resolveAssetUrl={resolveAssetUrl}
-                      onOpenAssetPicker={onOpenAssetPicker}
-                    />
-                  )}
+                  renderEmbeddedDocument={({
+                    targetPath: embedPath,
+                    contentKind: embedKind,
+                    viewMode: embedViewMode,
+                  }) =>
+                    embedViewMode === 'card' ? (
+                      <EmbeddedDocumentSnippet
+                        rootPath={rootPath}
+                        targetPath={embedPath}
+                        contentKind={embedKind}
+                      />
+                    ) : (
+                      <EmbeddedDocumentFrame
+                        rootPath={rootPath}
+                        targetPath={embedPath}
+                        contentKind={embedKind}
+                        colorScheme={resolvedTheme.effectiveColorScheme}
+                        appColorScheme={resolvedAppColorScheme}
+                        preferredLinkFormat={config?.preferredLinkFormat ?? 'relative-markdown'}
+                        linkSuggestions={linkSuggestions}
+                        ancestorPaths={[relativePath]}
+                        onOpenLink={handleOpenLink}
+                        onUploadAsset={uploadAsset}
+                        resolveAssetUrl={resolveAssetUrl}
+                        onOpenAssetPicker={onOpenAssetPicker}
+                      />
+                    )
+                  }
                   onRequestConvertToMarkdown={(json) => void handleRequestConvertDocToMd(json)}
                   onOutlineAnchorChange={setOutlineAnchorTop}
                   createdAtMs={currentNode?.createdAtMs}
@@ -1302,15 +1652,6 @@ export function StageViewer({
                   ? (subPath) => {
                       void revealNodeInExplorer(rootPath, `.assets/${subPath}`).catch((err) =>
                         toast.error(`打开附件位置失败：${String(err)}`)
-                      );
-                    }
-                  : undefined
-              }
-              onOpenAsset={
-                isTauriRuntime() && rootPath
-                  ? (subPath) => {
-                      void openAssetWithDefaultApp(rootPath, `.assets/${subPath}`).catch((err) =>
-                        toast.error(`使用系统程序打开失败：${String(err)}`)
                       );
                     }
                   : undefined

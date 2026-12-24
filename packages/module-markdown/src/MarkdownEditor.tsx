@@ -113,6 +113,8 @@ export interface MarkdownEditorProps {
   readonly findReplaceRequest?: { mode: 'find' | 'replace'; token: number } | null;
   /** 外部请求插入本地视频或文件 */
   readonly insertMediaRequest?: { kind: 'video' | 'file'; token: number } | null;
+  /** 是否作为内嵌文档渲染（隐藏标题/日期/属性并收紧间距） */
+  readonly embedded?: boolean;
 }
 
 interface ContextMenuState {
@@ -266,6 +268,7 @@ export function MarkdownEditor({
   titleStyleOverride,
   findReplaceRequest,
   insertMediaRequest,
+  embedded = false,
 }: MarkdownEditorProps) {
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<{ current: number; total: number; fileName: string } | null>(null);
@@ -1787,6 +1790,7 @@ export function MarkdownEditor({
           ref={scrollViewportRef}
           className="sedge-scroll flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden"
         >
+          {!embedded && (
           <div className="shrink-0 px-[var(--doc-padding-x,2.5rem)] pt-6">
             <div
               ref={titleRowRef}
@@ -1906,9 +1910,10 @@ export function MarkdownEditor({
               </div>
             )}
           </div>
+          )}
           <div
             ref={editorHostRef}
-            className="sedge-cm-host is-live-mode flex-1 min-w-0"
+            className={`sedge-cm-host is-live-mode flex-1 min-w-0${embedded ? ' is-embedded' : ''}`}
           />
         </div>
 

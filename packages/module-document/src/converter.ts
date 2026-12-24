@@ -412,6 +412,11 @@ export function richDocumentToMarkdownWithReport(
           const stem = stripContentExtension(targetPath);
           return label && label !== stem ? `[[${stem}|${label}]]` : `[[${stem}]]`;
         }
+        if (node.type === 'sedgeFileInline') {
+          const assetPath = String(node.attrs?.assetPath ?? '');
+          const fileName = String(node.attrs?.fileName ?? '') || assetPath.split('/').pop() || '附件';
+          return `[📎 ${fileName}](${assetPath})`;
+        }
         if (node.type !== 'text') return '';
         let out = node.text ?? '';
         for (const mark of node.marks ?? []) {
@@ -567,6 +572,14 @@ export function richDocumentToMarkdownWithReport(
           const colCount = rows[0]?.content?.length ?? 1;
           const divider = `| ${new Array(colCount).fill('---').join(' | ')} |`;
           blocks.push([mdRows[0], divider, ...mdRows.slice(1)].join('\n'));
+          break;
+        }
+        case 'documentEmbed':
+        case 'databaseEmbed': {
+          const targetPath = String(node.attrs?.targetPath ?? '');
+          const label = String(node.attrs?.label ?? targetPath);
+          const stem = stripContentExtension(targetPath);
+          blocks.push(label && label !== stem ? `![[${stem}|${label}]]` : `![[${stem}]]`);
           break;
         }
         case 'horizontalRule': {

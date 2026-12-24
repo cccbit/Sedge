@@ -3,8 +3,6 @@ import {
   FileText,
   Folder,
   FolderOpen,
-  GitFork,
-  Shapes,
 } from 'lucide-react';
 import type { ContentKind } from '@sedge/shared-types';
 import { cn } from '../primitives/cn';
@@ -64,6 +62,55 @@ function DatabaseIcon({ className }: { className?: string }) {
   );
 }
 
+function CanvasIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.75}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={className}
+    >
+      {/* 基于方案 A 圆角竖框 x=4..20, y=2..22，右下与左下开口留给画笔与笔迹 */}
+      <path d="M4 15.2V4a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v4.6" />
+      {/* 左下波浪笔迹 */}
+      <path d="M5.4 19.6c1.4-2.2 2.9-2.2 3.7-.3.7 1.7 2 1.7 3-.1" strokeWidth={1.65} />
+      {/* 右下斜向圆润画笔 */}
+      <path
+        d="M20.2 12.6 15.2 17.6 12.8 18.1 13.3 15.7 18.3 10.7a1.34 1.34 0 0 1 1.9 1.9Z"
+        fill="currentColor"
+        stroke="none"
+      />
+    </svg>
+  );
+}
+
+function MindmapIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.75}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={className}
+    >
+      {/* 方案 A：与数据库一致的圆角竖框 x=4..20, y=2..22 */}
+      <rect x="4" y="2" width="16" height="20" rx="2" />
+      {/* 内部：左短柄 → 上下弧形分支 + 中间独立横线 */}
+      <path d="M7.2 12H8.8" strokeWidth={1.65} />
+      <path d="M8.8 12C9.6 9.3 10.7 8.2 12.2 8.2H16.6" strokeWidth={1.65} />
+      <path d="M8.8 12C9.6 14.7 10.7 15.8 12.2 15.8H16.6" strokeWidth={1.65} />
+      <path d="M12.2 12H16.6" strokeWidth={1.65} />
+    </svg>
+  );
+}
+
 export function ContentKindIcon({
   kind,
   className,
@@ -80,9 +127,9 @@ export function ContentKindIcon({
     case 'database':
       return <DatabaseIcon className={cls} />;
     case 'canvas':
-      return <Shapes className={cls} strokeWidth={1.75} />;
+      return <CanvasIcon className={cls} />;
     case 'mindmap':
-      return <GitFork className={cls} strokeWidth={1.75} />;
+      return <MindmapIcon className={cls} />;
   }
 }
 

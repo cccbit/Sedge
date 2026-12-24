@@ -8,10 +8,18 @@
   padding-left: max(var(--doc-padding-x, 3rem), 3.75rem);
 }
 
+.doc-theme-article.sedge-rt-editor[data-embedded="true"] {
+  padding: 0.75rem 1.25rem 0.75rem 2.25rem;
+}
+
 .sedge-rt-editor .ProseMirror {
   outline: none;
   min-height: 360px;
   caret-color: var(--doc-fg, var(--fg-primary));
+}
+
+.sedge-rt-editor[data-embedded="true"] .ProseMirror {
+  min-height: 120px;
 }
 
 .sedge-rt-editor .ProseMirror p.is-editor-empty:first-child,
@@ -326,28 +334,71 @@
   margin-bottom: 0 !important;
 }
 
-/* 折叠详情块 */
+/* 折叠列表 */
 .sedge-rt-details {
-  margin: 1em 0;
-  border-radius: 9px;
-  border: 1px solid var(--border-subtle);
-  background: color-mix(in srgb, var(--bg-muted) 42%, transparent);
-  overflow: hidden;
+  margin: 0.45em 0;
+  border: none;
+  background: transparent;
 }
 
 .sedge-rt-details-header {
   display: flex;
   align-items: center;
-  gap: 0.4em;
-  padding: 0.55em 0.8em;
+  gap: 0.3em;
+  padding: 0.15em 0;
+}
+
+.sedge-rt-details-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.35rem;
+  height: 1.35rem;
+  flex-shrink: 0;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--fg-muted);
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.sedge-rt-details-toggle:hover {
+  background: var(--bg-hover);
+  color: var(--fg-primary);
+}
+
+.sedge-rt-details-title {
+  min-width: 0;
+  flex: 1 1 auto;
+  border: none;
+  background: transparent;
+  color: var(--fg-primary);
+  font-size: inherit;
+  font-weight: 500;
+  line-height: 1.5;
+  outline: none;
+}
+
+.sedge-rt-details-title::placeholder {
+  color: var(--fg-muted);
+  font-weight: 400;
 }
 
 .sedge-rt-details-body {
-  padding: 0.2em 1em 0.8em 2.1em;
-  border-top: 1px solid var(--border-subtle);
+  margin: 0.15em 0 0.2em 0.65rem;
+  padding: 0.1em 0 0.1em 0.95rem;
+  border-left: 1px solid color-mix(in srgb, var(--border-subtle) 80%, transparent);
 }
-.sedge-rt-details-body p:last-child {
-  margin-bottom: 0;
+
+:root .doc-theme-article.sedge-rt-editor .sedge-rt-details-body > p:first-child,
+.sedge-rt-details-body > p:first-child {
+  margin-top: 0 !important;
+}
+
+:root .doc-theme-article.sedge-rt-editor .sedge-rt-details-body > p:last-child,
+.sedge-rt-details-body > p:last-child {
+  margin-bottom: 0 !important;
 }
 
 /* 数学公式块 */
@@ -482,6 +533,18 @@
 .sedge-rt-editor table th {
   position: relative;
   min-width: 72px;
+  vertical-align: middle;
+}
+
+.sedge-rt-editor table td > p,
+.sedge-rt-editor table th > p {
+  margin-top: 0 !important;
+  margin-bottom: 0 !important;
+}
+
+.sedge-rt-editor table td > p + p,
+.sedge-rt-editor table th > p + p {
+  margin-top: 0.35em !important;
 }
 
 .sedge-rt-editor .column-resize-handle {

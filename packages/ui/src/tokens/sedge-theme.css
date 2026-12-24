@@ -346,6 +346,17 @@ textarea,
   margin-bottom: var(--sedge-doc-paragraph-spacing) !important;
 }
 
+:root[data-doc-paragraph-spacing] .doc-theme-article td > p,
+:root[data-doc-paragraph-spacing] .doc-theme-article th > p {
+  margin-top: 0 !important;
+  margin-bottom: 0 !important;
+}
+
+:root[data-doc-paragraph-spacing] .doc-theme-article td > p + p,
+:root[data-doc-paragraph-spacing] .doc-theme-article th > p + p {
+  margin-top: 0.35em !important;
+}
+
 :root[data-doc-paragraph-spacing] .doc-theme-article li {
   margin-bottom: var(--sedge-doc-list-spacing, 4px) !important;
 }
@@ -609,8 +620,9 @@ textarea,
 .doc-theme-article th,
 .doc-theme-article td {
   border: 1px solid var(--doc-table-border);
-  padding: 0.55em 0.8em;
+  padding: 0.4em 0.7em;
   text-align: left;
+  vertical-align: middle;
 }
 
 .doc-theme-article th {

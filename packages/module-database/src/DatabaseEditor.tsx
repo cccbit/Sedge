@@ -144,6 +144,8 @@ export interface DatabaseEditorProps {
   readonly documentTitle?: string;
   readonly onRenameTitle?: (nextTitle: string) => void;
   readonly showDatabaseHeader?: boolean;
+  /** 紧凑工具栏模式（如嵌入预览时仅显示图标，隐藏按钮文字） */
+  readonly compactToolbar?: boolean;
   readonly rawContent: string;
   readonly contentRevision: number;
   readonly colorScheme: 'light' | 'dark';
@@ -302,6 +304,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
   documentTitle,
   onRenameTitle,
   showDatabaseHeader = false,
+  compactToolbar = false,
   rawContent,
   contentRevision,
   linkSuggestions = [],
@@ -2665,11 +2668,15 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
           {!readOnlyReason && (
             <button
               type="button"
+              title="添加记录"
+              aria-label="添加记录"
               onClick={() => handleAddRecord(undefined, true)}
-              className="mr-1.5 inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-sm font-medium text-[var(--accent)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+              className={`inline-flex h-8 shrink-0 items-center justify-center rounded-lg text-sm font-medium text-[var(--accent)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer ${
+                compactToolbar ? 'w-8' : 'mr-1.5 gap-1.5 px-2.5'
+              }`}
             >
               <Plus className="h-3.5 w-3.5" />
-              <span>添加记录</span>
+              {!compactToolbar && <span>添加记录</span>}
             </button>
           )}
 
@@ -2686,88 +2693,119 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                     ? '日期字段'
                     : '画册设置'
               }
+              aria-label={
+                activeView.type === 'kanban'
+                  ? '分组设置'
+                  : activeView.type === 'calendar'
+                    ? '日期字段'
+                    : '画册设置'
+              }
               onClick={() =>
                 setOpenToolbarPanel((p) => (p === 'view-settings' ? null : 'view-settings'))
               }
-              className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-sm transition-colors cursor-pointer ${
+              className={`inline-flex h-8 items-center justify-center rounded-lg text-sm transition-colors cursor-pointer ${
+                compactToolbar ? 'w-8' : 'gap-1.5 px-2'
+              } ${
                 openToolbarPanel === 'view-settings'
                   ? 'bg-[var(--bg-active)] font-medium text-[var(--fg-primary)]'
                   : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
               }`}
             >
               <Settings2 className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-              <span>
-                {activeView.type === 'kanban'
-                  ? '分组'
-                  : activeView.type === 'calendar'
-                    ? '日期'
-                    : '画册'}
-              </span>
+              {!compactToolbar && (
+                <span>
+                  {activeView.type === 'kanban'
+                    ? '分组'
+                    : activeView.type === 'calendar'
+                      ? '日期'
+                      : '画册'}
+                </span>
+              )}
             </button>
           )}
 
           <button
             ref={filterAnchorRef}
             type="button"
+            title={filterCount > 0 ? `筛选 (${filterCount})` : '筛选'}
+            aria-label="筛选"
             onClick={() => setOpenToolbarPanel((p) => (p === 'filter' ? null : 'filter'))}
-            className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-sm transition-colors cursor-pointer ${
+            className={`inline-flex h-8 items-center justify-center rounded-lg text-sm transition-colors cursor-pointer ${
+              compactToolbar ? 'w-8' : 'gap-1.5 px-2'
+            } ${
               filterCount > 0 || openToolbarPanel === 'filter'
                 ? 'bg-[var(--accent-soft)] font-medium text-[var(--accent)]'
                 : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
             }`}
           >
             <Filter className={`h-3.5 w-3.5 ${filterCount > 0 || openToolbarPanel === 'filter' ? 'text-[var(--accent)]' : 'text-[var(--sidebar-icon)]'}`} />
-            <span>筛选{filterCount > 0 ? ` ${filterCount}` : ''}</span>
+            {!compactToolbar && <span>筛选{filterCount > 0 ? ` ${filterCount}` : ''}</span>}
           </button>
 
           <button
             ref={sortAnchorRef}
             type="button"
+            title={sortCount > 0 ? `排序 (${sortCount})` : '排序'}
+            aria-label="排序"
             onClick={() => setOpenToolbarPanel((p) => (p === 'sort' ? null : 'sort'))}
-            className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-sm transition-colors cursor-pointer ${
+            className={`inline-flex h-8 items-center justify-center rounded-lg text-sm transition-colors cursor-pointer ${
+              compactToolbar ? 'w-8' : 'gap-1.5 px-2'
+            } ${
               sortCount > 0 || openToolbarPanel === 'sort'
                 ? 'bg-[var(--accent-soft)] font-medium text-[var(--accent)]'
                 : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
             }`}
           >
             <ArrowUpDown className={`h-3.5 w-3.5 ${sortCount > 0 || openToolbarPanel === 'sort' ? 'text-[var(--accent)]' : 'text-[var(--sidebar-icon)]'}`} />
-            <span>排序{sortCount > 0 ? ` ${sortCount}` : ''}</span>
+            {!compactToolbar && <span>排序{sortCount > 0 ? ` ${sortCount}` : ''}</span>}
           </button>
 
           <button
             ref={groupAnchorRef}
             type="button"
+            title={groupCount > 0 ? `分组 (${groupCount})` : '分组'}
+            aria-label="分组"
             onClick={() => setOpenToolbarPanel((p) => (p === 'group' ? null : 'group'))}
-            className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-sm transition-colors cursor-pointer ${
+            className={`inline-flex h-8 items-center justify-center rounded-lg text-sm transition-colors cursor-pointer ${
+              compactToolbar ? 'w-8' : 'gap-1.5 px-2'
+            } ${
               groupCount > 0 || openToolbarPanel === 'group'
                 ? 'bg-[var(--accent-soft)] font-medium text-[var(--accent)]'
                 : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
             }`}
           >
             <List className={`h-3.5 w-3.5 ${groupCount > 0 || openToolbarPanel === 'group' ? 'text-[var(--accent)]' : 'text-[var(--sidebar-icon)]'}`} />
-            <span>分组{groupCount > 0 ? ` ${groupCount}` : ''}</span>
+            {!compactToolbar && <span>分组{groupCount > 0 ? ` ${groupCount}` : ''}</span>}
           </button>
 
           <button
             ref={fieldsAnchorRef}
             type="button"
+            title="字段"
+            aria-label="字段"
             onClick={() => setOpenToolbarPanel((p) => (p === 'fields' ? null : 'fields'))}
-            className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-sm transition-colors cursor-pointer ${
+            className={`inline-flex h-8 items-center justify-center rounded-lg text-sm transition-colors cursor-pointer ${
+              compactToolbar ? 'w-8' : 'gap-1.5 px-2'
+            } ${
               openToolbarPanel === 'fields'
                 ? 'bg-[var(--bg-active)] font-medium text-[var(--fg-primary)]'
                 : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
             }`}
           >
             <Settings className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-            <span>字段</span>
+            {!compactToolbar && <span>字段</span>}
           </button>
 
           {activeView.type === 'table' && (
             <button
               ref={rowHeightAnchorRef}
               type="button"
+              title="行高"
+              aria-label="行高"
               onClick={() => setOpenToolbarPanel((p) => (p === 'row-height' ? null : 'row-height'))}
-              className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-sm transition-colors cursor-pointer ${
+              className={`inline-flex h-8 items-center justify-center rounded-lg text-sm transition-colors cursor-pointer ${
+                compactToolbar ? 'w-8' : 'gap-1.5 px-2'
+              } ${
                 openToolbarPanel === 'row-height'
                   ? 'bg-[var(--bg-active)] font-medium text-[var(--fg-primary)]'
                   : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
@@ -2790,7 +2828,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                 <path d="m14.5 7.5 3.5-3.5 3.5 3.5" />
                 <path d="m14.5 16.5 3.5 3.5 3.5-3.5" />
               </svg>
-              <span>行高</span>
+              {!compactToolbar && <span>行高</span>}
             </button>
           )}
 
@@ -2798,11 +2836,15 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
             <button
               ref={fillColorAnchorRef}
               type="button"
+              title={rowColorConditionCount > 0 ? `填色 (${rowColorConditionCount})` : '填色'}
+              aria-label="填色"
               onClick={() => {
                 setOpenFillColorSwatchRuleId(null);
                 setOpenToolbarPanel((p) => (p === 'fill-color' ? null : 'fill-color'));
               }}
-              className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-sm transition-colors cursor-pointer ${
+              className={`inline-flex h-8 items-center justify-center rounded-lg text-sm transition-colors cursor-pointer ${
+                compactToolbar ? 'w-8' : 'gap-1.5 px-2'
+              } ${
                 rowColorConditionCount > 0 || openToolbarPanel === 'fill-color'
                   ? 'bg-[var(--accent-soft)] font-medium text-[var(--accent)]'
                   : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
@@ -2815,7 +2857,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                     : 'text-[var(--sidebar-icon)]'
                 }`}
               />
-              <span>填色{rowColorConditionCount > 0 ? ` ${rowColorConditionCount}` : ''}</span>
+              {!compactToolbar && <span>填色{rowColorConditionCount > 0 ? ` ${rowColorConditionCount}` : ''}</span>}
             </button>
           )}
         </div>

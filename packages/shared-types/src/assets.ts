@@ -38,4 +38,5 @@ export interface LinkSuggestionItem {
   readonly title: string;
   readonly contentKind: ContentKind;
   readonly folder: string;
+  readonly updatedAtMs?: number;
 }

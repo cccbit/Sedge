@@ -254,6 +254,7 @@ export function flattenWorkspaceDocSuggestions(nodes: WorkspaceNode[]): LinkSugg
           title: node.name,
           contentKind: node.contentKind,
           folder: getParentFolder(node.relativePath),
+          updatedAtMs: node.updatedAtMs,
         });
       }
       if (node.children) walk(node.children);

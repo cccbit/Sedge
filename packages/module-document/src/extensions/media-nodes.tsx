@@ -993,6 +993,120 @@ function isVideoAttachment(fileName: string, mimeType: string): boolean {
   return ['mp4', 'webm', 'mov', 'mkv', 'm4v', 'ogv', 'avi', 'flv', 'wmv'].includes(ext);
 }
 
+function isImageAttachment(fileName: string, mimeType: string): boolean {
+  if (mimeType.toLowerCase().startsWith('image/')) return true;
+  const ext = fileName.split('.').pop()?.toLowerCase() ?? '';
+  return [
+    'png',
+    'jpg',
+    'jpeg',
+    'gif',
+    'webp',
+    'svg',
+    'bmp',
+    'ico',
+    'avif',
+    'heic',
+    'heif',
+    'tif',
+    'tiff',
+  ].includes(ext);
+}
+
+function isTextAttachment(fileName: string, mimeType: string): boolean {
+  const mime = mimeType.toLowerCase();
+  if (
+    mime.startsWith('text/') ||
+    mime === 'application/json' ||
+    mime === 'application/xml' ||
+    mime === 'application/yaml' ||
+    mime === 'application/x-yaml' ||
+    mime === 'application/toml' ||
+    mime === 'application/javascript' ||
+    mime === 'application/rtf'
+  ) {
+    return true;
+  }
+  const ext = fileName.split('.').pop()?.toLowerCase() ?? '';
+  return [
+    'txt',
+    'md',
+    'markdown',
+    'mdx',
+    'json',
+    'jsonc',
+    'xml',
+    'yaml',
+    'yml',
+    'toml',
+    'ini',
+    'cfg',
+    'conf',
+    'env',
+    'csv',
+    'tsv',
+    'log',
+    'rtf',
+    'sql',
+    'sh',
+    'bash',
+    'zsh',
+    'ps1',
+    'bat',
+    'cmd',
+    'js',
+    'mjs',
+    'cjs',
+    'jsx',
+    'ts',
+    'mts',
+    'cts',
+    'tsx',
+    'css',
+    'scss',
+    'sass',
+    'less',
+    'html',
+    'htm',
+    'py',
+    'rs',
+    'go',
+    'java',
+    'kt',
+    'c',
+    'h',
+    'cpp',
+    'hpp',
+    'cs',
+    'rb',
+    'php',
+    'swift',
+    'vue',
+    'svelte',
+  ].includes(ext);
+}
+
+function ImageFileBadgeIcon({ className }: { className: string }) {
+  return (
+    <svg viewBox="0 0 36 40" fill="none" aria-hidden="true" className={className}>
+      <path
+        d="M6 2C3.79086 2 2 3.79086 2 6V34C2 36.2091 3.79086 38 6 38H30C32.2091 38 34 36.2091 34 34V12L24 2H6Z"
+        fill="var(--doc-image-icon, #00b8a3)"
+      />
+      <path
+        d="M24 2V9C24 10.6569 25.3431 12 27 12H34L24 2Z"
+        fill="var(--doc-image-icon-fold, #66dfd0)"
+      />
+      <circle cx="23.8" cy="18.2" r="2.8" fill="white" fillOpacity="0.96" />
+      <path
+        d="M8.1 31.4C7.25 31.4 6.78 30.42 7.3 29.75L13.45 22.0C13.9 21.44 14.75 21.44 15.2 22.0L19.2 27.1L21.35 24.6C21.8 24.08 22.6 24.08 23.05 24.6L27.85 30.15C28.35 30.73 27.94 31.4 27.15 31.4H8.1Z"
+        fill="white"
+        fillOpacity="0.96"
+      />
+    </svg>
+  );
+}
+
 function pickFileIcon(fileName: string, mimeType: string) {
   const ext = fileName.split('.').pop()?.toLowerCase() ?? '';
   if (mimeType.startsWith('video/') || ['mp4', 'webm', 'mov', 'mkv', 'm4v', 'avi'].includes(ext)) {
@@ -1019,6 +1133,7 @@ function SedgeFileNodeView({
   deleteNode,
   extension,
   editor,
+  getPos,
   selected,
 }: NodeViewProps) {
   const assetPath = String(node.attrs.assetPath ?? '');
@@ -1054,6 +1169,9 @@ function SedgeFileNodeView({
   const onRevealAsset = options.onRevealAsset;
   const onOpenAsset = options.onOpenAsset;
   const isVideo = isVideoAttachment(fileName, String(node.attrs.mimeType ?? ''));
+  const isImage = !isVideo && isImageAttachment(fileName, String(node.attrs.mimeType ?? ''));
+  const openWithSystem =
+    isImage || (!isVideo && isTextAttachment(fileName, String(node.attrs.mimeType ?? '')));
 
   const sizeLabel = formatBytesLabel(sizeBytes);
   const isSelected = selected || active;
@@ -1144,7 +1262,35 @@ function SedgeFileNodeView({
               type="button"
               title="文字视图"
               aria-label="文字视图"
-              onClick={() => updateAttributes({ viewMode: 'text' })}
+              onClick={() => {
+                const pos = typeof getPos === 'function' ? getPos() : null;
+                if (typeof pos === 'number') {
+                  editor
+                    .chain()
+                    .focus()
+                    .insertContentAt(
+                      { from: pos, to: pos + node.nodeSize },
+                      {
+                        type: 'paragraph',
+                        content: [
+                          {
+                            type: 'sedgeFileInline',
+                            attrs: {
+                              assetPath,
+                              fileName,
+                              caption: String(node.attrs.caption ?? ''),
+                              mimeType: String(node.attrs.mimeType ?? ''),
+                              sizeBytes,
+                            },
+                          },
+                        ],
+                      }
+                    )
+                    .run();
+                } else {
+                  updateAttributes({ viewMode: 'text' });
+                }
+              }}
               className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors cursor-pointer ${
                 viewMode === 'text'
                   ? 'bg-[var(--bg-hover)] text-[var(--fg-primary)]'
@@ -1196,7 +1342,7 @@ function SedgeFileNodeView({
           <div
             onDoubleClick={(e) => {
               e.stopPropagation();
-              if (isVideo) {
+              if (isVideo || openWithSystem) {
                 handlePlay();
               } else {
                 handleReveal();
@@ -1205,7 +1351,9 @@ function SedgeFileNodeView({
             className={`inline-flex max-w-full cursor-pointer items-center gap-2 rounded-md px-1.5 py-0.5 transition-colors hover:bg-[var(--bg-hover)] ${
               isSelected ? 'ring-[1.5px] ring-[#2563eb]' : ''
             }`}
-            title={`${fileName}${sizeLabel ? ` (${sizeLabel})` : ''} · ${isVideo ? '双击使用系统播放器播放' : '双击打开位置'}`}
+            title={`${fileName}${sizeLabel ? ` (${sizeLabel})` : ''} · ${
+              isVideo ? '双击使用系统播放器播放' : openWithSystem ? '双击使用系统软件打开' : '双击打开位置'
+            }`}
           >
             {isVideo ? (
               <svg
@@ -1225,6 +1373,8 @@ function SedgeFileNodeView({
                   fillOpacity="0.96"
                 />
               </svg>
+            ) : isImage ? (
+              <ImageFileBadgeIcon className="h-4 w-3.5 shrink-0" />
             ) : (
               <svg
                 viewBox="0 0 36 40"
@@ -1272,6 +1422,8 @@ function SedgeFileNodeView({
                     fillOpacity="0.96"
                   />
                 </svg>
+              ) : isImage ? (
+                <ImageFileBadgeIcon className="h-9 w-8 shrink-0" />
               ) : (
                 /* 简约圆角文档图标 */
                 <svg
@@ -1332,11 +1484,15 @@ function SedgeFileNodeView({
             ) : (
               <button
                 type="button"
-                title="在资源管理器中显示"
-                aria-label="在资源管理器中显示"
+                title={openWithSystem ? '使用系统软件打开' : '在资源管理器中显示'}
+                aria-label={openWithSystem ? '使用系统软件打开' : '在资源管理器中显示'}
                 onClick={(e) => {
                   e.stopPropagation();
-                  handleReveal();
+                  if (openWithSystem) {
+                    handlePlay();
+                  } else {
+                    handleReveal();
+                  }
                 }}
                 className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[var(--sidebar-icon)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
               >
@@ -1384,5 +1540,270 @@ export const SedgeFileNode = Node.create<SedgeFileNodeOptions>({
 
   addNodeView() {
     return ReactNodeViewRenderer(SedgeFileNodeView);
+  },
+});
+
+function SedgeFileInlineNodeView({
+  node,
+  deleteNode,
+  extension,
+  editor,
+  getPos,
+  selected,
+}: NodeViewProps) {
+  const assetPath = String(node.attrs.assetPath ?? '');
+  const fileName = String(node.attrs.fileName ?? '') || assetPath.split('/').pop() || '附件文件';
+  const sizeBytes = Number(node.attrs.sizeBytes ?? 0);
+  const options = extension.options as SedgeFileNodeOptions;
+  const onRevealAsset = options.onRevealAsset;
+  const onOpenAsset = options.onOpenAsset;
+  const isVideo = isVideoAttachment(fileName, String(node.attrs.mimeType ?? ''));
+  const isImage = !isVideo && isImageAttachment(fileName, String(node.attrs.mimeType ?? ''));
+  const openWithSystem =
+    isImage || (!isVideo && isTextAttachment(fileName, String(node.attrs.mimeType ?? '')));
+  const sizeLabel = formatBytesLabel(sizeBytes);
+
+  const [hovered, setHovered] = useState(false);
+  const hideTimerRef = useRef<number | null>(null);
+
+  const clearHideTimer = () => {
+    if (hideTimerRef.current !== null) {
+      window.clearTimeout(hideTimerRef.current);
+      hideTimerRef.current = null;
+    }
+  };
+
+  const handleMouseEnter = () => {
+    clearHideTimer();
+    setHovered(true);
+  };
+
+  const handleMouseLeave = () => {
+    clearHideTimer();
+    hideTimerRef.current = window.setTimeout(() => {
+      setHovered(false);
+    }, 180);
+  };
+
+  useEffect(() => {
+    return () => {
+      clearHideTimer();
+    };
+  }, []);
+
+  const showToolbar = Boolean(selected) || hovered;
+
+  const handleReveal = () => {
+    if (!assetPath) return;
+    if (onRevealAsset) onRevealAsset(assetPath);
+  };
+
+  const handleOpen = () => {
+    if (!assetPath) return;
+    if (onOpenAsset) onOpenAsset(assetPath);
+    else if (onRevealAsset) onRevealAsset(assetPath);
+  };
+
+  const switchToCard = () => {
+    const pos = typeof getPos === 'function' ? getPos() : null;
+    if (typeof pos !== 'number') return;
+    editor
+      .chain()
+      .focus()
+      .insertContentAt(
+        { from: pos, to: pos + node.nodeSize },
+        {
+          type: 'sedgeFile',
+          attrs: {
+            assetPath,
+            fileName,
+            caption: String(node.attrs.caption ?? ''),
+            mimeType: String(node.attrs.mimeType ?? ''),
+            sizeBytes,
+            viewMode: 'card',
+          },
+        }
+      )
+      .run();
+  };
+
+  return (
+    <NodeViewWrapper
+      as="span"
+      onMouseEnter={handleMouseEnter}
+      onMouseLeave={handleMouseLeave}
+      className="relative inline-flex items-baseline align-baseline"
+    >
+      <button
+        type="button"
+        contentEditable={false}
+        onClick={(e) => {
+          e.preventDefault();
+        }}
+        onDoubleClick={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          if (isVideo || openWithSystem) handleOpen();
+          else handleReveal();
+        }}
+        title={`${fileName}${sizeLabel ? ` (${sizeLabel})` : ''} · ${
+          isVideo ? '双击使用系统播放器播放' : openWithSystem ? '双击使用系统软件打开' : '双击打开位置'
+        }`}
+        className={`inline-flex max-w-full cursor-pointer items-center gap-2 rounded-md px-1.5 py-0.5 align-middle font-normal text-[var(--doc-accent,var(--accent))] transition-colors hover:bg-[var(--bg-hover)] hover:underline ${
+          selected ? 'ring-[1.5px] ring-[#2563eb]' : ''
+        }`}
+        style={{
+          fontFamily: 'var(--doc-font-body, var(--font-ui))',
+          fontSize: 'var(--doc-font-size, 15px)',
+          lineHeight: 'inherit',
+        }}
+      >
+        {isVideo ? (
+          <svg
+            viewBox="0 0 36 40"
+            fill="none"
+            aria-hidden="true"
+            className="h-4 w-3.5 shrink-0"
+          >
+            <path
+              d="M6 2C3.79086 2 2 3.79086 2 6V34C2 36.2091 3.79086 38 6 38H30C32.2091 38 34 36.2091 34 34V12L24 2H6Z"
+              fill="var(--doc-video-icon, #8e51ff)"
+            />
+            <path d="M24 2V9C24 10.6569 25.3431 12 27 12H34L24 2Z" fill="var(--doc-video-icon-fold, #c19fff)" />
+            <path
+              d="M14.2 19.6C14.2 18.77 15.12 18.27 15.82 18.72L23.5 23.62C24.15 24.03 24.15 24.97 23.5 25.38L15.82 30.28C15.12 30.73 14.2 30.23 14.2 29.4V19.6Z"
+              fill="white"
+              fillOpacity="0.96"
+            />
+          </svg>
+        ) : isImage ? (
+          <ImageFileBadgeIcon className="h-4 w-3.5 shrink-0" />
+        ) : (
+          <svg
+            viewBox="0 0 36 40"
+            fill="none"
+            aria-hidden="true"
+            className="h-4 w-3.5 shrink-0"
+          >
+            <path
+              d="M6 2C3.79086 2 2 3.79086 2 6V34C2 36.2091 3.79086 38 6 38H30C32.2091 38 34 36.2091 34 34V12L24 2H6Z"
+              fill="#8E96A0"
+            />
+            <path d="M24 2V9C24 10.6569 25.3431 12 27 12H34L24 2Z" fill="#C4CAD1" />
+            <rect x="8" y="18" width="20" height="2.6" rx="1.3" fill="white" fillOpacity="0.92" />
+            <rect x="8" y="23.5" width="20" height="2.6" rx="1.3" fill="white" fillOpacity="0.92" />
+            <rect x="8" y="29" width="13" height="2.6" rx="1.3" fill="white" fillOpacity="0.92" />
+          </svg>
+        )}
+        <span className="truncate">{fileName}</span>
+      </button>
+
+      {editor.isEditable && (
+        <span
+          contentEditable={false}
+          onMouseEnter={handleMouseEnter}
+          onMouseLeave={handleMouseLeave}
+          className={`absolute bottom-full left-0 z-40 pb-1.5 transition-opacity ${
+            showToolbar
+              ? 'opacity-100 pointer-events-auto'
+              : 'pointer-events-none opacity-0 focus-within:pointer-events-auto focus-within:opacity-100'
+          }`}
+        >
+          <span className="flex items-center gap-1 whitespace-nowrap rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 font-[family-name:var(--font-ui)] text-[var(--fg-primary)] shadow-[var(--shadow-lg)]">
+            <button
+              type="button"
+              title="卡片视图"
+              aria-label="卡片视图"
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                switchToCard();
+              }}
+              className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-[var(--sidebar-icon)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]"
+            >
+              <CreditCard className="h-[18px] w-[18px]" />
+            </button>
+            <button
+              type="button"
+              title="文字视图"
+              aria-label="文字视图"
+              aria-pressed="true"
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+              }}
+              className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg bg-[var(--bg-hover)] text-[var(--fg-primary)] transition-colors"
+            >
+              <Link2 className="h-[18px] w-[18px]" />
+            </button>
+            <span className="mx-1 h-5 w-px shrink-0 bg-[var(--border-subtle)]" />
+            <button
+              type="button"
+              title="在资源管理器中显示"
+              aria-label="在资源管理器中显示"
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                handleReveal();
+              }}
+              className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-[var(--sidebar-icon)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]"
+            >
+              <Eye className="h-[18px] w-[18px]" />
+            </button>
+            <button
+              type="button"
+              title="删除附件"
+              aria-label="删除附件"
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                deleteNode();
+              }}
+              className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-[var(--sidebar-icon)] transition-colors hover:bg-red-500/10 hover:text-[var(--danger)]"
+            >
+              <Trash2 className="h-[18px] w-[18px]" />
+            </button>
+          </span>
+        </span>
+      )}
+    </NodeViewWrapper>
+  );
+}
+
+/** 行内文件文本引用节点（支持前后直接输入文字，可切回卡片视图） */
+export const SedgeFileInlineNode = Node.create<SedgeFileNodeOptions>({
+  name: 'sedgeFileInline',
+  group: 'inline',
+  inline: true,
+  atom: true,
+
+  addOptions() {
+    return {
+      resolveAssetUrl: undefined,
+      onRevealAsset: undefined,
+      onOpenAsset: undefined,
+    };
+  },
+
+  addAttributes() {
+    return {
+      assetPath: { default: '' },
+      fileName: { default: '' },
+      caption: { default: '' },
+      mimeType: { default: '' },
+      sizeBytes: { default: 0 },
+    };
+  },
+
+  parseHTML() {
+    return [{ tag: 'span[data-sedge-file-inline]' }];
+  },
+
+  renderHTML({ HTMLAttributes }) {
+    return ['span', mergeAttributes(HTMLAttributes, { 'data-sedge-file-inline': '' })];
+  },
+
+  addNodeView() {
+    return ReactNodeViewRenderer(SedgeFileInlineNodeView);
   },
 });
