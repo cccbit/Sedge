@@ -18,19 +18,61 @@ import { getPlatformAdapter } from '../platform';
 import { isTauriRuntime } from '../platform/tauri-adapter';
 import { useWorkspaceStore } from '../store/workspace-store';
 
+export function SaveStatusIndicator() {
+  const savingState = useWorkspaceStore((s) => s.savingState);
+  const lastSaveError = useWorkspaceStore((s) => s.lastSaveError);
+  const saveDocumentNow = useWorkspaceStore((s) => s.saveDocumentNow);
+
+  return (
+    <div className="flex h-7 w-7 shrink-0 items-center justify-center">
+      {savingState === 'saving' && (
+        <Tooltip content="正在保存…">
+          <span className="inline-flex items-center justify-center text-[var(--fg-muted)]">
+            <Loader2 className="h-4 w-4 animate-spin" aria-label="正在保存" />
+          </span>
+        </Tooltip>
+      )}
+      {savingState === 'error' && !lastSaveError?.message.includes('CONFLICT:') && (
+        <Tooltip
+          content={
+            lastSaveError
+              ? `保存失败：${lastSaveError.message}（点击重试）`
+              : '保存异常，点击重试'
+          }
+        >
+          <button
+            type="button"
+            aria-label="保存异常，点击重试"
+            onClick={() => {
+              const targetPath =
+                lastSaveError?.path ?? useWorkspaceStore.getState().activeTabPath;
+              if (!targetPath) return;
+              void saveDocumentNow(targetPath).then((ok) => {
+                if (ok) toast.success('已保存');
+              });
+            }}
+            className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-[var(--danger)] transition-colors hover:bg-[var(--danger)]/10"
+          >
+            <AlertCircle className="h-4 w-4" />
+          </button>
+        </Tooltip>
+      )}
+    </div>
+  );
+}
+
 export function TitleBar({
   onOpenSearch,
   embedded = false,
   showSearch = true,
+  showSaveStatus = !embedded,
 }: {
   onOpenSearch: () => void;
   embedded?: boolean;
   showSearch?: boolean;
+  showSaveStatus?: boolean;
 }) {
   const sidebarOpen = useWorkspaceStore((s) => s.sidebarOpen);
-  const savingState = useWorkspaceStore((s) => s.savingState);
-  const lastSaveError = useWorkspaceStore((s) => s.lastSaveError);
-  const saveDocumentNow = useWorkspaceStore((s) => s.saveDocumentNow);
   const toggleSidebar = useWorkspaceStore((s) => s.toggleSidebar);
 
   const isTauri = isTauriRuntime();
@@ -99,41 +141,8 @@ export function TitleBar({
 
       {!embedded && <div data-tauri-drag-region className="h-full min-w-6 flex-1" />}
 
-      {/* 保存状态固定宽度图标槽位：保存中转圈、完成后隐藏，绝不抖动左侧标签页 */}
-      <div className="flex h-7 w-7 shrink-0 items-center justify-center">
-        {savingState === 'saving' && (
-          <Tooltip content="正在保存…">
-            <span className="inline-flex items-center justify-center text-[var(--fg-muted)]">
-              <Loader2 className="h-4 w-4 animate-spin" aria-label="正在保存" />
-            </span>
-          </Tooltip>
-        )}
-        {savingState === 'error' && !lastSaveError?.message.includes('CONFLICT:') && (
-          <Tooltip
-            content={
-              lastSaveError
-                ? `保存失败：${lastSaveError.message}（点击重试）`
-                : '保存异常，点击重试'
-            }
-          >
-            <button
-              type="button"
-              aria-label="保存异常，点击重试"
-              onClick={() => {
-                const targetPath =
-                  lastSaveError?.path ?? useWorkspaceStore.getState().activeTabPath;
-                if (!targetPath) return;
-                void saveDocumentNow(targetPath).then((ok) => {
-                  if (ok) toast.success('已保存');
-                });
-              }}
-              className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-[var(--danger)] transition-colors hover:bg-[var(--danger)]/10"
-            >
-              <AlertCircle className="h-4 w-4" />
-            </button>
-          </Tooltip>
-        )}
-      </div>
+      {/* 保存状态固定宽度图标槽位（非嵌入或显式开启时显示） */}
+      {showSaveStatus && <SaveStatusIndicator />}
 
       {/* 右侧搜索（仅在侧栏收起时显示）与窗口控件 */}
       <div className="flex shrink-0 items-center gap-1">
@@ -161,8 +170,9 @@ export function TitleBar({
               aria-label="最小化"
               onClick={() => void win.minimize()}
               title="最小化"
+              className="text-[var(--sidebar-icon)] hover:text-[var(--sidebar-icon)]"
             >
-              <Minus className="h-3.5 w-3.5" />
+              <Minus className="h-4 w-4" strokeWidth={1.75} />
             </Button>
             <Button
               variant="ghost"
@@ -170,11 +180,12 @@ export function TitleBar({
               aria-label={isMaximized ? '还原窗口' : '最大化窗口'}
               onClick={() => void win.toggleMaximize()}
               title={isMaximized ? '还原' : '最大化'}
+              className="text-[var(--sidebar-icon)] hover:text-[var(--sidebar-icon)]"
             >
               {isMaximized ? (
-                <Copy className="h-3 w-3 -scale-x-100" />
+                <Copy className="h-3.5 w-3.5 -scale-x-100" strokeWidth={1.75} />
               ) : (
-                <Square className="h-3 w-3" />
+                <Square className="h-3.5 w-3.5" strokeWidth={1.75} />
               )}
             </Button>
             <Button
@@ -183,9 +194,9 @@ export function TitleBar({
               aria-label="关闭窗口"
               onClick={() => void win.close()}
               title="关闭窗口"
-              className="hover:bg-[var(--danger)] hover:text-white"
+              className="text-[var(--sidebar-icon)] hover:bg-[var(--danger)] hover:text-white"
             >
-              <X className="h-3.5 w-3.5" />
+              <X className="h-4 w-4" strokeWidth={1.75} />
             </Button>
           </div>
         )}

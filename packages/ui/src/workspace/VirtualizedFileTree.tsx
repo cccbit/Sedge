@@ -83,7 +83,7 @@ export interface VirtualizedFileTreeProps {
   readonly onClearSelectedPaths?: () => void;
   readonly onExitBatchMode?: () => void;
   readonly onToggleFolder: (folderPath: string) => void;
-  readonly onSelectFolder?: (folderPath: string) => void;
+  readonly onSelectFolder?: (folderPath: string, options?: { preview?: boolean }) => void;
   readonly onOpenDocument: (node: WorkspaceNode, options?: { preview?: boolean }) => void;
   readonly onOpenSplitDocument: (node: WorkspaceNode) => void;
   readonly onCreateDocument: (parentFolder: string, kind: ContentKind) => void;
@@ -717,15 +717,19 @@ export function VirtualizedFileTree({
                           handleRowPointerDown(e, node);
                         }}
                         onMouseDown={(e) => {
-                          if (!isFolder && e.button === 1) {
+                          if (e.button === 1) {
                             e.preventDefault();
                           }
                         }}
                         onAuxClick={(e) => {
-                          if (isRenaming || batchMode || isFolder) return;
+                          if (isRenaming || batchMode) return;
                           if (e.button === 1) {
                             e.preventDefault();
-                            onOpenDocument(node, { preview: false });
+                            if (isFolder) {
+                              onSelectFolder?.(node.relativePath, { preview: false });
+                            } else {
+                              onOpenDocument(node, { preview: false });
+                            }
                           }
                         }}
                         onClick={(e) => {
@@ -735,8 +739,11 @@ export function VirtualizedFileTree({
                             return;
                           }
                           if (isFolder) {
-                            onSelectFolder?.(node.relativePath);
-                            onToggleFolder(node.relativePath);
+                            const openAsPinned = e.ctrlKey || e.metaKey;
+                            onSelectFolder?.(node.relativePath, { preview: !openAsPinned });
+                            if (!openAsPinned) {
+                              onToggleFolder(node.relativePath);
+                            }
                           } else {
                             // Ctrl/Cmd+单击直接打开为固定标签，普通单击在预览标签中打开
                             const openAsPinned = e.ctrlKey || e.metaKey;
@@ -744,8 +751,12 @@ export function VirtualizedFileTree({
                           }
                         }}
                         onDoubleClick={() => {
-                          if (isRenaming || batchMode || isFolder) return;
-                          onOpenDocument(node, { preview: false });
+                          if (isRenaming || batchMode) return;
+                          if (isFolder) {
+                            onSelectFolder?.(node.relativePath, { preview: false });
+                          } else {
+                            onOpenDocument(node, { preview: false });
+                          }
                         }}
                         style={{ paddingLeft: `${8 + depth * 14}px`, height: `${Math.max(28, rowHeight - 2)}px` }}
                         className={cn(
@@ -754,7 +765,7 @@ export function VirtualizedFileTree({
                             ? 'bg-[var(--accent-soft)] font-medium text-[var(--fg-primary)]'
                             : isActive
                               ? 'bg-[var(--bg-active)] font-medium text-[var(--fg-primary)]'
-                              : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]',
+                              : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] has-[[data-state=open]]:bg-[var(--bg-hover)] has-[[data-state=open]]:text-[var(--fg-primary)]',
                           isDraggingSelf && 'opacity-45',
                           dragOverPath === node.relativePath &&
                             isFolder &&
@@ -886,17 +897,18 @@ export function VirtualizedFileTree({
                         )}
 
                         {!isRenaming && isFolder && (
-                          <div className="flex shrink-0 items-center gap-0.5">
+                          <div className="hidden shrink-0 items-center gap-0.5 group-hover:flex has-[[data-state=open]]:flex">
                             <DropdownMenu>
                               <DropdownMenuTrigger asChild>
                                 <button
                                   type="button"
                                   title="更多操作"
                                   aria-label="文件夹更多操作"
+                                  onPointerDown={(e) => e.stopPropagation()}
                                   onClick={(e) => e.stopPropagation()}
-                                  className="hidden h-5 w-5 items-center justify-center rounded text-[var(--sidebar-icon)] outline-none hover:bg-[var(--bg-active)] focus-visible:ring-1 focus-visible:ring-[var(--accent)] group-hover:flex data-[state=open]:flex cursor-pointer"
+                                  className="pointer-events-none flex h-6 w-6 items-center justify-center rounded-md text-[var(--sidebar-icon)] opacity-0 outline-none transition-colors hover:bg-[var(--bg-elevated)] active:bg-[var(--bg-elevated)] focus-visible:ring-1 focus-visible:ring-[var(--accent)] group-hover:pointer-events-auto group-hover:opacity-100 data-[state=open]:pointer-events-auto data-[state=open]:bg-[var(--bg-elevated)] data-[state=open]:opacity-100 cursor-pointer"
                                 >
-                                  <MoreHorizontal className="h-3.5 w-3.5" />
+                                  <MoreHorizontal className="h-4 w-4" strokeWidth={1.75} />
                                 </button>
                               </DropdownMenuTrigger>
                               <DropdownMenuContent
@@ -946,10 +958,11 @@ export function VirtualizedFileTree({
                                 <button
                                   type="button"
                                   title="在此目录新建内容"
+                                  onPointerDown={(e) => e.stopPropagation()}
                                   onClick={(e) => e.stopPropagation()}
-                                  className="hidden h-5 w-5 items-center justify-center rounded text-[var(--sidebar-icon)] outline-none hover:bg-[var(--bg-active)] focus-visible:ring-1 focus-visible:ring-[var(--accent)] group-hover:flex data-[state=open]:flex cursor-pointer"
+                                  className="pointer-events-none flex h-6 w-6 items-center justify-center rounded-md text-[var(--sidebar-icon)] opacity-0 outline-none transition-colors hover:bg-[var(--bg-elevated)] active:bg-[var(--bg-elevated)] focus-visible:ring-1 focus-visible:ring-[var(--accent)] group-hover:pointer-events-auto group-hover:opacity-100 data-[state=open]:pointer-events-auto data-[state=open]:bg-[var(--bg-elevated)] data-[state=open]:opacity-100 cursor-pointer"
                                 >
-                                  <Plus className="h-3.5 w-3.5" />
+                                  <Plus className="h-4 w-4" strokeWidth={1.75} />
                                 </button>
                               </DropdownMenuTrigger>
                               <DropdownMenuContent

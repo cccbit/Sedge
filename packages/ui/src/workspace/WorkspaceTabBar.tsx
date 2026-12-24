@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Check, ChevronDown, Columns2, Pin, X } from 'lucide-react';
+import { Check, ChevronDown, Columns2, Folder, Pin, X } from 'lucide-react';
 import {
   AUTO_UNTITLED_CHANGED_EVENT,
   formatAutoUntitledDisplayName,
@@ -22,7 +22,9 @@ import { ContentKindIcon } from './ContentKindIcon';
 export interface OpenTabItem {
   readonly relativePath: string;
   readonly title: string;
-  readonly contentKind: ContentKind;
+  readonly contentKind?: ContentKind;
+  /** 标识该标签页为文件夹浏览标签 */
+  readonly isFolder?: boolean;
   readonly isDirty: boolean;
   readonly isPinned?: boolean;
   /** VS Code 风格预览标签（单击侧边栏打开，斜体展示，全局最多 1 个，再次单击会被原位替换） */
@@ -87,7 +89,9 @@ export function WorkspaceTabBar({
           const isActive = tab.relativePath === activePath;
           const prevTab = idx > 0 ? tabs[idx - 1] : undefined;
           const showDivider = Boolean(prevTab && !isActive && prevTab.relativePath !== activePath);
-          const displayTitle = formatAutoUntitledDisplayName(tab.title, tab.relativePath);
+          const displayTitle = tab.isFolder
+            ? tab.title
+            : formatAutoUntitledDisplayName(tab.title, tab.relativePath);
           const isDragging = draggingPath === tab.relativePath;
           const isDragOver = dragOverPath === tab.relativePath && draggingPath !== tab.relativePath;
 
@@ -157,7 +161,9 @@ export function WorkspaceTabBar({
                     }}
                     title={
                       tab.isPreview
-                        ? `${displayTitle}（预览标签，双击或编辑可固定）`
+                        ? tab.isFolder
+                          ? `${displayTitle}（预览标签，双击可固定）`
+                          : `${displayTitle}（预览标签，双击或编辑可固定）`
                         : displayTitle
                     }
                     className={cn(
@@ -209,7 +215,15 @@ export function WorkspaceTabBar({
                     )}
 
                     <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
-                      {documentIcons?.[tab.relativePath] ? (
+                      {tab.isFolder ? (
+                        <Folder
+                          className={cn(
+                            'h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]',
+                            !isActive && 'opacity-70 group-hover:opacity-100'
+                          )}
+                          strokeWidth={1.75}
+                        />
+                      ) : documentIcons?.[tab.relativePath] ? (
                         <span
                           className={cn(
                             'inline-flex h-4 w-4 shrink-0 items-center justify-center text-[13px] leading-none',
@@ -218,7 +232,7 @@ export function WorkspaceTabBar({
                         >
                           {documentIcons[tab.relativePath]}
                         </span>
-                      ) : (
+                      ) : tab.contentKind ? (
                         <ContentKindIcon
                           kind={tab.contentKind}
                           className={cn(
@@ -226,7 +240,7 @@ export function WorkspaceTabBar({
                             !isActive && 'opacity-70 group-hover:opacity-100'
                           )}
                         />
-                      )}
+                      ) : null}
                       <span
                         className={cn(
                           'min-w-0 flex-1 whitespace-nowrap overflow-hidden empty:hidden',
@@ -287,10 +301,12 @@ export function WorkspaceTabBar({
                       转为常驻标签页
                     </ContextMenuItem>
                   )}
-                  <ContextMenuItem onSelect={() => onSplitRight(tab.relativePath)}>
-                    <Columns2 className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                    向右分屏对照打开
-                  </ContextMenuItem>
+                  {!tab.isFolder && (
+                    <ContextMenuItem onSelect={() => onSplitRight(tab.relativePath)}>
+                      <Columns2 className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                      向右分屏对照打开
+                    </ContextMenuItem>
+                  )}
                   <ContextMenuItem onSelect={() => onTogglePinTab(tab.relativePath)}>
                     <Pin className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                     {tab.isPinned ? '取消固定标签页' : '固定标签页'}
@@ -330,17 +346,26 @@ export function WorkspaceTabBar({
             >
               {tabs.map((tab) => {
                 const isActive = tab.relativePath === activePath;
-                const displayTitle = formatAutoUntitledDisplayName(tab.title, tab.relativePath);
+                const displayTitle = tab.isFolder
+                  ? tab.title
+                  : formatAutoUntitledDisplayName(tab.title, tab.relativePath);
                 return (
                   <DropdownMenuItem
                     key={tab.relativePath}
                     onSelect={() => onSelectTab(tab.relativePath)}
                     className="group/item flex items-center gap-2"
                   >
-                    <ContentKindIcon
-                      kind={tab.contentKind}
-                      className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]"
-                    />
+                    {tab.isFolder ? (
+                      <Folder
+                        className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]"
+                        strokeWidth={1.75}
+                      />
+                    ) : tab.contentKind ? (
+                      <ContentKindIcon
+                        kind={tab.contentKind}
+                        className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]"
+                      />
+                    ) : null}
                     <span
                       className={cn(
                         'min-w-0 flex-1 truncate',

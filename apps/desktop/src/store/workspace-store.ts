@@ -37,6 +37,32 @@ const GLOBAL_DOC_THEME_KEY = 'sedge_global_doc_theme_id';
 const LAST_VAULT_KEY = 'sedge_last_vault_path';
 const TRASH_AUTO_CLEANUP_DAYS_KEY = 'sedge_trash_auto_cleanup_days';
 const WORKSPACE_SESSION_PREFIX = 'sedge_workspace_session_v1:';
+export const FOLDER_TAB_PREFIX = 'folder:';
+
+export function toFolderTabPath(folderPath: string): string {
+  return `${FOLDER_TAB_PREFIX}${folderPath}`;
+}
+
+export function isFolderTabPath(tabPath: string | null | undefined): boolean {
+  return typeof tabPath === 'string' && tabPath.startsWith(FOLDER_TAB_PREFIX);
+}
+
+export function getFolderPathFromTabPath(tabPath: string): string {
+  return tabPath.startsWith(FOLDER_TAB_PREFIX)
+    ? tabPath.slice(FOLDER_TAB_PREFIX.length)
+    : tabPath;
+}
+
+function folderExistsInTree(nodes: readonly WorkspaceNode[], target: string): boolean {
+  if (target === '') return true;
+  for (const n of nodes) {
+    if (n.nodeType === 'folder') {
+      if (n.relativePath === target) return true;
+      if (n.children?.length && folderExistsInTree(n.children, target)) return true;
+    }
+  }
+  return false;
+}
 
 const diskContentHashes = new Map<string, string>();
 const saveQueues = new Map<string, Promise<boolean>>();
@@ -347,6 +373,10 @@ export interface WorkspaceState {
     relativePath: string,
     options?: { inSplit?: boolean; preview?: boolean }
   ): Promise<void>;
+  openFolder(
+    folderPath: string,
+    options?: { preview?: boolean }
+  ): void;
   openOrCreateLinkedDocument(sourcePath: string, rawTarget: string): Promise<{ created: boolean; path: string }>;
   selectTab(relativePath: string): Promise<void>;
   closeTab(relativePath: string): void;
@@ -628,7 +658,11 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
       } else {
         const savedSession = readWorkspaceSession(wsStorageKey, info.rootPath);
         const validSessionTabs = savedSession
-          ? savedSession.tabs.filter((t) => Boolean(findDocByPath(tree, t.relativePath)))
+          ? savedSession.tabs.filter((t) =>
+              isFolderTabPath(t.relativePath)
+                ? folderExistsInTree(tree, getFolderPathFromTabPath(t.relativePath))
+                : Boolean(findDocByPath(tree, t.relativePath))
+            )
           : [];
 
         if (savedSession && validSessionTabs.length > 0) {
@@ -639,7 +673,13 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
             );
             for (const item of validSessionTabs) {
               try {
-                await get().openDocument(item.relativePath);
+                if (isFolderTabPath(item.relativePath)) {
+                  get().openFolder(getFolderPathFromTabPath(item.relativePath), {
+                    preview: false,
+                  });
+                } else {
+                  await get().openDocument(item.relativePath);
+                }
               } catch {
                 // 单篇历史标签页读取失败时跳过，不阻塞工作空间启动
               }
@@ -706,7 +746,28 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
         adapter.getIndexStatus(rootPath),
         adapter.listTrash(rootPath),
       ]);
-      set({ tree, indexStatus, trashItems });
+      set((s) => {
+        const missingFolders = s.tabs.some(
+          (t) => t.isFolder && !folderExistsInTree(tree, getFolderPathFromTabPath(t.relativePath))
+        );
+        if (!missingFolders) {
+          return { tree, indexStatus, trashItems };
+        }
+        const nextTabs = s.tabs.filter(
+          (t) => !t.isFolder || folderExistsInTree(tree, getFolderPathFromTabPath(t.relativePath))
+        );
+        const nextActive =
+          s.activeTabPath && nextTabs.some((t) => t.relativePath === s.activeTabPath)
+            ? s.activeTabPath
+            : nextTabs[0]?.relativePath ?? null;
+        return {
+          tree,
+          indexStatus,
+          trashItems,
+          tabs: nextTabs,
+          activeTabPath: nextActive,
+        };
+      });
     },
 
     setAppThemeMode: (mode) => {
@@ -793,12 +854,17 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
           }))
         : { canRename: true, reason: null };
 
-      set({
+      set((s) => ({
         rootPath: nextRootPath,
         config: nextCfg,
         canRenameWorkspace: renameCheck.canRename,
         renameWorkspaceBlockReason: renameCheck.reason ?? null,
-      });
+        tabs: s.tabs.map((t) =>
+          t.isFolder && t.relativePath === toFolderTabPath('')
+            ? { ...t, title: trimmed }
+            : t
+        ),
+      }));
 
       // 3. 将前端外部文件监听无缝迁到新路径
       await bindExternalChanges(nextRootPath);
@@ -995,6 +1061,105 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
       }
     },
 
+    openFolder: (folderPath, options) => {
+      const { rootPath, tabs, activeTabPath, config } = get();
+      if (!rootPath) return;
+
+      const tabPath = toFolderTabPath(folderPath);
+      const wantPreview = Boolean(options?.preview);
+      const existingTab = tabs.find((t) => t.relativePath === tabPath);
+      const title = folderPath
+        ? (folderPath.split('/').pop() ?? folderPath)
+        : (config?.name ?? 'Sedge 知识库');
+
+      // 切换前后台异步保存原活跃 Dirty 文档标签
+      if (activeTabPath && activeTabPath !== tabPath && !isFolderTabPath(activeTabPath)) {
+        const prevTab = tabs.find((t) => t.relativePath === activeTabPath);
+        if (prevTab?.isDirty) {
+          void get().saveDocumentNow(activeTabPath);
+        }
+      }
+
+      if (existingTab) {
+        set((s) => ({
+          activeTabPath: tabPath,
+          activeBacklinks: [],
+          tabs:
+            !wantPreview && existingTab.isPreview
+              ? s.tabs.map((t) =>
+                  t.relativePath === tabPath ? { ...t, isPreview: false, title } : t
+                )
+              : s.tabs.map((t) =>
+                  t.relativePath === tabPath && t.title !== title ? { ...t, title } : t
+                ),
+        }));
+        return;
+      }
+
+      set((s) => {
+        const curExisting = s.tabs.find((t) => t.relativePath === tabPath);
+        let nextTabs = s.tabs;
+        let replacedPreviewPath: string | null = null;
+
+        if (curExisting) {
+          if (!wantPreview && curExisting.isPreview) {
+            nextTabs = s.tabs.map((t) =>
+              t.relativePath === tabPath ? { ...t, isPreview: false, title } : t
+            );
+          }
+        } else if (wantPreview) {
+          const previewIdx = s.tabs.findIndex((t) => t.isPreview && !t.isPinned);
+          const newTab: OpenTabItem = {
+            relativePath: tabPath,
+            title,
+            isFolder: true,
+            isDirty: false,
+            isPreview: true,
+          };
+          if (previewIdx >= 0) {
+            replacedPreviewPath = s.tabs[previewIdx]!.relativePath;
+            nextTabs = s.tabs.map((t, i) => (i === previewIdx ? newTab : t));
+          } else {
+            nextTabs = [...s.tabs, newTab];
+          }
+        } else {
+          nextTabs = [
+            ...s.tabs,
+            {
+              relativePath: tabPath,
+              title,
+              isFolder: true,
+              isDirty: false,
+              isPreview: false,
+            },
+          ];
+        }
+
+        const nextContents = { ...s.documentContents };
+        const nextExt = { ...s.externalModifiedPaths };
+        const nextSnaps = { ...s.externalDiskSnapshots };
+        if (
+          replacedPreviewPath &&
+          !isFolderTabPath(replacedPreviewPath) &&
+          replacedPreviewPath !== s.splitTabPath &&
+          !saveTimers.has(replacedPreviewPath)
+        ) {
+          delete nextContents[replacedPreviewPath];
+          delete nextExt[replacedPreviewPath];
+          delete nextSnaps[replacedPreviewPath];
+        }
+
+        return {
+          tabs: nextTabs,
+          activeTabPath: tabPath,
+          activeBacklinks: [],
+          documentContents: nextContents,
+          externalModifiedPaths: nextExt,
+          externalDiskSnapshots: nextSnaps,
+        };
+      });
+    },
+
     openOrCreateLinkedDocument: async (sourcePath, rawTarget) => {
       const allDocs = flattenWorkspaceDocSuggestions(get().tree).map((d) => d.relativePath);
       const matched = resolveDocLinkTarget(sourcePath, rawTarget, allDocs);
@@ -1018,14 +1183,19 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
 
     selectTab: async (relativePath) => {
       const prevActive = get().activeTabPath;
+      const isFolder = isFolderTabPath(relativePath);
       // 立即切换激活态消除等待延迟，旧 Dirty 标签在后台异步落盘
-      set({ activeTabPath: relativePath });
-      if (prevActive && prevActive !== relativePath) {
+      set({
+        activeTabPath: relativePath,
+        ...(isFolder ? { activeBacklinks: [] } : {}),
+      });
+      if (prevActive && prevActive !== relativePath && !isFolderTabPath(prevActive)) {
         const prevTab = get().tabs.find((t) => t.relativePath === prevActive);
         if (prevTab?.isDirty) {
           void get().saveDocumentNow(prevActive);
         }
       }
+      if (isFolder) return;
       const { rootPath, config } = get();
       if (rootPath) {
         try {
@@ -1076,14 +1246,18 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
         });
 
         if (activeTabPath === relativePath && nextActive && rootPath) {
-          void getPlatformAdapter()
-            .getBacklinks(rootPath, nextActive)
-            .then((backlinks) => {
-              if (get().activeTabPath === nextActive && get().rootPath === rootPath) {
-                set({ activeBacklinks: backlinks });
-              }
-            })
-            .catch(() => {});
+          if (isFolderTabPath(nextActive)) {
+            set({ activeBacklinks: [] });
+          } else {
+            void getPlatformAdapter()
+              .getBacklinks(rootPath, nextActive)
+              .then((backlinks) => {
+                if (get().activeTabPath === nextActive && get().rootPath === rootPath) {
+                  set({ activeBacklinks: backlinks });
+                }
+              })
+              .catch(() => {});
+          }
         }
       };
 
@@ -1155,14 +1329,18 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
         }
 
         if (rootPath) {
-          void getPlatformAdapter()
-            .getBacklinks(rootPath, keepPath)
-            .then((backlinks) => {
-              if (get().activeTabPath === keepPath && get().rootPath === rootPath) {
-                set({ activeBacklinks: backlinks });
-              }
-            })
-            .catch(() => {});
+          if (isFolderTabPath(keepPath)) {
+            set({ activeBacklinks: [] });
+          } else {
+            void getPlatformAdapter()
+              .getBacklinks(rootPath, keepPath)
+              .then((backlinks) => {
+                if (get().activeTabPath === keepPath && get().rootPath === rootPath) {
+                  set({ activeBacklinks: backlinks });
+                }
+              })
+              .catch(() => {});
+          }
         }
       })();
     },
@@ -1435,8 +1613,15 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
 
       const reloaded: Record<string, string> = {};
       const missing = new Set<string>();
+      const curTree = get().tree;
       await Promise.all(
         Array.from(openPaths).map(async (p) => {
+          if (isFolderTabPath(p)) {
+            if (!folderExistsInTree(curTree, getFolderPathFromTabPath(p))) {
+              missing.add(p);
+            }
+            return;
+          }
           try {
             const text = await adapter.readDocumentText(rootPath, p);
             reloaded[p] = text;
@@ -1488,7 +1673,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
       });
 
       const active = get().activeTabPath;
-      if (active) {
+      if (active && !isFolderTabPath(active)) {
         const backlinks = await adapter.getBacklinks(rootPath, active).catch(() => []);
         if (get().activeTabPath === active && get().rootPath === rootPath) {
           set({ activeBacklinks: backlinks });
@@ -1632,12 +1817,18 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
         }
         return p;
       };
+      const mapTabPath = (p: string) =>
+        isFolderTabPath(p)
+          ? toFolderTabPath(mapPath(getFolderPathFromTabPath(p)))
+          : mapPath(p);
       migrateDocLocalMetadata(getWorkspaceStorageKey(get().config?.workspaceId, rootPath), mapPath);
 
       // 重新读取已打开标签的内容以同步自动重写的反向链接与附件路径
       const openPathsToRefresh = new Set<string>();
       for (const tab of get().tabs) {
-        openPathsToRefresh.add(mapPath(tab.relativePath));
+        if (!tab.isFolder) {
+          openPathsToRefresh.add(mapPath(tab.relativePath));
+        }
       }
 
       const refreshedContents: Record<string, string> = {};
@@ -1666,11 +1857,19 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
           expandedFolders: nextExpanded,
           documentContents: nextContents,
           contentRevisions: nextRevisions,
-          activeTabPath: s.activeTabPath ? mapPath(s.activeTabPath) : null,
-          splitTabPath: s.splitTabPath ? mapPath(s.splitTabPath) : null,
+          activeTabPath: s.activeTabPath ? mapTabPath(s.activeTabPath) : null,
+          splitTabPath: s.splitTabPath ? mapTabPath(s.splitTabPath) : null,
           tabs: s.tabs.map((t) => {
-            const mapped = mapPath(t.relativePath);
+            const mapped = mapTabPath(t.relativePath);
             if (mapped === t.relativePath) return t;
+            if (t.isFolder) {
+              const mappedFolder = getFolderPathFromTabPath(mapped);
+              return {
+                ...t,
+                relativePath: mapped,
+                title: mappedFolder.split('/').pop() ?? mappedFolder,
+              };
+            }
             const mappedFileName = mapped.split('/').pop() ?? mapped;
             return {
               ...t,
@@ -1689,7 +1888,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
         unmarkAutoUntitledPath(node.relativePath);
       }
       const active = get().activeTabPath;
-      if (active) {
+      if (active && !isFolderTabPath(active)) {
         const backlinks = await adapter.getBacklinks(rootPath, active);
         set({ activeBacklinks: backlinks });
       }
@@ -1713,11 +1912,16 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
         }
         return p;
       };
+      const mapTabPath = (p: string) =>
+        isFolderTabPath(p)
+          ? toFolderTabPath(mapPath(getFolderPathFromTabPath(p)))
+          : mapPath(p);
       migrateDocLocalMetadata(getWorkspaceStorageKey(get().config?.workspaceId, rootPath), mapPath);
 
       const refreshedContents: Record<string, string> = {};
       const nextRevisions = { ...get().contentRevisions };
       for (const tab of get().tabs) {
+        if (tab.isFolder) continue;
         const mapped = mapPath(tab.relativePath);
         try {
           refreshedContents[mapped] = await adapter.readDocumentText(rootPath, mapped);
@@ -1737,18 +1941,18 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
           docMetaStore,
           documentContents: nextContents,
           contentRevisions: nextRevisions,
-          activeTabPath: s.activeTabPath ? mapPath(s.activeTabPath) : null,
-          splitTabPath: s.splitTabPath ? mapPath(s.splitTabPath) : null,
+          activeTabPath: s.activeTabPath ? mapTabPath(s.activeTabPath) : null,
+          splitTabPath: s.splitTabPath ? mapTabPath(s.splitTabPath) : null,
           tabs: s.tabs.map((t) => ({
             ...t,
-            relativePath: mapPath(t.relativePath),
+            relativePath: mapTabPath(t.relativePath),
           })),
         };
       });
       await get().refreshTreeAndStatus();
       moveAutoUntitledPath(sourcePath, nextRelPath);
       const active = get().activeTabPath;
-      if (active) {
+      if (active && !isFolderTabPath(active)) {
         const backlinks = await adapter.getBacklinks(rootPath, active);
         set({ activeBacklinks: backlinks });
       }
@@ -1761,9 +1965,13 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
       await getPlatformAdapter().moveToTrash(rootPath, node.relativePath);
       unmarkAutoUntitledPath(node.relativePath, node.nodeType === 'folder');
 
-      const matchesDeleted = (p: string) =>
-        p === node.relativePath ||
-        (node.nodeType === 'folder' && p.startsWith(`${node.relativePath}/`));
+      const matchesDeleted = (p: string) => {
+        const raw = isFolderTabPath(p) ? getFolderPathFromTabPath(p) : p;
+        return (
+          raw === node.relativePath ||
+          (node.nodeType === 'folder' && raw.startsWith(`${node.relativePath}/`))
+        );
+      };
       migrateDocLocalMetadata(
         getWorkspaceStorageKey(get().config?.workspaceId, rootPath),
         (p) => (matchesDeleted(p) ? null : p)
@@ -1804,7 +2012,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
 
       await get().refreshTreeAndStatus();
       const active = get().activeTabPath;
-      if (active && rootPath) {
+      if (active && rootPath && !isFolderTabPath(active)) {
         const backlinks = await getPlatformAdapter().getBacklinks(rootPath, active).catch(() => []);
         if (get().activeTabPath === active) {
           set({ activeBacklinks: backlinks });

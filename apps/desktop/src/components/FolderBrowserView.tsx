@@ -8,6 +8,7 @@ import {
   PanelsTopLeft,
   Plus,
   Search,
+  X,
 } from 'lucide-react';
 import { formatAutoUntitledDisplayName } from '@sedge/core';
 import {
@@ -69,13 +70,6 @@ function formatRelativeTime(ms: number): string {
   const m = String(d.getMonth() + 1).padStart(2, '0');
   const day = String(d.getDate()).padStart(2, '0');
   return `${y}-${m}-${day}`;
-}
-
-function formatFileSize(bytes: number): string {
-  if (!bytes || bytes <= 0) return '—';
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 function extractTiptapText(node: unknown, out: string[]): void {
@@ -339,9 +333,22 @@ export const FolderBrowserView: React.FC<FolderBrowserViewProps> = ({
 }) => {
   const [viewMode, setViewMode] = useState<FolderViewMode>(() => loadSavedViewMode());
   const [filterQuery, setFilterQuery] = useState('');
+  const [filterOpen, setFilterOpen] = useState(false);
+  const filterInputRef = useRef<HTMLInputElement | null>(null);
   const [previews, setPreviews] = useState<Record<string, DocumentPreviewData>>({});
   const contentContainerRef = useRef<HTMLDivElement | null>(null);
   const [masonryCols, setMasonryCols] = useState(4);
+
+  useEffect(() => {
+    setFilterQuery('');
+    setFilterOpen(false);
+  }, [folderPath]);
+
+  useEffect(() => {
+    if (filterOpen) {
+      filterInputRef.current?.focus();
+    }
+  }, [filterOpen]);
 
   useEffect(() => {
     const el = contentContainerRef.current;
@@ -576,8 +583,8 @@ export const FolderBrowserView: React.FC<FolderBrowserViewProps> = ({
 
   return (
     <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--bg-surface)]">
-      {/* 页面顶部悬浮工具栏：无底部分隔线，底部边缘柔和模糊并淡出 */}
-      <div
+      {/* 页面顶部悬浮工具栏：与文档页 h-11 / px-5 规范完全一致，无底部分隔线，底部边缘柔和淡出 */}
+      <header
         className="sedge-page-toolbar"
         style={
           {
@@ -586,15 +593,20 @@ export const FolderBrowserView: React.FC<FolderBrowserViewProps> = ({
         }
       >
         <div aria-hidden="true" className="sedge-page-toolbar-backdrop" />
-        <div className="pointer-events-auto relative z-10 flex flex-wrap items-center justify-between gap-3 px-6 pt-3 pb-2.5">
-          <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-1 text-sm">
+        <div className="pointer-events-auto relative z-10 flex h-11 items-center justify-between gap-3 px-5">
+          {/* 左侧：文件夹图标 + 路径面包屑 + 同行轻量计数 */}
+          <div className="flex min-w-0 flex-1 items-center gap-1.5 text-[13px]">
+            <FolderNodeIcon
+              expanded={false}
+              className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]"
+            />
+            <div className="flex min-w-0 items-center gap-1">
               <button
                 type="button"
                 onClick={() => onSelectFolder('')}
-                className={`rounded px-1 py-0.5 transition-colors hover:bg-[var(--bg-hover)] cursor-pointer ${
+                className={`max-w-[160px] truncate rounded px-1 py-0.5 transition-colors hover:bg-[var(--bg-hover)] cursor-pointer ${
                   breadcrumbs.length === 0
-                    ? 'font-semibold text-[var(--fg-primary)]'
+                    ? 'font-medium text-[var(--fg-primary)]'
                     : 'text-[var(--fg-muted)] hover:text-[var(--fg-primary)]'
                 }`}
               >
@@ -604,13 +616,13 @@ export const FolderBrowserView: React.FC<FolderBrowserViewProps> = ({
                 const isLast = idx === breadcrumbs.length - 1;
                 return (
                   <React.Fragment key={crumb.path}>
-                    <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--fg-muted)]" />
+                    <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--fg-muted)] opacity-60" />
                     <button
                       type="button"
                       onClick={() => onSelectFolder(crumb.path)}
-                      className={`max-w-[200px] truncate rounded px-1 py-0.5 transition-colors hover:bg-[var(--bg-hover)] cursor-pointer ${
+                      className={`max-w-[180px] truncate rounded px-1 py-0.5 transition-colors hover:bg-[var(--bg-hover)] cursor-pointer ${
                         isLast
-                          ? 'font-semibold text-[var(--fg-primary)]'
+                          ? 'font-medium text-[var(--fg-primary)]'
                           : 'text-[var(--fg-muted)] hover:text-[var(--fg-primary)]'
                       }`}
                     >
@@ -620,38 +632,78 @@ export const FolderBrowserView: React.FC<FolderBrowserViewProps> = ({
                 );
               })}
             </div>
-            <p className="mt-0.5 pl-1 text-xs text-[var(--fg-muted)]">
+            <span className="ml-1 hidden shrink-0 text-xs text-[var(--fg-muted)] sm:inline">
               {folderCount > 0 ? `${folderCount} 个文件夹` : ''}
               {folderCount > 0 && docCount > 0 ? ' · ' : ''}
               {docCount > 0 ? `${docCount} 篇文档` : ''}
               {items.length === 0 ? '空文件夹' : ''}
-            </p>
+            </span>
           </div>
 
-          <div className="flex shrink-0 items-center gap-2">
-            {/* 目录内快速筛选 */}
-            <div className="relative flex items-center">
-              <Search className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-[var(--fg-muted)]" />
-              <input
-                type="text"
-                value={filterQuery}
-                onChange={(e) => setFilterQuery(e.target.value)}
-                placeholder="筛选当前目录…"
-                className="h-7 w-40 rounded-md border border-[var(--border-default)] bg-[var(--bg-app)]/85 pl-7 pr-2 text-xs text-[var(--fg-primary)] outline-none transition-colors placeholder:text-[var(--fg-muted)] focus:border-[var(--accent)]"
-              />
-            </div>
+          {/* 右侧：与文档工具栏一致的轻量无边框图标操作栏 */}
+          <div className="flex shrink-0 items-center gap-1">
+            {/* 目录内快速筛选：默认收起为搜索图标按钮，点击原地展开轻量筛选框 */}
+            {filterOpen || filterQuery ? (
+              <div className="relative flex h-7 w-44 items-center rounded-md bg-[var(--bg-hover)] px-2 transition-colors focus-within:ring-1 focus-within:ring-[var(--border-default)]">
+                <Search
+                  className="mr-1.5 h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)] opacity-75"
+                  strokeWidth={1.75}
+                />
+                <input
+                  ref={filterInputRef}
+                  type="text"
+                  value={filterQuery}
+                  onChange={(e) => setFilterQuery(e.target.value)}
+                  onBlur={() => {
+                    if (!filterQuery.trim()) setFilterOpen(false);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') {
+                      setFilterQuery('');
+                      setFilterOpen(false);
+                    }
+                  }}
+                  placeholder="筛选当前目录…"
+                  className="min-w-0 flex-1 bg-transparent text-xs text-[var(--fg-primary)] outline-none placeholder:text-[var(--fg-muted)]"
+                />
+                <button
+                  type="button"
+                  aria-label="清空并关闭筛选"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => {
+                    setFilterQuery('');
+                    setFilterOpen(false);
+                  }}
+                  className="ml-1 flex h-4 w-4 shrink-0 items-center justify-center rounded text-[var(--fg-muted)] transition-colors hover:text-[var(--fg-primary)] cursor-pointer"
+                >
+                  <X className="h-3 w-3" strokeWidth={1.75} />
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                title="筛选当前目录"
+                aria-label="筛选当前目录"
+                onClick={() => setFilterOpen(true)}
+                className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--sidebar-icon)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+              >
+                <Search className="h-4 w-4" strokeWidth={1.75} />
+              </button>
+            )}
+
+            <span aria-hidden="true" className="mx-0.5 h-3.5 w-px bg-[var(--border-subtle)]" />
 
             {/* 视图切换：网格 / 瀑布流 / 列表 */}
             <div
               role="group"
               aria-label="切换文件夹视图"
-              className="inline-flex items-center rounded-lg border border-[var(--border-default)] bg-[var(--bg-app)]/85 p-0.5"
+              className="flex items-center gap-0.5"
             >
               {(
                 [
-                  { mode: 'grid', label: '网格', icon: LayoutGrid },
-                  { mode: 'masonry', label: '瀑布流', icon: PanelsTopLeft },
-                  { mode: 'list', label: '列表', icon: List },
+                  { mode: 'grid', label: '网格视图', icon: LayoutGrid },
+                  { mode: 'masonry', label: '瀑布流视图', icon: PanelsTopLeft },
+                  { mode: 'list', label: '列表视图', icon: List },
                 ] as const
               ).map(({ mode, label, icon: Icon }) => {
                 const active = viewMode === mode;
@@ -659,28 +711,35 @@ export const FolderBrowserView: React.FC<FolderBrowserViewProps> = ({
                   <button
                     key={mode}
                     type="button"
-                    title={`${label}视图`}
+                    title={label}
+                    aria-label={label}
+                    aria-pressed={active}
                     onClick={() => handleSetViewMode(mode)}
-                    className={`inline-flex h-6 items-center gap-1 rounded-md px-2 text-xs transition-colors outline-none cursor-pointer ${
+                    className={`flex h-7 w-7 items-center justify-center rounded-md transition-colors outline-none cursor-pointer ${
                       active
-                        ? 'bg-[var(--bg-elevated)] font-medium text-[var(--fg-primary)] shadow-xs'
-                        : 'text-[var(--fg-muted)] hover:text-[var(--fg-primary)]'
+                        ? 'bg-[var(--bg-hover)] text-[var(--sidebar-icon)]'
+                        : 'text-[var(--fg-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--sidebar-icon)]'
                     }`}
                   >
-                    <Icon className="h-3.5 w-3.5" />
-                    <span>{label}</span>
+                    <Icon className="h-4 w-4" strokeWidth={1.75} />
                   </button>
                 );
               })}
             </div>
 
+            <span aria-hidden="true" className="mx-0.5 h-3.5 w-px bg-[var(--border-subtle)]" />
+
             {/* 在当前文件夹新建 */}
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button variant="secondary" size="sm" className="h-7 gap-1 px-2.5 text-xs">
-                  <Plus className="h-3.5 w-3.5" />
-                  <span>新建</span>
-                </Button>
+                <button
+                  type="button"
+                  title="在此目录新建内容"
+                  aria-label="在此目录新建内容"
+                  className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--sidebar-icon)] outline-none transition-colors hover:bg-[var(--bg-hover)] data-[state=open]:bg-[var(--bg-hover)] focus-visible:ring-1 focus-visible:ring-[var(--accent)] cursor-pointer"
+                >
+                  <Plus className="h-4 w-4" strokeWidth={1.75} />
+                </button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" onCloseAutoFocus={(e) => e.preventDefault()}>
                 {ALL_KINDS.map((kind) => (
@@ -700,12 +759,12 @@ export const FolderBrowserView: React.FC<FolderBrowserViewProps> = ({
             </DropdownMenu>
           </div>
         </div>
-      </div>
+      </header>
 
-      {/* 内容展示区（顶部留白让内容初始落在悬浮工具栏下方，滚动时在顶部边缘模糊淡出） */}
+      {/* 内容展示区（顶部留白让内容初始落在悬浮工具栏下方，滚动时在顶部边缘轻柔淡出） */}
       <div
         ref={contentContainerRef}
-        className="sedge-scroll min-h-0 flex-1 overflow-y-auto px-6 pt-[68px] pb-6"
+        className="sedge-scroll min-h-0 flex-1 overflow-y-auto px-6 pt-[54px] pb-6"
       >
         {items.length === 0 ? (
           <div className="flex h-full min-h-[260px] flex-col items-center justify-center text-center">
@@ -937,10 +996,10 @@ export const FolderBrowserView: React.FC<FolderBrowserViewProps> = ({
         ) : (
           /* 3. 列表视图 */
           <div className="overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]">
-            <div className="grid grid-cols-[minmax(0,1fr)_96px_90px_116px] items-center gap-3 border-b border-[var(--border-subtle)] bg-[var(--bg-app)]/70 px-4 py-2 text-[11px] font-medium text-[var(--fg-muted)]">
+            <div className="grid grid-cols-[minmax(0,1fr)_96px_116px_116px] items-center gap-3 border-b border-[var(--border-subtle)] px-4 py-2 text-[11px] font-medium text-[var(--fg-muted)]">
               <span>名称</span>
               <span>类型</span>
-              <span>大小 / 项数</span>
+              <span className="text-right">创建时间</span>
               <span className="text-right">最近修改</span>
             </div>
             <div className="divide-y divide-[var(--border-subtle)]/70">
@@ -952,7 +1011,6 @@ export const FolderBrowserView: React.FC<FolderBrowserViewProps> = ({
                   : item.contentKind
                     ? CONTENT_KIND_META[item.contentKind].shortLabel
                     : '文档';
-                const childCount = item.children?.length ?? 0;
 
                 return (
                   <button
@@ -961,7 +1019,7 @@ export const FolderBrowserView: React.FC<FolderBrowserViewProps> = ({
                     onClick={() =>
                       isFolder ? onSelectFolder(item.relativePath) : onOpenDocument(item)
                     }
-                    className="grid w-full grid-cols-[minmax(0,1fr)_96px_90px_116px] items-center gap-3 px-4 py-2.5 text-left text-sm transition-colors hover:bg-[var(--bg-hover)] outline-none focus-visible:bg-[var(--bg-hover)] cursor-pointer"
+                    className="grid w-full grid-cols-[minmax(0,1fr)_96px_116px_116px] items-center gap-3 px-4 py-2.5 text-left text-sm transition-colors hover:bg-[var(--bg-hover)] outline-none focus-visible:bg-[var(--bg-hover)] cursor-pointer"
                   >
                     <span className="flex min-w-0 items-center gap-2.5">
                       {renderNodeIcon(item)}
@@ -970,10 +1028,10 @@ export const FolderBrowserView: React.FC<FolderBrowserViewProps> = ({
                       </span>
                     </span>
                     <span className="truncate text-xs text-[var(--fg-muted)]">{kindLabel}</span>
-                    <span className="truncate text-xs text-[var(--fg-muted)]">
-                      {isFolder ? `${childCount} 项` : formatFileSize(item.sizeBytes)}
+                    <span className="truncate text-right text-xs tabular-nums text-[var(--fg-muted)]">
+                      {formatRelativeTime(item.createdAtMs)}
                     </span>
-                    <span className="truncate text-right text-xs text-[var(--fg-muted)]">
+                    <span className="truncate text-right text-xs tabular-nums text-[var(--fg-muted)]">
                       {formatRelativeTime(item.updatedAtMs)}
                     </span>
                   </button>

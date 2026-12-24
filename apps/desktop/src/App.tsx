@@ -66,8 +66,12 @@ import {
 } from '@sedge/module-database';
 import { getPlatformAdapter } from './platform';
 import { isTauriRuntime, pickSaveZipDialog, revealNodeInExplorer } from './platform/tauri-adapter';
-import { useWorkspaceStore } from './store/workspace-store';
-import { TitleBar } from './components/TitleBar';
+import {
+  getFolderPathFromTabPath,
+  isFolderTabPath,
+  useWorkspaceStore,
+} from './store/workspace-store';
+import { SaveStatusIndicator, TitleBar } from './components/TitleBar';
 import {
   SHORTCUTS_CHANGED_EVENT,
   getEffectiveShortcuts,
@@ -102,7 +106,6 @@ export function App() {
   const [newFolderName, setNewFolderName] = useState('');
   const [renameWorkspaceOpen, setRenameWorkspaceOpen] = useState(false);
   const [workspaceNameDraft, setWorkspaceNameDraft] = useState('');
-  const [activeFolderPath, setActiveFolderPath] = useState<string | null>(null);
   const [batchMode, setBatchMode] = useState(false);
   const [sidebarWidth, setSidebarWidth] = useState<number>(() => {
     try {
@@ -222,26 +225,6 @@ export function App() {
     };
   }, [workspaceStorageKey, rootPath]);
   const tree = useWorkspaceStore((s) => s.tree);
-
-  // 切换工作空间时清空当前文件夹浏览状态
-  useEffect(() => {
-    setActiveFolderPath(null);
-  }, [rootPath]);
-
-  // 若当前浏览的文件夹被删除或移走，自动退回文档视图
-  useEffect(() => {
-    if (!activeFolderPath) return;
-    const exists = (nodes: readonly WorkspaceNode[], target: string): boolean => {
-      for (const n of nodes) {
-        if (n.nodeType === 'folder' && n.relativePath === target) return true;
-        if (n.children?.length && exists(n.children, target)) return true;
-      }
-      return false;
-    };
-    if (!exists(tree, activeFolderPath)) {
-      setActiveFolderPath(null);
-    }
-  }, [tree, activeFolderPath]);
   const expandedFolders = useWorkspaceStore((s) => s.expandedFolders);
 
   const trashItems = useWorkspaceStore((s) => s.trashItems);
@@ -250,6 +233,9 @@ export function App() {
   const tabs = useWorkspaceStore((s) => s.tabs);
   const activeTabPath = useWorkspaceStore((s) => s.activeTabPath);
   const splitTabPath = useWorkspaceStore((s) => s.splitTabPath);
+  const activeFolderPath = isFolderTabPath(activeTabPath)
+    ? getFolderPathFromTabPath(activeTabPath!)
+    : null;
 
   const initApp = useWorkspaceStore((s) => s.initApp);
   const pickAndOpenWorkspace = useWorkspaceStore((s) => s.pickAndOpenWorkspace);
@@ -260,6 +246,7 @@ export function App() {
   const toggleFolder = useWorkspaceStore((s) => s.toggleFolder);
   const collapseAllFolders = useWorkspaceStore((s) => s.collapseAllFolders);
   const openDocument = useWorkspaceStore((s) => s.openDocument);
+  const openFolder = useWorkspaceStore((s) => s.openFolder);
   const selectTab = useWorkspaceStore((s) => s.selectTab);
   const closeTab = useWorkspaceStore((s) => s.closeTab);
   const closeOtherTabs = useWorkspaceStore((s) => s.closeOtherTabs);
@@ -630,7 +617,7 @@ export function App() {
         }
       } else if (matchesShortcut(e, effectiveShortcuts.save)) {
         e.preventDefault();
-        if (activeTabPath) {
+        if (activeTabPath && !isFolderTabPath(activeTabPath)) {
           void saveDocumentNow(activeTabPath).then((ok) => {
             if (ok) toast.success('已保存');
           });
@@ -862,13 +849,22 @@ export function App() {
                 : 'relative flex shrink-0 flex-col bg-transparent'
             }
           >
-            {/* 侧栏最顶部一行（与右侧窗口顶栏 h-10 齐平，支持拖拽窗口，放置全局搜索按钮） */}
+            {/* 侧栏最顶部一行（与右侧窗口顶栏 h-10 齐平，支持拖拽窗口，左对齐空间名放置收起侧栏与全局搜索按钮） */}
             <div
               data-tauri-drag-region
-              className={`flex h-10 shrink-0 items-center justify-end gap-1 px-2 ${
-                isMacDesktop ? 'pl-[78px]' : ''
+              className={`flex h-10 shrink-0 items-center justify-start gap-1 pr-2 ${
+                isMacDesktop ? 'pl-[78px]' : 'pl-[14px]'
               }`}
             >
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={toggleSidebar}
+                title="收起侧边栏 (Ctrl+\)"
+                aria-label="收起侧边栏"
+              >
+                <PanelLeft className="h-4 w-4 text-[var(--sidebar-icon)]" strokeWidth={1.75} />
+              </Button>
               <Button
                 variant="ghost"
                 size="icon"
@@ -878,6 +874,7 @@ export function App() {
               >
                 <Search className="h-4 w-4 text-[var(--sidebar-icon)]" strokeWidth={1.75} />
               </Button>
+              <SaveStatusIndicator />
             </div>
 
             {/* 侧栏第二行：空间切换 + 新建 */}
@@ -888,7 +885,7 @@ export function App() {
                     <DropdownMenuTrigger asChild>
                       <button
                         type="button"
-                        className="flex min-w-0 flex-1 items-center gap-1 rounded-md px-1.5 py-1 text-left outline-none transition-colors hover:bg-[var(--bg-hover)] focus-visible:ring-1 focus-visible:ring-[var(--accent)] cursor-pointer"
+                        className="flex min-w-0 flex-1 items-center gap-1 rounded-md py-1 pl-[13px] pr-1.5 text-left outline-none transition-colors hover:bg-[var(--bg-hover)] focus-visible:ring-1 focus-visible:ring-[var(--accent)] cursor-pointer"
                       >
                         <span className="min-w-0 truncate text-[0.875rem] font-semibold tracking-tight text-[var(--fg-primary)]">
                           {config?.name ?? 'Sedge 知识库'}
@@ -1164,11 +1161,19 @@ export function App() {
 
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
-                    <Button variant="secondary" size="icon" title="新建内容">
-                      <Plus className="h-4 w-4 text-[var(--sidebar-icon)]" />
-                    </Button>
+                    <button
+                      type="button"
+                      title="新建内容"
+                      aria-label="新建内容"
+                      className="mr-2 flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--sidebar-icon)] outline-none transition-colors hover:bg-[var(--bg-elevated)] active:bg-[var(--bg-elevated)] data-[state=open]:bg-[var(--bg-elevated)] focus-visible:ring-1 focus-visible:ring-[var(--accent)] cursor-pointer"
+                    >
+                      <Plus className="h-4 w-4" strokeWidth={1.75} />
+                    </button>
                   </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end">
+                  <DropdownMenuContent
+                    align="end"
+                    onCloseAutoFocus={(e) => e.preventDefault()}
+                  >
                     {ALL_KINDS.map((kind) => (
                       <DropdownMenuItem
                         key={kind}
@@ -1375,17 +1380,14 @@ export function App() {
                     setSelectedPaths(new Set());
                   }}
                   onToggleFolder={toggleFolder}
-                  onSelectFolder={(folderPath) => setActiveFolderPath(folderPath)}
+                  onSelectFolder={(folderPath, options) => openFolder(folderPath, options)}
                   onOpenDocument={(node, options) => {
-                    setActiveFolderPath(null);
                     void openDocument(node.relativePath, options);
                   }}
                   onOpenSplitDocument={(node) => {
-                    setActiveFolderPath(null);
                     void openDocument(node.relativePath, { inSplit: true });
                   }}
                   onCreateDocument={(parent, kind) => {
-                    setActiveFolderPath(null);
                     void createDocument(parent, kind).then((n) =>
                       toast.success(`已新建${CONTENT_KIND_META[kind].shortLabel}「${formatAutoUntitledDisplayName(n.name, n.relativePath)}」`)
                     );
@@ -1450,8 +1452,8 @@ export function App() {
                 />
               )}
 
-              {/* 侧栏底部轻量常驻工具栏：设置 + 收起侧边栏 */}
-              <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-between gap-1 px-2 pb-2 pt-1">
+              {/* 侧栏底部轻量常驻工具栏：设置 */}
+              <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-start gap-1 px-2 pb-2 pt-1">
                 <button
                   type="button"
                   onClick={() => setSettingsOpen(true)}
@@ -1461,17 +1463,6 @@ export function App() {
                   <Settings className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
                   <span>设置</span>
                 </button>
-                <div className="pointer-events-auto flex items-center gap-0.5">
-                  <button
-                    type="button"
-                    onClick={toggleSidebar}
-                    title="收起侧边栏 (Ctrl+\\)"
-                    aria-label="收起侧边栏"
-                    className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
-                  >
-                    <PanelLeft className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" strokeWidth={1.65} />
-                  </button>
-                </div>
               </div>
 
               {/* 右边缘拖拽调宽手柄（双击复位 244px，从主画布圆角下缘开始到底部，不穿透顶栏与圆角） */}
@@ -1504,27 +1495,40 @@ export function App() {
               className="relative z-30 flex h-10 shrink-0 items-center bg-transparent"
             >
               {!sidebarOpen && (
-                <button
-                  type="button"
-                  onClick={toggleSidebar}
-                  title="展开侧边栏 (Ctrl+\\)"
-                  aria-label="展开侧边栏"
-                  className={`ml-1.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer ${
-                    isMacDesktop ? 'ml-[78px]' : ''
+                <div
+                  className={`flex shrink-0 items-center gap-1 ${
+                    isMacDesktop ? 'pl-[78px]' : 'pl-[14px]'
                   }`}
                 >
-                  <PanelLeft className="h-4 w-4 text-[var(--sidebar-icon)]" strokeWidth={1.65} />
-                </button>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    onClick={toggleSidebar}
+                    title="展开侧边栏 (Ctrl+\)"
+                    aria-label="展开侧边栏"
+                  >
+                    <PanelLeft className="h-4 w-4 text-[var(--sidebar-icon)]" strokeWidth={1.75} />
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    onClick={() => setSearchOpen(true)}
+                    title="快速搜索与跳转 (Ctrl+K / Ctrl+P)"
+                    aria-label="搜索知识库"
+                  >
+                    <Search className="h-4 w-4 text-[var(--sidebar-icon)]" strokeWidth={1.75} />
+                  </Button>
+                  <SaveStatusIndicator />
+                </div>
               )}
 
               <div className="flex h-full min-w-0 flex-1 items-end overflow-visible">
                 <WorkspaceTabBar
                   tabs={tabs}
-                  activePath={activeFolderPath !== null ? null : activeTabPath}
+                  activePath={activeTabPath}
                   documentIcons={documentIcons}
                   className="h-10 border-b-0 bg-transparent"
                   onSelectTab={(p) => {
-                    setActiveFolderPath(null);
                     void selectTab(p);
                   }}
                   onCloseTab={closeTab}
@@ -1533,15 +1537,16 @@ export function App() {
                   onPromotePreviewTab={promotePreviewTab}
                   onReorderTabs={reorderTabs}
                   onSplitRight={(p) => {
-                    setActiveFolderPath(null);
-                    void openDocument(p, { inSplit: true });
+                    if (!isFolderTabPath(p)) {
+                      void openDocument(p, { inSplit: true });
+                    }
                   }}
                 />
               </div>
 
               <TitleBar
                 embedded
-                showSearch={!sidebarOpen}
+                showSearch={false}
                 onOpenSearch={() => setSearchOpen(true)}
               />
             </div>
@@ -1554,49 +1559,42 @@ export function App() {
                   : 'sedge-stage-canvas relative flex min-h-0 flex-1 flex-col overflow-hidden border-t border-[var(--border-subtle)] bg-[var(--bg-surface)]'
               }
             >
-            {activeFolderPath !== null && (
-              <FolderBrowserView
-                rootPath={rootPath}
-                workspaceName={config?.name ?? 'Sedge 知识库'}
-                folderPath={activeFolderPath}
-                tree={tree}
-                documentIcons={documentIcons}
-                onSelectFolder={(nextFolder) => {
-                  setActiveFolderPath(nextFolder);
-                  if (nextFolder && !expandedFolders.has(nextFolder)) {
-                    toggleFolder(nextFolder);
-                  }
-                }}
-                onOpenDocument={(node) => {
-                  setActiveFolderPath(null);
-                  void openDocument(node.relativePath);
-                }}
-                onCreateDocument={(parent, kind) => {
-                  setActiveFolderPath(null);
-                  void createDocument(parent, kind).then((n) =>
-                    toast.success(
-                      `已新建${CONTENT_KIND_META[kind].shortLabel}「${formatAutoUntitledDisplayName(n.name, n.relativePath)}」`
-                    )
-                  );
-                }}
-                onCreateFolder={(parent) => {
-                  setNewFolderParent(parent);
-                  setNewFolderName('');
-                }}
-              />
-            )}
-
             {activeTabPath ? (
-              <div
-                className={
-                  activeFolderPath !== null
-                    ? 'hidden'
-                    : 'flex min-h-0 flex-1 divide-x divide-[var(--border-subtle)] overflow-hidden'
-                }
-              >
-                {/* 主窗格：常驻挂载已打开的标签页，非活跃标签隐藏以完整保留各标签独立 Undo/Redo 历史栈 */}
+              <div className="flex min-h-0 flex-1 divide-x divide-[var(--border-subtle)] overflow-hidden">
+                {/* 主窗格：文件夹浏览视图与常驻挂载的文档标签页（隐藏非活跃文档以保留独立 Undo/Redo 历史栈） */}
                 <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
+                  {activeFolderPath !== null && (
+                    <FolderBrowserView
+                      rootPath={rootPath}
+                      workspaceName={config?.name ?? 'Sedge 知识库'}
+                      folderPath={activeFolderPath}
+                      tree={tree}
+                      documentIcons={documentIcons}
+                      onSelectFolder={(nextFolder) => {
+                        openFolder(nextFolder, { preview: true });
+                        if (nextFolder && !expandedFolders.has(nextFolder)) {
+                          toggleFolder(nextFolder);
+                        }
+                      }}
+                      onOpenDocument={(node) => {
+                        void openDocument(node.relativePath, { preview: true });
+                      }}
+                      onCreateDocument={(parent, kind) => {
+                        void createDocument(parent, kind).then((n) =>
+                          toast.success(
+                            `已新建${CONTENT_KIND_META[kind].shortLabel}「${formatAutoUntitledDisplayName(n.name, n.relativePath)}」`
+                          )
+                        );
+                      }}
+                      onCreateFolder={(parent) => {
+                        setNewFolderParent(parent);
+                        setNewFolderName('');
+                      }}
+                    />
+                  )}
+
                   {tabs.map((tab) => {
+                    if (tab.isFolder) return null;
                     const isActive = tab.relativePath === activeTabPath;
                     // 若该标签目前也在右侧分屏打开，主窗格仅在它成为主活跃标签时渲染避免同路径双写冲突
                     const skipBecauseOnlyInSplit =
@@ -1614,7 +1612,7 @@ export function App() {
                         <StageViewer
                           relativePath={tab.relativePath}
                           onOpenAssetPicker={handleOpenAssetPicker}
-                          onSelectFolder={(folder) => setActiveFolderPath(folder)}
+                          onSelectFolder={(folder) => openFolder(folder, { preview: true })}
                         />
                       </div>
                     );
@@ -1629,11 +1627,11 @@ export function App() {
                     isSplitPane
                     onCloseSplit={closeSplitPane}
                     onOpenAssetPicker={handleOpenAssetPicker}
-                    onSelectFolder={(folder) => setActiveFolderPath(folder)}
+                    onSelectFolder={(folder) => openFolder(folder, { preview: true })}
                   />
                 )}
               </div>
-            ) : activeFolderPath === null ? (
+            ) : (
               <div className="flex flex-1 flex-col items-center justify-center px-6 text-center">
                 <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--accent)] text-xl font-bold text-[var(--accent-fg)] shadow-sm">
                   S
@@ -1690,7 +1688,7 @@ export function App() {
                   </button>
                 </div>
               </div>
-            ) : null}
+            )}
             </div>
           </main>
 

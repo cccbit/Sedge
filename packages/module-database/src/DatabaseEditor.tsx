@@ -146,6 +146,13 @@ export interface DatabaseEditorProps {
   readonly showDatabaseHeader?: boolean;
   /** 紧凑工具栏模式（如嵌入预览时仅显示图标，隐藏按钮文字） */
   readonly compactToolbar?: boolean;
+  /** 隐藏内部视图栏右侧「更多操作」按钮（由外层页面工具栏统一承载时开启） */
+  readonly hideMoreMenu?: boolean;
+  /** 由外层页面工具栏触发的数据库快捷操作 */
+  readonly actionRequest?: {
+    readonly type: 'copy-markdown' | 'export-csv' | 'import-csv';
+    readonly token: number;
+  } | null;
   readonly rawContent: string;
   readonly contentRevision: number;
   readonly colorScheme: 'light' | 'dark';
@@ -305,6 +312,8 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
   onRenameTitle,
   showDatabaseHeader = false,
   compactToolbar = false,
+  hideMoreMenu = false,
+  actionRequest = null,
   rawContent,
   contentRevision,
   linkSuggestions = [],
@@ -2305,6 +2314,21 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
     void navigator.clipboard?.writeText(md);
   }, [visibleColumns, rows, getCellPlainText]);
 
+  const lastHandledActionTokenRef = useRef<number>(0);
+  useEffect(() => {
+    if (!actionRequest || actionRequest.token === lastHandledActionTokenRef.current) return;
+    lastHandledActionTokenRef.current = actionRequest.token;
+    if (actionRequest.type === 'copy-markdown') {
+      handleCopyMarkdownTable();
+    } else if (actionRequest.type === 'export-csv') {
+      void handleExportCsvAction();
+    } else if (actionRequest.type === 'import-csv') {
+      if (!readOnlyReason) {
+        setCsvModal({ open: true, mode: 'import', text: '' });
+      }
+    }
+  }, [actionRequest, handleCopyMarkdownTable, handleExportCsvAction, readOnlyReason]);
+
   const normalizedCellRange = useMemo(() => {
     if (!cellRange) return null;
     return {
@@ -2648,18 +2672,20 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
           )}
         </div>
 
-        <button
-          ref={moreAnchorRef}
-          type="button"
-          title="更多操作"
-          aria-label="更多操作"
-          onClick={() => setOpenToolbarPanel((p) => (p === 'more' ? null : 'more'))}
-          className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[var(--sidebar-icon)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer ${
-            openToolbarPanel === 'more' ? 'bg-[var(--bg-active)] text-[var(--fg-primary)]' : ''
-          }`}
-        >
-          <MoreHorizontal className="h-4 w-4" />
-        </button>
+        {!hideMoreMenu && (
+          <button
+            ref={moreAnchorRef}
+            type="button"
+            title="更多操作"
+            aria-label="更多操作"
+            onClick={() => setOpenToolbarPanel((p) => (p === 'more' ? null : 'more'))}
+            className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[var(--sidebar-icon)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer ${
+              openToolbarPanel === 'more' ? 'bg-[var(--bg-active)] text-[var(--fg-primary)]' : ''
+            }`}
+          >
+            <MoreHorizontal className="h-4 w-4" />
+          </button>
+        )}
       </div>
 
       {/* 第二行：工具栏（左侧添加记录与常用操作图标，右侧搜索 + 撤销/重做） */}
@@ -4101,7 +4127,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
       </AnchoredPopover>
 
       <AnchoredPopover
-        open={openToolbarPanel === 'more'}
+        open={!hideMoreMenu && openToolbarPanel === 'more'}
         anchorEl={moreAnchorRef.current}
         onClose={() => setOpenToolbarPanel(null)}
         align="end"

@@ -315,4 +315,37 @@ describe('workspace-store core flows', () => {
     expect(useWorkspaceStore.getState().tabs.map((t) => t.relativePath)).toEqual(['a.md', 'b.md']);
     expect(useWorkspaceStore.getState().tabs[0]?.isPreview).toBe(false);
   });
+
+  it('opens folders in the tab bar with shared preview-tab replacement and promotion', async () => {
+    const { useWorkspaceStore, toFolderTabPath } = await import('../store/workspace-store');
+    await useWorkspaceStore.getState().openWorkspace('/vault');
+    useWorkspaceStore.setState({ tabs: [], activeTabPath: null });
+
+    // 单击文档打开预览标签，再单击文件夹：原位替换预览标签为文件夹标签
+    await useWorkspaceStore.getState().openDocument('a.md', { preview: true });
+    useWorkspaceStore.getState().openFolder('notes', { preview: true });
+    expect(useWorkspaceStore.getState().tabs).toHaveLength(1);
+    expect(useWorkspaceStore.getState().tabs[0]).toMatchObject({
+      relativePath: toFolderTabPath('notes'),
+      title: 'notes',
+      isFolder: true,
+      isPreview: true,
+    });
+    expect(useWorkspaceStore.getState().activeTabPath).toBe(toFolderTabPath('notes'));
+
+    // 双击/非预览打开同一文件夹：原位转为固定标签
+    useWorkspaceStore.getState().openFolder('notes', { preview: false });
+    expect(useWorkspaceStore.getState().tabs[0]?.isPreview).toBe(false);
+
+    // 再打开文档预览标签，与固定文件夹标签共存
+    await useWorkspaceStore.getState().openDocument('b.md', { preview: true });
+    expect(useWorkspaceStore.getState().tabs.map((t) => [t.relativePath, Boolean(t.isFolder), Boolean(t.isPreview)])).toEqual([
+      [toFolderTabPath('notes'), true, false],
+      ['b.md', false, true],
+    ]);
+
+    // 关闭文件夹标签页
+    useWorkspaceStore.getState().closeTab(toFolderTabPath('notes'));
+    expect(useWorkspaceStore.getState().tabs.map((t) => t.relativePath)).toEqual(['b.md']);
+  });
 });

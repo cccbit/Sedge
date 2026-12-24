@@ -7,6 +7,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Columns2,
+  Copy,
   CopyPlus,
   Download,
   Eye,
@@ -26,6 +27,7 @@ import {
   Search,
   SlidersHorizontal,
   Trash2,
+  Upload,
   X,
 } from 'lucide-react';
 import {
@@ -605,6 +607,10 @@ export function StageViewer({
     kind: 'video' | 'file';
     token: number;
   } | null>(null);
+  const [databaseActionRequest, setDatabaseActionRequest] = useState<{
+    type: 'copy-markdown' | 'export-csv' | 'import-csv';
+    token: number;
+  } | null>(null);
   const [convertDialogState, setConvertDialogState] = useState<{
     open: boolean;
     markdown: string;
@@ -926,13 +932,13 @@ export function StageViewer({
               setPageMenuOpen((v) => !v);
               setPageMenuView('main');
             }}
-            className={`flex h-7 w-7 items-center justify-center rounded-md transition-colors cursor-pointer ${
+            className={`flex h-7 w-7 items-center justify-center rounded-md text-[var(--sidebar-icon)] transition-colors cursor-pointer ${
               pageMenuOpen
-                ? 'bg-[var(--bg-hover)] text-[var(--fg-primary)]'
-                : 'text-[var(--fg-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
+                ? 'bg-[var(--bg-hover)]'
+                : 'hover:bg-[var(--bg-hover)]'
             }`}
           >
-            <MoreHorizontal className="h-4 w-4" />
+            <MoreHorizontal className="h-4 w-4" strokeWidth={1.75} />
           </button>
 
           {pageMenuOpen && (
@@ -1026,6 +1032,47 @@ export function StageViewer({
                       <Columns2 className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
                       <span>向右分屏打开</span>
                     </button>
+                  )}
+
+                  {contentKind === 'database' && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDatabaseActionRequest({ type: 'copy-markdown', token: Date.now() });
+                          toast.success('已复制 Markdown 表格');
+                          closePageMenu();
+                        }}
+                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                      >
+                        <Copy className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                        <span>复制 Markdown 表格</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDatabaseActionRequest({ type: 'import-csv', token: Date.now() });
+                          closePageMenu();
+                        }}
+                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                      >
+                        <Upload className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                        <span>导入 CSV</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDatabaseActionRequest({ type: 'export-csv', token: Date.now() });
+                          closePageMenu();
+                        }}
+                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                      >
+                        <Download className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                        <span>导出 CSV</span>
+                      </button>
+                    </>
                   )}
 
                   {isTextDocument && (
@@ -1399,9 +1446,9 @@ export function StageViewer({
                     token: Date.now(),
                   })
                 }
-                className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--fg-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
+                className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--sidebar-icon)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
               >
-                <Search className="h-4 w-4" />
+                <Search className="h-4 w-4" strokeWidth={1.75} />
               </button>
             )}
 
@@ -1411,13 +1458,13 @@ export function StageViewer({
                 title={outlineCollapsed ? '展开文档大纲' : '收起文档大纲'}
                 aria-label="切换文档大纲"
                 onClick={() => setOutlineCollapsed((v) => !v)}
-                className={`flex h-7 w-7 items-center justify-center rounded-md transition-colors cursor-pointer ${
+                className={`flex h-7 w-7 items-center justify-center rounded-md text-[var(--sidebar-icon)] transition-colors cursor-pointer ${
                   !outlineCollapsed
-                    ? 'bg-[var(--bg-hover)] text-[var(--fg-primary)]'
-                    : 'text-[var(--fg-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
+                    ? 'bg-[var(--bg-hover)]'
+                    : 'hover:bg-[var(--bg-hover)]'
                 }`}
               >
-                <AlignLeft className="h-4 w-4" />
+                <AlignLeft className="h-4 w-4" strokeWidth={1.75} />
               </button>
             )}
 
@@ -1427,14 +1474,20 @@ export function StageViewer({
                 title="向右分屏打开"
                 aria-label="向右分屏打开"
                 onClick={() => void openDocument(relativePath, { inSplit: true })}
-                className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--fg-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
+                className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--sidebar-icon)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
               >
-                <Columns2 className="h-4 w-4" />
+                <Columns2 className="h-4 w-4" strokeWidth={1.75} />
               </button>
             ) : (
               onCloseSplit && (
-                <Button variant="ghost" size="icon" onClick={onCloseSplit} title="关闭分屏">
-                  <X className="h-4 w-4" />
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  onClick={onCloseSplit}
+                  title="关闭分屏"
+                  className="text-[var(--sidebar-icon)] hover:text-[var(--sidebar-icon)]"
+                >
+                  <X className="h-4 w-4" strokeWidth={1.75} />
                 </Button>
               )
             )}
@@ -1753,6 +1806,8 @@ export function StageViewer({
             <LazyDatabaseEditor
               relativePath={relativePath}
               showDatabaseHeader={showDatabaseHeader}
+              hideMoreMenu
+              actionRequest={databaseActionRequest}
               documentTitle={title}
               onRenameTitle={(nextTitle) => {
                 void renameNode(
