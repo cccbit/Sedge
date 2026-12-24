@@ -291,7 +291,7 @@ textarea,
   box-shadow: inset 1px 1px 0 0 var(--bg-surface);
 }
 
-/* 页面内部顶部悬浮工具栏：无底部分隔线，底部边缘紧致柔和模糊淡出 */
+/* 页面内部顶部悬浮工具栏：无底部分隔线，底部边缘采用短距多停点主题色平滑渐隐（无雾化模糊，自动适配浅/深色与文档主题） */
 .sedge-page-toolbar {
   position: absolute;
   inset-inline: 0;
@@ -302,27 +302,15 @@ textarea,
 
 .sedge-page-toolbar-backdrop {
   position: absolute;
-  inset: 0;
+  inset: 0 0 -4px 0;
   pointer-events: none;
   background: linear-gradient(
     to bottom,
     var(--page-toolbar-bg, var(--bg-surface)) 0%,
-    color-mix(in srgb, var(--page-toolbar-bg, var(--bg-surface)) 94%, transparent) 64%,
-    color-mix(in srgb, var(--page-toolbar-bg, var(--bg-surface)) 52%, transparent) 86%,
-    transparent 100%
-  );
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-  mask-image: linear-gradient(
-    to bottom,
-    black 0%,
-    black 70%,
-    transparent 100%
-  );
-  -webkit-mask-image: linear-gradient(
-    to bottom,
-    black 0%,
-    black 70%,
+    var(--page-toolbar-bg, var(--bg-surface)) 68%,
+    color-mix(in srgb, var(--page-toolbar-bg, var(--bg-surface)) 76%, transparent) 78%,
+    color-mix(in srgb, var(--page-toolbar-bg, var(--bg-surface)) 42%, transparent) 87%,
+    color-mix(in srgb, var(--page-toolbar-bg, var(--bg-surface)) 14%, transparent) 95%,
     transparent 100%
   );
 }
