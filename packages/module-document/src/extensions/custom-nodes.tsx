@@ -117,6 +117,9 @@ export const UniqueBlockId = Extension.create({
         key: new PluginKey('sedgeUniqueBlockId'),
         appendTransaction(transactions, _oldState, newState) {
           if (!transactions.some((tr) => tr.docChanged)) return null;
+          const isInternal = transactions.every(
+            (tr) => Boolean(tr.getMeta('preventUpdate') || tr.getMeta('sedgeInternal'))
+          );
           const seen = new Set<string>();
           let tr = newState.tr;
           let modified = false;
@@ -137,7 +140,12 @@ export const UniqueBlockId = Extension.create({
             }
           });
 
-          return modified ? tr.setMeta('addToHistory', false) : null;
+          if (!modified) return null;
+          tr.setMeta('addToHistory', false);
+          if (isInternal) {
+            tr.setMeta('preventUpdate', true).setMeta('sedgeInternal', true);
+          }
+          return tr;
         },
       }),
     ];

@@ -25,7 +25,7 @@ describe('Sedge 第二阶段核心链接与差异算法', () => {
   it('文档跨多层目录移动时自动重写自身附件与标准相对链接', () => {
     const original = [
       '# 测试笔记',
-      '![架构图](../.assets/2026-12/arch.png)',
+      '![架构图](.assets/2026-12/arch.png)',
       '参考：[详细规范](./参考/规范.md#sec1)',
     ].join('\n');
 
@@ -34,7 +34,7 @@ describe('Sedge 第二阶段核心链接与差异算法', () => {
       '测试笔记.md',
       '归档/2026/测试笔记.md'
     );
-    expect(rewritten).toContain('![架构图](../../../.assets/2026-12/arch.png)');
+    expect(rewritten).toContain('![架构图](../../.assets/2026-12/arch.png)');
     expect(rewritten).toContain('../../%E5%8F%82%E8%80%83/%E8%A7%84%E8%8C%83.md#sec1');
   });
 

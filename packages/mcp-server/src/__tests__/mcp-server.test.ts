@@ -9,16 +9,16 @@ describe('Sedge local controlled read-only MCP server', () => {
   it('enforces default-off guard, read-only tools, blocked folder filtering, and audit log persistence', async () => {
     const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'sedge-mcp-test-'));
     try {
-      await fs.mkdir(path.join(tmpDir, 'notes', '公开笔记'), { recursive: true });
-      await fs.mkdir(path.join(tmpDir, 'notes', '私人日记'), { recursive: true });
+      await fs.mkdir(path.join(tmpDir, '公开笔记'), { recursive: true });
+      await fs.mkdir(path.join(tmpDir, '私人日记'), { recursive: true });
 
       await fs.writeFile(
-        path.join(tmpDir, 'notes', '公开笔记', '架构总览.md'),
+        path.join(tmpDir, '公开笔记', '架构总览.md'),
         '# 架构总览\n\n本地优先知识空间与 MCP 只读接入',
         'utf8'
       );
       await fs.writeFile(
-        path.join(tmpDir, 'notes', '私人日记', '秘密.md'),
+        path.join(tmpDir, '私人日记', '秘密.md'),
         '# 秘密\n\n绝对禁止被 AI 或 MCP 读取',
         'utf8'
       );

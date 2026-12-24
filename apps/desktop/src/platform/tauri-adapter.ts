@@ -171,17 +171,26 @@ export function createTauriPlatformAdapter(): PlatformAdapter {
     openOrInitWorkspace: (rootPath) =>
       invoke<WorkspaceInfo>('open_or_init_workspace', { rootPath }),
 
-    pickDirectoryDialog: async (title = '选择 Sedge 知识库文件夹') => {
+    pickDirectoryDialog: async (title = '选择 Sedge 知识库文件夹', defaultPath) => {
       const selected = await openDialog({
         directory: true,
         multiple: false,
         title,
+        ...(defaultPath ? { defaultPath } : {}),
       });
       return typeof selected === 'string' ? selected : null;
     },
 
     saveWorkspaceConfig: (rootPath, config: WorkspaceConfig) =>
       invoke<void>('save_workspace_config', { rootPath, config }),
+
+    canRenameWorkspaceFolder: (rootPath) =>
+      invoke<{ canRename: boolean; reason?: string | null }>('can_rename_workspace_folder', {
+        rootPath,
+      }),
+
+    renameWorkspaceFolder: (rootPath, newName) =>
+      invoke<string>('rename_workspace_folder', { rootPath, newName }),
 
     listWorkspaceTree: (rootPath) =>
       invoke<WorkspaceNode[]>('list_workspace_tree', { rootPath }),
@@ -256,6 +265,9 @@ export function createTauriPlatformAdapter(): PlatformAdapter {
 
     readAssetDataUrl: (rootPath, assetPath) =>
       invoke<string>('read_asset_data_url', { rootPath, assetPath }),
+
+    checkAssetExists: (rootPath, assetPath) =>
+      invoke<boolean>('check_asset_exists', { rootPath, assetPath }),
 
     listAssets: (rootPath) => invoke<AssetEntry[]>('list_assets', { rootPath }),
 

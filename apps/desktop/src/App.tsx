@@ -9,14 +9,20 @@ import {
   ChevronRight,
   ChevronsDownUp,
   Copy,
+  FileCode2,
+  FileJson,
   FilePlus,
+  FileSpreadsheet,
+  FileText,
   FolderOpen,
   FolderPlus,
   Images,
+  Import,
   PanelLeft,
   Pencil,
   Plus,
   RefreshCw,
+  Search,
   Settings,
   Trash2,
 } from 'lucide-react';
@@ -40,6 +46,9 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
   GlobalSearchDialog,
   Input,
@@ -49,7 +58,12 @@ import {
   WorkspaceTabBar,
   type FileTreeSortMode,
 } from '@sedge/ui';
-import { DatabaseEmojiPicker } from '@sedge/module-database';
+import {
+  DatabaseEmojiPicker,
+  createEmptyDatabaseBundle,
+  importCsvIntoDatabase,
+  serializeDatabaseBundle,
+} from '@sedge/module-database';
 import { getPlatformAdapter } from './platform';
 import { isTauriRuntime, pickSaveZipDialog, revealNodeInExplorer } from './platform/tauri-adapter';
 import { useWorkspaceStore } from './store/workspace-store';
@@ -61,6 +75,7 @@ import {
   type ShortcutActionId,
 } from './components/shortcuts';
 import { StageViewer } from './components/StageViewer';
+import { FolderBrowserView } from './components/FolderBrowserView';
 import { SyncBackupDialog } from './components/SyncBackupDialog';
 import {
   SettingsPage,
@@ -87,6 +102,7 @@ export function App() {
   const [newFolderName, setNewFolderName] = useState('');
   const [renameWorkspaceOpen, setRenameWorkspaceOpen] = useState(false);
   const [workspaceNameDraft, setWorkspaceNameDraft] = useState('');
+  const [activeFolderPath, setActiveFolderPath] = useState<string | null>(null);
   const [batchMode, setBatchMode] = useState(false);
   const [sidebarWidth, setSidebarWidth] = useState<number>(() => {
     try {
@@ -146,12 +162,24 @@ export function App() {
   const resolvedAppColorScheme = useWorkspaceStore((s) => s.resolvedAppColorScheme);
   const sidebarOpen = useWorkspaceStore((s) => s.sidebarOpen);
   const rootPath = useWorkspaceStore((s) => s.rootPath);
+  const config = useWorkspaceStore((s) => s.config);
+  const canRenameWorkspace = useWorkspaceStore((s) => s.canRenameWorkspace);
+  const renameWorkspaceBlockReason = useWorkspaceStore((s) => s.renameWorkspaceBlockReason);
+  const workspaceStorageKey = config?.workspaceId?.trim() || rootPath || 'default';
 
-  // 按工作空间加载并实时同步文档自定义图标（用于左侧栏目录与顶部标签页）
+  // 按工作空间 UUID 加载并实时同步文档自定义图标（改名或移动文件夹时天然保留）
   useEffect(() => {
-    const storageKey = `sedge_doc_icons_v1:${rootPath || 'default'}`;
+    const storageKey = `sedge_doc_icons_v1:${workspaceStorageKey}`;
     try {
-      const raw = window.localStorage.getItem(storageKey);
+      let raw = window.localStorage.getItem(storageKey);
+      if (!raw && rootPath && rootPath !== workspaceStorageKey) {
+        const legacyKey = `sedge_doc_icons_v1:${rootPath}`;
+        raw = window.localStorage.getItem(legacyKey);
+        if (raw) {
+          window.localStorage.setItem(storageKey, raw);
+          window.localStorage.removeItem(legacyKey);
+        }
+      }
       if (raw) {
         const parsed = JSON.parse(raw) as Record<string, string>;
         if (parsed && typeof parsed === 'object') setDocumentIcons(parsed);
@@ -182,8 +210,8 @@ export function App() {
       });
     };
     const onDocIconsMigrated = (e: Event) => {
-      const detail = (e as CustomEvent<{ rootPath?: string; icons?: Record<string, string> }>).detail;
-      if (detail?.rootPath !== rootPath || !detail?.icons) return;
+      const detail = (e as CustomEvent<{ workspaceKey?: string; icons?: Record<string, string> }>).detail;
+      if (detail?.workspaceKey !== workspaceStorageKey || !detail?.icons) return;
       setDocumentIcons(detail.icons);
     };
     window.addEventListener('sedge:doc-icon-changed', onDocIconChanged);
@@ -192,9 +220,28 @@ export function App() {
       window.removeEventListener('sedge:doc-icon-changed', onDocIconChanged);
       window.removeEventListener('sedge:doc-icons-migrated', onDocIconsMigrated);
     };
-  }, [rootPath]);
-  const config = useWorkspaceStore((s) => s.config);
+  }, [workspaceStorageKey, rootPath]);
   const tree = useWorkspaceStore((s) => s.tree);
+
+  // 切换工作空间时清空当前文件夹浏览状态
+  useEffect(() => {
+    setActiveFolderPath(null);
+  }, [rootPath]);
+
+  // 若当前浏览的文件夹被删除或移走，自动退回文档视图
+  useEffect(() => {
+    if (!activeFolderPath) return;
+    const exists = (nodes: readonly WorkspaceNode[], target: string): boolean => {
+      for (const n of nodes) {
+        if (n.nodeType === 'folder' && n.relativePath === target) return true;
+        if (n.children?.length && exists(n.children, target)) return true;
+      }
+      return false;
+    };
+    if (!exists(tree, activeFolderPath)) {
+      setActiveFolderPath(null);
+    }
+  }, [tree, activeFolderPath]);
   const expandedFolders = useWorkspaceStore((s) => s.expandedFolders);
 
   const trashItems = useWorkspaceStore((s) => s.trashItems);
@@ -217,6 +264,8 @@ export function App() {
   const closeTab = useWorkspaceStore((s) => s.closeTab);
   const closeOtherTabs = useWorkspaceStore((s) => s.closeOtherTabs);
   const togglePinTab = useWorkspaceStore((s) => s.togglePinTab);
+  const promotePreviewTab = useWorkspaceStore((s) => s.promotePreviewTab);
+  const reorderTabs = useWorkspaceStore((s) => s.reorderTabs);
   const closeSplitPane = useWorkspaceStore((s) => s.closeSplitPane);
   const saveDocumentNow = useWorkspaceStore((s) => s.saveDocumentNow);
   const flushAllDirtyDocuments = useWorkspaceStore((s) => s.flushAllDirtyDocuments);
@@ -235,6 +284,157 @@ export function App() {
   const rebuildSearchIndex = useWorkspaceStore((s) => s.rebuildSearchIndex);
 
   const didInitRef = useRef(false);
+  const importMdInputRef = useRef<HTMLInputElement | null>(null);
+  const importFolderInputRef = useRef<HTMLInputElement | null>(null);
+  const importXmlInputRef = useRef<HTMLInputElement | null>(null);
+  const importJsonInputRef = useRef<HTMLInputElement | null>(null);
+  const importCsvInputRef = useRef<HTMLInputElement | null>(null);
+  const importTargetFolderRef = useRef('');
+
+  const triggerImport = useCallback(
+    (parentFolder: string, mode: 'markdown' | 'folder' | 'xml' | 'json' | 'csv') => {
+      importTargetFolderRef.current = parentFolder;
+      if (mode === 'markdown') importMdInputRef.current?.click();
+      else if (mode === 'folder') importFolderInputRef.current?.click();
+      else if (mode === 'xml') importXmlInputRef.current?.click();
+      else if (mode === 'json') importJsonInputRef.current?.click();
+      else if (mode === 'csv') importCsvInputRef.current?.click();
+    },
+    []
+  );
+
+  const stripExt = (name: string) =>
+    name
+      .replace(/\.(doc|canvas|mindmap)\.json$/i, '')
+      .replace(/\.(md|markdown|txt|xml|opml|json|csv)$/i, '')
+      .trim() || '未命名';
+
+  const handleImportMarkdownFiles = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    const baseFolder = importTargetFolderRef.current;
+    let count = 0;
+    for (const file of Array.from(files)) {
+      const text = await file.text();
+      await createDocument(baseFolder, 'markdown', stripExt(file.name), text);
+      count += 1;
+    }
+    if (count > 0) toast.success(`已导入 ${count} 篇 Markdown 文件`);
+  };
+
+  const handleImportFolder = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    const baseFolder = importTargetFolderRef.current;
+    const ensuredFolders = new Set<string>();
+    const ensureFolderPath = async (folderPath: string) => {
+      if (!folderPath) return;
+      const parts = folderPath.split('/').filter(Boolean);
+      let current = baseFolder;
+      for (const part of parts) {
+        const next = current ? `${current}/${part}` : part;
+        if (!ensuredFolders.has(next)) {
+          try {
+            await createFolder(current, part);
+          } catch {
+            // 目录已存在时忽略错误继续导入文件
+          }
+          ensuredFolders.add(next);
+        }
+        current = next;
+      }
+    };
+
+    let count = 0;
+    for (const file of Array.from(files)) {
+      const lower = file.name.toLowerCase();
+      if (
+        !lower.endsWith('.md') &&
+        !lower.endsWith('.markdown') &&
+        !lower.endsWith('.txt') &&
+        !lower.endsWith('.doc.json') &&
+        !lower.endsWith('.canvas.json') &&
+        !lower.endsWith('.mindmap.json')
+      ) {
+        continue;
+      }
+      const rel = ((file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name).replace(/\\/g, '/');
+      const parts = rel.split('/').filter(Boolean);
+      parts.pop();
+      const relFolder = parts.join('/');
+      if (relFolder) await ensureFolderPath(relFolder);
+      const targetFolder = baseFolder && relFolder ? `${baseFolder}/${relFolder}` : baseFolder || relFolder;
+      const text = await file.text();
+      const kind: ContentKind = lower.endsWith('.doc.json')
+        ? 'document'
+        : lower.endsWith('.canvas.json')
+          ? 'canvas'
+          : lower.endsWith('.mindmap.json')
+            ? 'mindmap'
+            : 'markdown';
+      await createDocument(targetFolder, kind, stripExt(file.name), text);
+      count += 1;
+    }
+    if (count > 0) {
+      toast.success(`已从文件夹导入 ${count} 个文件`);
+    } else {
+      toast.info('所选文件夹中没有可导入的 Markdown / 文档文件');
+    }
+  };
+
+  const handleImportXmlFiles = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    const baseFolder = importTargetFolderRef.current;
+    let count = 0;
+    for (const file of Array.from(files)) {
+      const text = await file.text();
+      const title = stripExt(file.name);
+      const md = `# ${title}\n\n\`\`\`xml\n${text.trim()}\n\`\`\`\n`;
+      await createDocument(baseFolder, 'markdown', title, md);
+      count += 1;
+    }
+    if (count > 0) toast.success(`已导入 ${count} 个 XML 文件`);
+  };
+
+  const handleImportJsonFiles = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    const baseFolder = importTargetFolderRef.current;
+    let count = 0;
+    for (const file of Array.from(files)) {
+      const text = await file.text();
+      const title = stripExt(file.name);
+      let kind: ContentKind | null = null;
+      try {
+        const parsed = JSON.parse(text) as { format?: string };
+        if (parsed.format === 'sedge-richtext') kind = 'document';
+        else if (parsed.format === 'sedge-canvas') kind = 'canvas';
+        else if (parsed.format === 'sedge-mindmap') kind = 'mindmap';
+      } catch {
+        // 非 JSON 或格式异常，降级为 Markdown 代码块
+      }
+      if (kind) {
+        await createDocument(baseFolder, kind, title, text);
+      } else {
+        const md = `# ${title}\n\n\`\`\`json\n${text.trim()}\n\`\`\`\n`;
+        await createDocument(baseFolder, 'markdown', title, md);
+      }
+      count += 1;
+    }
+    if (count > 0) toast.success(`已导入 ${count} 个 JSON 文件`);
+  };
+
+  const handleImportCsvFile = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    const baseFolder = importTargetFolderRef.current;
+    const file = files[0]!;
+    const text = await file.text();
+    const title = stripExt(file.name);
+    const { bundle, importedCount } = importCsvIntoDatabase(
+      createEmptyDatabaseBundle(title),
+      text
+    );
+    const content = serializeDatabaseBundle(bundle);
+    await createDocument(baseFolder, 'database', title, content);
+    toast.success(`已导入 CSV 新建数据库「${title}」（${importedCount} 条记录）`);
+  };
   useEffect(() => {
     if (didInitRef.current) return;
     didInitRef.current = true;
@@ -651,32 +851,44 @@ export function App() {
 
   return (
     <TooltipProvider>
-      <div className="sedge-app-shell flex h-screen w-screen flex-row overflow-hidden text-[var(--fg-primary)]">
-        {/* 全高通顶可折叠毛玻璃侧边栏 */}
+      <div className="sedge-app-shell sedge-sidebar-glass flex h-screen w-screen flex-row overflow-hidden text-[var(--fg-primary)]">
+        {/* 全高通顶可折叠毛玻璃侧边栏（与顶部工具栏共享同一底色） */}
         {sidebarOpen && (
           <aside
             style={{ width: `${sidebarWidth}px` }}
             className={
               settingsOpen
                 ? 'hidden'
-                : 'sedge-sidebar-glass relative flex shrink-0 flex-col border-r border-[var(--border-subtle)]'
+                : 'relative flex shrink-0 flex-col bg-transparent'
             }
           >
-            {/* macOS 顶部红绿灯安全区 */}
-            {isMacDesktop && <div data-tauri-drag-region className="h-7 shrink-0" />}
-
-            {/* 侧栏顶栏：空间切换（去重复 S 方块）+ 折叠按钮 + 新建 */}
+            {/* 侧栏最顶部一行（与右侧窗口顶栏 h-10 齐平，支持拖拽窗口，放置全局搜索按钮） */}
             <div
               data-tauri-drag-region
-              className="flex h-10 shrink-0 items-center justify-between gap-1 px-2"
+              className={`flex h-10 shrink-0 items-center justify-end gap-1 px-2 ${
+                isMacDesktop ? 'pl-[78px]' : ''
+              }`}
             >
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={() => setSearchOpen(true)}
+                title="快速搜索与跳转 (Ctrl+K / Ctrl+P)"
+                aria-label="搜索知识库"
+              >
+                <Search className="h-4 w-4 text-[var(--sidebar-icon)]" strokeWidth={1.75} />
+              </Button>
+            </div>
+
+            {/* 侧栏第二行：空间切换 + 新建 */}
+            <div className="flex h-10 shrink-0 items-center justify-between gap-1 px-2">
               <DropdownMenu>
                 <ContextMenu>
                   <ContextMenuTrigger asChild>
                     <DropdownMenuTrigger asChild>
                       <button
                         type="button"
-                        className="flex min-w-0 flex-1 items-center gap-1 rounded-md px-1.5 py-1 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                        className="flex min-w-0 flex-1 items-center gap-1 rounded-md px-1.5 py-1 text-left outline-none transition-colors hover:bg-[var(--bg-hover)] focus-visible:ring-1 focus-visible:ring-[var(--accent)] cursor-pointer"
                       >
                         <span className="min-w-0 truncate text-[0.875rem] font-semibold tracking-tight text-[var(--fg-primary)]">
                           {config?.name ?? 'Sedge 知识库'}
@@ -703,7 +915,7 @@ export function App() {
                               );
                             }}
                           >
-                            <ContentKindIcon kind={kind} className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                            <ContentKindIcon kind={kind} className="h-4 w-4 text-[var(--sidebar-icon)]" />
                             <span>{CONTENT_KIND_META[kind].label}</span>
                           </ContextMenuItem>
                         ))}
@@ -716,7 +928,7 @@ export function App() {
                         setNewFolderName('');
                       }}
                     >
-                      <FolderPlus className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                      <FolderPlus className="h-4 w-4 text-[var(--sidebar-icon)]" />
                       新建文件夹
                     </ContextMenuItem>
 
@@ -745,7 +957,10 @@ export function App() {
                     </ContextMenuItem>
 
                     <ContextMenuItem
+                      disabled={!canRenameWorkspace}
+                      title={renameWorkspaceBlockReason ?? '重命名本地空间文件夹'}
                       onSelect={() => {
+                        if (!canRenameWorkspace) return;
                         setWorkspaceNameDraft(config?.name ?? 'Sedge 知识库');
                         setRenameWorkspaceOpen(true);
                       }}
@@ -854,64 +1069,95 @@ export function App() {
                   </ContextMenuContent>
                 </ContextMenu>
 
-                <DropdownMenuContent align="start" className="w-64">
+                <DropdownMenuContent align="start" className="w-60">
                   {isTauriRuntime() ? (
                     <DropdownMenuItem onSelect={() => void pickAndOpenWorkspace()}>
-                      <FolderOpen className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                      打开或新建本地 Vault 目录…
+                      <FolderOpen className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                      <span>切换或新建空间…</span>
                     </DropdownMenuItem>
                   ) : (
                     <DropdownMenuItem disabled>
-                      <FolderOpen className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                      桌面端运行可挂载任意本地目录
+                      <FolderOpen className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                      <span>桌面端可挂载本地目录</span>
                     </DropdownMenuItem>
                   )}
                   <DropdownMenuSeparator />
+                  <div className="px-2.5 pb-1 pt-1 text-[11px] font-medium text-[var(--fg-muted)]">
+                    双链格式
+                  </div>
                   <DropdownMenuItem
+                    className="justify-between gap-3"
                     onSelect={() =>
                       void setPreferredLinkFormat('relative-markdown').then(() =>
-                        toast.success('双链写入格式已设为：标准相对 Markdown 链接')
+                        toast.success('双链格式已设为：相对链接')
                       )
                     }
                   >
-                    <Check
-                      className={`h-3.5 w-3.5 ${
-                        (config?.preferredLinkFormat ?? 'relative-markdown') ===
-                        'relative-markdown'
-                          ? 'opacity-100 text-[var(--accent)]'
-                          : 'opacity-0'
-                      }`}
-                    />
-                    新建双链：标准相对链接 [标题](./路径)
+                    <span className="flex min-w-0 items-center gap-2">
+                      <Check
+                        className={`h-3.5 w-3.5 shrink-0 ${
+                          (config?.preferredLinkFormat ?? 'relative-markdown') ===
+                          'relative-markdown'
+                            ? 'opacity-100 text-[var(--accent)]'
+                            : 'opacity-0'
+                        }`}
+                      />
+                      <span>相对链接</span>
+                    </span>
+                    <span className="shrink-0 font-mono text-[11px] text-[var(--fg-muted)]">
+                      [标题](./路径)
+                    </span>
                   </DropdownMenuItem>
                   <DropdownMenuItem
+                    className="justify-between gap-3"
                     onSelect={() =>
                       void setPreferredLinkFormat('wikilink').then(() =>
-                        toast.success('双链写入格式已设为：WikiLink [[路径]]')
+                        toast.success('双链格式已设为：WikiLink')
                       )
                     }
                   >
-                    <Check
-                      className={`h-3.5 w-3.5 ${
-                        config?.preferredLinkFormat === 'wikilink'
-                          ? 'opacity-100 text-[var(--accent)]'
-                          : 'opacity-0'
-                      }`}
-                    />
-                    新建双链：WikiLink [[路径]]
+                    <span className="flex min-w-0 items-center gap-2">
+                      <Check
+                        className={`h-3.5 w-3.5 shrink-0 ${
+                          config?.preferredLinkFormat === 'wikilink'
+                            ? 'opacity-100 text-[var(--accent)]'
+                            : 'opacity-0'
+                        }`}
+                      />
+                      <span>WikiLink</span>
+                    </span>
+                    <span className="shrink-0 font-mono text-[11px] text-[var(--fg-muted)]">
+                      [[路径]]
+                    </span>
                   </DropdownMenuItem>
                   <DropdownMenuSeparator />
-                  <DropdownMenuItem onSelect={handleOpenAssetManager}>
-                    <Images className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                    附件库与孤立清理 ({assets.length})
+                  <DropdownMenuItem
+                    className="justify-between gap-3"
+                    onSelect={handleOpenAssetManager}
+                  >
+                    <span className="flex min-w-0 items-center gap-2">
+                      <Images className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                      <span>附件库</span>
+                    </span>
+                    <span className="shrink-0 text-[11px] tabular-nums text-[var(--fg-muted)]">
+                      {assets.length}
+                    </span>
                   </DropdownMenuItem>
                   <DropdownMenuItem onSelect={() => void handleRebuildIndex()}>
-                    <RefreshCw className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                    重建 SQLite 派生索引
+                    <RefreshCw className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                    <span>重建索引</span>
                   </DropdownMenuItem>
-                  <DropdownMenuItem onSelect={() => setTrashOpen(true)}>
-                    <Trash2 className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                    回收站 ({trashItems.length})
+                  <DropdownMenuItem
+                    className="justify-between gap-3"
+                    onSelect={() => setTrashOpen(true)}
+                  >
+                    <span className="flex min-w-0 items-center gap-2">
+                      <Trash2 className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                      <span>回收站</span>
+                    </span>
+                    <span className="shrink-0 text-[11px] tabular-nums text-[var(--fg-muted)]">
+                      {trashItems.length}
+                    </span>
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
@@ -932,20 +1178,51 @@ export function App() {
                           );
                         }}
                       >
-                        <ContentKindIcon kind={kind} className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                        新建{CONTENT_KIND_META[kind].label}
+                        <ContentKindIcon kind={kind} className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
+                        <span>{CONTENT_KIND_META[kind].label}</span>
                       </DropdownMenuItem>
                     ))}
-                    <DropdownMenuSeparator />
                     <DropdownMenuItem
                       onSelect={() => {
                         setNewFolderParent('');
                         setNewFolderName('');
                       }}
                     >
-                      <FolderPlus className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                      新建文件夹
+                      <FolderPlus className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
+                      <span>文件夹</span>
                     </DropdownMenuItem>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuSub>
+                      <DropdownMenuSubTrigger className="justify-between">
+                        <span className="flex items-center gap-2">
+                          <Import className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
+                          <span>导入</span>
+                        </span>
+                        <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--fg-muted)]" />
+                      </DropdownMenuSubTrigger>
+                      <DropdownMenuSubContent>
+                        <DropdownMenuItem onSelect={() => triggerImport('', 'markdown')}>
+                          <FileText className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
+                          <span>导入 Markdown 文件</span>
+                        </DropdownMenuItem>
+                        <DropdownMenuItem onSelect={() => triggerImport('', 'folder')}>
+                          <FolderOpen className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
+                          <span>导入文件夹</span>
+                        </DropdownMenuItem>
+                        <DropdownMenuItem onSelect={() => triggerImport('', 'xml')}>
+                          <FileCode2 className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
+                          <span>导入 XML</span>
+                        </DropdownMenuItem>
+                        <DropdownMenuItem onSelect={() => triggerImport('', 'json')}>
+                          <FileJson className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
+                          <span>导入 JSON</span>
+                        </DropdownMenuItem>
+                        <DropdownMenuItem onSelect={() => triggerImport('', 'csv')}>
+                          <FileSpreadsheet className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
+                          <span>导入 CSV 新建数据库</span>
+                        </DropdownMenuItem>
+                      </DropdownMenuSubContent>
+                    </DropdownMenuSub>
                   </DropdownMenuContent>
                 </DropdownMenu>
               </div>
@@ -1011,9 +1288,10 @@ export function App() {
               ) : (
                 <VirtualizedFileTree
                   nodes={tree}
-                  activePath={activeTabPath}
+                  activePath={activeFolderPath ?? activeTabPath}
                   expandedFolders={expandedFolders}
                   documentIcons={documentIcons}
+                  onImportIntoFolder={triggerImport}
                   renderIconPicker={({ selectedIcon, onSelect, onRemove }) => (
                     <DatabaseEmojiPicker
                       selectedEmoji={selectedIcon}
@@ -1097,11 +1375,17 @@ export function App() {
                     setSelectedPaths(new Set());
                   }}
                   onToggleFolder={toggleFolder}
-                  onOpenDocument={(node) => void openDocument(node.relativePath)}
-                  onOpenSplitDocument={(node) =>
-                    void openDocument(node.relativePath, { inSplit: true })
-                  }
+                  onSelectFolder={(folderPath) => setActiveFolderPath(folderPath)}
+                  onOpenDocument={(node, options) => {
+                    setActiveFolderPath(null);
+                    void openDocument(node.relativePath, options);
+                  }}
+                  onOpenSplitDocument={(node) => {
+                    setActiveFolderPath(null);
+                    void openDocument(node.relativePath, { inSplit: true });
+                  }}
                   onCreateDocument={(parent, kind) => {
+                    setActiveFolderPath(null);
                     void createDocument(parent, kind).then((n) =>
                       toast.success(`已新建${CONTENT_KIND_META[kind].shortLabel}「${formatAutoUntitledDisplayName(n.name, n.relativePath)}」`)
                     );
@@ -1166,7 +1450,7 @@ export function App() {
                 />
               )}
 
-              {/* 侧栏底部轻量常驻工具栏：设置 + 回收站（带数量角标） */}
+              {/* 侧栏底部轻量常驻工具栏：设置 + 收起侧边栏 */}
               <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-between gap-1 px-2 pb-2 pt-1">
                 <button
                   type="button"
@@ -1180,20 +1464,6 @@ export function App() {
                 <div className="pointer-events-auto flex items-center gap-0.5">
                   <button
                     type="button"
-                    onClick={() => setTrashOpen(true)}
-                    title="回收站"
-                    aria-label="回收站"
-                    className="inline-flex items-center gap-1 rounded-md px-2 py-1.5 text-xs text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
-                  >
-                    <Trash2 className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
-                    {trashItems.length > 0 && (
-                      <span className="rounded-full bg-[var(--bg-active)] px-1.5 text-[10px] font-medium text-[var(--fg-secondary)]">
-                        {trashItems.length}
-                      </span>
-                    )}
-                  </button>
-                  <button
-                    type="button"
                     onClick={toggleSidebar}
                     title="收起侧边栏 (Ctrl+\\)"
                     aria-label="收起侧边栏"
@@ -1204,7 +1474,7 @@ export function App() {
                 </div>
               </div>
 
-              {/* 右边缘拖拽调宽手柄（双击复位 244px） */}
+              {/* 右边缘拖拽调宽手柄（双击复位 244px，从主画布圆角下缘开始到底部，不穿透顶栏与圆角） */}
               <div
                 onMouseDown={startResizeSidebar}
                 onDoubleClick={() => {
@@ -1216,22 +1486,22 @@ export function App() {
                   }
                 }}
                 title="拖拽调整侧边栏宽度（双击复位）"
-                className="absolute inset-y-0 -right-[2px] z-20 w-1 cursor-col-resize transition-colors hover:bg-[var(--accent)]/50"
+                className="absolute top-[56px] bottom-0 -right-[2px] z-20 w-1 cursor-col-resize rounded-t-full transition-colors hover:bg-[var(--accent)]/50"
               />
             </aside>
           )}
 
-          {/* 中部多标签与分屏主内容舞台（顶栏与标签栏融为一体） */}
+          {/* 中部多标签与分屏主内容舞台（顶部工具栏与左侧栏底色一致，主画布左上角内嵌圆角） */}
           <main
             className={
               settingsOpen
                 ? 'hidden'
-                : 'flex min-w-0 flex-1 flex-col overflow-hidden bg-[var(--bg-surface)]'
+                : 'flex min-w-0 flex-1 flex-col overflow-hidden bg-transparent'
             }
           >
             <div
               data-tauri-drag-region
-              className="flex h-10 shrink-0 items-center border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+              className="relative z-30 flex h-10 shrink-0 items-center bg-transparent"
             >
               {!sidebarOpen && (
                 <button
@@ -1247,25 +1517,83 @@ export function App() {
                 </button>
               )}
 
-              <div className="flex min-w-0 flex-1 items-center overflow-hidden">
+              <div className="flex h-full min-w-0 flex-1 items-end overflow-visible">
                 <WorkspaceTabBar
                   tabs={tabs}
-                  activePath={activeTabPath}
+                  activePath={activeFolderPath !== null ? null : activeTabPath}
                   documentIcons={documentIcons}
                   className="h-10 border-b-0 bg-transparent"
-                  onSelectTab={(p) => void selectTab(p)}
+                  onSelectTab={(p) => {
+                    setActiveFolderPath(null);
+                    void selectTab(p);
+                  }}
                   onCloseTab={closeTab}
                   onCloseOtherTabs={closeOtherTabs}
                   onTogglePinTab={togglePinTab}
-                  onSplitRight={(p) => void openDocument(p, { inSplit: true })}
+                  onPromotePreviewTab={promotePreviewTab}
+                  onReorderTabs={reorderTabs}
+                  onSplitRight={(p) => {
+                    setActiveFolderPath(null);
+                    void openDocument(p, { inSplit: true });
+                  }}
                 />
               </div>
 
-              <TitleBar embedded onOpenSearch={() => setSearchOpen(true)} />
+              <TitleBar
+                embedded
+                showSearch={!sidebarOpen}
+                onOpenSearch={() => setSearchOpen(true)}
+              />
             </div>
 
+            {/* 主内容画布容器：侧栏展开时左上角呈平滑圆角，使用外侧 1px 描边 + clip-path 避免高 DPI 圆角渗色缝隙 */}
+            <div
+              className={
+                sidebarOpen
+                  ? 'sedge-stage-canvas sedge-stage-canvas-rounded relative flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--bg-surface)]'
+                  : 'sedge-stage-canvas relative flex min-h-0 flex-1 flex-col overflow-hidden border-t border-[var(--border-subtle)] bg-[var(--bg-surface)]'
+              }
+            >
+            {activeFolderPath !== null && (
+              <FolderBrowserView
+                rootPath={rootPath}
+                workspaceName={config?.name ?? 'Sedge 知识库'}
+                folderPath={activeFolderPath}
+                tree={tree}
+                documentIcons={documentIcons}
+                onSelectFolder={(nextFolder) => {
+                  setActiveFolderPath(nextFolder);
+                  if (nextFolder && !expandedFolders.has(nextFolder)) {
+                    toggleFolder(nextFolder);
+                  }
+                }}
+                onOpenDocument={(node) => {
+                  setActiveFolderPath(null);
+                  void openDocument(node.relativePath);
+                }}
+                onCreateDocument={(parent, kind) => {
+                  setActiveFolderPath(null);
+                  void createDocument(parent, kind).then((n) =>
+                    toast.success(
+                      `已新建${CONTENT_KIND_META[kind].shortLabel}「${formatAutoUntitledDisplayName(n.name, n.relativePath)}」`
+                    )
+                  );
+                }}
+                onCreateFolder={(parent) => {
+                  setNewFolderParent(parent);
+                  setNewFolderName('');
+                }}
+              />
+            )}
+
             {activeTabPath ? (
-              <div className="flex min-h-0 flex-1 divide-x divide-[var(--border-subtle)] overflow-hidden">
+              <div
+                className={
+                  activeFolderPath !== null
+                    ? 'hidden'
+                    : 'flex min-h-0 flex-1 divide-x divide-[var(--border-subtle)] overflow-hidden'
+                }
+              >
                 {/* 主窗格：常驻挂载已打开的标签页，非活跃标签隐藏以完整保留各标签独立 Undo/Redo 历史栈 */}
                 <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
                   {tabs.map((tab) => {
@@ -1286,6 +1614,7 @@ export function App() {
                         <StageViewer
                           relativePath={tab.relativePath}
                           onOpenAssetPicker={handleOpenAssetPicker}
+                          onSelectFolder={(folder) => setActiveFolderPath(folder)}
                         />
                       </div>
                     );
@@ -1300,10 +1629,11 @@ export function App() {
                     isSplitPane
                     onCloseSplit={closeSplitPane}
                     onOpenAssetPicker={handleOpenAssetPicker}
+                    onSelectFolder={(folder) => setActiveFolderPath(folder)}
                   />
                 )}
               </div>
-            ) : (
+            ) : activeFolderPath === null ? (
               <div className="flex flex-1 flex-col items-center justify-center px-6 text-center">
                 <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--accent)] text-xl font-bold text-[var(--accent-fg)] shadow-sm">
                   S
@@ -1360,7 +1690,8 @@ export function App() {
                   </button>
                 </div>
               </div>
-            )}
+            ) : null}
+            </div>
           </main>
 
           {/* 独立软件设置页面：从左往右平滑展开 */}
@@ -1436,15 +1767,7 @@ export function App() {
             if (!open) setNewFolderParent(null);
           }}
         >
-          <DialogContent
-            title="新建文件夹"
-            description={
-              newFolderParent
-                ? `将在 notes/${newFolderParent} 下创建子文件夹`
-                : '将在知识库根目录 notes/ 下创建文件夹'
-            }
-            className="max-w-sm"
-          >
+          <DialogContent title="新建文件夹" className="max-w-sm">
             <form
               onSubmit={(e) => {
                 e.preventDefault();
@@ -1508,6 +1831,71 @@ export function App() {
             </form>
           </DialogContent>
         </Dialog>
+
+        <input
+          ref={importMdInputRef}
+          type="file"
+          accept=".md,.markdown,text/markdown"
+          multiple
+          className="hidden"
+          onChange={(e) => {
+            void handleImportMarkdownFiles(e.target.files).catch((err) =>
+              toast.error(`导入 Markdown 失败：${String(err)}`)
+            );
+            e.target.value = '';
+          }}
+        />
+        <input
+          ref={importFolderInputRef}
+          type="file"
+          multiple
+          className="hidden"
+          {...({ webkitdirectory: '' } as React.InputHTMLAttributes<HTMLInputElement>)}
+          onChange={(e) => {
+            void handleImportFolder(e.target.files).catch((err) =>
+              toast.error(`导入文件夹失败：${String(err)}`)
+            );
+            e.target.value = '';
+          }}
+        />
+        <input
+          ref={importXmlInputRef}
+          type="file"
+          accept=".xml,.opml,text/xml,application/xml"
+          multiple
+          className="hidden"
+          onChange={(e) => {
+            void handleImportXmlFiles(e.target.files).catch((err) =>
+              toast.error(`导入 XML 失败：${String(err)}`)
+            );
+            e.target.value = '';
+          }}
+        />
+        <input
+          ref={importJsonInputRef}
+          type="file"
+          accept=".json,application/json"
+          multiple
+          className="hidden"
+          onChange={(e) => {
+            void handleImportJsonFiles(e.target.files).catch((err) =>
+              toast.error(`导入 JSON 失败：${String(err)}`)
+            );
+            e.target.value = '';
+          }}
+        />
+        <input
+          ref={importCsvInputRef}
+          type="file"
+          accept=".csv,text/csv"
+          className="hidden"
+          onChange={(e) => {
+            void handleImportCsvFile(e.target.files).catch((err) =>
+              toast.error(`导入 CSV 失败：${String(err)}`)
+            );
+            e.target.value = '';
+          }}
+        />
 
         <Toaster
           position="bottom-right"

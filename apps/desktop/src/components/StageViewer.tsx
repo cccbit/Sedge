@@ -1,5 +1,4 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 import { toast } from 'sonner';
 import {
   AlertTriangle,
@@ -32,6 +31,7 @@ import {
 import {
   documentThemeToCssVariables,
   extractSemanticDocumentView,
+  formatAutoUntitledDisplayName,
   getAllDocumentThemes,
   getParentFolder,
   inferContentKindFromPath,
@@ -41,6 +41,7 @@ import {
 import { CONTENT_KIND_META, type ContentKind, type LinkSuggestionItem, type WorkspaceNode } from '@sedge/shared-types';
 import {
   Button,
+  ContentKindIcon,
   EditorErrorBoundary,
   ExternalConflictDiffDialog,
   LossyConvertDialog,
@@ -548,6 +549,7 @@ export interface StageViewerProps {
   readonly relativePath: string;
   readonly isSplitPane?: boolean;
   readonly onCloseSplit?: () => void;
+  readonly onSelectFolder?: (folderPath: string) => void;
   readonly onOpenAssetPicker?: (
     onSelect: (assetSubPath: string, fileName: string) => void
   ) => void;
@@ -571,6 +573,7 @@ export function StageViewer({
   relativePath,
   isSplitPane,
   onCloseSplit,
+  onSelectFolder,
   onOpenAssetPicker,
 }: StageViewerProps) {
   const [diffDialogOpen, setDiffDialogOpen] = useState(false);
@@ -634,6 +637,8 @@ export function StageViewer({
   const openOrCreateLinkedDocument = useWorkspaceStore((s) => s.openOrCreateLinkedDocument);
   const uploadAsset = useWorkspaceStore((s) => s.uploadAsset);
   const resolveAssetUrl = useWorkspaceStore((s) => s.resolveAssetUrl);
+  const checkAssetExists = useWorkspaceStore((s) => s.checkAssetExists);
+  const deleteAssets = useWorkspaceStore((s) => s.deleteAssets);
   const createDocument = useWorkspaceStore((s) => s.createDocument);
   const renameNode = useWorkspaceStore((s) => s.renameNode);
   const jumpToOutlineAnchor = useWorkspaceStore((s) => s.jumpToOutlineAnchor);
@@ -899,19 +904,17 @@ export function StageViewer({
     setPageMenuView('main');
   };
 
-  const activeTabPath = useWorkspaceStore((s) => s.activeTabPath);
   const focusMode = useWorkspaceStore((s) => s.focusMode);
   const toggleFocusMode = useWorkspaceStore((s) => s.toggleFocusMode);
-  const [menuSlotEl, setMenuSlotEl] = useState<HTMLElement | null>(null);
-  const isActiveMainPane = !isSplitPane && activeTabPath === relativePath;
-
-  useEffect(() => {
-    if (!isActiveMainPane) {
-      setMenuSlotEl(null);
-      return;
-    }
-    setMenuSlotEl(document.getElementById('sedge-page-menu-slot'));
-  }, [isActiveMainPane]);
+  const displayTitle = formatAutoUntitledDisplayName(title, relativePath);
+  const parentFolderPath = getParentFolder(relativePath);
+  const parentFolderSegments = useMemo(
+    () => (parentFolderPath ? parentFolderPath.split('/').filter(Boolean) : []),
+    [parentFolderPath]
+  );
+  const pageToolbarBg = isTextDocument
+    ? resolvedTheme.activePalette.background
+    : 'var(--bg-surface)';
 
   const pageMenuElement = (
         <div ref={pageMenuRef} className="relative">
@@ -1319,36 +1322,135 @@ export function StageViewer({
   );
 
   return (
-    <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--bg-surface)]">
-      {/* 通过 Portal 将当前活跃页 ... 菜单渲染到顶栏切换主题右边，分屏或未挂载插槽时回退原位 */}
-      {isActiveMainPane && menuSlotEl ? createPortal(pageMenuElement, menuSlotEl) : null}
-
-      {/* 右上角页面浮动控制区：锁定标识 +（非 Portal 情况下的）更多设置菜单 + 分屏关闭 */}
-      {( (isTextDocument && isPageLocked) || !(isActiveMainPane && menuSlotEl) || (isSplitPane && onCloseSplit) ) && (
-        <div className="absolute right-3 top-2 z-30 flex items-center gap-1">
-          {isTextDocument && isPageLocked && (
-            <button
-              type="button"
-              onClick={handleToggleLockPage}
-              title="当前页面已锁定，点击解锁"
-              className="flex h-7 items-center gap-1 rounded-md border border-amber-500/30 bg-amber-500/10 px-2 text-[11px] font-medium text-amber-600 transition-colors hover:bg-amber-500/20 cursor-pointer"
+    <div
+      className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--bg-surface)]"
+      style={
+        {
+          '--page-toolbar-bg': pageToolbarBg,
+        } as React.CSSProperties
+      }
+    >
+      {/* 页面顶部工具栏：文本类文档悬浮覆盖并带短距底部模糊淡出；数据库/画板/导图采用独立无底线页头，不遮挡内部菜单 */}
+      <header
+        className={
+          isTextDocument
+            ? 'sedge-page-toolbar'
+            : 'relative z-20 shrink-0 bg-[var(--bg-surface)]'
+        }
+      >
+        {isTextDocument && (
+          <div aria-hidden="true" className="sedge-page-toolbar-backdrop" />
+        )}
+        <div className="pointer-events-auto relative z-10 flex h-11 items-center justify-between gap-3 px-5">
+          {/* 左侧：文档路径面包屑与当前文档名 */}
+          <div className="flex min-w-0 flex-1 items-center gap-1.5 text-[13px]">
+            <ContentKindIcon
+              kind={contentKind}
+              className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]"
+            />
+            {parentFolderSegments.length > 0 && (
+              <div className="hidden min-w-0 items-center gap-1 text-[var(--fg-muted)] sm:flex">
+                {parentFolderSegments.map((seg, idx) => {
+                  const targetFolder = parentFolderSegments.slice(0, idx + 1).join('/');
+                  return (
+                    <React.Fragment key={targetFolder}>
+                      <button
+                        type="button"
+                        onClick={() => onSelectFolder?.(targetFolder)}
+                        className="max-w-[140px] truncate rounded px-1 py-0.5 transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
+                      >
+                        {seg}
+                      </button>
+                      <ChevronRight className="h-3.5 w-3.5 shrink-0 opacity-60" />
+                    </React.Fragment>
+                  );
+                })}
+              </div>
+            )}
+            <span
+              title={displayTitle}
+              className="min-w-0 truncate font-medium text-[var(--fg-primary)]"
             >
-              <Lock className="h-3 w-3" />
-              <span>已锁定</span>
-            </button>
-          )}
-          {!(isActiveMainPane && menuSlotEl) && pageMenuElement}
-          {isSplitPane && onCloseSplit && (
-            <Button variant="ghost" size="icon" onClick={onCloseSplit} title="关闭分屏">
-              <X className="h-3.5 w-3.5" />
-            </Button>
-          )}
+              {displayTitle}
+            </span>
+            {isTextDocument && isPageLocked && (
+              <button
+                type="button"
+                onClick={handleToggleLockPage}
+                title="当前页面已锁定，点击解锁"
+                className="ml-1 flex h-6 shrink-0 items-center gap-1 rounded-md border border-amber-500/30 bg-amber-500/10 px-2 text-[11px] font-medium text-amber-600 transition-colors hover:bg-amber-500/20 cursor-pointer"
+              >
+                <Lock className="h-3 w-3" />
+                <span>已锁定</span>
+              </button>
+            )}
+          </div>
+
+          {/* 右侧：页面快捷操作按钮 + 更多设置 */}
+          <div className="flex shrink-0 items-center gap-1">
+            {isTextDocument && (
+              <button
+                type="button"
+                title="查找与替换 (Ctrl+H)"
+                aria-label="查找与替换"
+                onClick={() =>
+                  setFindReplaceRequest({
+                    mode: isPageLocked ? 'find' : 'replace',
+                    token: Date.now(),
+                  })
+                }
+                className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--fg-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
+              >
+                <Search className="h-4 w-4" />
+              </button>
+            )}
+
+            {isTextDocument && outlinePosition !== 'off' && outlineItems.length > 0 && (
+              <button
+                type="button"
+                title={outlineCollapsed ? '展开文档大纲' : '收起文档大纲'}
+                aria-label="切换文档大纲"
+                onClick={() => setOutlineCollapsed((v) => !v)}
+                className={`flex h-7 w-7 items-center justify-center rounded-md transition-colors cursor-pointer ${
+                  !outlineCollapsed
+                    ? 'bg-[var(--bg-hover)] text-[var(--fg-primary)]'
+                    : 'text-[var(--fg-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
+                }`}
+              >
+                <AlignLeft className="h-4 w-4" />
+              </button>
+            )}
+
+            {!isSplitPane ? (
+              <button
+                type="button"
+                title="向右分屏打开"
+                aria-label="向右分屏打开"
+                onClick={() => void openDocument(relativePath, { inSplit: true })}
+                className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--fg-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
+              >
+                <Columns2 className="h-4 w-4" />
+              </button>
+            ) : (
+              onCloseSplit && (
+                <Button variant="ghost" size="icon" onClick={onCloseSplit} title="关闭分屏">
+                  <X className="h-4 w-4" />
+                </Button>
+              )
+            )}
+
+            {pageMenuElement}
+          </div>
         </div>
-      )}
+      </header>
 
       {/* 外部修改冲突提示卡片（无外层底带与分割线，悬浮在正文上方） */}
       {externalModified && (
-        <div className="pointer-events-none relative z-20 flex justify-center px-4 pt-3 pb-1">
+        <div
+          className={`pointer-events-none relative z-20 flex justify-center px-4 pb-1 ${
+            isTextDocument ? 'pt-12' : 'pt-2'
+          }`}
+        >
           <div className="pointer-events-auto flex w-full max-w-[760px] flex-wrap items-center justify-between gap-2.5 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] px-3.5 py-2 text-xs shadow-[var(--shadow-md)]">
             <div className="flex min-w-0 items-center gap-2 text-[var(--fg-primary)]">
               <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-amber-500/15 text-[var(--warning)]">
@@ -1394,7 +1496,7 @@ export function StageViewer({
               onClick={() => setOutlineCollapsed((v) => !v)}
               title={outlineCollapsed ? '展开文档大纲' : '收起文档大纲'}
               style={{
-                top: `${outlinePosition === 'right' ? Math.max(outlineAnchorTop, 56) : outlineAnchorTop}px`,
+                top: `${Math.max(outlineAnchorTop, 72)}px`,
               }}
               className={`absolute z-30 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-md text-[var(--fg-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer ${
                 outlinePosition === 'right' ? 'right-4' : 'left-4'
@@ -1415,10 +1517,7 @@ export function StageViewer({
             <nav
               aria-label="文档大纲"
               style={{
-                paddingTop: `${Math.max(
-                  6,
-                  (outlinePosition === 'right' ? Math.max(outlineAnchorTop, 56) : outlineAnchorTop) - 18
-                )}px`,
+                paddingTop: `${Math.max(54, Math.max(outlineAnchorTop, 72) - 18)}px`,
               }}
               className={`flex w-[220px] shrink-0 flex-col bg-transparent px-2 pb-3 font-[family-name:var(--font-ui)] text-[0.8125rem] ${
                 outlinePosition === 'right'
@@ -1526,6 +1625,7 @@ export function StageViewer({
                   onOpenLink={handleOpenLink}
                   onUploadAsset={uploadAsset}
                   resolveAssetUrl={resolveAssetUrl}
+                  checkAssetExists={checkAssetExists}
                   onRevealAsset={
                     isTauriRuntime() && rootPath
                       ? (subPath) => {
@@ -1544,6 +1644,11 @@ export function StageViewer({
                         }
                       : undefined
                   }
+                  onDeleteAsset={(subPath) => {
+                    void deleteAssets([subPath]).catch((err) =>
+                      toast.error(`清理附件文件失败：${String(err)}`)
+                    );
+                  }}
                   onOpenAssetPicker={onOpenAssetPicker}
                   renderEmbeddedDocument={({
                     targetPath: embedPath,
@@ -1574,6 +1679,30 @@ export function StageViewer({
                     )
                   }
                   onRequestConvertToMarkdown={(json) => void handleRequestConvertDocToMd(json)}
+                  onDuplicateDocument={() => {
+                    const lastSlash = relativePath.lastIndexOf('/');
+                    const parentFolder = lastSlash >= 0 ? relativePath.slice(0, lastSlash) : '';
+                    const siblingTitles = new Set(
+                      linkSuggestions
+                        .filter((s) => {
+                          const idx = s.relativePath.lastIndexOf('/');
+                          const folder = idx >= 0 ? s.relativePath.slice(0, idx) : '';
+                          return folder === parentFolder && s.contentKind === 'document';
+                        })
+                        .map((s) => s.title.toLowerCase())
+                    );
+                    let copyName = `${title} 副本`;
+                    if (siblingTitles.has(copyName.toLowerCase())) {
+                      let seq = 2;
+                      while (siblingTitles.has(`${title} 副本 ${seq}`.toLowerCase())) {
+                        seq += 1;
+                      }
+                      copyName = `${title} 副本 ${seq}`;
+                    }
+                    void createDocument(parentFolder, 'document', copyName, content)
+                      .then(() => toast.success(`已创建副本：${copyName}`))
+                      .catch((err) => toast.error(`创建副本失败：${String(err)}`));
+                  }}
                   onOutlineAnchorChange={setOutlineAnchorTop}
                   createdAtMs={currentNode?.createdAtMs}
                   updatedAtMs={currentNode?.updatedAtMs}

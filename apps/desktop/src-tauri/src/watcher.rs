@@ -62,6 +62,21 @@ impl VaultWatcherState {
         }
     }
 
+    pub fn stop(&self) {
+        let watched = {
+            let mut root_guard = self.watched_root.lock().unwrap_or_else(|e| e.into_inner());
+            root_guard.take()
+        };
+        let mut guard = self.watcher.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(mut w) = guard.take() {
+            if let Some(vault_root) = watched {
+                let notes_dir = canonicalize_lossy(&notes_root(&vault_root));
+                let _ = w.unwatch(&notes_dir);
+            }
+            drop(w);
+        }
+    }
+
     pub fn watch_vault(&self, app: AppHandle, vault_root: PathBuf) -> Result<(), String> {
         // 先释放旧 watcher 并清空旧库自写缓存
         {
@@ -98,12 +113,6 @@ impl VaultWatcherState {
             };
 
             for path in event.paths {
-                if path
-                    .components()
-                    .any(|c| c.as_os_str().to_string_lossy().starts_with('.'))
-                {
-                    continue;
-                }
                 let normalized_event_path = canonicalize_lossy(&path);
                 let Ok(rel_path) = normalized_event_path
                     .strip_prefix(&notes_for_cb)
@@ -111,6 +120,12 @@ impl VaultWatcherState {
                 else {
                     continue;
                 };
+                if rel_path
+                    .components()
+                    .any(|c| c.as_os_str().to_string_lossy().starts_with('.'))
+                {
+                    continue;
+                }
                 let rel = rel_path.to_string_lossy().replace('\\', "/");
 
                 // 忽略应用自身刚刚触发的保存事件（同时兼容 .table 目录下的子文件 schema.json / records.jsonl）

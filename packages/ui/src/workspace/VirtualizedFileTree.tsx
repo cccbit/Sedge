@@ -5,10 +5,16 @@ import {
   CheckSquare,
   ChevronRight,
   Columns2,
+  FileCode2,
+  FileJson,
   FilePlus,
+  FileSpreadsheet,
+  FileText,
   FolderInput,
   FolderOpen,
   FolderPlus,
+  Import,
+  MoreHorizontal,
   Pencil,
   Plus,
   Square,
@@ -39,6 +45,9 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from '../primitives/Overlay';
 import { ContentKindIcon, FolderNodeIcon } from './ContentKindIcon';
@@ -74,11 +83,16 @@ export interface VirtualizedFileTreeProps {
   readonly onClearSelectedPaths?: () => void;
   readonly onExitBatchMode?: () => void;
   readonly onToggleFolder: (folderPath: string) => void;
-  readonly onOpenDocument: (node: WorkspaceNode) => void;
+  readonly onSelectFolder?: (folderPath: string) => void;
+  readonly onOpenDocument: (node: WorkspaceNode, options?: { preview?: boolean }) => void;
   readonly onOpenSplitDocument: (node: WorkspaceNode) => void;
   readonly onCreateDocument: (parentFolder: string, kind: ContentKind) => void;
   readonly onCreateSubDocument?: (parentDoc: WorkspaceNode, kind: ContentKind) => void;
   readonly onCreateFolder: (parentFolder: string) => void;
+  readonly onImportIntoFolder?: (
+    parentFolder: string,
+    mode: 'markdown' | 'folder' | 'xml' | 'json' | 'csv'
+  ) => void;
   readonly onRenameNode: (node: WorkspaceNode, nextDisplayName: string) => void;
   readonly onMoveNode: (sourcePath: string, targetFolderPath: string) => void;
   readonly onTrashNode: (node: WorkspaceNode) => void;
@@ -123,11 +137,13 @@ export function VirtualizedFileTree({
   onClearSelectedPaths,
   onExitBatchMode,
   onToggleFolder,
+  onSelectFolder,
   onOpenDocument,
   onOpenSplitDocument,
   onCreateDocument,
   onCreateSubDocument,
   onCreateFolder,
+  onImportIntoFolder,
   onRenameNode,
   onMoveNode,
   onTrashNode,
@@ -700,17 +716,36 @@ export function VirtualizedFileTree({
                           if (batchMode) return;
                           handleRowPointerDown(e, node);
                         }}
-                        onClick={() => {
+                        onMouseDown={(e) => {
+                          if (!isFolder && e.button === 1) {
+                            e.preventDefault();
+                          }
+                        }}
+                        onAuxClick={(e) => {
+                          if (isRenaming || batchMode || isFolder) return;
+                          if (e.button === 1) {
+                            e.preventDefault();
+                            onOpenDocument(node, { preview: false });
+                          }
+                        }}
+                        onClick={(e) => {
                           if (isRenaming || suppressNextClickRef.current) return;
                           if (batchMode) {
                             onToggleSelectPath?.(node.relativePath);
                             return;
                           }
                           if (isFolder) {
+                            onSelectFolder?.(node.relativePath);
                             onToggleFolder(node.relativePath);
                           } else {
-                            onOpenDocument(node);
+                            // Ctrl/Cmd+单击直接打开为固定标签，普通单击在预览标签中打开
+                            const openAsPinned = e.ctrlKey || e.metaKey;
+                            onOpenDocument(node, { preview: !openAsPinned });
                           }
+                        }}
+                        onDoubleClick={() => {
+                          if (isRenaming || batchMode || isFolder) return;
+                          onOpenDocument(node, { preview: false });
                         }}
                         style={{ paddingLeft: `${8 + depth * 14}px`, height: `${Math.max(28, rowHeight - 2)}px` }}
                         className={cn(
@@ -790,7 +825,7 @@ export function VirtualizedFileTree({
                                 aria-label="修改文件图标"
                                 onPointerDown={(e) => e.stopPropagation()}
                                 onClick={(e) => e.stopPropagation()}
-                                className="flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded transition-colors hover:bg-[var(--bg-active)]"
+                                className="flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded outline-none transition-colors hover:bg-[var(--bg-active)] focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
                               >
                                 {documentIcons?.[node.relativePath] ? (
                                   <span className="inline-flex h-4 w-4 items-center justify-center text-[14px] leading-none">
@@ -807,6 +842,7 @@ export function VirtualizedFileTree({
                             <DropdownMenuContent
                               align="start"
                               sideOffset={6}
+                              onCloseAutoFocus={(e) => e.preventDefault()}
                               onClick={(e) => e.stopPropagation()}
                               onPointerDown={(e) => e.stopPropagation()}
                               className="w-auto overflow-hidden p-0"
@@ -850,39 +886,141 @@ export function VirtualizedFileTree({
                         )}
 
                         {!isRenaming && isFolder && (
-                          <DropdownMenu>
-                            <DropdownMenuTrigger asChild>
-                              <button
-                                type="button"
-                                title="在此目录新建内容"
-                                onClick={(e) => e.stopPropagation()}
-                                className="hidden h-5 w-5 items-center justify-center rounded text-[var(--sidebar-icon)] hover:bg-[var(--bg-active)] group-hover:flex data-[state=open]:flex cursor-pointer"
-                              >
-                                <Plus className="h-3.5 w-3.5" />
-                              </button>
-                            </DropdownMenuTrigger>
-                            <DropdownMenuContent
-                              align="start"
-                              onClick={(e) => e.stopPropagation()}
-                            >
-                              {ALL_KINDS.map((kind) => (
-                                <DropdownMenuItem
-                                  key={kind}
-                                  onSelect={() => onCreateDocument(node.relativePath, kind)}
+                          <div className="flex shrink-0 items-center gap-0.5">
+                            <DropdownMenu>
+                              <DropdownMenuTrigger asChild>
+                                <button
+                                  type="button"
+                                  title="更多操作"
+                                  aria-label="文件夹更多操作"
+                                  onClick={(e) => e.stopPropagation()}
+                                  className="hidden h-5 w-5 items-center justify-center rounded text-[var(--sidebar-icon)] outline-none hover:bg-[var(--bg-active)] focus-visible:ring-1 focus-visible:ring-[var(--accent)] group-hover:flex data-[state=open]:flex cursor-pointer"
                                 >
-                                  <ContentKindIcon kind={kind} className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                                  新建{CONTENT_KIND_META[kind].label}
-                                </DropdownMenuItem>
-                              ))}
-                              <DropdownMenuSeparator />
-                              <DropdownMenuItem
-                                onSelect={() => onCreateFolder(node.relativePath)}
+                                  <MoreHorizontal className="h-3.5 w-3.5" />
+                                </button>
+                              </DropdownMenuTrigger>
+                              <DropdownMenuContent
+                                align="start"
+                                onCloseAutoFocus={(e) => {
+                                  e.preventDefault();
+                                  const target = pendingRenameRef.current;
+                                  if (target) {
+                                    pendingRenameRef.current = null;
+                                    setRenamingPath(target.relativePath);
+                                    setRenameDraft(
+                                      formatAutoUntitledDisplayName(target.name, target.relativePath)
+                                    );
+                                  }
+                                }}
+                                onClick={(e) => e.stopPropagation()}
                               >
-                                <FolderPlus className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                                新建子文件夹
-                              </DropdownMenuItem>
-                            </DropdownMenuContent>
-                          </DropdownMenu>
+                                <DropdownMenuItem
+                                  onSelect={() => {
+                                    pendingRenameRef.current = node;
+                                  }}
+                                >
+                                  <Pencil className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
+                                  <span>重命名</span>
+                                </DropdownMenuItem>
+                                {onRevealInExplorer && (
+                                  <DropdownMenuItem
+                                    onSelect={() => onRevealInExplorer(node.relativePath)}
+                                  >
+                                    <FolderOpen className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
+                                    <span>在资源管理器中显示</span>
+                                  </DropdownMenuItem>
+                                )}
+                                <DropdownMenuSeparator />
+                                <DropdownMenuItem
+                                  danger
+                                  onSelect={() => onTrashNode(node)}
+                                >
+                                  <Trash2 className="h-4 w-4 shrink-0" />
+                                  <span>移入回收站</span>
+                                </DropdownMenuItem>
+                              </DropdownMenuContent>
+                            </DropdownMenu>
+
+                            <DropdownMenu>
+                              <DropdownMenuTrigger asChild>
+                                <button
+                                  type="button"
+                                  title="在此目录新建内容"
+                                  onClick={(e) => e.stopPropagation()}
+                                  className="hidden h-5 w-5 items-center justify-center rounded text-[var(--sidebar-icon)] outline-none hover:bg-[var(--bg-active)] focus-visible:ring-1 focus-visible:ring-[var(--accent)] group-hover:flex data-[state=open]:flex cursor-pointer"
+                                >
+                                  <Plus className="h-3.5 w-3.5" />
+                                </button>
+                              </DropdownMenuTrigger>
+                              <DropdownMenuContent
+                                align="start"
+                                onCloseAutoFocus={(e) => e.preventDefault()}
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                {ALL_KINDS.map((kind) => (
+                                  <DropdownMenuItem
+                                    key={kind}
+                                    onSelect={() => onCreateDocument(node.relativePath, kind)}
+                                  >
+                                    <ContentKindIcon kind={kind} className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
+                                    <span>{CONTENT_KIND_META[kind].label}</span>
+                                  </DropdownMenuItem>
+                                ))}
+                                <DropdownMenuItem
+                                  onSelect={() => onCreateFolder(node.relativePath)}
+                                >
+                                  <FolderPlus className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
+                                  <span>文件夹</span>
+                                </DropdownMenuItem>
+                                {onImportIntoFolder && (
+                                  <>
+                                    <DropdownMenuSeparator />
+                                    <DropdownMenuSub>
+                                      <DropdownMenuSubTrigger className="justify-between">
+                                        <span className="flex items-center gap-2">
+                                          <Import className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
+                                          <span>导入</span>
+                                        </span>
+                                        <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--fg-muted)]" />
+                                      </DropdownMenuSubTrigger>
+                                      <DropdownMenuSubContent>
+                                        <DropdownMenuItem
+                                          onSelect={() => onImportIntoFolder(node.relativePath, 'markdown')}
+                                        >
+                                          <FileText className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
+                                          <span>导入 Markdown 文件</span>
+                                        </DropdownMenuItem>
+                                        <DropdownMenuItem
+                                          onSelect={() => onImportIntoFolder(node.relativePath, 'folder')}
+                                        >
+                                          <FolderOpen className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
+                                          <span>导入文件夹</span>
+                                        </DropdownMenuItem>
+                                        <DropdownMenuItem
+                                          onSelect={() => onImportIntoFolder(node.relativePath, 'xml')}
+                                        >
+                                          <FileCode2 className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
+                                          <span>导入 XML</span>
+                                        </DropdownMenuItem>
+                                        <DropdownMenuItem
+                                          onSelect={() => onImportIntoFolder(node.relativePath, 'json')}
+                                        >
+                                          <FileJson className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
+                                          <span>导入 JSON</span>
+                                        </DropdownMenuItem>
+                                        <DropdownMenuItem
+                                          onSelect={() => onImportIntoFolder(node.relativePath, 'csv')}
+                                        >
+                                          <FileSpreadsheet className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
+                                          <span>导入 CSV 新建数据库</span>
+                                        </DropdownMenuItem>
+                                      </DropdownMenuSubContent>
+                                    </DropdownMenuSub>
+                                  </>
+                                )}
+                              </DropdownMenuContent>
+                            </DropdownMenu>
+                          </div>
                         )}
                       </div>
                     </ContextMenuTrigger>
@@ -927,7 +1065,7 @@ export function VirtualizedFileTree({
                                     key={kind}
                                     onSelect={() => onCreateSubDocument(node, kind)}
                                   >
-                                    <ContentKindIcon kind={kind} className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                                    <ContentKindIcon kind={kind} className="h-4 w-4 text-[var(--sidebar-icon)]" />
                                     <span>{CONTENT_KIND_META[kind].label}</span>
                                   </ContextMenuItem>
                                 ))}
@@ -942,12 +1080,12 @@ export function VirtualizedFileTree({
                           key={kind}
                           onSelect={() => onCreateDocument(targetFolderForNew, kind)}
                         >
-                          <ContentKindIcon kind={kind} className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                          <ContentKindIcon kind={kind} className="h-4 w-4 text-[var(--sidebar-icon)]" />
                           新建{CONTENT_KIND_META[kind].shortLabel}
                         </ContextMenuItem>
                       ))}
                       <ContextMenuItem onSelect={() => onCreateFolder(targetFolderForNew)}>
-                        <FolderPlus className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                        <FolderPlus className="h-4 w-4 text-[var(--sidebar-icon)]" />
                         新建子文件夹
                       </ContextMenuItem>
                       <ContextMenuSeparator />
@@ -1017,13 +1155,13 @@ export function VirtualizedFileTree({
           <>
         {ALL_KINDS.map((kind) => (
           <ContextMenuItem key={kind} onSelect={() => onCreateDocument('', kind)}>
-            <ContentKindIcon kind={kind} className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+            <ContentKindIcon kind={kind} className="h-4 w-4 text-[var(--sidebar-icon)]" />
             新建{CONTENT_KIND_META[kind].label}
           </ContextMenuItem>
         ))}
         <ContextMenuSeparator />
         <ContextMenuItem onSelect={() => onCreateFolder('')}>
-          <FolderPlus className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+          <FolderPlus className="h-4 w-4 text-[var(--sidebar-icon)]" />
           新建根文件夹
         </ContextMenuItem>
         {onRevealInExplorer && (

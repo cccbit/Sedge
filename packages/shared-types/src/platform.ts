@@ -41,10 +41,14 @@ export interface PlatformAdapter {
   // 工作空间生命周期
   openOrInitWorkspace(rootPath: string): Promise<WorkspaceInfo>;
   getDefaultWorkspacePath(): Promise<string>;
-  pickDirectoryDialog(title?: string): Promise<string | null>;
+  pickDirectoryDialog(title?: string, defaultPath?: string): Promise<string | null>;
   saveWorkspaceConfig(rootPath: string, config: WorkspaceConfig): Promise<void>;
+  canRenameWorkspaceFolder?(
+    rootPath: string
+  ): Promise<{ readonly canRename: boolean; readonly reason?: string | null }>;
+  renameWorkspaceFolder?(rootPath: string, newName: string): Promise<string>;
 
-  // 文件与目录操作（所有路径均相对于 notes/）
+  // 文件与目录操作（所有路径均相对于工作空间根目录）
   listWorkspaceTree(rootPath: string): Promise<WorkspaceNode[]>;
   readDocumentText(rootPath: string, relativePath: string): Promise<string>;
   writeDocumentText(
@@ -81,6 +85,7 @@ export interface PlatformAdapter {
   // 统一附件管理（所有图片/附件统一存入 Vault assets/，正文仅存相对路径）
   saveAsset(rootPath: string, request: SaveAssetRequest): Promise<SaveAssetResult>;
   readAssetDataUrl(rootPath: string, assetPath: string): Promise<string>;
+  checkAssetExists?(rootPath: string, assetPath: string): Promise<boolean>;
   listAssets(rootPath: string): Promise<AssetEntry[]>;
   deleteAssets(rootPath: string, assetPaths: string[]): Promise<{ deletedCount: number }>;
   pickAssetFilesDialog(): Promise<PickedLocalAsset[]>;

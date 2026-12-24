@@ -70,190 +70,190 @@ function buildSeedVault(): StoredVault {
       defaultDocumentThemeId: 'modern-clean',
       preferredLinkFormat: 'relative-markdown',
       pinnedPaths: [],
-      expandedFolders: ['开始使用'],
+      expandedFolders: ['Sedge 指南'],
       updatedAt: new Date().toISOString(),
     },
-    folders: ['开始使用'],
+    folders: ['Sedge 指南'],
     files: {
-      '欢迎使用 Sedge.md': {
+      'Sedge 指南/欢迎使用 Sedge.doc.json': {
         createdAtMs: now,
         updatedAtMs: now,
-        content: `# 欢迎使用 Sedge 个人知识工作空间
-
-Sedge 是一款**本地优先、数据开放、简洁克制**的个人知识工作空间。
-
-> 你创建的每一篇笔记、文档、画板、思维导图与数据库，都保存在本地工作空间目录中。切换外观主题时，不会改动你的任何正文内容。
-
-## 你可以在这里做什么
-
-- **自由写作**：使用 Markdown 笔记或块级富文本文档记录想法、纪要与长文。
-- **可视化思考**：在无限画板绘制流程图与架构草图，用思维导图梳理知识结构。
-- **结构化管理**：用多视图数据库管理项目、阅读清单与灵感库。
-- **外观解耦**：应用外壳的浅色/深色外观与正文阅读主题相互独立，深色模式下也能保留暖白纸张阅读体验。
-
-## 代码与表格排版预览
-
-\`\`\`typescript
-export interface NoteMeta {
-  title: string;
-  tags: string[];
-}
-\`\`\`
-
-| 内容类型 | 适用场景 | 快捷方式 |
-| :--- | :--- | :--- |
-| Markdown 笔记 | 极速写作、代码笔记、技术沉淀 | 支持即时预览与双链 |
-| 富文本文档 | 图文混排、方案撰写、会议纪要 | 输入 \`/\` 插入任意内容块 |
-| 无限画板 | 流程草图、白板头脑风暴 | 支持平移、缩放与图形连线 |
-| 思维导图 | 知识拆解、读书笔记、大纲规划 | \`Tab\` 子节点 / \`Enter\` 同级 |
-| 多维数据库 | 任务追踪、资料归档、台账管理 | 表格 / 看板 / 画册多视图 |
-
-试试按 \`Ctrl / Cmd + K\` 或 \`Ctrl / Cmd + P\` 快速搜索与跳转，如搜索 **画板**、**导图** 或 **主题**，也可点击查看 [[开始使用/产品研发规划]]。
-
-#入门指南 #本地优先 #使用技巧`,
-      },
-      '开始使用/产品研发规划.doc.json': {
-        createdAtMs: now - 3000,
-        updatedAtMs: now - 3000,
         content: JSON.stringify(
           {
             format: 'sedge-richtext',
             schemaVersion: 1,
-            title: '产品研发规划',
-            updatedAt: new Date(now - 3000).toISOString(),
+            title: '欢迎使用 Sedge',
+            updatedAt: new Date(now).toISOString(),
             doc: {
               type: 'doc',
               content: [
                 {
                   type: 'heading',
                   attrs: { level: 1 },
-                  content: [{ type: 'text', text: 'Sedge 阶段研发规划' }],
+                  content: [{ type: 'text', text: '欢迎使用 Sedge 个人知识工作空间' }],
                 },
                 {
-                  type: 'paragraph',
+                  type: 'blockquote',
                   content: [
                     {
-                      type: 'text',
-                      text: '本文档采用独立版本化 JSON 格式 (.doc.json) 存储，包含 schemaVersion 字段与向前兼容只读保护机制。',
+                      type: 'paragraph',
+                      content: [
+                        { type: 'text', text: 'Sedge 是一款' },
+                        { type: 'text', marks: [{ type: 'bold' }], text: '本地优先、数据开放、简洁克制' },
+                        { type: 'text', text: '的个人知识工作空间。所有文档、画板、导图与数据库都以清晰开放的文件真实保存在本地 ' },
+                        { type: 'text', marks: [{ type: 'code' }], text: 'notes/' },
+                        { type: 'text', text: ' 目录中。' },
+                      ],
                     },
                   ],
                 },
                 {
                   type: 'heading',
                   attrs: { level: 2 },
-                  content: [{ type: 'text', text: '第一阶段底座已就绪' }],
+                  content: [{ type: 'text', text: '五种内容形态' }],
+                },
+                {
+                  type: 'table',
+                  content: [
+                    {
+                      type: 'tableRow',
+                      content: [
+                        { type: 'tableHeader', content: [{ type: 'paragraph', content: [{ type: 'text', text: '内容类型' }] }] },
+                        { type: 'tableHeader', content: [{ type: 'paragraph', content: [{ type: 'text', text: '适用场景' }] }] },
+                        { type: 'tableHeader', content: [{ type: 'paragraph', content: [{ type: 'text', text: '使用提示' }] }] },
+                      ],
+                    },
+                    {
+                      type: 'tableRow',
+                      content: [
+                        { type: 'tableCell', content: [{ type: 'paragraph', content: [{ type: 'text', marks: [{ type: 'bold' }], text: 'Markdown 笔记' }] }] },
+                        { type: 'tableCell', content: [{ type: 'paragraph', content: [{ type: 'text', text: '极速写作、技术沉淀、代码笔记' }] }] },
+                        { type: 'tableCell', content: [{ type: 'paragraph', content: [{ type: 'text', text: '标准 .md 原文件，支持双链' }] }] },
+                      ],
+                    },
+                    {
+                      type: 'tableRow',
+                      content: [
+                        { type: 'tableCell', content: [{ type: 'paragraph', content: [{ type: 'text', marks: [{ type: 'bold' }], text: '富文本文档' }] }] },
+                        { type: 'tableCell', content: [{ type: 'paragraph', content: [{ type: 'text', text: '图文混排、方案撰写、会议纪要' }] }] },
+                        { type: 'tableCell', content: [{ type: 'paragraph', content: [{ type: 'text', text: '输入 / 插入任意内容块' }] }] },
+                      ],
+                    },
+                    {
+                      type: 'tableRow',
+                      content: [
+                        { type: 'tableCell', content: [{ type: 'paragraph', content: [{ type: 'text', marks: [{ type: 'bold' }], text: '无限画板' }] }] },
+                        { type: 'tableCell', content: [{ type: 'paragraph', content: [{ type: 'text', text: '流程图、架构草图、白板发散' }] }] },
+                        { type: 'tableCell', content: [{ type: 'paragraph', content: [{ type: 'text', text: '支持平移缩放与自动连线' }] }] },
+                      ],
+                    },
+                    {
+                      type: 'tableRow',
+                      content: [
+                        { type: 'tableCell', content: [{ type: 'paragraph', content: [{ type: 'text', marks: [{ type: 'bold' }], text: '思维导图' }] }] },
+                        { type: 'tableCell', content: [{ type: 'paragraph', content: [{ type: 'text', text: '知识拆解、读书笔记、大纲规划' }] }] },
+                        { type: 'tableCell', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Tab 子节点 / Enter 同级' }] }] },
+                      ],
+                    },
+                    {
+                      type: 'tableRow',
+                      content: [
+                        { type: 'tableCell', content: [{ type: 'paragraph', content: [{ type: 'text', marks: [{ type: 'bold' }], text: '多维数据库' }] }] },
+                        { type: 'tableCell', content: [{ type: 'paragraph', content: [{ type: 'text', text: '任务追踪、资料归档、台账管理' }] }] },
+                        { type: 'tableCell', content: [{ type: 'paragraph', content: [{ type: 'text', text: '表格 / 看板 / 画册多视图' }] }] },
+                      ],
+                    },
+                  ],
+                },
+                {
+                  type: 'heading',
+                  attrs: { level: 2 },
+                  content: [{ type: 'text', text: '快速上手清单' }],
+                },
+                {
+                  type: 'taskList',
+                  content: [
+                    {
+                      type: 'taskItem',
+                      attrs: { checked: false },
+                      content: [{ type: 'paragraph', content: [{ type: 'text', text: '在空白行输入 ' }, { type: 'text', marks: [{ type: 'code' }], text: '/' }, { type: 'text', text: ' 呼出快捷菜单，试试插入表格、折叠列表、公式或按钮' }] }],
+                    },
+                    {
+                      type: 'taskItem',
+                      attrs: { checked: false },
+                      content: [{ type: 'paragraph', content: [{ type: 'text', text: '按下 ' }, { type: 'text', marks: [{ type: 'code' }], text: 'Ctrl / Cmd + K' }, { type: 'text', text: ' 体验全局搜索与快速跳转' }] }],
+                    },
+                    {
+                      type: 'taskItem',
+                      attrs: { checked: false },
+                      content: [{ type: 'paragraph', content: [{ type: 'text', text: '点击左侧栏右上角 ' }, { type: 'text', marks: [{ type: 'code' }], text: '+' }, { type: 'text', text: ' 按钮新建画板、思维导图或数据库' }] }],
+                    },
+                    {
+                      type: 'taskItem',
+                      attrs: { checked: false },
+                      content: [{ type: 'paragraph', content: [{ type: 'text', text: '右键任意标签页选择「向右分屏打开」，对照阅读两篇文档' }] }],
+                    },
+                  ],
+                },
+                {
+                  type: 'detailsBlock',
+                  attrs: { summary: '常用快捷键与小技巧', open: true },
+                  content: [
+                    {
+                      type: 'bulletList',
+                      content: [
+                        { type: 'listItem', content: [{ type: 'paragraph', content: [{ type: 'text', marks: [{ type: 'bold' }], text: '应用与文档外观分离' }, { type: 'text', text: '：深色外壳下也可为单篇文档切换暖白纸张等排版主题，不修改原文内容。' }] }] },
+                        { type: 'listItem', content: [{ type: 'paragraph', content: [{ type: 'text', marks: [{ type: 'bold' }], text: '收起/展开侧边栏' }, { type: 'text', text: '：按下 ' }, { type: 'text', marks: [{ type: 'code' }], text: 'Ctrl / Cmd + \\' }, { type: 'text', text: ' 获得专注写作空间。' }] }] },
+                        { type: 'listItem', content: [{ type: 'paragraph', content: [{ type: 'text', marks: [{ type: 'bold' }], text: '双链格式' }, { type: 'text', text: '：点击左上角空间名称，可切换相对链接或 WikiLink 格式。' }] }] },
+                      ],
+                    },
+                  ],
+                },
+                {
+                  type: 'heading',
+                  attrs: { level: 3 },
+                  content: [{ type: 'text', text: '代码块与公式' }],
+                },
+                {
+                  type: 'codeBlock',
+                  attrs: { language: 'typescript' },
+                  content: [
+                    {
+                      type: 'text',
+                      text: "interface SedgeNote {\n  title: string;\n  kind: 'markdown' | 'document' | 'canvas' | 'mindmap' | 'database';\n  tags: string[];\n}",
+                    },
+                  ],
                 },
                 {
                   type: 'paragraph',
                   content: [
-                    {
-                      type: 'text',
-                      text: '已完成桌面端外壳、设计系统、Vault 五区目录、原子落盘、中文混合分词 FTS5 索引与应用/文档双轨主题体系。',
-                    },
+                    { type: 'text', text: '支持行内与独立 LaTeX 公式渲染，例如质能方程：' },
+                    { type: 'mathBlock', attrs: { latex: 'E = mc^2' } },
+                    { type: 'text', text: '，点击公式即可实时编辑。' },
                   ],
+                },
+                {
+                  type: 'heading',
+                  attrs: { level: 3 },
+                  content: [{ type: 'text', text: '交互按钮' }],
+                },
+                {
+                  type: 'paragraph',
+                  content: [
+                    { type: 'text', text: '你可以插入自定义操作按钮（悬停按钮可编辑文字、颜色与动作），点击下方按钮体验一键复制当前文档：' },
+                  ],
+                },
+                {
+                  type: 'actionButton',
+                  attrs: {
+                    buttonType: 'duplicate',
+                    label: '创建本文档副本',
+                    color: 'blue-soft',
+                    url: '',
+                  },
                 },
               ],
             },
-          },
-          null,
-          2
-        ),
-      },
-      '开始使用/系统模块拓扑图.canvas.json': {
-        createdAtMs: now - 6000,
-        updatedAtMs: now - 6000,
-        content: JSON.stringify(
-          {
-            format: 'sedge-canvas',
-            schemaVersion: 1,
-            title: '系统模块拓扑图',
-            updatedAt: new Date(now - 6000).toISOString(),
-            viewport: { x: 0, y: 0, zoom: 1, gridMode: 'dots' },
-            elements: {
-              el_1: {
-                id: 'el_1',
-                type: 'shape',
-                shape: 'rounded-rect',
-                x: 80,
-                y: 100,
-                width: 210,
-                height: 76,
-                text: 'Vault 开放文件仓',
-                fill: '#EFF6FF',
-              },
-              el_2: {
-                id: 'el_2',
-                type: 'shape',
-                shape: 'rounded-rect',
-                x: 380,
-                y: 100,
-                width: 220,
-                height: 76,
-                text: 'SQLite 中文混合索引',
-                fill: '#F0FDF4',
-              },
-              el_3: {
-                id: 'el_3',
-                type: 'connector',
-                label: '增量解析同步',
-                startBinding: { elementId: 'el_1', anchor: 'right' },
-                endBinding: { elementId: 'el_2', anchor: 'left' },
-              },
-            },
-            groups: {},
-          },
-          null,
-          2
-        ),
-      },
-      '开始使用/个人知识体系导图.mindmap.json': {
-        createdAtMs: now - 9000,
-        updatedAtMs: now - 9000,
-        content: JSON.stringify(
-          {
-            format: 'sedge-mindmap',
-            schemaVersion: 1,
-            title: '个人知识体系导图',
-            updatedAt: new Date(now - 9000).toISOString(),
-            layout: 'logic-right',
-            rootId: 'root',
-            nodes: {
-              root: {
-                id: 'root',
-                text: 'Sedge 知识空间',
-                childrenIds: ['n1', 'n2', 'n3'],
-                collapsed: false,
-              },
-              n1: { id: 'n1', text: '文字创作（Markdown / 富文本）', childrenIds: [], collapsed: false },
-              n2: { id: 'n2', text: '空间可视化（Konva 画板 / 思维导图）', childrenIds: [], collapsed: false },
-              n3: { id: 'n3', text: '结构化数据（多视图数据库）', childrenIds: [], collapsed: false },
-            },
-            relations: [],
-          },
-          null,
-          2
-        ),
-      },
-      '开始使用/研发任务追踪.table': {
-        createdAtMs: now - 12000,
-        updatedAtMs: now - 12000,
-        content: JSON.stringify(
-          {
-            schema: {
-              format: 'sedge-database-schema',
-              schemaVersion: 1,
-              title: '研发任务追踪',
-              columns: [
-                { id: 'col_title', name: '任务名称', type: 'title', width: 260 },
-                { id: 'col_phase', name: '所属阶段', type: 'select', width: 120 },
-                { id: 'col_status', name: '状态', type: 'status', width: 110 },
-              ],
-            },
-            records: [
-              { id: 'rec_01', values: { col_title: '搭建 Tauri v2 桌面底座与中文 FTS5 索引', col_phase: '第一阶段', col_status: '已完成' } },
-              { id: 'rec_02', values: { col_title: '接入 CodeMirror 6 与 Tiptap 双文字引擎', col_phase: '第二阶段', col_status: '待开始' } },
-              { id: 'rec_03', values: { col_title: '实现 Konva 现代办公画板与自动跟随连线', col_phase: '第三阶段', col_status: '待开始' } },
-            ],
           },
           null,
           2

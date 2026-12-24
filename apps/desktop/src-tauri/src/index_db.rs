@@ -214,6 +214,20 @@ pub fn index_db_path(vault_root: &Path) -> PathBuf {
     cache_root(vault_root).join("search-index.sqlite")
 }
 
+/// 在重命名知识库根目录前主动将 SQLite WAL 落盘并切回 DELETE 模式，彻底释放 -wal/-shm 文件映射锁
+pub fn checkpoint_and_close(vault_root: &Path) {
+    let db_path = index_db_path(vault_root);
+    if !db_path.exists() {
+        return;
+    }
+    if let Ok(conn) = Connection::open(&db_path) {
+        let _ = conn.busy_timeout(std::time::Duration::from_secs(2));
+        let _ = conn.execute_batch(
+            "PRAGMA wal_checkpoint(TRUNCATE); PRAGMA journal_mode = DELETE;",
+        );
+    }
+}
+
 fn open_or_init_db(vault_root: &Path) -> Result<Connection, String> {
     let db_path = index_db_path(vault_root);
     if let Some(parent) = db_path.parent() {

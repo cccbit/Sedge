@@ -809,7 +809,7 @@ export const TableOverlayControls: React.FC<TableOverlayControlsProps> = ({
                 onClick={() => handleInsertColAt(axisMenu.index)}
                 className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
               >
-                <Columns className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                <Columns className="h-4 w-4 text-[var(--sidebar-icon)]" />
                 <span>在左侧插入列</span>
               </button>
               <button
@@ -817,7 +817,7 @@ export const TableOverlayControls: React.FC<TableOverlayControlsProps> = ({
                 onClick={() => handleInsertColAt(axisMenu.index + 1)}
                 className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
               >
-                <Columns className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                <Columns className="h-4 w-4 text-[var(--sidebar-icon)]" />
                 <span>在右侧插入列</span>
               </button>
               <div className="my-1 h-px bg-[var(--border-subtle)]" />
@@ -833,7 +833,7 @@ export const TableOverlayControls: React.FC<TableOverlayControlsProps> = ({
                 }}
                 className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-red-500 hover:bg-red-500/10 cursor-pointer"
               >
-                <Trash2 className="h-3.5 w-3.5" />
+                <Trash2 className="h-4 w-4" />
                 <span>删除当前列</span>
               </button>
             </>
@@ -844,7 +844,7 @@ export const TableOverlayControls: React.FC<TableOverlayControlsProps> = ({
                 onClick={() => handleInsertRowAt(axisMenu.index)}
                 className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
               >
-                <Rows className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                <Rows className="h-4 w-4 text-[var(--sidebar-icon)]" />
                 <span>在上方插入行</span>
               </button>
               <button
@@ -852,7 +852,7 @@ export const TableOverlayControls: React.FC<TableOverlayControlsProps> = ({
                 onClick={() => handleInsertRowAt(axisMenu.index + 1)}
                 className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
               >
-                <Rows className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                <Rows className="h-4 w-4 text-[var(--sidebar-icon)]" />
                 <span>在下方插入行</span>
               </button>
               <button
@@ -866,7 +866,7 @@ export const TableOverlayControls: React.FC<TableOverlayControlsProps> = ({
                 }}
                 className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
               >
-                <TableIcon className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                <TableIcon className="h-4 w-4 text-[var(--sidebar-icon)]" />
                 <span>切换表头行</span>
               </button>
               <div className="my-1 h-px bg-[var(--border-subtle)]" />
@@ -882,7 +882,7 @@ export const TableOverlayControls: React.FC<TableOverlayControlsProps> = ({
                 }}
                 className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-red-500 hover:bg-red-500/10 cursor-pointer"
               >
-                <Trash2 className="h-3.5 w-3.5" />
+                <Trash2 className="h-4 w-4" />
                 <span>删除当前行</span>
               </button>
             </>

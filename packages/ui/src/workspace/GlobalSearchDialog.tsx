@@ -130,7 +130,7 @@ export function GlobalSearchDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         hideClose
-        overlayClassName="bg-black/25 backdrop-blur-[1px]"
+        overlayClassName="bg-black/25"
         style={{
           backgroundColor: 'color-mix(in srgb, var(--bg-elevated) 88%, transparent)',
           backdropFilter: 'blur(24px) saturate(160%)',

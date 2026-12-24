@@ -508,7 +508,7 @@ export const SyncBackupPanel: React.FC<SyncBackupPanelProps> = ({
                       整库 ZIP 导出与恢复
                     </div>
                     <p className="mt-0.5 text-[0.75rem] text-[var(--fg-muted)]">
-                      包含 notes/、.assets/ 与 .sedge/config/，自动跳过缓存目录。
+                      包含全部文档、.assets/ 与 .sedge/config/，自动跳过缓存目录。
                     </p>
                   </div>
                   <Button

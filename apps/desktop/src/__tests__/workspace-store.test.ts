@@ -271,4 +271,48 @@ describe('workspace-store core flows', () => {
     expect(state.activeTabPath).toBe('a.md');
     expect(state.splitTabPath).toBe('b.md');
   });
+
+  it('supports VS Code style preview tabs: single slot replacement, promote on double-click/edit/drag, and direct fixed open', async () => {
+    const { useWorkspaceStore } = await import('../store/workspace-store');
+    await useWorkspaceStore.getState().openWorkspace('/vault');
+    useWorkspaceStore.setState({ tabs: [], activeTabPath: null });
+
+    // 1. 单击在预览标签中打开
+    await useWorkspaceStore.getState().openDocument('a.md', { preview: true });
+    expect(useWorkspaceStore.getState().tabs).toHaveLength(1);
+    expect(useWorkspaceStore.getState().tabs[0]).toMatchObject({
+      relativePath: 'a.md',
+      isPreview: true,
+    });
+
+    // 2. 再次单击另一篇笔记：原位替换预览标签（全局最多 1 个预览标签）
+    await useWorkspaceStore.getState().openDocument('b.md', { preview: true });
+    expect(useWorkspaceStore.getState().tabs).toHaveLength(1);
+    expect(useWorkspaceStore.getState().tabs[0]).toMatchObject({
+      relativePath: 'b.md',
+      isPreview: true,
+    });
+
+    // 3. 目标已在标签中：双击/非预览打开时直接切换并固定
+    await useWorkspaceStore.getState().openDocument('b.md', { preview: false });
+    expect(useWorkspaceStore.getState().tabs).toHaveLength(1);
+    expect(useWorkspaceStore.getState().tabs[0]?.isPreview).toBe(false);
+
+    // 4. 再单击 a.md 打开新预览标签，编辑正文后自动转为固定标签
+    await useWorkspaceStore.getState().openDocument('a.md', { preview: true });
+    expect(useWorkspaceStore.getState().tabs.map((t) => [t.relativePath, Boolean(t.isPreview)])).toEqual([
+      ['b.md', false],
+      ['a.md', true],
+    ]);
+    useWorkspaceStore.getState().updateDocumentDraft('a.md', '# A\n\nedited');
+    expect(useWorkspaceStore.getState().tabs.find((t) => t.relativePath === 'a.md')?.isPreview).toBe(false);
+
+    // 5. 拖动标签排序同时转固定
+    useWorkspaceStore.setState((s) => ({
+      tabs: s.tabs.map((t) => (t.relativePath === 'a.md' ? { ...t, isPreview: true } : t)),
+    }));
+    useWorkspaceStore.getState().reorderTabs('a.md', 'b.md');
+    expect(useWorkspaceStore.getState().tabs.map((t) => t.relativePath)).toEqual(['a.md', 'b.md']);
+    expect(useWorkspaceStore.getState().tabs[0]?.isPreview).toBe(false);
+  });
 });

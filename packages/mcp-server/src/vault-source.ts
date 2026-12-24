@@ -17,7 +17,7 @@ export class NodeVaultDataSource implements WorkspaceDataSource {
   constructor(private readonly vaultRoot: string) {}
 
   private notesDir(): string {
-    return path.join(this.vaultRoot, 'notes');
+    return this.vaultRoot;
   }
 
   async listTree(): Promise<WorkspaceNode[]> {
@@ -90,8 +90,8 @@ export class NodeVaultDataSource implements WorkspaceDataSource {
 
   async readRawDocument(relativePath: string): Promise<string> {
     const clean = normalizeRelativePath(relativePath);
-    if (!clean) {
-      throw new Error(`非法空路径访问被拒绝: ${relativePath}`);
+    if (!clean || clean.split('/').some((seg) => seg.startsWith('.'))) {
+      throw new Error(`非法或受保护隐藏路径访问被拒绝: ${relativePath}`);
     }
     const notesRootReal = await fs.realpath(this.notesDir());
     const candidate = path.resolve(notesRootReal, clean);

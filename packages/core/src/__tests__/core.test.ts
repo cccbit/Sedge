@@ -57,17 +57,17 @@ describe('Sedge Core - 双轨文档主题三级继承', () => {
 
 describe('Sedge Core - 相对路径与附件引用重算', () => {
   it('按目录深度准确计算 .assets/ 相对路径并在移动文档时自动重写', () => {
-    expect(computeAssetRelativePath('架构思考.md', '2026-12/a.png')).toBe('../.assets/2026-12/a.png');
+    expect(computeAssetRelativePath('架构思考.md', '2026-12/a.png')).toBe('.assets/2026-12/a.png');
     expect(computeAssetRelativePath('项目/2026/架构思考.md', '2026-12/a.png')).toBe(
-      '../../../.assets/2026-12/a.png'
+      '../../.assets/2026-12/a.png'
     );
 
     const moved = rewriteAssetLinksForMovedDocument(
-      '图示：![架构](../.assets/2026-12/a.png)',
+      '图示：![架构](.assets/2026-12/a.png)',
       '架构思考.md',
       '项目/2026/架构思考.md'
     );
-    expect(moved).toBe('图示：![架构](../../../.assets/2026-12/a.png)');
+    expect(moved).toBe('图示：![架构](../../.assets/2026-12/a.png)');
   });
 });
 

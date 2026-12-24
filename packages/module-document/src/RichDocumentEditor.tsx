@@ -250,8 +250,10 @@ export interface RichDocumentEditorProps {
     bytesBase64: string;
   }) => Promise<string>;
   readonly resolveAssetUrl: (assetSubPath: string) => Promise<string | null>;
+  readonly checkAssetExists?: (assetSubPath: string) => Promise<boolean>;
   readonly onRevealAsset?: (assetSubPath: string) => void;
   readonly onOpenAsset?: (assetSubPath: string) => void;
+  readonly onDeleteAsset?: (assetSubPath: string) => void;
   readonly onOpenAssetPicker?: (onSelectAsset: (assetSubPath: string, fileName: string) => void) => void;
   readonly onRequestConvertToMarkdown?: (currentJson: string) => void;
   /** 上报标题行中心相对编辑区顶部的垂直位置，用于对齐大纲展开/收起按钮 */
@@ -428,6 +430,9 @@ const StandaloneTaskList = TaskList.extend({
         key: splitKey,
         appendTransaction(transactions, _oldState, newState) {
           if (!transactions.some((tr) => tr.docChanged)) return null;
+          const isInternal = transactions.every(
+            (tr) => Boolean(tr.getMeta('preventUpdate') || tr.getMeta('sedgeInternal'))
+          );
           const splitTargets: Array<{ pos: number; node: typeof newState.doc.firstChild }> = [];
           let offset = 0;
           for (let i = 0; i < newState.doc.childCount; i += 1) {
@@ -454,6 +459,11 @@ const StandaloneTaskList = TaskList.extend({
                 attrs: { ...target.node.attrs, blockId: null },
               },
             ]);
+          }
+          if (isInternal) {
+            tr.setMeta('addToHistory', false)
+              .setMeta('preventUpdate', true)
+              .setMeta('sedgeInternal', true);
           }
           return tr;
         },
@@ -625,8 +635,10 @@ export function RichDocumentEditor({
   onOpenLink,
   onUploadAsset,
   resolveAssetUrl,
+  checkAssetExists,
   onRevealAsset,
   onOpenAsset,
+  onDeleteAsset,
   onOpenAssetPicker,
   onRequestConvertToMarkdown,
   onOutlineAnchorChange,
@@ -861,7 +873,7 @@ export function RichDocumentEditor({
     () => document.documentElement.dataset.showDocInfo === 'true'
   );
   const [docInfoShowCreated, setDocInfoShowCreated] = useState<boolean>(
-    () => document.documentElement.dataset.docInfoShowCreated !== 'false'
+    () => document.documentElement.dataset.docInfoShowCreated === 'true'
   );
   const [docInfoShowUpdated, setDocInfoShowUpdated] = useState<boolean>(
     () => document.documentElement.dataset.docInfoShowUpdated !== 'false'
@@ -935,8 +947,10 @@ export function RichDocumentEditor({
     onOpenLink,
     onUploadAsset,
     resolveAssetUrl,
+    checkAssetExists,
     onRevealAsset,
     onOpenAsset,
+    onDeleteAsset,
     onOpenAssetPicker,
     renderEmbeddedDocument,
     renderEmbeddedDatabase,
@@ -953,8 +967,10 @@ export function RichDocumentEditor({
     onOpenLink,
     onUploadAsset,
     resolveAssetUrl,
+    checkAssetExists,
     onRevealAsset,
     onOpenAsset,
+    onDeleteAsset,
     onOpenAssetPicker,
     renderEmbeddedDocument,
     renderEmbeddedDatabase,
@@ -1377,18 +1393,29 @@ export function RichDocumentEditor({
         }),
         SedgeVideoNode.configure({
           resolveAssetUrl: (subPath) => callbacksRef.current.resolveAssetUrl(subPath),
+          checkAssetExists: (subPath) =>
+            callbacksRef.current.checkAssetExists
+              ? callbacksRef.current.checkAssetExists(subPath)
+              : callbacksRef.current.resolveAssetUrl(subPath).then((u) => u !== null),
           onRevealAsset: (subPath) => callbacksRef.current.onRevealAsset?.(subPath),
           onOpenAsset: (subPath) => callbacksRef.current.onOpenAsset?.(subPath),
+          onDeleteAsset: (subPath) => callbacksRef.current.onDeleteAsset?.(subPath),
         }),
         SedgeFileNode.configure({
           resolveAssetUrl: (subPath) => callbacksRef.current.resolveAssetUrl(subPath),
+          checkAssetExists: (subPath) =>
+            callbacksRef.current.checkAssetExists
+              ? callbacksRef.current.checkAssetExists(subPath)
+              : callbacksRef.current.resolveAssetUrl(subPath).then((u) => u !== null),
           onRevealAsset: (subPath) => callbacksRef.current.onRevealAsset?.(subPath),
           onOpenAsset: (subPath) => callbacksRef.current.onOpenAsset?.(subPath),
+          onDeleteAsset: (subPath) => callbacksRef.current.onDeleteAsset?.(subPath),
         }),
         SedgeFileInlineNode.configure({
           resolveAssetUrl: (subPath) => callbacksRef.current.resolveAssetUrl(subPath),
           onRevealAsset: (subPath) => callbacksRef.current.onRevealAsset?.(subPath),
           onOpenAsset: (subPath) => callbacksRef.current.onOpenAsset?.(subPath),
+          onDeleteAsset: (subPath) => callbacksRef.current.onDeleteAsset?.(subPath),
         }),
         ColumnsNode,
         ColumnNode,
@@ -1454,8 +1481,15 @@ export function RichDocumentEditor({
           return true;
         },
       },
-      onUpdate({ editor: ed }) {
-        if (readOnlyRef.current) return;
+      onUpdate({ editor: ed, transaction }) {
+        if (
+          readOnlyRef.current ||
+          !transaction?.docChanged ||
+          transaction.getMeta('preventUpdate') ||
+          transaction.getMeta('sedgeInternal')
+        ) {
+          return;
+        }
         pendingSerializeRef.current = true;
         if (serializeTimerRef.current !== null) {
           window.clearTimeout(serializeTimerRef.current);
@@ -1485,10 +1519,10 @@ export function RichDocumentEditor({
   );
   editorRef.current = editor;
 
-  // 处理外部切换、页面锁定或高版本只读锁
+  // 处理外部切换、页面锁定或高版本只读锁（第二个参数 false 防止挂载/切只读时假触发 onUpdate）
   useEffect(() => {
     if (!editor) return;
-    editor.setEditable(!effectiveReadOnly);
+    editor.setEditable(!effectiveReadOnly, false);
   }, [editor, effectiveReadOnly]);
 
   // 外部触发打开查找/替换栏
@@ -1653,14 +1687,15 @@ export function RichDocumentEditor({
     readOnlyRef.current = nextReadOnly;
     setDocIcon(nextParsed.payload.icon ?? '');
     setDocCover(nextParsed.payload.cover ?? '');
-    editor.setEditable(!nextReadOnly);
+    editor.setEditable(!nextReadOnly, false);
     const normalizedDoc = normalizeStandaloneTaskListsDoc(nextParsed.payload.doc);
     try {
       const nextNode = editor.schema.nodeFromJSON(normalizedDoc);
       const tr = editor.state.tr
         .replaceWith(0, editor.state.doc.content.size, nextNode.content)
         .setMeta('addToHistory', false)
-        .setMeta('preventUpdate', true);
+        .setMeta('preventUpdate', true)
+        .setMeta('sedgeInternal', true);
       editor.view.dispatch(tr);
     } catch {
       editor.commands.setContent(normalizedDoc, false);
@@ -2530,7 +2565,7 @@ function navigateSlashMenuIndex(
               (node.type.name === 'databaseEmbed' ? 'database' : 'document');
         return {
           id: 'documentEmbed',
-          badge: <EmbedKindIcon kind={kind} className="h-3.5 w-3.5" />,
+          badge: <EmbedKindIcon kind={kind} className="h-4 w-4" />,
           label: `嵌入${CONTENT_KIND_META[kind]?.shortLabel ?? '文档'}`,
         };
       }
@@ -3705,9 +3740,9 @@ function navigateSlashMenuIndex(
           }
         }}
       >
-        {/* 文档封面横幅：顶部全宽铺满展示 */}
+        {/* 文档封面横幅：紧接页面顶部工具栏下方完整展示，滚动时自然穿过顶部模糊淡出区 */}
         {docCover && (
-          <div className="group/cover relative h-52 w-full shrink-0 overflow-hidden">
+          <div className="group/cover relative mt-11 h-52 w-full shrink-0 overflow-hidden">
             {docCover.startsWith('asset:') ? (
               resolvedCoverUrl ? (
                 <img
@@ -3864,6 +3899,7 @@ function navigateSlashMenuIndex(
               : undefined
           }
           data-embedded={embedded ? 'true' : undefined}
+          data-has-cover={docCover ? 'true' : undefined}
           className="doc-theme-article sedge-rt-editor relative w-full"
         >
           {/* 点击或悬停左侧块图标时，对应右侧整块显示淡蓝色高亮遮罩 */}
@@ -4046,7 +4082,7 @@ function navigateSlashMenuIndex(
                                 : 'text-[var(--sidebar-icon)] hover:bg-[color-mix(in_srgb,var(--doc-accent,var(--accent))_10%,transparent)] hover:text-[var(--doc-accent,var(--accent))]'
                             }`}
                           >
-                            <Icon className="h-3.5 w-3.5" strokeWidth={2.2} />
+                            <Icon className="h-4 w-4" strokeWidth={2.2} />
                           </button>
                         );
                       })}
@@ -4064,7 +4100,7 @@ function navigateSlashMenuIndex(
                         onClick={() => setBlockSubmenu((v) => (v === 'align' ? null : 'align'))}
                         className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                       >
-                        <AlignLeft className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                        <AlignLeft className="h-4 w-4 text-[var(--sidebar-icon)]" />
                         <span className="flex-1">缩进和对齐</span>
                         <ChevronRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
                       </button>
@@ -4079,7 +4115,7 @@ function navigateSlashMenuIndex(
                             }}
                             className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                           >
-                            <AlignLeft className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                            <AlignLeft className="h-4 w-4 text-[var(--sidebar-icon)]" />
                             左对齐
                           </button>
                           <button
@@ -4091,7 +4127,7 @@ function navigateSlashMenuIndex(
                             }}
                             className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                           >
-                            <AlignCenter className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                            <AlignCenter className="h-4 w-4 text-[var(--sidebar-icon)]" />
                             居中对齐
                           </button>
                           <button
@@ -4103,7 +4139,7 @@ function navigateSlashMenuIndex(
                             }}
                             className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                           >
-                            <AlignRight className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                            <AlignRight className="h-4 w-4 text-[var(--sidebar-icon)]" />
                             右对齐
                           </button>
                           <button
@@ -4115,7 +4151,7 @@ function navigateSlashMenuIndex(
                             }}
                             className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                           >
-                            <AlignJustify className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                            <AlignJustify className="h-4 w-4 text-[var(--sidebar-icon)]" />
                             两端对齐
                           </button>
                           <div className="my-1 h-px bg-[var(--border-subtle)]" />
@@ -4128,7 +4164,7 @@ function navigateSlashMenuIndex(
                             }}
                             className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                           >
-                            <IndentIncrease className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                            <IndentIncrease className="h-4 w-4 text-[var(--sidebar-icon)]" />
                             增加缩进
                           </button>
                           <button
@@ -4140,7 +4176,7 @@ function navigateSlashMenuIndex(
                             }}
                             className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                           >
-                            <IndentDecrease className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                            <IndentDecrease className="h-4 w-4 text-[var(--sidebar-icon)]" />
                             减少缩进
                           </button>
                         </div>
@@ -4157,7 +4193,7 @@ function navigateSlashMenuIndex(
                         onClick={() => setBlockSubmenu((v) => (v === 'color' ? null : 'color'))}
                         className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                       >
-                        <Palette className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                        <Palette className="h-4 w-4 text-[var(--sidebar-icon)]" />
                         <span className="flex-1">颜色</span>
                         <ChevronRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
                       </button>
@@ -4183,7 +4219,7 @@ function navigateSlashMenuIndex(
                       onClick={() => cutHoveredBlock(hoveredBlock.index)}
                       className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                     >
-                      <Scissors className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                      <Scissors className="h-4 w-4 text-[var(--sidebar-icon)]" />
                       剪切
                     </button>
                     <button
@@ -4192,7 +4228,7 @@ function navigateSlashMenuIndex(
                       onClick={() => copyHoveredBlock(hoveredBlock.index)}
                       className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                     >
-                      <Copy className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                      <Copy className="h-4 w-4 text-[var(--sidebar-icon)]" />
                       复制
                     </button>
                     <button
@@ -4205,7 +4241,7 @@ function navigateSlashMenuIndex(
                       }}
                       className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                     >
-                      <Paintbrush className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                      <Paintbrush className="h-4 w-4 text-[var(--sidebar-icon)]" />
                       {formatPainterStyle ? '取消格式刷' : '格式刷'}
                     </button>
                     <button
@@ -4214,7 +4250,7 @@ function navigateSlashMenuIndex(
                       onClick={() => duplicateTopLevelBlock(hoveredBlock.index)}
                       className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                     >
-                      <Repeat2 className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                      <Repeat2 className="h-4 w-4 text-[var(--sidebar-icon)]" />
                       创建副本
                     </button>
                     <button
@@ -4223,7 +4259,7 @@ function navigateSlashMenuIndex(
                       onClick={() => deleteTopLevelBlock(hoveredBlock.index)}
                       className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-red-500 hover:bg-red-500/10 cursor-pointer"
                     >
-                      <Trash2 className="h-3.5 w-3.5" />
+                      <Trash2 className="h-4 w-4" />
                       删除
                     </button>
 
@@ -4241,7 +4277,7 @@ function navigateSlashMenuIndex(
                         }
                         className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                       >
-                        <PlusSquare className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                        <PlusSquare className="h-4 w-4 text-[var(--sidebar-icon)]" />
                         <span className="flex-1">在下方添加</span>
                         <ChevronRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
                       </button>
@@ -4252,7 +4288,7 @@ function navigateSlashMenuIndex(
                             onClick={() => insertBlockBelow(hoveredBlock.index, 'paragraph')}
                             className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                           >
-                            <Pilcrow className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                            <Pilcrow className="h-4 w-4 text-[var(--sidebar-icon)]" />
                             正文段落
                           </button>
                           <button
@@ -4260,7 +4296,7 @@ function navigateSlashMenuIndex(
                             onClick={() => insertBlockBelow(hoveredBlock.index, 'h2')}
                             className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                           >
-                            <Heading2 className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                            <Heading2 className="h-4 w-4 text-[var(--sidebar-icon)]" />
                             二级标题
                           </button>
                           <button
@@ -4268,7 +4304,7 @@ function navigateSlashMenuIndex(
                             onClick={() => insertBlockBelow(hoveredBlock.index, 'bulletList')}
                             className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                           >
-                            <List className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                            <List className="h-4 w-4 text-[var(--sidebar-icon)]" />
                             无序列表
                           </button>
                           <button
@@ -4276,7 +4312,7 @@ function navigateSlashMenuIndex(
                             onClick={() => insertBlockBelow(hoveredBlock.index, 'taskList')}
                             className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                           >
-                            <CheckSquare className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                            <CheckSquare className="h-4 w-4 text-[var(--sidebar-icon)]" />
                             任务
                           </button>
                           <button
@@ -4284,7 +4320,7 @@ function navigateSlashMenuIndex(
                             onClick={() => insertBlockBelow(hoveredBlock.index, 'codeBlock')}
                             className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                           >
-                            <CodeBlockMenuIcon className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                            <CodeBlockMenuIcon className="h-4 w-4 text-[var(--sidebar-icon)]" />
                             代码块
                           </button>
                           <button
@@ -4292,7 +4328,7 @@ function navigateSlashMenuIndex(
                             onClick={() => insertBlockBelow(hoveredBlock.index, 'table')}
                             className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                           >
-                            <TableIcon className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                            <TableIcon className="h-4 w-4 text-[var(--sidebar-icon)]" />
                             表格
                           </button>
                           <button
@@ -4300,7 +4336,7 @@ function navigateSlashMenuIndex(
                             onClick={() => insertBlockBelow(hoveredBlock.index, 'highlightBlock')}
                             className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                           >
-                            <HighlightBlockIcon className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                            <HighlightBlockIcon className="h-4 w-4 text-[var(--sidebar-icon)]" />
                             高亮块
                           </button>
                           <button
@@ -4308,7 +4344,7 @@ function navigateSlashMenuIndex(
                             onClick={() => insertBlockBelow(hoveredBlock.index, 'hr')}
                             className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                           >
-                            <DividerMenuIcon className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                            <DividerMenuIcon className="h-4 w-4 text-[var(--sidebar-icon)]" />
                             分割线
                           </button>
                         </div>
@@ -4719,7 +4755,7 @@ function navigateSlashMenuIndex(
                       }}
                       className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--danger)] cursor-pointer"
                     >
-                      <SlidersHorizontal className="h-3.5 w-3.5" />
+                      <SlidersHorizontal className="h-4 w-4" />
                       <span>移除属性</span>
                     </button>
                   ) : (
@@ -4730,7 +4766,7 @@ function navigateSlashMenuIndex(
                       }}
                       className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
                     >
-                      <SlidersHorizontal className="h-3.5 w-3.5" />
+                      <SlidersHorizontal className="h-4 w-4" />
                       <span>添加属性</span>
                     </button>
                   ))}
@@ -4905,9 +4941,13 @@ function navigateSlashMenuIndex(
                     </div>
                     <button
                       type="button"
-                      onClick={() =>
-                        persistDocInfoSettings({ docInfoShowCreated: !docInfoShowCreated })
-                      }
+                      onClick={() => {
+                        const next = !docInfoShowCreated;
+                        persistDocInfoSettings({
+                          docInfoShowCreated: next,
+                          showDocInfo: next || docInfoShowUpdated,
+                        });
+                      }}
                       className="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
                     >
                       <span>创建时间</span>
@@ -4915,9 +4955,13 @@ function navigateSlashMenuIndex(
                     </button>
                     <button
                       type="button"
-                      onClick={() =>
-                        persistDocInfoSettings({ docInfoShowUpdated: !docInfoShowUpdated })
-                      }
+                      onClick={() => {
+                        const next = !docInfoShowUpdated;
+                        persistDocInfoSettings({
+                          docInfoShowUpdated: next,
+                          showDocInfo: docInfoShowCreated || next,
+                        });
+                      }}
                       className="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
                     >
                       <span>最近修改时间</span>
@@ -4928,7 +4972,11 @@ function navigateSlashMenuIndex(
                       type="button"
                       onClick={() => {
                         setDocInfoMenuOpen(false);
-                        persistDocInfoSettings({ showDocInfo: false });
+                        persistDocInfoSettings({
+                          showDocInfo: false,
+                          docInfoShowCreated: false,
+                          docInfoShowUpdated: false,
+                        });
                       }}
                       className="flex w-full items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-left text-red-500 transition-colors hover:bg-red-500/10 cursor-pointer"
                     >
@@ -5221,7 +5269,7 @@ function navigateSlashMenuIndex(
                                         : 'text-[var(--fg-primary)] hover:bg-[var(--bg-hover)]'
                                     }`}
                                   >
-                                    <Icon className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" strokeWidth={2.2} />
+                                    <Icon className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" strokeWidth={2.2} />
                                     <span className="flex-1 truncate">{cmd.title}</span>
                                     {(isColumns || isButton) && (
                                       <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--fg-muted)]" />
@@ -5332,7 +5380,7 @@ function navigateSlashMenuIndex(
                 }}
                 className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
               >
-                <ExternalLink className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                <ExternalLink className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
                 打开超链接
               </button>
               <button
@@ -5345,7 +5393,7 @@ function navigateSlashMenuIndex(
                 }}
                 className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
               >
-                <Copy className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                <Copy className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
                 创建副本
               </button>
             </div>
@@ -5435,7 +5483,7 @@ function navigateSlashMenuIndex(
                         }}
                         className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                       >
-                        <ArrowUp className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                        <ArrowUp className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
                         <span>在上方插入行</span>
                       </button>
                       <button
@@ -5446,7 +5494,7 @@ function navigateSlashMenuIndex(
                         }}
                         className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                       >
-                        <ArrowDown className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                        <ArrowDown className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
                         <span>在下方插入行</span>
                       </button>
                       <button
@@ -5457,7 +5505,7 @@ function navigateSlashMenuIndex(
                         }}
                         className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                       >
-                        <ArrowLeft className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                        <ArrowLeft className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
                         <span>在左侧插入列</span>
                       </button>
                       <button
@@ -5468,7 +5516,7 @@ function navigateSlashMenuIndex(
                         }}
                         className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                       >
-                        <ArrowRight className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                        <ArrowRight className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
                         <span>在右侧插入列</span>
                       </button>
                       <div className="my-1 h-px bg-[var(--border-subtle)]" />
@@ -5481,7 +5529,7 @@ function navigateSlashMenuIndex(
                           }}
                           className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
-                          <TableCellsMerge className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                          <TableCellsMerge className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
                           <span>合并单元格</span>
                         </button>
                       )}
@@ -5494,7 +5542,7 @@ function navigateSlashMenuIndex(
                           }}
                           className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
-                          <TableCellsSplit className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                          <TableCellsSplit className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
                           <span>拆分单元格</span>
                         </button>
                       )}
@@ -5508,7 +5556,7 @@ function navigateSlashMenuIndex(
                         }}
                         className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                       >
-                        <PanelTop className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                        <PanelTop className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
                         <span className="flex-1">标题行</span>
                         <span
                           aria-hidden="true"
@@ -5535,7 +5583,7 @@ function navigateSlashMenuIndex(
                         }}
                         className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                       >
-                        <PanelLeft className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                        <PanelLeft className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
                         <span className="flex-1">标题列</span>
                         <span
                           aria-hidden="true"
@@ -5562,7 +5610,7 @@ function navigateSlashMenuIndex(
                         }}
                         className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                       >
-                        <WrapText className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                        <WrapText className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
                         <span className="flex-1">自动换行</span>
                         <span
                           aria-hidden="true"
@@ -5587,7 +5635,7 @@ function navigateSlashMenuIndex(
                         }}
                         className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                       >
-                        <Eraser className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                        <Eraser className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
                         <span>清空内容</span>
                       </button>
                       <div className="my-1 h-px bg-[var(--border-subtle)]" />
@@ -5599,7 +5647,7 @@ function navigateSlashMenuIndex(
                         }}
                         className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-red-500 hover:bg-red-500/10 cursor-pointer"
                       >
-                        <Trash2 className="h-3.5 w-3.5 shrink-0" />
+                        <Trash2 className="h-4 w-4 shrink-0" />
                         <span>删除当前行</span>
                       </button>
                       <button
@@ -5610,7 +5658,7 @@ function navigateSlashMenuIndex(
                         }}
                         className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-red-500 hover:bg-red-500/10 cursor-pointer"
                       >
-                        <Trash2 className="h-3.5 w-3.5 shrink-0" />
+                        <Trash2 className="h-4 w-4 shrink-0" />
                         <span>删除当前列</span>
                       </button>
                       <button
@@ -5621,7 +5669,7 @@ function navigateSlashMenuIndex(
                         }}
                         className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-red-500 hover:bg-red-500/10 cursor-pointer"
                       >
-                        <Trash2 className="h-3.5 w-3.5 shrink-0" />
+                        <Trash2 className="h-4 w-4 shrink-0" />
                         <span>删除表格</span>
                       </button>
                     </>
@@ -5636,7 +5684,7 @@ function navigateSlashMenuIndex(
                         onClick={handleCtxCopy}
                         className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                       >
-                        <Copy className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                        <Copy className="h-4 w-4 text-[var(--sidebar-icon)]" />
                         <span className="flex-1">复制</span>
                         <span className="text-[11px] text-[var(--fg-muted)]">Ctrl+C</span>
                       </button>
@@ -5646,7 +5694,7 @@ function navigateSlashMenuIndex(
                           onClick={handleCtxCut}
                           className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
-                          <Scissors className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                          <Scissors className="h-4 w-4 text-[var(--sidebar-icon)]" />
                           <span className="flex-1">剪切</span>
                           <span className="text-[11px] text-[var(--fg-muted)]">Ctrl+X</span>
                         </button>
@@ -5660,7 +5708,7 @@ function navigateSlashMenuIndex(
                       onClick={() => void handleCtxPaste()}
                       className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                     >
-                      <ClipboardPaste className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                      <ClipboardPaste className="h-4 w-4 text-[var(--sidebar-icon)]" />
                       <span className="flex-1">粘贴</span>
                       <span className="text-[11px] text-[var(--fg-muted)]">Ctrl+V</span>
                     </button>
@@ -5671,7 +5719,7 @@ function navigateSlashMenuIndex(
                     onClick={handleCtxSelectAll}
                     className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                   >
-                    <TextSelect className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                    <TextSelect className="h-4 w-4 text-[var(--sidebar-icon)]" />
                     <span className="flex-1">全选</span>
                     <span className="text-[11px] text-[var(--fg-muted)]">Ctrl+A</span>
                   </button>
@@ -5690,7 +5738,7 @@ function navigateSlashMenuIndex(
                       onClick={() => setActiveSubmenu((v) => (v === 'insert' ? null : 'insert'))}
                       className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                     >
-                      <PlusSquare className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                      <PlusSquare className="h-4 w-4 text-[var(--sidebar-icon)]" />
                       <span className="flex-1">插入</span>
                       <ChevronRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
                     </button>
@@ -5711,7 +5759,7 @@ function navigateSlashMenuIndex(
                             }}
                             className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                           >
-                            <ImagePlus className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                            <ImagePlus className="h-4 w-4 text-[var(--sidebar-icon)]" />
                             图片
                           </button>
                         )}
@@ -5723,7 +5771,7 @@ function navigateSlashMenuIndex(
                           }}
                           className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
-                          <Paperclip className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                          <Paperclip className="h-4 w-4 text-[var(--sidebar-icon)]" />
                           视频及文件
                         </button>
                         <button
@@ -5734,7 +5782,7 @@ function navigateSlashMenuIndex(
                           }}
                           className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
-                          <Link2 className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                          <Link2 className="h-4 w-4 text-[var(--sidebar-icon)]" />
                           双向链接
                         </button>
                         <button
@@ -5745,7 +5793,7 @@ function navigateSlashMenuIndex(
                           }}
                           className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
-                          <TableIcon className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                          <TableIcon className="h-4 w-4 text-[var(--sidebar-icon)]" />
                           表格
                         </button>
                         <div
@@ -5762,7 +5810,7 @@ function navigateSlashMenuIndex(
                             }}
                             className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                           >
-                            <Columns2 className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                            <Columns2 className="h-4 w-4 text-[var(--sidebar-icon)]" />
                             <span className="flex-1">分栏</span>
                             <ChevronRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
                           </button>
@@ -5785,7 +5833,7 @@ function navigateSlashMenuIndex(
                           }}
                           className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
-                          <Code2 className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                          <Code2 className="h-4 w-4 text-[var(--sidebar-icon)]" />
                           代码块
                         </button>
                         <button
@@ -5796,7 +5844,7 @@ function navigateSlashMenuIndex(
                           }}
                           className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
-                          <Minus className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                          <Minus className="h-4 w-4 text-[var(--sidebar-icon)]" />
                           分割线
                         </button>
                         <button
@@ -5809,7 +5857,7 @@ function navigateSlashMenuIndex(
                           }}
                           className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
-                          <FormulaFxIcon className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                          <FormulaFxIcon className="h-4 w-4 text-[var(--sidebar-icon)]" />
                           公式
                         </button>
                         <button
@@ -5824,7 +5872,7 @@ function navigateSlashMenuIndex(
                           }}
                           className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
-                          <ToggleListIcon className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                          <ToggleListIcon className="h-4 w-4 text-[var(--sidebar-icon)]" />
                           折叠列表
                         </button>
                       </div>
@@ -5841,7 +5889,7 @@ function navigateSlashMenuIndex(
                       onClick={() => setActiveSubmenu((v) => (v === 'convert' ? null : 'convert'))}
                       className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                     >
-                      <Repeat2 className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                      <Repeat2 className="h-4 w-4 text-[var(--sidebar-icon)]" />
                       <span className="flex-1">转换为</span>
                       <ChevronRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
                     </button>
@@ -5859,7 +5907,7 @@ function navigateSlashMenuIndex(
                           }}
                           className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
-                          <Pilcrow className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                          <Pilcrow className="h-4 w-4 text-[var(--sidebar-icon)]" />
                           正文段落
                         </button>
                         <button
@@ -5870,7 +5918,7 @@ function navigateSlashMenuIndex(
                           }}
                           className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
-                          <Heading1 className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                          <Heading1 className="h-4 w-4 text-[var(--sidebar-icon)]" />
                           一级标题
                         </button>
                         <button
@@ -5881,7 +5929,7 @@ function navigateSlashMenuIndex(
                           }}
                           className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
-                          <Heading2 className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                          <Heading2 className="h-4 w-4 text-[var(--sidebar-icon)]" />
                           二级标题
                         </button>
                         <button
@@ -5892,7 +5940,7 @@ function navigateSlashMenuIndex(
                           }}
                           className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
-                          <Heading3 className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                          <Heading3 className="h-4 w-4 text-[var(--sidebar-icon)]" />
                           三级标题
                         </button>
                         <div className="my-1 h-px bg-[var(--border-subtle)]" />
@@ -5904,7 +5952,7 @@ function navigateSlashMenuIndex(
                           }}
                           className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
-                          <List className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                          <List className="h-4 w-4 text-[var(--sidebar-icon)]" />
                           无序列表
                         </button>
                         <button
@@ -5915,7 +5963,7 @@ function navigateSlashMenuIndex(
                           }}
                           className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
-                          <ListOrdered className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                          <ListOrdered className="h-4 w-4 text-[var(--sidebar-icon)]" />
                           有序列表
                         </button>
                         <button
@@ -5926,7 +5974,7 @@ function navigateSlashMenuIndex(
                           }}
                           className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
-                          <CheckSquare className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                          <CheckSquare className="h-4 w-4 text-[var(--sidebar-icon)]" />
                           任务
                         </button>
                         <button
@@ -5937,7 +5985,7 @@ function navigateSlashMenuIndex(
                           }}
                           className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
-                          <Quote className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                          <Quote className="h-4 w-4 text-[var(--sidebar-icon)]" />
                           引用块
                         </button>
                         <button
@@ -5948,7 +5996,7 @@ function navigateSlashMenuIndex(
                           }}
                           className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
-                          <Code2 className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                          <Code2 className="h-4 w-4 text-[var(--sidebar-icon)]" />
                           代码块
                         </button>
                       </div>
@@ -5965,7 +6013,7 @@ function navigateSlashMenuIndex(
                       onClick={() => setActiveSubmenu((v) => (v === 'align' ? null : 'align'))}
                       className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                     >
-                      <AlignLeft className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                      <AlignLeft className="h-4 w-4 text-[var(--sidebar-icon)]" />
                       <span className="flex-1">缩进和对齐</span>
                       <ChevronRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
                     </button>
@@ -5980,7 +6028,7 @@ function navigateSlashMenuIndex(
                           onClick={() => setBlockAlignment('left')}
                           className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
-                          <AlignLeft className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                          <AlignLeft className="h-4 w-4 text-[var(--sidebar-icon)]" />
                           左对齐
                         </button>
                         <button
@@ -5988,7 +6036,7 @@ function navigateSlashMenuIndex(
                           onClick={() => setBlockAlignment('center')}
                           className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
-                          <AlignCenter className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                          <AlignCenter className="h-4 w-4 text-[var(--sidebar-icon)]" />
                           居中对齐
                         </button>
                         <button
@@ -5996,7 +6044,7 @@ function navigateSlashMenuIndex(
                           onClick={() => setBlockAlignment('right')}
                           className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
-                          <AlignRight className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                          <AlignRight className="h-4 w-4 text-[var(--sidebar-icon)]" />
                           右对齐
                         </button>
                         <button
@@ -6004,7 +6052,7 @@ function navigateSlashMenuIndex(
                           onClick={() => setBlockAlignment('justify')}
                           className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
-                          <AlignJustify className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                          <AlignJustify className="h-4 w-4 text-[var(--sidebar-icon)]" />
                           两端对齐
                         </button>
                         <div className="my-1 h-px bg-[var(--border-subtle)]" />
@@ -6016,7 +6064,7 @@ function navigateSlashMenuIndex(
                           }}
                           className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
-                          <IndentIncrease className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                          <IndentIncrease className="h-4 w-4 text-[var(--sidebar-icon)]" />
                           增加缩进
                         </button>
                         <button
@@ -6027,7 +6075,7 @@ function navigateSlashMenuIndex(
                           }}
                           className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
-                          <IndentDecrease className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                          <IndentDecrease className="h-4 w-4 text-[var(--sidebar-icon)]" />
                           减少缩进
                         </button>
                       </div>
@@ -6046,7 +6094,7 @@ function navigateSlashMenuIndex(
                     }}
                     className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] disabled:opacity-40 cursor-pointer"
                   >
-                    <ArrowUp className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                    <ArrowUp className="h-4 w-4 text-[var(--sidebar-icon)]" />
                     上移块
                   </button>
                   <button
@@ -6059,7 +6107,7 @@ function navigateSlashMenuIndex(
                     }}
                     className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] disabled:opacity-40 cursor-pointer"
                   >
-                    <ArrowDown className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                    <ArrowDown className="h-4 w-4 text-[var(--sidebar-icon)]" />
                     下移块
                   </button>
                     </>
@@ -6440,7 +6488,7 @@ function navigateSlashMenuIndex(
 
       {mathDialogOpen && (
         <div
-          className="fixed inset-0 z-[120] flex items-center justify-center bg-black/35 p-4 backdrop-blur-[2px]"
+          className="fixed inset-0 z-[120] flex items-center justify-center bg-black/35 p-4"
           onMouseDown={(e) => {
             if (e.target === e.currentTarget) setMathDialogOpen(false);
           }}

@@ -83,9 +83,9 @@ export function buildFileNameForKind(baseName: string, kind: ContentKind): strin
 }
 
 /**
- * 计算文档（位于 notes/<documentRelativePath>）指向 .assets/<assetSubPath> 的相对路径。
- * 例如 notes/设计.md -> ../.assets/2026-12/pic.png
- * 例如 notes/2026/归档/设计.md -> ../../../.assets/2026-12/pic.png
+ * 计算文档（位于 <vaultRoot>/<documentRelativePath>）指向 .assets/<assetSubPath> 的相对路径。
+ * 例如 架构思考.md -> .assets/2026-12/pic.png
+ * 例如 2026/归档/架构思考.md -> ../../.assets/2026-12/pic.png
  */
 export function computeAssetRelativePath(
   documentRelativePath: string,
@@ -93,9 +93,8 @@ export function computeAssetRelativePath(
 ): string {
   const normalizedDoc = normalizeRelativePath(documentRelativePath);
   const normalizedAsset = normalizeRelativePath(assetSubPath).replace(/^\.?assets\//, '');
-  const depthInsideNotes = normalizedDoc.split('/').length - 1;
-  // 文档至少在 notes/ 下一层，因此至少需要 1 个 "../" 返回 Vault 根再进入 .assets/
-  const upPrefix = '../'.repeat(depthInsideNotes + 1);
+  const depth = normalizedDoc.split('/').length - 1;
+  const upPrefix = '../'.repeat(depth);
   return `${upPrefix}.assets/${normalizedAsset}`;
 }
 
@@ -112,8 +111,12 @@ export function rewriteAssetLinksForMovedDocument(
   const newDepth = normalizeRelativePath(newDocRelativePath).split('/').length - 1;
   if (oldDepth === newDepth) return content;
 
-  const oldPrefix = `${'../'.repeat(oldDepth + 1)}.assets/`;
-  const newPrefix = `${'../'.repeat(newDepth + 1)}.assets/`;
+  const newPrefix = `${'../'.repeat(newDepth)}.assets/`;
+  if (oldDepth === 0) {
+    // 根目录文档可能使用 ".assets/" 或 "./.assets/"，避免误改已含 "../.assets/" 的路径
+    return content.replace(/(?<![./\w-])(?:\.\/)?\.assets\//g, newPrefix);
+  }
+  const oldPrefix = `${'../'.repeat(oldDepth)}.assets/`;
   const escapedOld = oldPrefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   // 仅替换独立边界起始的精确深度前缀，避免误把更深层 ../../.assets/ 篡改为 ../../../.assets/
   const re = new RegExp(`(?<![./\\w-])${escapedOld}`, 'g');

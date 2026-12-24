@@ -21,9 +21,11 @@ import { useWorkspaceStore } from '../store/workspace-store';
 export function TitleBar({
   onOpenSearch,
   embedded = false,
+  showSearch = true,
 }: {
   onOpenSearch: () => void;
   embedded?: boolean;
+  showSearch?: boolean;
 }) {
   const sidebarOpen = useWorkspaceStore((s) => s.sidebarOpen);
   const savingState = useWorkspaceStore((s) => s.savingState);
@@ -133,20 +135,22 @@ export function TitleBar({
         )}
       </div>
 
-      {/* 右侧搜索、页面菜单与窗口控件 */}
+      {/* 右侧搜索（仅在侧栏收起时显示）与窗口控件 */}
       <div className="flex shrink-0 items-center gap-1">
-        <Tooltip content="快速搜索与跳转 (Ctrl+K / Ctrl+P)">
-          <Button
-            variant="ghost"
-            size="icon"
-            onClick={onOpenSearch}
-            aria-label="搜索知识库"
-          >
-            <Search className="h-4 w-4" strokeWidth={1.75} />
-          </Button>
-        </Tooltip>
+        {showSearch && (
+          <Tooltip content="快速搜索与跳转 (Ctrl+K / Ctrl+P)">
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={onOpenSearch}
+              aria-label="搜索知识库"
+            >
+              <Search className="h-4 w-4" strokeWidth={1.75} />
+            </Button>
+          </Tooltip>
+        )}
 
-        {/* 页面更多设置（...）插槽：由当前活跃 StageViewer 通过 Portal 渲染 */}
+        {/* 页面更多设置（...）插槽：保留兼容 */}
         <div id="sedge-page-menu-slot" className="flex items-center" />
 
         {isTauri && !isMacOS && (

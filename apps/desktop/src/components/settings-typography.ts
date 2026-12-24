@@ -165,8 +165,8 @@ const DEFAULT_UI_TYPOGRAPHY_SETTINGS: UiTypographySettings = {
   docParagraphSpacingCustom: 6,
   docPageWidth: 'standard',
   docTitleStyle: 'standard',
-  showDocInfo: false,
-  docInfoShowCreated: true,
+  showDocInfo: true,
+  docInfoShowCreated: false,
   docInfoShowUpdated: true,
   showDocProperties: false,
   showDatabaseHeader: false,
@@ -270,8 +270,9 @@ export function loadUiTypographySettings(): UiTypographySettings {
       docParagraphSpacingCustom,
       docPageWidth,
       docTitleStyle,
-      showDocInfo: parsed.showDocInfo === true,
-      docInfoShowCreated: parsed.docInfoShowCreated !== false,
+      showDocInfo:
+        parsed.docInfoShowCreated === true || parsed.docInfoShowUpdated !== false,
+      docInfoShowCreated: parsed.docInfoShowCreated === true,
       docInfoShowUpdated: parsed.docInfoShowUpdated !== false,
       showDocProperties: parsed.showDocProperties === true,
       showDatabaseHeader: parsed.showDatabaseHeader === true,
@@ -433,9 +434,9 @@ export function applyUiTypographySettings(settings: UiTypographySettings): void 
 
   // 标题样式 / 文档信息 / 文档属性 / 文档大纲
   const docTitleStyle: DocTitleStyleId = settings.docTitleStyle ?? 'standard';
-  const showDocInfo = settings.showDocInfo === true;
-  const docInfoShowCreated = settings.docInfoShowCreated !== false;
+  const docInfoShowCreated = settings.docInfoShowCreated === true;
   const docInfoShowUpdated = settings.docInfoShowUpdated !== false;
+  const showDocInfo = docInfoShowCreated || docInfoShowUpdated;
   const showDocProperties = settings.showDocProperties === true;
   const showDatabaseHeader = settings.showDatabaseHeader === true;
   const docOutlinePosition: DocOutlinePositionId = settings.docOutlinePosition ?? 'left';

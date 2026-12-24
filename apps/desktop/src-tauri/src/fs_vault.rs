@@ -156,7 +156,7 @@ pub fn write_atomic(target: &Path, bytes: &[u8]) -> Result<(), String> {
 }
 
 pub fn notes_root(vault_root: &Path) -> PathBuf {
-    vault_root.join(NOTES_DIR)
+    vault_root.to_path_buf()
 }
 
 /// 在基准目录下安全解析相对路径，拒绝符号链接/Junction 与路径逃逸
@@ -224,26 +224,34 @@ pub fn open_or_init_vault(root_path: &Path) -> Result<WorkspaceInfo, String> {
         let _ = fs::rename(&legacy_sys_dir, &current_sys_dir);
     }
 
-    // 初始化 Vault 五大功能分区目录
-    fs::create_dir_all(notes_root(root_path)).map_err(|e| e.to_string())?;
+    // 在创建内部目录前检测用户选择的目录本身是否为空
+    let root_is_empty = is_dir_empty(root_path);
+
+    // 初始化 Vault 内部系统分区目录（用户文档直接存放在根目录）
+    fs::create_dir_all(root_path).map_err(|e| e.to_string())?;
     fs::create_dir_all(root_path.join(ASSETS_DIR)).map_err(|e| e.to_string())?;
     fs::create_dir_all(themes_root(root_path)).map_err(|e| e.to_string())?;
     fs::create_dir_all(cache_root(root_path).join("previews")).map_err(|e| e.to_string())?;
     fs::create_dir_all(trash_root(root_path)).map_err(|e| e.to_string())?;
     fs::create_dir_all(sync_root(root_path).join("snapshots")).map_err(|e| e.to_string())?;
 
+    let folder_name = root_path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "Sedge 知识库".to_string());
+
     let config_file = config_root(root_path).join("workspace.json");
     let is_brand_new = !config_file.exists();
 
     let config: WorkspaceConfig = if config_file.exists() {
         let raw = fs::read_to_string(&config_file).map_err(|e| e.to_string())?;
-        serde_json::from_str(&raw).map_err(|e| format!("解析 workspace.json 失败: {}", e))?
+        let mut parsed: WorkspaceConfig =
+            serde_json::from_str(&raw).map_err(|e| format!("解析 workspace.json 失败: {}", e))?;
+        // 根目录显示名始终派生自磁盘文件夹名，与文件夹名保持唯一真值
+        parsed.name = folder_name;
+        parsed
     } else {
-        let folder_name = root_path
-            .file_name()
-            .map(|n| n.to_string_lossy().to_string())
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| "Sedge 知识库".to_string());
         let cfg = WorkspaceConfig {
             schema_version: 1,
             workspace_id: Uuid::new_v4().to_string(),
@@ -251,7 +259,7 @@ pub fn open_or_init_vault(root_path: &Path) -> Result<WorkspaceInfo, String> {
             default_document_theme_id: "modern-clean".to_string(),
             preferred_link_format: "relative-markdown".to_string(),
             pinned_paths: vec![],
-            expanded_folders: vec!["开始使用".to_string()],
+            expanded_folders: vec!["Sedge 指南".to_string()],
             updated_at: now_iso_approx(),
         };
         let bytes = serde_json::to_vec_pretty(&cfg).map_err(|e| e.to_string())?;
@@ -277,8 +285,8 @@ pub fn open_or_init_vault(root_path: &Path) -> Result<WorkspaceInfo, String> {
         write_atomic(&device_file, &bytes)?;
     }
 
-    // 仅当全新空知识库时写入清晰的多模态示例文档，方便即刻体验
-    if is_brand_new && is_dir_empty(&notes_root(root_path)) {
+    // 仅当用户选择的目录本身为空且为全新知识库时，才写入欢迎文档
+    if is_brand_new && root_is_empty {
         seed_welcome_notes(root_path)?;
     }
 
@@ -295,36 +303,13 @@ fn is_dir_empty(dir: &Path) -> bool {
 }
 
 fn seed_welcome_notes(root_path: &Path) -> Result<(), String> {
-    let notes = notes_root(root_path);
-    fs::create_dir_all(notes.join("开始使用")).map_err(|e| e.to_string())?;
+    let guide_dir = notes_root(root_path).join("Sedge 指南");
+    fs::create_dir_all(&guide_dir).map_err(|e| e.to_string())?;
 
-    let welcome_md = r#"# 欢迎使用 Sedge 个人知识工作空间
-
-Sedge 是一款**本地优先、数据开放、简洁克制**的现代个人知识工作空间。
-
-> [!NOTE]
-> 你当前看到的每一篇笔记、画板、思维导图与数据库，都以清晰开放的格式真实保存在本地知识库文件夹 `notes/` 中。
-
-## 核心设计理念
-
-1. **双层本地优先架构**：开放文件是唯一数据真值，本地 SQLite + 中文混合分词索引可随时重建。
-2. **应用主题与文档主题分离**：你可以在右侧「文档外观」面板为单篇笔记切换「温润纸笺」「人文书卷」「极简知识库」等排版主题，**不会向你的 `.md` 原文件写入任何软件私有字段**。
-3. **五种内容独立演进**：支持 Markdown、富文本文档、现代办公画板、思维导图与结构化数据库表格。
-
-## 快速体验
-
-- 按下 `Ctrl / Cmd + K` 呼出全局搜索，试试搜索中文双字词如 **画板**、**导图**、**数据库** 或 **主题**。
-- 右键任意文档标签页选择「向右分屏打开」，体验双文档对照阅读。
-- 查看同目录下的 [[开始使用/产品研发规划]] 与 [[开始使用/系统模块拓扑图]]。
-
-#入门指南 #本地优先 #架构设计
-"#;
-    write_atomic(&notes.join("欢迎使用 Sedge.md"), welcome_md.as_bytes())?;
-
-    let sample_doc = serde_json::json!({
+    let welcome_doc = serde_json::json!({
         "format": "sedge-richtext",
         "schemaVersion": 1,
-        "title": "产品研发规划",
+        "title": "欢迎使用 Sedge",
         "updatedAt": now_iso_approx(),
         "doc": {
             "type": "doc",
@@ -332,98 +317,176 @@ Sedge 是一款**本地优先、数据开放、简洁克制**的现代个人知�
                 {
                     "type": "heading",
                     "attrs": { "level": 1 },
-                    "content": [{ "type": "text", "text": "Sedge 阶段研发规划" }]
+                    "content": [{ "type": "text", "text": "欢迎使用 Sedge 个人知识工作空间" }]
                 },
                 {
-                    "type": "paragraph",
-                    "content": [{ "type": "text", "text": "本文档采用独立版本化 JSON 格式 (.doc.json) 存储，包含 schemaVersion 字段与向前兼容保护机制。" }]
+                    "type": "blockquote",
+                    "content": [
+                        {
+                            "type": "paragraph",
+                            "content": [
+                                { "type": "text", "text": "Sedge 是一款" },
+                                { "type": "text", "marks": [{ "type": "bold" }], "text": "本地优先、数据开放、简洁克制" },
+                                { "type": "text", "text": "的个人知识工作空间。所有文档、画板、导图与数据库都以清晰开放的文件真实保存在本地 " },
+                                { "type": "text", "marks": [{ "type": "code" }], "text": "notes/" },
+                                { "type": "text", "text": " 目录中。" }
+                            ]
+                        }
+                    ]
                 },
                 {
                     "type": "heading",
                     "attrs": { "level": 2 },
-                    "content": [{ "type": "text", "text": "当前已完成底座能力" }]
+                    "content": [{ "type": "text", "text": "五种内容形态" }]
                 },
                 {
-                    "type": "bulletList",
+                    "type": "table",
                     "content": [
-                        { "type": "listItem", "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "本地 Vault 五区目录结构与原子文件落盘" }] }] },
-                        { "type": "listItem", "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "SQLite + jieba 中文混合分词全文检索引擎" }] }] },
-                        { "type": "listItem", "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "应用主题与文档主题双轨三级继承系统" }] }] }
+                        {
+                            "type": "tableRow",
+                            "content": [
+                                { "type": "tableHeader", "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "内容类型" }] }] },
+                                { "type": "tableHeader", "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "适用场景" }] }] },
+                                { "type": "tableHeader", "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "使用提示" }] }] }
+                            ]
+                        },
+                        {
+                            "type": "tableRow",
+                            "content": [
+                                { "type": "tableCell", "content": [{ "type": "paragraph", "content": [{ "type": "text", "marks": [{ "type": "bold" }], "text": "Markdown 笔记" }] }] },
+                                { "type": "tableCell", "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "极速写作、技术沉淀、代码笔记" }] }] },
+                                { "type": "tableCell", "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "标准 .md 原文件，支持双链" }] }] }
+                            ]
+                        },
+                        {
+                            "type": "tableRow",
+                            "content": [
+                                { "type": "tableCell", "content": [{ "type": "paragraph", "content": [{ "type": "text", "marks": [{ "type": "bold" }], "text": "富文本文档" }] }] },
+                                { "type": "tableCell", "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "图文混排、方案撰写、会议纪要" }] }] },
+                                { "type": "tableCell", "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "输入 / 插入任意内容块" }] }] }
+                            ]
+                        },
+                        {
+                            "type": "tableRow",
+                            "content": [
+                                { "type": "tableCell", "content": [{ "type": "paragraph", "content": [{ "type": "text", "marks": [{ "type": "bold" }], "text": "无限画板" }] }] },
+                                { "type": "tableCell", "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "流程图、架构草图、白板发散" }] }] },
+                                { "type": "tableCell", "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "支持平移缩放与自动连线" }] }] }
+                            ]
+                        },
+                        {
+                            "type": "tableRow",
+                            "content": [
+                                { "type": "tableCell", "content": [{ "type": "paragraph", "content": [{ "type": "text", "marks": [{ "type": "bold" }], "text": "思维导图" }] }] },
+                                { "type": "tableCell", "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "知识拆解、读书笔记、大纲规划" }] }] },
+                                { "type": "tableCell", "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "Tab 子节点 / Enter 同级" }] }] }
+                            ]
+                        },
+                        {
+                            "type": "tableRow",
+                            "content": [
+                                { "type": "tableCell", "content": [{ "type": "paragraph", "content": [{ "type": "text", "marks": [{ "type": "bold" }], "text": "多维数据库" }] }] },
+                                { "type": "tableCell", "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "任务追踪、资料归档、台账管理" }] }] },
+                                { "type": "tableCell", "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "表格 / 看板 / 画册多视图" }] }] }
+                            ]
+                        }
                     ]
+                },
+                {
+                    "type": "heading",
+                    "attrs": { "level": 2 },
+                    "content": [{ "type": "text", "text": "快速上手清单" }]
+                },
+                {
+                    "type": "taskList",
+                    "content": [
+                        {
+                            "type": "taskItem",
+                            "attrs": { "checked": false },
+                            "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "在空白行输入 " }, { "type": "text", "marks": [{ "type": "code" }], "text": "/" }, { "type": "text", "text": " 呼出快捷菜单，试试插入表格、折叠列表、公式或按钮" }] }]
+                        },
+                        {
+                            "type": "taskItem",
+                            "attrs": { "checked": false },
+                            "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "按下 " }, { "type": "text", "marks": [{ "type": "code" }], "text": "Ctrl / Cmd + K" }, { "type": "text", "text": " 体验全局搜索与快速跳转" }] }]
+                        },
+                        {
+                            "type": "taskItem",
+                            "attrs": { "checked": false },
+                            "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "点击左侧栏右上角 " }, { "type": "text", "marks": [{ "type": "code" }], "text": "+" }, { "type": "text", "text": " 按钮新建画板、思维导图或数据库" }] }]
+                        },
+                        {
+                            "type": "taskItem",
+                            "attrs": { "checked": false },
+                            "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "右键任意标签页选择「向右分屏打开」，对照阅读两篇文档" }] }]
+                        }
+                    ]
+                },
+                {
+                    "type": "detailsBlock",
+                    "attrs": { "summary": "常用快捷键与小技巧", "open": true },
+                    "content": [
+                        {
+                            "type": "bulletList",
+                            "content": [
+                                { "type": "listItem", "content": [{ "type": "paragraph", "content": [{ "type": "text", "marks": [{ "type": "bold" }], "text": "应用与文档外观分离" }, { "type": "text", "text": "：深色外壳下也可为单篇文档切换暖白纸张等排版主题，不修改原文内容。" }] }] },
+                                { "type": "listItem", "content": [{ "type": "paragraph", "content": [{ "type": "text", "marks": [{ "type": "bold" }], "text": "收起/展开侧边栏" }, { "type": "text", "text": "：按下 " }, { "type": "text", "marks": [{ "type": "code" }], "text": "Ctrl / Cmd + \\" }, { "type": "text", "text": " 获得专注写作空间。" }] }] },
+                                { "type": "listItem", "content": [{ "type": "paragraph", "content": [{ "type": "text", "marks": [{ "type": "bold" }], "text": "双链格式" }, { "type": "text", "text": "：点击左上角空间名称，可切换相对链接或 WikiLink 格式。" }] }] }
+                            ]
+                        }
+                    ]
+                },
+                {
+                    "type": "heading",
+                    "attrs": { "level": 3 },
+                    "content": [{ "type": "text", "text": "代码块与公式" }]
+                },
+                {
+                    "type": "codeBlock",
+                    "attrs": { "language": "typescript" },
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": "interface SedgeNote {\n  title: string;\n  kind: 'markdown' | 'document' | 'canvas' | 'mindmap' | 'database';\n  tags: string[];\n}"
+                        }
+                    ]
+                },
+                {
+                    "type": "paragraph",
+                    "content": [
+                        { "type": "text", "text": "支持行内与独立 LaTeX 公式渲染，例如质能方程：" },
+                        { "type": "mathBlock", "attrs": { "latex": "E = mc^2" } },
+                        { "type": "text", "text": "，点击公式即可实时编辑。" }
+                    ]
+                },
+                {
+                    "type": "heading",
+                    "attrs": { "level": 3 },
+                    "content": [{ "type": "text", "text": "交互按钮" }]
+                },
+                {
+                    "type": "paragraph",
+                    "content": [
+                        { "type": "text", "text": "你可以插入自定义操作按钮（悬停按钮可编辑文字、颜色与动作），点击下方按钮体验一键复制当前文档：" }
+                    ]
+                },
+                {
+                    "type": "actionButton",
+                    "attrs": {
+                        "buttonType": "duplicate",
+                        "label": "创建本文档副本",
+                        "color": "blue-soft",
+                        "url": ""
+                    }
                 }
             ]
         }
     });
-    write_atomic(
-        &notes.join("开始使用").join("产品研发规划.doc.json"),
-        &serde_json::to_vec_pretty(&sample_doc).map_err(|e| e.to_string())?,
-    )?;
 
-    let sample_canvas = serde_json::json!({
-        "format": "sedge-canvas",
-        "schemaVersion": 1,
-        "title": "系统模块拓扑图",
-        "updatedAt": now_iso_approx(),
-        "viewport": { "x": 0, "y": 0, "zoom": 1, "gridMode": "dots" },
-        "elements": {
-            "el_1": { "id": "el_1", "type": "shape", "shape": "rounded-rect", "x": 80, "y": 100, "width": 200, "height": 76, "text": "Vault 开放文件仓", "fill": "#EFF6FF" },
-            "el_2": { "id": "el_2", "type": "shape", "shape": "rounded-rect", "x": 380, "y": 100, "width": 220, "height": 76, "text": "SQLite 中文派生索引", "fill": "#F0FDF4" },
-            "el_3": { "id": "el_3", "type": "connector", "label": "增量同步", "startBinding": { "elementId": "el_1", "anchor": "right" }, "endBinding": { "elementId": "el_2", "anchor": "left" } }
-        },
-        "groups": {}
-    });
     write_atomic(
-        &notes.join("开始使用").join("系统模块拓扑图.canvas.json"),
-        &serde_json::to_vec_pretty(&sample_canvas).map_err(|e| e.to_string())?,
+        &guide_dir.join("欢迎使用 Sedge.doc.json"),
+        &serde_json::to_vec_pretty(&welcome_doc).map_err(|e| e.to_string())?,
     )?;
-
-    let sample_mindmap = serde_json::json!({
-        "format": "sedge-mindmap",
-        "schemaVersion": 1,
-        "title": "个人知识体系导图",
-        "updatedAt": now_iso_approx(),
-        "layout": "logic-right",
-        "rootId": "root",
-        "nodes": {
-            "root": { "id": "root", "text": "Sedge 知识空间", "childrenIds": ["n1", "n2", "n3"], "collapsed": false },
-            "n1": { "id": "n1", "text": "文字创作（Markdown / 富文本）", "childrenIds": [], "collapsed": false },
-            "n2": { "id": "n2", "text": "空间可视化（现代画板 / 思维导图）", "childrenIds": [], "collapsed": false },
-            "n3": { "id": "n3", "text": "结构化数据（多视图数据库）", "childrenIds": [], "collapsed": false }
-        },
-        "relations": []
-    });
-    write_atomic(
-        &notes.join("开始使用").join("个人知识体系导图.mindmap.json"),
-        &serde_json::to_vec_pretty(&sample_mindmap).map_err(|e| e.to_string())?,
-    )?;
-
-    let table_dir = notes.join("开始使用").join("研发任务追踪.table");
-    fs::create_dir_all(&table_dir).map_err(|e| e.to_string())?;
-    let sample_schema = serde_json::json!({
-        "format": "sedge-database-schema",
-        "schemaVersion": 1,
-        "title": "研发任务追踪",
-        "updatedAt": now_iso_approx(),
-        "columns": [
-            { "id": "col_title", "name": "任务名称", "type": "title", "width": 240 },
-            { "id": "col_phase", "name": "所属阶段", "type": "select", "width": 130, "options": [
-                { "id": "p1", "label": "第一阶段", "color": "blue" },
-                { "id": "p2", "label": "第二阶段", "color": "indigo" },
-                { "id": "p3", "label": "第三阶段", "color": "emerald" }
-            ]},
-            { "id": "col_status", "name": "状态", "type": "status", "width": 120 }
-        ],
-        "views": [
-            { "id": "v_table", "name": "全部任务", "type": "table" },
-            { "id": "v_board", "name": "阶段看板", "type": "kanban", "groupByColumnId": "col_phase" }
-        ]
-    });
-    write_atomic(
-        &table_dir.join("schema.json"),
-        &serde_json::to_vec_pretty(&sample_schema).map_err(|e| e.to_string())?,
-    )?;
-    let sample_records = "{\"id\":\"rec_01\",\"values\":{\"col_title\":\"搭建 Tauri v2 桌面底座与中文 FTS5 索引\",\"col_phase\":\"p1\",\"col_status\":\"已完成\"}}\n{\"id\":\"rec_02\",\"values\":{\"col_title\":\"接入 CodeMirror 6 与 Tiptap 双文字引擎\",\"col_phase\":\"p2\",\"col_status\":\"待开始\"}}\n{\"id\":\"rec_03\",\"values\":{\"col_title\":\"实现 Konva 现代办公画板与自动跟随连线\",\"col_phase\":\"p3\",\"col_status\":\"待开始\"}}\n";
-    write_atomic(&table_dir.join("records.jsonl"), sample_records.as_bytes())?;
 
     Ok(())
 }
@@ -432,6 +495,327 @@ pub fn save_workspace_config(root_path: &Path, config: &WorkspaceConfig) -> Resu
     let config_file = config_root(root_path).join("workspace.json");
     let bytes = serde_json::to_vec_pretty(config).map_err(|e| e.to_string())?;
     write_atomic(&config_file, &bytes)
+}
+
+#[cfg(target_os = "windows")]
+fn find_locking_processes_windows(dir: &Path) -> Vec<String> {
+    use std::collections::BTreeSet;
+    use std::ffi::c_void;
+    use std::os::windows::ffi::OsStrExt;
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct RmUniqueProcess {
+        dw_process_id: u32,
+        process_start_time_low: u32,
+        process_start_time_high: u32,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct RmProcessInfo {
+        process: RmUniqueProcess,
+        str_app_name: [u16; 256],
+        str_service_short_name: [u16; 64],
+        application_type: u32,
+        app_status: u32,
+        ts_session_id: u32,
+        b_restartable: i32,
+    }
+
+    #[link(name = "rstrtmgr")]
+    extern "system" {
+        fn RmStartSession(
+            p_session_handle: *mut u32,
+            dw_session_flags: u32,
+            str_session_key: *mut u16,
+        ) -> u32;
+        fn RmRegisterResources(
+            dw_session_handle: u32,
+            n_files: u32,
+            rgs_file_names: *const *const u16,
+            n_applications: u32,
+            rg_applications: *const c_void,
+            n_services: u32,
+            rgs_service_names: *const *const u16,
+        ) -> u32;
+        fn RmGetList(
+            dw_session_handle: u32,
+            pn_proc_info_needed: *mut u32,
+            pn_proc_info: *mut u32,
+            rg_affected_apps: *mut RmProcessInfo,
+            lpdw_reboot_reasons: *mut u32,
+        ) -> u32;
+        fn RmEndSession(dw_session_handle: u32) -> u32;
+    }
+
+    const ERROR_MORE_DATA: u32 = 234;
+
+    let mut candidate_files: Vec<PathBuf> = Vec::new();
+    let key_files = [
+        dir.join(".sedge").join("cache").join("search-index.sqlite"),
+        dir.join(".sedge")
+            .join("cache")
+            .join("search-index.sqlite-wal"),
+        dir.join(".sedge")
+            .join("cache")
+            .join("search-index.sqlite-shm"),
+        dir.join(".sedge").join("config").join("workspace.json"),
+        dir.join(".sedge").join("config").join("doc-meta.json"),
+    ];
+    for kf in key_files {
+        if kf.exists() {
+            candidate_files.push(kf);
+        }
+    }
+    for entry in walkdir::WalkDir::new(dir)
+        .max_depth(4)
+        .into_iter()
+        .flatten()
+    {
+        if candidate_files.len() >= 64 {
+            break;
+        }
+        if entry.file_type().is_file() {
+            let p = entry.path().to_path_buf();
+            if !candidate_files.contains(&p) {
+                candidate_files.push(p);
+            }
+        }
+    }
+    if candidate_files.is_empty() {
+        return Vec::new();
+    }
+
+    let wide_buffers: Vec<Vec<u16>> = candidate_files
+        .iter()
+        .map(|p| p.as_os_str().encode_wide().chain(Some(0)).collect())
+        .collect();
+    let ptrs: Vec<*const u16> = wide_buffers.iter().map(|b| b.as_ptr()).collect();
+
+    let mut session: u32 = 0;
+    let mut key_buf = [0u16; 64];
+    let mut found = BTreeSet::new();
+
+    unsafe {
+        if RmStartSession(&mut session, 0, key_buf.as_mut_ptr()) != 0 {
+            return Vec::new();
+        }
+        let reg_res = RmRegisterResources(
+            session,
+            ptrs.len() as u32,
+            ptrs.as_ptr(),
+            0,
+            std::ptr::null(),
+            0,
+            std::ptr::null(),
+        );
+        if reg_res == 0 {
+            let mut needed: u32 = 0;
+            let mut count: u32 = 0;
+            let mut reboot_reasons: u32 = 0;
+            let res = RmGetList(
+                session,
+                &mut needed,
+                &mut count,
+                std::ptr::null_mut(),
+                &mut reboot_reasons,
+            );
+            if (res == ERROR_MORE_DATA || res == 0) && needed > 0 {
+                let mut infos: Vec<RmProcessInfo> = vec![std::mem::zeroed(); needed as usize];
+                count = needed;
+                if RmGetList(
+                    session,
+                    &mut needed,
+                    &mut count,
+                    infos.as_mut_ptr(),
+                    &mut reboot_reasons,
+                ) == 0
+                {
+                    let self_pid = std::process::id();
+                    for info in infos.iter().take(count as usize) {
+                        let len = info
+                            .str_app_name
+                            .iter()
+                            .position(|&c| c == 0)
+                            .unwrap_or(info.str_app_name.len());
+                        let app_name = String::from_utf16_lossy(&info.str_app_name[..len]);
+                        let name = if app_name.trim().is_empty() {
+                            "未知进程".to_string()
+                        } else {
+                            app_name.trim().to_string()
+                        };
+                        let pid = info.process.dw_process_id;
+                        if pid == self_pid {
+                            found.insert(format!("{} (当前 Sedge 进程, PID {})", name, pid));
+                        } else {
+                            found.insert(format!("{} (PID {})", name, pid));
+                        }
+                    }
+                }
+            }
+        }
+        let _ = RmEndSession(session);
+    }
+
+    found.into_iter().collect()
+}
+
+#[cfg(not(target_os = "windows"))]
+fn find_locking_processes_windows(_dir: &Path) -> Vec<String> {
+    Vec::new()
+}
+
+fn canonicalize_cmp(path: &Path) -> PathBuf {
+    let raw = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    #[cfg(target_os = "windows")]
+    {
+        let s = raw.to_string_lossy();
+        let stripped = s.strip_prefix(r"\\?\").unwrap_or(&s);
+        PathBuf::from(stripped.to_lowercase())
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        raw
+    }
+}
+
+/// 校验工作空间根目录是否允许重命名（拦截磁盘根目录、系统目录、以及程序自身运行目录）
+pub fn can_rename_workspace_dir(root_path: &Path) -> Result<(), String> {
+    if root_path.parent().is_none() {
+        return Err("磁盘根目录不允许重命名".to_string());
+    }
+    let target_cmp = canonicalize_cmp(root_path);
+
+    let mut protected: Vec<PathBuf> = Vec::new();
+    let home = std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(PathBuf::from);
+    if let Some(home_dir) = home {
+        protected.push(home_dir.clone());
+        for sub in [
+            "Desktop",
+            "Documents",
+            "Downloads",
+            "Pictures",
+            "Music",
+            "Videos",
+            "Public",
+            "OneDrive",
+        ] {
+            protected.push(home_dir.join(sub));
+        }
+    }
+    for p in protected {
+        if canonicalize_cmp(&p) == target_cmp {
+            return Err("系统默认文件夹不支持直接重命名，请改用子文件夹作为知识库".to_string());
+        }
+    }
+
+    if let Ok(exe_path) = std::env::current_exe() {
+        let exe_cmp = canonicalize_cmp(&exe_path);
+        if exe_cmp.starts_with(&target_cmp) {
+            return Err("当前目录包含正在运行的 Sedge 程序，无法重命名".to_string());
+        }
+    }
+
+    Ok(())
+}
+
+fn rename_dir_with_retry(from: &Path, to: &Path) -> Result<(), String> {
+    let mut last_err: Option<std::io::Error> = None;
+    for attempt in 0..15 {
+        match fs::rename(from, to) {
+            Ok(()) => return Ok(()),
+            Err(err) => {
+                let raw = err.raw_os_error();
+                let is_transient = matches!(raw, Some(5) | Some(32))
+                    || err.kind() == std::io::ErrorKind::PermissionDenied;
+                last_err = Some(err);
+                if !is_transient || attempt == 14 {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(120));
+            }
+        }
+    }
+    let err = last_err.unwrap();
+    let lockers = find_locking_processes_windows(from);
+    if !lockers.is_empty() {
+        Err(format!(
+            "重命名空间文件夹失败（{} → {}）：{}。检测到以下程序正在占用此目录：{}。请先关闭对应程序后重试",
+            from.display(),
+            to.display(),
+            err,
+            lockers.join("、")
+        ))
+    } else {
+        Err(format!(
+            "重命名空间文件夹失败（{} → {}）：{}。请确认没有资源管理器窗口、终端、云同步或后台托盘中的其他 Sedge 窗口正在打开此目录",
+            from.display(),
+            to.display(),
+            err
+        ))
+    }
+}
+
+pub fn rename_workspace_dir(root_path: &Path, new_name: &str) -> Result<PathBuf, String> {
+    can_rename_workspace_dir(root_path)?;
+
+    let trimmed = new_name.trim();
+    if trimmed.is_empty() {
+        return Err("空间名称不能为空".to_string());
+    }
+    if trimmed == "." || trimmed == ".." {
+        return Err("空间名称不合法".to_string());
+    }
+    if trimmed.ends_with('.') || trimmed.ends_with(' ') {
+        return Err("空间名称不能以句号或空格结尾".to_string());
+    }
+    if trimmed
+        .chars()
+        .any(|c| matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|'))
+    {
+        return Err("空间名称不能包含 \\ / : * ? \" < > | 等特殊字符".to_string());
+    }
+
+    let parent = root_path
+        .parent()
+        .ok_or_else(|| "无法获取当前空间的父目录".to_string())?;
+    let current_name = root_path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
+
+    let target_path = parent.join(trimmed);
+    if target_path == root_path {
+        return Ok(root_path.to_path_buf());
+    }
+
+    // 若当前进程工作目录恰好位于目标空间内，先切至父目录避免 Windows 拒绝重命名
+    if let Ok(cwd) = std::env::current_dir() {
+        if canonicalize_cmp(&cwd).starts_with(&canonicalize_cmp(root_path)) {
+            let _ = std::env::set_current_dir(parent);
+        }
+    }
+
+    let case_only = current_name.eq_ignore_ascii_case(trimmed);
+    if target_path.exists() && !case_only {
+        return Err(format!("目标文件夹「{}」已存在，请换一个名称", trimmed));
+    }
+
+    if case_only {
+        let tmp_path = parent.join(format!(".sedge_rename_tmp_{}", Uuid::new_v4()));
+        rename_dir_with_retry(root_path, &tmp_path)?;
+        if let Err(err) = rename_dir_with_retry(&tmp_path, &target_path) {
+            let _ = rename_dir_with_retry(&tmp_path, root_path);
+            return Err(err);
+        }
+    } else {
+        rename_dir_with_retry(root_path, &target_path)?;
+    }
+
+    Ok(target_path)
 }
 
 pub fn list_workspace_tree(root_path: &Path) -> Result<Vec<WorkspaceNode>, String> {
@@ -835,7 +1219,7 @@ pub fn rename_or_move_node(
 
     let mut updated_ref_count = 0usize;
 
-    // 1. 重写被移动文档自身的 ../.assets/ 相对路径深度（支持单文件及文件夹内全部子文件）
+    // 1. 重写被移动文档自身的 .assets/ 相对路径深度（支持单文件及文件夹内全部子文件）
     for (m_old, m_new) in &moved_pairs {
         let old_depth = m_old.matches('/').count();
         let new_depth = m_new.matches('/').count();
@@ -844,9 +1228,41 @@ pub fn rename_or_move_node(
             if let Ok(raw) = fs::read_to_string(&moved_full) {
                 let mut next = raw.clone();
                 if old_depth != new_depth {
-                    let old_prefix = format!("{}.assets/", "../".repeat(old_depth + 1));
-                    let new_prefix = format!("{}.assets/", "../".repeat(new_depth + 1));
-                    if next.contains(&old_prefix) {
+                    let old_prefix = format!("{}.assets/", "../".repeat(old_depth));
+                    let new_prefix = format!("{}.assets/", "../".repeat(new_depth));
+                    if old_depth == 0 {
+                        // 根目录文档可能写作 "./.assets/" 或 ".assets/"，避免误改已含 "../.assets/" 的路径
+                        let mut out = String::with_capacity(next.len());
+                        let bytes = next.as_bytes();
+                        let mut i = 0usize;
+                        while i < bytes.len() {
+                            if next[i..].starts_with("./.assets/") {
+                                let prev = if i > 0 { Some(bytes[i - 1]) } else { None };
+                                let boundary = prev
+                                    .map(|b| !b.is_ascii_alphanumeric() && b != b'.' && b != b'/' && b != b'_' && b != b'-')
+                                    .unwrap_or(true);
+                                if boundary {
+                                    out.push_str(&new_prefix);
+                                    i += "./.assets/".len();
+                                    continue;
+                                }
+                            } else if next[i..].starts_with(".assets/") {
+                                let prev = if i > 0 { Some(bytes[i - 1]) } else { None };
+                                let boundary = prev
+                                    .map(|b| !b.is_ascii_alphanumeric() && b != b'.' && b != b'/' && b != b'_' && b != b'-')
+                                    .unwrap_or(true);
+                                if boundary {
+                                    out.push_str(&new_prefix);
+                                    i += ".assets/".len();
+                                    continue;
+                                }
+                            }
+                            let ch = next[i..].chars().next().unwrap();
+                            out.push(ch);
+                            i += ch.len_utf8();
+                        }
+                        next = out;
+                    } else if next.contains(&old_prefix) {
                         next = next.replace(&old_prefix, &new_prefix);
                     }
                 }

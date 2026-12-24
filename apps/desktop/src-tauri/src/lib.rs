@@ -15,7 +15,7 @@ use crate::watcher::VaultWatcherState;
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, RwLock};
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
@@ -37,6 +37,17 @@ impl Default for AppBehaviorSettings {
             start_minimized_to_tray: false,
         }
     }
+}
+
+/// 工作空间级 I/O 读写锁：普通文件/索引命令持读锁，根目录重命名持写锁，彻底消除并发句柄冲突
+#[derive(Clone, Default)]
+struct WorkspaceIoLock(Arc<RwLock<()>>);
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CanRenameWorkspaceResult {
+    can_rename: bool,
+    reason: Option<String>,
 }
 
 struct AppBehaviorState {
@@ -446,10 +457,13 @@ fn get_default_workspace_path(app: AppHandle) -> Result<String, String> {
 async fn open_or_init_workspace(
     app: AppHandle,
     watcher_state: State<'_, VaultWatcherState>,
+    io_lock: State<'_, WorkspaceIoLock>,
     root_path: String,
 ) -> Result<WorkspaceInfo, String> {
     let root_for_task = PathBuf::from(&root_path);
+    let lock = io_lock.0.clone();
     let info = tauri::async_runtime::spawn_blocking(move || {
+        let _guard = lock.read().unwrap_or_else(|e| e.into_inner());
         let info = fs_vault::open_or_init_vault(&root_for_task)?;
         let _ = index_db::sync_workspace_index(&root_for_task);
         Ok::<WorkspaceInfo, String>(info)
@@ -461,8 +475,65 @@ async fn open_or_init_workspace(
 }
 
 #[tauri::command]
-fn save_workspace_config(root_path: String, config: WorkspaceConfig) -> Result<(), String> {
+fn save_workspace_config(
+    io_lock: State<'_, WorkspaceIoLock>,
+    root_path: String,
+    config: WorkspaceConfig,
+) -> Result<(), String> {
+    let _guard = io_lock.0.read().unwrap_or_else(|e| e.into_inner());
     fs_vault::save_workspace_config(&PathBuf::from(root_path), &config)
+}
+
+#[tauri::command]
+fn can_rename_workspace_folder(root_path: String) -> CanRenameWorkspaceResult {
+    match fs_vault::can_rename_workspace_dir(&PathBuf::from(&root_path)) {
+        Ok(()) => CanRenameWorkspaceResult {
+            can_rename: true,
+            reason: None,
+        },
+        Err(reason) => CanRenameWorkspaceResult {
+            can_rename: false,
+            reason: Some(reason),
+        },
+    }
+}
+
+#[tauri::command]
+async fn rename_workspace_folder(
+    app: AppHandle,
+    watcher_state: State<'_, VaultWatcherState>,
+    io_lock: State<'_, WorkspaceIoLock>,
+    root_path: String,
+    new_name: String,
+) -> Result<String, String> {
+    let old_path = PathBuf::from(&root_path);
+    fs_vault::can_rename_workspace_dir(&old_path)?;
+
+    // 1. 先停掉目录监听，防止 ReadDirectoryChangesW 持续占用根目录句柄
+    watcher_state.stop();
+
+    // 2. 获取工作空间独占写锁，等待所有并发文件/索引操作退出，再清理 SQLite WAL 后执行目录改名
+    let lock = io_lock.0.clone();
+    let old_for_task = old_path.clone();
+    let rename_res = tauri::async_runtime::spawn_blocking(move || {
+        let _write_guard = lock.write().unwrap_or_else(|e| e.into_inner());
+        index_db::checkpoint_and_close(&old_for_task);
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        fs_vault::rename_workspace_dir(&old_for_task, &new_name)
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+
+    match rename_res {
+        Ok(new_path) => {
+            let _ = watcher_state.watch_vault(app, new_path.clone());
+            Ok(new_path.to_string_lossy().to_string())
+        }
+        Err(err) => {
+            let _ = watcher_state.watch_vault(app, old_path);
+            Err(err)
+        }
+    }
 }
 
 #[tauri::command]
@@ -486,6 +557,7 @@ async fn read_document_text(root_path: String, relative_path: String) -> Result<
 #[tauri::command]
 async fn write_document_text(
     watcher_state: State<'_, VaultWatcherState>,
+    io_lock: State<'_, WorkspaceIoLock>,
     root_path: String,
     relative_path: String,
     content: String,
@@ -493,7 +565,9 @@ async fn write_document_text(
 ) -> Result<WriteDocumentResult, String> {
     watcher_state.mark_self_write(&relative_path);
     let rel_for_mark = relative_path.clone();
+    let lock = io_lock.0.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
+        let _guard = lock.read().unwrap_or_else(|e| e.into_inner());
         let root = PathBuf::from(root_path);
         let res = fs_vault::write_document_text_checked(
             &root,
@@ -696,6 +770,11 @@ fn save_asset(root_path: String, request: SaveAssetRequest) -> Result<SaveAssetR
 #[tauri::command]
 fn read_asset_data_url(root_path: String, asset_path: String) -> Result<String, String> {
     assets::read_asset_data_url(&PathBuf::from(root_path), &asset_path)
+}
+
+#[tauri::command]
+fn check_asset_exists(root_path: String, asset_path: String) -> Result<bool, String> {
+    assets::asset_exists(&PathBuf::from(root_path), &asset_path)
 }
 
 #[tauri::command]
@@ -1102,6 +1181,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(VaultWatcherState::default())
+        .manage(WorkspaceIoLock::default())
         .manage(AppBehaviorState::default())
         .setup(|app| {
             let initial_behavior = load_app_behavior_from_disk(app.handle());
@@ -1233,6 +1313,8 @@ pub fn run() {
             set_auto_launch_enabled,
             open_or_init_workspace,
             save_workspace_config,
+            can_rename_workspace_folder,
+            rename_workspace_folder,
             list_workspace_tree,
             read_document_text,
             write_document_text,
@@ -1254,6 +1336,7 @@ pub fn run() {
             rebuild_search_index,
             save_asset,
             read_asset_data_url,
+            check_asset_exists,
             list_assets,
             delete_assets,
             pick_and_read_asset_files,
@@ -1289,34 +1372,34 @@ mod tests {
         let dir = tempdir().expect("create temp dir");
         let root = dir.path();
 
-        // 1. 初始化五区 Vault 并验证示例文档生成
+        // 1. 初始化根目录直出 Vault 并验证欢迎指南生成
         let info = fs_vault::open_or_init_vault(root).expect("init vault");
-        assert!(root.join("notes").exists());
+        assert!(root.join("Sedge 指南").exists());
         assert!(root.join(".assets").exists());
         assert!(root.join(".sedge/config/workspace.json").exists());
         assert!(root.join(".sedge/trash").exists());
         assert!(root.join(".sedge/sync/snapshots").exists());
         assert!(!info.config.workspace_id.is_empty());
 
-        // 2. 构建索引并测试中文单字、双字核心词（画板、导图）与驼峰标识符检索
+        // 2. 构建索引并测试中文单字、双字核心词检索
         let status = index_db::sync_workspace_index(root).expect("sync index");
-        assert!(status.indexed_document_count >= 5);
+        assert!(status.indexed_document_count >= 1);
 
         let two_char = index_db::search_workspace(
             root,
             &SearchQuery {
-                keyword: "画板".to_string(),
+                keyword: "工作空间".to_string(),
                 content_kinds: None,
                 tags: None,
                 limit: Some(10),
             },
         )
-        .expect("search 2-char Chinese");
+        .expect("search Chinese");
         assert!(
             two_char
                 .iter()
-                .any(|r| r.relative_path == "开始使用/系统模块拓扑图.canvas.json"),
-            "中文双字词“画板”必须通过混合 FTS5 分词命中画板文档"
+                .any(|r| r.relative_path == "Sedge 指南/欢迎使用 Sedge.doc.json"),
+            "中文词“工作空间”必须通过混合 FTS5 分词命中欢迎文档"
         );
 
         let one_char = index_db::search_workspace(
@@ -1371,7 +1454,7 @@ mod tests {
         fs_vault::write_document_text(
             root,
             "数据结构笔记.md",
-            "# 二叉树\n\n图示：![](../.assets/tree.png)",
+            "# 二叉树\n\n图示：![](.assets/tree.png)",
         )
         .expect("write with asset");
         let mut meta = fs_vault::read_document_metadata_store(root).expect("read meta");
@@ -1384,11 +1467,12 @@ mod tests {
         );
         fs_vault::save_document_metadata_store(root, &meta).expect("save meta");
 
+        fs_vault::create_folder(root, "", "开始使用").expect("create target folder");
         fs_vault::rename_or_move_node(root, "数据结构笔记.md", "开始使用/数据结构笔记.md")
             .expect("move doc");
         let moved_content =
             fs_vault::read_document_text(root, "开始使用/数据结构笔记.md").expect("read moved");
-        assert!(moved_content.contains("../../.assets/tree.png"));
+        assert!(moved_content.contains("../.assets/tree.png"));
         let moved_meta = fs_vault::read_document_metadata_store(root).expect("read moved meta");
         assert_eq!(
             moved_meta
@@ -1401,18 +1485,19 @@ mod tests {
         // 4. 删除 SQLite 派生索引库后验证无损重建
         let db_file = index_db::index_db_path(root);
         assert!(db_file.exists());
+        index_db::checkpoint_and_close(root);
         fs::remove_file(&db_file).expect("delete index");
         let rebuilt = index_db::rebuild_search_index(root).expect("rebuild index");
-        assert!(rebuilt.indexed_document_count >= 6);
+        assert!(rebuilt.indexed_document_count >= 2);
 
         // 5. 软删除至回收站并一键还原
         let trashed =
             fs_vault::move_to_trash(root, "开始使用/数据结构笔记.md").expect("move to trash");
-        assert!(!root.join("notes/开始使用/数据结构笔记.md").exists());
+        assert!(!root.join("开始使用/数据结构笔记.md").exists());
         let restored_path =
             fs_vault::restore_from_trash(root, &trashed.trash_id).expect("restore trash");
         assert_eq!(restored_path, "开始使用/数据结构笔记.md");
-        assert!(root.join("notes/开始使用/数据结构笔记.md").exists());
+        assert!(root.join("开始使用/数据结构笔记.md").exists());
     }
 
     #[test]
@@ -1457,7 +1542,7 @@ mod tests {
                 name: "目标笔记".to_string(),
                 content_kind: "markdown".to_string(),
                 initial_content: Some(format!(
-                    "# 目标笔记\n\n![架构](../.assets/{})\n\n[欢迎](./欢迎使用%20Sedge.md)\n",
+                    "# 目标笔记\n\n![架构](.assets/{})\n\n[欢迎](./欢迎使用%20Sedge.md)\n",
                     used_asset.asset_path
                 )),
             },
@@ -1502,10 +1587,10 @@ mod tests {
         fs_vault::rename_or_move_node(root, "目标笔记.md", "深度/子目录/目标笔记.md")
             .expect("move target md deep");
 
-        // 验证自身图片相对路径深度由 ../.assets/ 自动重写为 ../../../.assets/，且标准相对链接自动重写为 ../../欢迎使用%20Sedge.md
+        // 验证自身图片相对路径深度由 .assets/ 自动重写为 ../../.assets/，且标准相对链接自动重写为 ../../欢迎使用%20Sedge.md
         let moved_md = fs_vault::read_document_text(root, "深度/子目录/目标笔记.md")
             .expect("read moved md");
-        assert!(moved_md.contains(&format!("../../../.assets/{}", used_asset.asset_path)));
+        assert!(moved_md.contains(&format!("../../.assets/{}", used_asset.asset_path)));
         assert!(moved_md.contains("../../欢迎使用%20Sedge.md"));
 
         // 验证富文本 .doc.json 中的 docRef targetPath 已自动同步更新为新路径
@@ -1592,5 +1677,47 @@ mod tests {
             hits.iter().any(|h| h.relative_path == "混合检索测试.md"),
             "CJK+ASCII 混合检索词应命中对应文档"
         );
+    }
+
+    #[test]
+    fn workspace_root_rename_and_wal_cleanup_and_system_dir_guard() {
+        let parent = tempdir().expect("parent tempdir");
+        let initial_dir = parent.path().join("MySpace");
+        fs::create_dir_all(&initial_dir).expect("create initial vault");
+
+        let info = fs_vault::open_or_init_vault(&initial_dir).expect("init vault");
+        assert_eq!(info.config.name, "MySpace");
+        let original_id = info.config.workspace_id.clone();
+        index_db::sync_workspace_index(&initial_dir).expect("sync index");
+
+        // 1. 普通改名（先清理 SQLite WAL）
+        index_db::checkpoint_and_close(&initial_dir);
+        let renamed_dir =
+            fs_vault::rename_workspace_dir(&initial_dir, "RenamedSpace").expect("rename dir");
+        assert!(!initial_dir.exists());
+        assert!(renamed_dir.exists());
+
+        // 重新打开后显示名自动派生自磁盘目录名，workspace_id 保持不变
+        let reopened = fs_vault::open_or_init_vault(&renamed_dir).expect("reopen vault");
+        assert_eq!(reopened.config.name, "RenamedSpace");
+        assert_eq!(reopened.config.workspace_id, original_id);
+
+        // 2. 仅大小写变更改名
+        index_db::checkpoint_and_close(&renamed_dir);
+        let cased_dir =
+            fs_vault::rename_workspace_dir(&renamed_dir, "renamedspace").expect("case-only rename");
+        assert!(cased_dir.exists());
+        let reopened2 = fs_vault::open_or_init_vault(&cased_dir).expect("reopen cased");
+        assert_eq!(reopened2.config.name, "renamedspace");
+
+        // 3. 系统目录拦截校验
+        if let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) {
+            let home_path = PathBuf::from(home);
+            assert!(fs_vault::can_rename_workspace_dir(&home_path).is_err());
+            let desktop = home_path.join("Desktop");
+            if desktop.exists() {
+                assert!(fs_vault::can_rename_workspace_dir(&desktop).is_err());
+            }
+        }
     }
 }

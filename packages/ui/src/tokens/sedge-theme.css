@@ -269,6 +269,64 @@ textarea,
   );
 }
 
+/* 主画布左上角内嵌圆角容器：外层连续 1px 边框 + 内侧顶层 1px 表面色抗锯齿护边，彻底阻断深色滚动内容在圆角弧线处渗色露缝 */
+.sedge-stage-canvas {
+  isolation: isolate;
+}
+
+.sedge-stage-canvas-rounded {
+  border-top-left-radius: 16px;
+  border-top: 1px solid var(--border-default);
+  border-left: 1px solid var(--border-default);
+  background-clip: padding-box;
+}
+
+.sedge-stage-canvas-rounded::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  pointer-events: none;
+  border-top-left-radius: 15px;
+  box-shadow: inset 1px 1px 0 0 var(--bg-surface);
+}
+
+/* 页面内部顶部悬浮工具栏：无底部分隔线，底部边缘紧致柔和模糊淡出 */
+.sedge-page-toolbar {
+  position: absolute;
+  inset-inline: 0;
+  top: 0;
+  z-index: 25;
+  pointer-events: none;
+}
+
+.sedge-page-toolbar-backdrop {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    to bottom,
+    var(--page-toolbar-bg, var(--bg-surface)) 0%,
+    color-mix(in srgb, var(--page-toolbar-bg, var(--bg-surface)) 94%, transparent) 64%,
+    color-mix(in srgb, var(--page-toolbar-bg, var(--bg-surface)) 52%, transparent) 86%,
+    transparent 100%
+  );
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  mask-image: linear-gradient(
+    to bottom,
+    black 0%,
+    black 70%,
+    transparent 100%
+  );
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    black 0%,
+    black 70%,
+    transparent 100%
+  );
+}
+
 /* Linux 无系统级统一毛玻璃 API，自动回退干净纯色外壳 */
 :root[data-platform="linux"],
 :root[data-platform="linux"] body,
@@ -400,6 +458,11 @@ textarea,
 .sedge-scroll::-webkit-scrollbar-track {
   background: var(--scrollbar-track);
 }
+/* 左侧目录树滚动条轨道微调：顶部紧凑收口，底部避开悬浮设置栏 */
+.sedge-sidebar-tree-mask::-webkit-scrollbar-track {
+  margin-top: 4px;
+  margin-bottom: 52px;
+}
 
 /* ============================================================================
    独立文档主题作用域 (.doc-theme-scope)
@@ -422,6 +485,10 @@ textarea,
   max-width: var(--doc-max-width, 760px);
   margin: 0 auto;
   padding: var(--doc-padding-y, 2.5rem) var(--doc-padding-x, 3rem);
+}
+
+.doc-theme-article:not([data-embedded="true"]):not([data-has-cover="true"]) {
+  padding-top: calc(var(--doc-padding-y, 2.5rem) + 1.75rem);
 }
 
 .doc-theme-article h1,

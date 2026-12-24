@@ -979,7 +979,7 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
               setIoModal((s) => ({ ...s, open: false }));
             }
           }}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-xs"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
         >
           <div className="flex w-full max-w-2xl flex-col rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-5 shadow-2xl">
             <div className="mb-3 flex items-center justify-between">

@@ -55,13 +55,33 @@ fn is_safe_relative_path(raw: &str) -> bool {
 
 fn collect_backup_files(vault_root: &Path) -> Result<Vec<(String, PathBuf)>, String> {
     let mut files = Vec::new();
-    let targets = [
-        ("notes", vault_root.join("notes")),
+
+    // 1. 收集根目录下的所有开放文档文件（自动跳过 .sedge、.assets、.git 等隐藏目录）
+    if vault_root.exists() {
+        for entry in WalkDir::new(vault_root)
+            .into_iter()
+            .filter_entry(|e| e.depth() == 0 || !e.file_name().to_string_lossy().starts_with('.'))
+            .filter_map(|e| e.ok())
+        {
+            if !entry.file_type().is_file() || entry.file_type().is_symlink() {
+                continue;
+            }
+            let rel = entry
+                .path()
+                .strip_prefix(vault_root)
+                .map_err(|e| format!("路径前缀计算失败: {}", e))?;
+            let rel_posix = rel.to_string_lossy().replace('\\', "/");
+            files.push((rel_posix, entry.path().to_path_buf()));
+        }
+    }
+
+    // 2. 收集 .assets 与 .sedge/config（不含可重建的 .sedge/cache）
+    let extra_targets = [
         (".assets", vault_root.join(".assets")),
         (".sedge/config", vault_root.join(".sedge").join("config")),
     ];
 
-    for (prefix, dir) in targets {
+    for (prefix, dir) in extra_targets {
         if !dir.exists() {
             continue;
         }
@@ -184,9 +204,11 @@ pub fn restore_snapshot(
         if !is_safe_relative_path(&rel_str) {
             continue;
         }
-        // 兼容旧版快照中的 .workspace/config/ 路径，自动映射到 .sedge/config/
+        // 兼容旧版快照中的 .workspace/config/ 与 notes/ 路径
         let mapped_rel = if let Some(rest) = rel_str.strip_prefix(".workspace/config/") {
             format!(".sedge/config/{}", rest)
+        } else if let Some(rest) = rel_str.strip_prefix("notes/") {
+            rest.to_string()
         } else {
             rel_str
         };
@@ -438,19 +460,19 @@ pub fn validate_and_restore_vault_zip(
             errors.push(format!("检测到不安全路径穿越条目: {}", raw_name));
             continue;
         }
-        if name.starts_with("notes/") {
-            note_file_count += 1;
-        } else if name.starts_with(".assets/") || name.starts_with("assets/") {
+        if name.starts_with(".assets/") || name.starts_with("assets/") {
             asset_file_count += 1;
         } else if name.starts_with(".sedge/config/") || name.starts_with(".workspace/config/") {
             config_file_count += 1;
+        } else if !name.starts_with('.') {
+            note_file_count += 1;
         } else {
             warnings.push(format!("忽略非标准归档条目: {}", raw_name));
         }
     }
 
     if note_file_count == 0 && config_file_count == 0 {
-        errors.push("归档包中未包含有效的 notes/ 或 .sedge/config/ 内容".to_string());
+        errors.push("归档包中未包含有效的文档或 .sedge/config/ 内容".to_string());
     }
 
     let valid = errors.is_empty();
@@ -476,19 +498,20 @@ pub fn validate_and_restore_vault_zip(
         if name.ends_with('/') || !is_safe_relative_path(&name) {
             continue;
         }
-        if !(name.starts_with("notes/")
+        let is_allowed = !name.starts_with('.')
             || name.starts_with(".assets/")
-            || name.starts_with("assets/")
             || name.starts_with(".sedge/config/")
-            || name.starts_with(".workspace/config/"))
-        {
+            || name.starts_with(".workspace/config/");
+        if !is_allowed {
             continue;
         }
-        // 兼容旧版 ZIP 备份包中的 .workspace/config/ 和 assets/，恢复时自动写入新目录
+        // 兼容旧版 ZIP 备份包中的 .workspace/config/、assets/ 与 notes/
         let mapped_name = if let Some(rest) = name.strip_prefix(".workspace/config/") {
             format!(".sedge/config/{}", rest)
         } else if let Some(rest) = name.strip_prefix("assets/") {
             format!(".assets/{}", rest)
+        } else if let Some(rest) = name.strip_prefix("notes/") {
+            rest.to_string()
         } else {
             name
         };
@@ -688,7 +711,7 @@ mod tests {
         let root = dir.path();
         fs_vault::open_or_init_vault(root).expect("init vault");
 
-        let note_path = root.join("notes").join("阶段四测试.md");
+        let note_path = root.join("阶段四测试.md");
         fs::write(&note_path, "# 原始内容\n备份测试").expect("write note");
 
         // 1. 创建快照 -> 修改文件 -> 还原快照
@@ -722,7 +745,7 @@ mod tests {
         assert!(applied.valid);
         assert!(applied.restored_files.unwrap_or(0) >= 1);
         assert_eq!(
-            fs::read_to_string(target_dir.path().join("notes").join("阶段四测试.md"))
+            fs::read_to_string(target_dir.path().join("阶段四测试.md"))
                 .expect("read restored zip note"),
             "# 原始内容\n备份测试"
         );

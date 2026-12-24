@@ -154,6 +154,21 @@ pub fn read_asset_data_url(vault_root: &Path, asset_path: &str) -> Result<String
     Ok(format!("data:{};base64,{}", mime, b64))
 }
 
+pub fn asset_exists(vault_root: &Path, asset_path: &str) -> Result<bool, String> {
+    let trimmed = asset_path.trim().replace('\\', "/");
+    let stripped = trimmed
+        .strip_prefix(".assets/")
+        .or_else(|| trimmed.strip_prefix("assets/"))
+        .unwrap_or(&trimmed);
+    let Ok(clean) = normalize_non_empty_rel_path(stripped) else {
+        return Ok(false);
+    };
+    let Ok(full_path) = safe_resolve_under(&assets_root(vault_root), &clean) else {
+        return Ok(false);
+    };
+    Ok(full_path.exists() && full_path.is_file())
+}
+
 pub fn read_local_file_as_picked_asset(file_path: &Path) -> Result<PickedLocalAsset, String> {
     let meta = fs::metadata(file_path).map_err(|e| format!("读取所选文件元信息失败: {}", e))?;
     if !meta.is_file() {

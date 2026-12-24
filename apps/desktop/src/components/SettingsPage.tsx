@@ -1009,13 +1009,36 @@ export function SettingsPage({
                 </SettingsRow>
 
                 <SettingsRow
-                  title="文档信息"
-                  description="在标题下方显示创建时间和最近修改时间。"
+                  title="显示创建时间"
+                  description="在文档标题下方显示创建时间。"
                 >
                   <SettingsSwitch
-                    checked={uiTypo.showDocInfo === true}
-                    onChange={(showDocInfo) => updateUiTypo({ showDocInfo })}
-                    ariaLabel="显示文档创建和修改时间"
+                    checked={uiTypo.docInfoShowCreated === true}
+                    onChange={(docInfoShowCreated) =>
+                      updateUiTypo({
+                        docInfoShowCreated,
+                        showDocInfo:
+                          docInfoShowCreated || uiTypo.docInfoShowUpdated !== false,
+                      })
+                    }
+                    ariaLabel="显示创建时间"
+                  />
+                </SettingsRow>
+
+                <SettingsRow
+                  title="显示最近修改时间"
+                  description="在文档标题下方显示最近修改时间。"
+                >
+                  <SettingsSwitch
+                    checked={uiTypo.docInfoShowUpdated !== false}
+                    onChange={(docInfoShowUpdated) =>
+                      updateUiTypo({
+                        docInfoShowUpdated,
+                        showDocInfo:
+                          uiTypo.docInfoShowCreated === true || docInfoShowUpdated,
+                      })
+                    }
+                    ariaLabel="显示最近修改时间"
                   />
                 </SettingsRow>
 

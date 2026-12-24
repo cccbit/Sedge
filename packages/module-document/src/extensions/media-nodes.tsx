@@ -928,8 +928,10 @@ export const SedgeImageNode = Node.create<SedgeImageNodeOptions>({
    ============================================================================ */
 export interface SedgeVideoNodeOptions {
   resolveAssetUrl?: (assetSubPath: string) => Promise<string | null>;
+  checkAssetExists?: (assetSubPath: string) => Promise<boolean>;
   onRevealAsset?: (assetSubPath: string) => void;
   onOpenAsset?: (assetSubPath: string) => void;
+  onDeleteAsset?: (assetSubPath: string) => void;
 }
 
 function formatBytesLabel(bytes: number): string {
@@ -947,8 +949,10 @@ export const SedgeVideoNode = Node.create<SedgeVideoNodeOptions>({
   addOptions() {
     return {
       resolveAssetUrl: undefined,
+      checkAssetExists: undefined,
       onRevealAsset: undefined,
       onOpenAsset: undefined,
+      onDeleteAsset: undefined,
     };
   },
 
@@ -983,8 +987,10 @@ export const SedgeVideoNode = Node.create<SedgeVideoNodeOptions>({
    ============================================================================ */
 export interface SedgeFileNodeOptions {
   resolveAssetUrl?: (assetSubPath: string) => Promise<string | null>;
+  checkAssetExists?: (assetSubPath: string) => Promise<boolean>;
   onRevealAsset?: (assetSubPath: string) => void;
   onOpenAsset?: (assetSubPath: string) => void;
+  onDeleteAsset?: (assetSubPath: string) => void;
 }
 
 function isVideoAttachment(fileName: string, mimeType: string): boolean {
@@ -1164,14 +1170,45 @@ function SedgeFileNodeView({
     };
   }, [active, editor, selected]);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [missing, setMissing] = useState(false);
   const options = extension.options as SedgeFileNodeOptions;
   const resolver = options.resolveAssetUrl;
+  const checkAssetExists = options.checkAssetExists;
   const onRevealAsset = options.onRevealAsset;
   const onOpenAsset = options.onOpenAsset;
   const isVideo = isVideoAttachment(fileName, String(node.attrs.mimeType ?? ''));
   const isImage = !isVideo && isImageAttachment(fileName, String(node.attrs.mimeType ?? ''));
   const openWithSystem =
     isImage || (!isVideo && isTextAttachment(fileName, String(node.attrs.mimeType ?? '')));
+
+  useEffect(() => {
+    const sub = extractAssetSubPathFromRef(assetPath);
+    if (!sub || !checkAssetExists) {
+      setMissing(false);
+      return;
+    }
+    let cancelled = false;
+    const verify = () => {
+      void checkAssetExists(sub)
+        .then((exists) => {
+          if (!cancelled) {
+            setMissing(!exists);
+            if (exists) setErrorMsg(null);
+          }
+        })
+        .catch(() => {
+          if (!cancelled) setMissing(true);
+        });
+    };
+    verify();
+    window.addEventListener('sedge:assets-changed', verify);
+    window.addEventListener('focus', verify);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('sedge:assets-changed', verify);
+      window.removeEventListener('focus', verify);
+    };
+  }, [assetPath, checkAssetExists]);
 
   const sizeLabel = formatBytesLabel(sizeBytes);
   const isSelected = selected || active;
@@ -1189,9 +1226,11 @@ function SedgeFileNodeView({
         url = assetPath;
       }
       if (!url) {
-        setErrorMsg('无法读取该本地文件');
+        setMissing(true);
+        setErrorMsg('文件不存在');
         return;
       }
+      setMissing(false);
       const a = document.createElement('a');
       a.href = url;
       a.download = fileName;
@@ -1329,7 +1368,11 @@ function SedgeFileNodeView({
             <button
               type="button"
               title="删除附件"
-              onClick={() => deleteNode()}
+              onClick={() => {
+                const sub = extractAssetSubPathFromRef(assetPath);
+                deleteNode();
+                if (sub) options.onDeleteAsset?.(sub);
+              }}
               className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--sidebar-icon)] transition-colors hover:bg-red-500/10 hover:text-[var(--danger)] cursor-pointer"
             >
               <Trash2 className="h-[18px] w-[18px]" />
@@ -1450,8 +1493,14 @@ function SedgeFileNodeView({
                   {fileName}
                 </div>
                 <div className="mt-0.5 flex items-center gap-2 text-[12px] leading-none text-[var(--fg-muted)]">
-                  {sizeLabel && <span>{sizeLabel}</span>}
-                  {errorMsg && <span className="text-[var(--danger)]">{errorMsg}</span>}
+                  {missing ? (
+                    <span className="text-[var(--danger)]">文件不存在</span>
+                  ) : (
+                    <>
+                      {sizeLabel && <span>{sizeLabel}</span>}
+                      {errorMsg && <span className="text-[var(--danger)]">{errorMsg}</span>}
+                    </>
+                  )}
                 </div>
               </div>
             </div>
@@ -1514,8 +1563,10 @@ export const SedgeFileNode = Node.create<SedgeFileNodeOptions>({
   addOptions() {
     return {
       resolveAssetUrl: undefined,
+      checkAssetExists: undefined,
       onRevealAsset: undefined,
       onOpenAsset: undefined,
+      onDeleteAsset: undefined,
     };
   },
 
@@ -1757,7 +1808,9 @@ function SedgeFileInlineNodeView({
               onClick={(e) => {
                 e.preventDefault();
                 e.stopPropagation();
+                const sub = extractAssetSubPathFromRef(assetPath);
                 deleteNode();
+                if (sub) options.onDeleteAsset?.(sub);
               }}
               className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-[var(--sidebar-icon)] transition-colors hover:bg-red-500/10 hover:text-[var(--danger)]"
             >

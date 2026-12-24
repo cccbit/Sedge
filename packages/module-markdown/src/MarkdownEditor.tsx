@@ -295,7 +295,7 @@ export function MarkdownEditor({
     () => document.documentElement.dataset.showDocInfo === 'true'
   );
   const [docInfoShowCreated, setDocInfoShowCreated] = useState<boolean>(
-    () => document.documentElement.dataset.docInfoShowCreated !== 'false'
+    () => document.documentElement.dataset.docInfoShowCreated === 'true'
   );
   const [docInfoShowUpdated, setDocInfoShowUpdated] = useState<boolean>(
     () => document.documentElement.dataset.docInfoShowUpdated !== 'false'
@@ -1791,7 +1791,7 @@ export function MarkdownEditor({
           className="sedge-scroll flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden"
         >
           {!embedded && (
-          <div className="shrink-0 px-[var(--doc-padding-x,2.5rem)] pt-6">
+          <div className="shrink-0 px-[var(--doc-padding-x,2.5rem)] pt-14">
             <div
               ref={titleRowRef}
               className={`mx-auto flex w-full max-w-[var(--doc-max-width,760px)] items-center ${
@@ -1853,9 +1853,13 @@ export function MarkdownEditor({
                         </div>
                         <button
                           type="button"
-                          onClick={() =>
-                            persistDocInfoSettings({ docInfoShowCreated: !docInfoShowCreated })
-                          }
+                          onClick={() => {
+                            const next = !docInfoShowCreated;
+                            persistDocInfoSettings({
+                              docInfoShowCreated: next,
+                              showDocInfo: next || docInfoShowUpdated,
+                            });
+                          }}
                           className="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
                           <span>创建时间</span>
@@ -1863,9 +1867,13 @@ export function MarkdownEditor({
                         </button>
                         <button
                           type="button"
-                          onClick={() =>
-                            persistDocInfoSettings({ docInfoShowUpdated: !docInfoShowUpdated })
-                          }
+                          onClick={() => {
+                            const next = !docInfoShowUpdated;
+                            persistDocInfoSettings({
+                              docInfoShowUpdated: next,
+                              showDocInfo: docInfoShowCreated || next,
+                            });
+                          }}
                           className="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
                           <span>最近修改时间</span>
@@ -1876,7 +1884,11 @@ export function MarkdownEditor({
                           type="button"
                           onClick={() => {
                             setDocInfoMenuOpen(false);
-                            persistDocInfoSettings({ showDocInfo: false });
+                            persistDocInfoSettings({
+                              showDocInfo: false,
+                              docInfoShowCreated: false,
+                              docInfoShowUpdated: false,
+                            });
                           }}
                           className="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-[var(--danger)] transition-colors hover:bg-[var(--danger-soft)] cursor-pointer"
                         >

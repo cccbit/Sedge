@@ -80,8 +80,8 @@ export function DocumentInfoDrawer({
   const normalizedRoot = rootPath ? rootPath.replace(/[\\/]+$/, '') : '';
   const sep = normalizedRoot.includes('\\') ? '\\' : '/';
   const fullDiskPath = normalizedRoot
-    ? `${normalizedRoot}${sep}notes${sep}${relativePath.replace(/[\\/]+/g, sep)}`
-    : `notes/${relativePath}`;
+    ? `${normalizedRoot}${sep}${relativePath.replace(/[\\/]+/g, sep)}`
+    : relativePath;
 
   const copyText = (value: string, key: 'rel' | 'abs', label: string) => {
     void navigator.clipboard?.writeText(value).then(() => {
