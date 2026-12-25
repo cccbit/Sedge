@@ -56,6 +56,8 @@ interface FlattenedRow {
   readonly node: WorkspaceNode;
   readonly depth: number;
   readonly expanded: boolean;
+  /** 从根层级到直接父目录的祖先路径列表（长度等于 depth），用于精准渲染层级引导线 */
+  readonly ancestorPaths: readonly string[];
   /** 若该文档存在同名子目录，记录配对目录路径，使其同时支持展开子文档与点击打开自身 */
   readonly pairedFolderPath?: string;
 }
@@ -74,6 +76,8 @@ export interface VirtualizedFileTreeProps {
   readonly expandedFolders: Set<string>;
   readonly documentIcons?: Record<string, string>;
   readonly sortMode?: FileTreeSortMode;
+  /** 是否显示 VS Code 风格的层级连接引导线 */
+  readonly showIndentGuides?: boolean;
   readonly batchMode?: boolean;
   readonly selectedPaths?: Set<string>;
   readonly onToggleSelectPath?: (relativePath: string) => void;
@@ -128,6 +132,7 @@ export function VirtualizedFileTree({
   expandedFolders,
   documentIcons,
   sortMode = 'default',
+  showIndentGuides = false,
   batchMode = false,
   selectedPaths,
   onToggleSelectPath,
@@ -222,7 +227,7 @@ export function VirtualizedFileTree({
       });
       return copy;
     };
-    const walk = (list: WorkspaceNode[], depth: number) => {
+    const walk = (list: WorkspaceNode[], depth: number, ancestorPaths: readonly string[]) => {
       // 同级内若存在「文档 X」与同名「文件夹 X」，将二者合并渲染为可展开的文档节点，
       // 既无需移动原文档（零断链风险），又避免目录树出现两个重复同名节点。
       const folderByName = new Map<string, WorkspaceNode>();
@@ -244,16 +249,17 @@ export function VirtualizedFileTree({
           node,
           depth,
           expanded: isExpanded,
+          ancestorPaths,
           pairedFolderPath: pairedFolder?.relativePath,
         });
         const childrenToWalk =
           node.nodeType === 'folder' ? node.children : pairedFolder?.children;
-        if (isExpanded && childrenToWalk && childrenToWalk.length > 0) {
-          walk(childrenToWalk, depth + 1);
+        if (isExpanded && expandKey && childrenToWalk && childrenToWalk.length > 0) {
+          walk(childrenToWalk, depth + 1, [...ancestorPaths, expandKey]);
         }
       }
     };
-    walk(nodes, 0);
+    walk(nodes, 0, []);
     return out;
   }, [nodes, expandedFolders, sortMode]);
 
@@ -678,7 +684,8 @@ export function VirtualizedFileTree({
           >
             {rowVirtualizer.getVirtualItems().map((virtualRow) => {
               const row = flatRows[virtualRow.index]!;
-              const { node, depth, expanded, pairedFolderPath } = row;
+              const { node, depth, expanded, ancestorPaths, pairedFolderPath } = row;
+              const nextRow = flatRows[virtualRow.index + 1];
               const isActive = activePath === node.relativePath;
               const isRenaming = renamingPath === node.relativePath;
               const isFolder = node.nodeType === 'folder';
@@ -703,6 +710,27 @@ export function VirtualizedFileTree({
                     transform: `translateY(${virtualRow.start}px)`,
                   }}
                 >
+                  {showIndentGuides && ancestorPaths.length > 0 && (
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-0 z-10"
+                    >
+                      {ancestorPaths.map((_, level) => {
+                        const continuesBelow = Boolean(nextRow && nextRow.depth > level);
+                        return (
+                          <span
+                            key={level}
+                            style={{
+                              left: `${16 + level * 14}px`,
+                              top: 0,
+                              bottom: continuesBelow ? 0 : 4,
+                            }}
+                            className="absolute w-px bg-[var(--tree-guide-color)]"
+                          />
+                        );
+                      })}
+                    </div>
+                  )}
                   <ContextMenu>
                     <ContextMenuTrigger asChild>
                       <div
@@ -836,7 +864,7 @@ export function VirtualizedFileTree({
                                 aria-label="修改文件图标"
                                 onPointerDown={(e) => e.stopPropagation()}
                                 onClick={(e) => e.stopPropagation()}
-                                className="flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded outline-none transition-colors hover:bg-[var(--bg-active)] focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
+                                className="-mx-0.5 flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded outline-none transition-colors hover:bg-[var(--bg-active)] focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
                               >
                                 {documentIcons?.[node.relativePath] ? (
                                   <span className="inline-flex h-4 w-4 items-center justify-center text-[14px] leading-none">

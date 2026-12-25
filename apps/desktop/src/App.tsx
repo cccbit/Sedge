@@ -160,6 +160,20 @@ export function App() {
     return 'default';
   });
   const [documentIcons, setDocumentIcons] = useState<Record<string, string>>({});
+  const [showTreeIndentGuides, setShowTreeIndentGuides] = useState<boolean>(
+    () => loadUiTypographySettings().showTreeIndentGuides === true
+  );
+
+  useEffect(() => {
+    const onTreeGuidesChanged = (e: Event) => {
+      const detail = (e as CustomEvent<boolean>).detail;
+      setShowTreeIndentGuides(detail === true);
+    };
+    window.addEventListener('sedge:tree-indent-guides-changed', onTreeGuidesChanged);
+    return () => {
+      window.removeEventListener('sedge:tree-indent-guides-changed', onTreeGuidesChanged);
+    };
+  }, []);
 
   const initialized = useWorkspaceStore((s) => s.initialized);
   const resolvedAppColorScheme = useWorkspaceStore((s) => s.resolvedAppColorScheme);
@@ -1305,6 +1319,7 @@ export function App() {
                     />
                   )}
                   sortMode={sortMode}
+                  showIndentGuides={showTreeIndentGuides}
                   batchMode={batchMode}
                   selectedPaths={selectedPaths}
                   onToggleSelectPath={(relPath) => {

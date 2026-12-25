@@ -17,6 +17,7 @@ export interface UiTypographySettings {
   readonly fontFamilyCustom?: string;
   readonly fontSize: number;
   readonly windowTransparency?: boolean;
+  readonly showTreeIndentGuides?: boolean;
   readonly accentColor?: UiAccentColorId;
   readonly emojiStyle?: EmojiStyleId;
   readonly docFontPreset?: DocFontPresetId;
@@ -153,6 +154,7 @@ const DEFAULT_UI_TYPOGRAPHY_SETTINGS: UiTypographySettings = {
   fontPreset: 'system',
   fontSize: 16,
   windowTransparency: true,
+  showTreeIndentGuides: false,
   accentColor: 'black',
   emojiStyle: 'fluent',
   docFontPreset: 'theme',
@@ -256,6 +258,7 @@ export function loadUiTypographySettings(): UiTypographySettings {
       fontFamilyCustom: typeof parsed.fontFamilyCustom === 'string' ? parsed.fontFamilyCustom.trim() : '',
       fontSize,
       windowTransparency: parsed.windowTransparency !== false,
+      showTreeIndentGuides: parsed.showTreeIndentGuides === true,
       accentColor,
       emojiStyle,
       docFontPreset,
@@ -338,6 +341,12 @@ export function applyUiTypographySettings(settings: UiTypographySettings): void 
   } else {
     delete root.dataset.opaqueWindow;
   }
+
+  const showTreeIndentGuides = settings.showTreeIndentGuides === true;
+  root.dataset.treeIndentGuides = showTreeIndentGuides ? 'true' : 'false';
+  window.dispatchEvent(
+    new CustomEvent('sedge:tree-indent-guides-changed', { detail: showTreeIndentGuides }),
+  );
 
   if (settings.tableStripedRows === true) {
     root.dataset.tableStripedRows = 'true';

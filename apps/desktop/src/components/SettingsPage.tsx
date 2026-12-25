@@ -780,6 +780,17 @@ export function SettingsPage({
                     onChange={(fontSize) => updateUiTypo({ fontSize })}
                   />
                 </SettingsRow>
+
+                <SettingsRow
+                  title="启用树形结构连接线"
+                  description="在左侧文件树中显示低对比度层级连接引导线，辅助识别文件夹嵌套关系。"
+                >
+                  <SettingsSwitch
+                    checked={uiTypo.showTreeIndentGuides === true}
+                    onChange={(showTreeIndentGuides) => updateUiTypo({ showTreeIndentGuides })}
+                    ariaLabel="启用树形结构连接线"
+                  />
+                </SettingsRow>
               </SettingsCard>
 
               <h2 className="mb-2.5 mt-7 text-[0.8125rem] font-semibold text-[var(--fg-primary)]">
