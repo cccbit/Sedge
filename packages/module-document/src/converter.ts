@@ -538,6 +538,20 @@ export function richDocumentToMarkdownWithReport(
           blocks.push(`$$\n${latex}\n$$`);
           break;
         }
+        case 'countdownBlock': {
+          const targetAt =
+            typeof node.attrs?.targetAt === 'number' && Number.isFinite(node.attrs.targetAt)
+              ? new Date(node.attrs.targetAt)
+              : null;
+          if (targetAt) {
+            const pad = (n: number) => String(n).padStart(2, '0');
+            const formatted = `${targetAt.getFullYear()}-${pad(targetAt.getMonth() + 1)}-${pad(targetAt.getDate())} ${pad(targetAt.getHours())}:${pad(targetAt.getMinutes())}`;
+            blocks.push(`> ⏱ 倒计时（目标时间：${formatted}）`);
+          } else {
+            blocks.push(`> ⏱ 倒计时`);
+          }
+          break;
+        }
         case 'sedgeImage': {
           const assetPath = String(node.attrs?.assetPath ?? '');
           const caption = String(node.attrs?.caption ?? '');

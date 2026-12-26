@@ -5,6 +5,14 @@ import {
   parseAndMigrateRichDocument,
   richDocumentToMarkdownWithReport,
 } from '../index';
+import { splitTextWithLatexDelimiters } from '../paste-normalize';
+import {
+  classifyWordListMarker,
+  mapFeishuCountdownColor,
+  normalizeCodeLanguage,
+  parseMarkdownTaskLine,
+  parseTsvToHtmlTable,
+} from '../paste-rules';
 
 describe('@sedge/module-document 序列化、向前只读保护与转换器', () => {
   it('遇到高于当前客户端支持的 schemaVersion 时强制进入只读安全保护模式', () => {
@@ -118,5 +126,59 @@ describe('@sedge/module-document 序列化、向前只读保护与转换器', ()
 
     const semantic = extractRichDocumentSemanticView('demo.doc.json', JSON.stringify(richPayload));
     expect(semantic.links).toContain('开始使用/架构.md');
+  });
+
+  it('行内 $...$ 与双美元 $$...$$ 公式解析应准确识别公式并避免把货币价格误判为公式', () => {
+    expect(splitTextWithLatexDelimiters('如$e=1$所示')).toEqual([
+      { type: 'text', value: '如' },
+      { type: 'math', latex: 'e=1', display: false },
+      { type: 'text', value: '所示' },
+    ]);
+
+    expect(splitTextWithLatexDelimiters('公式 $$\\frac{1}{2} + x^2$$ 结束')).toEqual([
+      { type: 'text', value: '公式 ' },
+      { type: 'math', latex: '\\frac{1}{2} + x^2', display: true },
+      { type: 'text', value: ' 结束' },
+    ]);
+
+    // 美元价格、前后带空格、转义美元符不应被误判为公式
+    expect(splitTextWithLatexDelimiters('价格是 $100 和 $200')).toEqual([
+      { type: 'text', value: '价格是 $100 和 $200' },
+    ]);
+    expect(splitTextWithLatexDelimiters('单价 $ 100 $ 优惠')).toEqual([
+      { type: 'text', value: '单价 $ 100 $ 优惠' },
+    ]);
+    expect(splitTextWithLatexDelimiters('转义 \\$e=1\\$ 不转换')).toEqual([
+      { type: 'text', value: '转义 \\$e=1\\$ 不转换' },
+    ]);
+  });
+
+  it('外部粘贴规则应准确归一化代码语言、Word 列表标记与 TSV 表格', () => {
+    expect(normalizeCodeLanguage('language-ts')).toBe('typescript');
+    expect(normalizeCodeLanguage('data-lark-language-py')).toBe('python');
+    expect(normalizeCodeLanguage('highlight-source-shell')).toBe('bash');
+    expect(normalizeCodeLanguage('C++')).toBe('cpp');
+
+    expect(classifyWordListMarker('1.')).toBe('ol');
+    expect(classifyWordListMarker('a)')).toBe('ol');
+    expect(classifyWordListMarker('一、')).toBe('ol');
+    expect(classifyWordListMarker('·')).toBe('ul');
+    expect(classifyWordListMarker('o')).toBe('ul');
+
+    const tsvHtml = parseTsvToHtmlTable('姓名\t分数\n张三\t98\n李四\t95');
+    expect(tsvHtml).toContain('<table>');
+    expect(tsvHtml).toContain('<th><p>姓名</p></th>');
+    expect(tsvHtml).toContain('<td><p>98</p></td>');
+    expect(parseTsvToHtmlTable('普通单行文本')).toBeNull();
+
+    expect(mapFeishuCountdownColor('#FF8800')).toBe('orange');
+    expect(mapFeishuCountdownColor('#3370FF')).toBe('blue');
+    expect(mapFeishuCountdownColor('#F54A45')).toBe('red');
+    expect(mapFeishuCountdownColor('#34C724')).toBe('green');
+
+    expect(parseMarkdownTaskLine('- [ ] 任务1')).toEqual({ checked: false, text: '任务1' });
+    expect(parseMarkdownTaskLine('- [x] 已完成任务')).toEqual({ checked: true, text: '已完成任务' });
+    expect(parseMarkdownTaskLine('* [X] 大写勾选')).toEqual({ checked: true, text: '大写勾选' });
+    expect(parseMarkdownTaskLine('普通文本')).toBeNull();
   });
 });

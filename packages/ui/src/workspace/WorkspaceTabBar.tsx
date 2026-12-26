@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { Check, ChevronDown, Columns2, Folder, Pin, X } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Check, ChevronDown, Columns2, Folder, Pin, Plus, X } from 'lucide-react';
 import {
   AUTO_UNTITLED_CHANGED_EVENT,
   formatAutoUntitledDisplayName,
@@ -43,6 +43,7 @@ export function WorkspaceTabBar({
   onPromotePreviewTab,
   onReorderTabs,
   onSplitRight,
+  onNewTab,
 }: {
   tabs: OpenTabItem[];
   activePath: string | null;
@@ -55,10 +56,46 @@ export function WorkspaceTabBar({
   onPromotePreviewTab?: (path: string) => void;
   onReorderTabs?: (sourcePath: string, targetPath: string) => void;
   onSplitRight: (path: string) => void;
+  onNewTab?: () => void;
 }) {
   const [, setAutoUntitledTick] = useState(0);
-  const [draggingPath, setDraggingPath] = useState<string | null>(null);
-  const [dragOverPath, setDragOverPath] = useState<string | null>(null);
+  const [dragState, setDragState] = useState<{
+    readonly sourcePath: string;
+    readonly sourceIdx: number;
+    readonly targetIdx: number;
+    readonly offsetX: number;
+    readonly shiftStep: number;
+    readonly slotLeft: number;
+    readonly slotWidth: number;
+  } | null>(null);
+  const tabListRef = useRef<HTMLDivElement | null>(null);
+  const suppressNextClickRef = useRef(false);
+  const pressRef = useRef<{
+    sourcePath: string;
+    startX: number;
+    activated: boolean;
+    isPreview: boolean;
+    containerLeft: number;
+    containerRight: number;
+    sourceIdx: number;
+    targetIdx: number;
+    shiftStep: number;
+    rects: Array<{ path: string; left: number; right: number; width: number; midX: number }>;
+  } | null>(null);
+  const callbacksRef = useRef({
+    tabs,
+    activePath,
+    onSelectTab,
+    onReorderTabs,
+    onPromotePreviewTab,
+  });
+  callbacksRef.current = {
+    tabs,
+    activePath,
+    onSelectTab,
+    onReorderTabs,
+    onPromotePreviewTab,
+  };
 
   useEffect(() => {
     const onChange = () => setAutoUntitledTick((v) => v + 1);
@@ -66,7 +103,137 @@ export function WorkspaceTabBar({
     return () => window.removeEventListener(AUTO_UNTITLED_CHANGED_EVENT, onChange);
   }, []);
 
-  if (tabs.length === 0) return null;
+  useEffect(() => {
+    const onPointerMove = (e: PointerEvent) => {
+      const s = pressRef.current;
+      if (!s) return;
+
+      const rawDx = e.clientX - s.startX;
+
+      if (!s.activated) {
+        if (Math.abs(rawDx) < 5) return;
+        const container = tabListRef.current;
+        if (!container) return;
+        const containerRect = container.getBoundingClientRect();
+        const tabEls = Array.from(
+          container.querySelectorAll<HTMLElement>('[data-tab-path]')
+        );
+        const rects = tabEls.map((el) => {
+          const r = el.getBoundingClientRect();
+          return {
+            path: el.dataset.tabPath ?? '',
+            left: r.left,
+            right: r.right,
+            width: r.width,
+            midX: r.left + r.width / 2,
+          };
+        });
+        const sourceIdx = rects.findIndex((r) => r.path === s.sourcePath);
+        if (sourceIdx === -1) return;
+
+        s.activated = true;
+        s.containerLeft = containerRect.left;
+        s.containerRight = containerRect.right;
+        s.rects = rects;
+        s.sourceIdx = sourceIdx;
+        s.targetIdx = sourceIdx;
+        // 计算邻居标签的平滑让位距离（含间距）
+        const sourceRect = rects[sourceIdx]!;
+        const gap =
+          rects.length >= 2
+            ? Math.max(0, rects[1]!.left - rects[0]!.right)
+            : 2;
+        s.shiftStep = sourceRect.width + gap;
+
+        document.body.style.userSelect = 'none';
+        document.body.style.cursor = 'grabbing';
+        if (s.isPreview) {
+          s.isPreview = false;
+          callbacksRef.current.onPromotePreviewTab?.(s.sourcePath);
+        }
+        // 拖动非当前标签时立即将其设为当前激活标签，避免旧位置继续保持激活高亮
+        if (callbacksRef.current.activePath !== s.sourcePath) {
+          callbacksRef.current.onSelectTab(s.sourcePath);
+        }
+      }
+
+      const sourceRect = s.rects[s.sourceIdx];
+      if (!sourceRect) return;
+      const minOffsetX = s.containerLeft - sourceRect.left;
+      const maxOffsetX = s.containerRight - sourceRect.right;
+      const offsetX = Math.max(minOffsetX, Math.min(maxOffsetX, rawDx));
+      const draggedCenterX = sourceRect.midX + offsetX;
+
+      let targetIdx = s.sourceIdx;
+      for (let i = s.sourceIdx + 1; i < s.rects.length; i++) {
+        if (draggedCenterX >= s.rects[i]!.midX) {
+          targetIdx = i;
+        } else {
+          break;
+        }
+      }
+      if (targetIdx === s.sourceIdx) {
+        for (let i = s.sourceIdx - 1; i >= 0; i--) {
+          if (draggedCenterX <= s.rects[i]!.midX) {
+            targetIdx = i;
+          } else {
+            break;
+          }
+        }
+      }
+      s.targetIdx = targetIdx;
+
+      let slotLeft = sourceRect.left - s.containerLeft;
+      if (targetIdx > s.sourceIdx) {
+        slotLeft = s.rects[targetIdx]!.right - s.containerLeft - sourceRect.width;
+      } else if (targetIdx < s.sourceIdx) {
+        slotLeft = s.rects[targetIdx]!.left - s.containerLeft;
+      }
+
+      setDragState({
+        sourcePath: s.sourcePath,
+        sourceIdx: s.sourceIdx,
+        targetIdx,
+        offsetX,
+        shiftStep: s.shiftStep,
+        slotLeft,
+        slotWidth: sourceRect.width,
+      });
+    };
+
+    const finishDrag = () => {
+      const s = pressRef.current;
+      if (!s) return;
+      const wasActivated = s.activated;
+      const sourcePath = s.sourcePath;
+      const targetRect = s.rects[s.targetIdx];
+      const shouldReorder = wasActivated && s.targetIdx !== s.sourceIdx && Boolean(targetRect?.path);
+      pressRef.current = null;
+      if (wasActivated) {
+        document.body.style.userSelect = '';
+        document.body.style.cursor = '';
+        setDragState(null);
+        if (shouldReorder && targetRect) {
+          callbacksRef.current.onReorderTabs?.(sourcePath, targetRect.path);
+        }
+        suppressNextClickRef.current = true;
+        window.setTimeout(() => {
+          suppressNextClickRef.current = false;
+        }, 80);
+      }
+    };
+
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', finishDrag);
+    window.addEventListener('pointercancel', finishDrag);
+    return () => {
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', finishDrag);
+      window.removeEventListener('pointercancel', finishDrag);
+    };
+  }, []);
+
+  if (tabs.length === 0 && !onNewTab) return null;
 
   const isCompact = tabs.length >= 10;
 
@@ -74,77 +241,105 @@ export function WorkspaceTabBar({
     <div
       data-tauri-drag-region
       className={cn(
-        'flex h-10 min-w-0 flex-1 items-end bg-transparent pl-7 pr-20',
+        'flex h-10 min-w-0 flex-1 items-end bg-transparent pl-5 pr-6',
         className
       )}
     >
       {/* 浏览器式一体化自适应压缩标签列表：激活标签带连续同色边线与外翻凹角，零闪烁切换 */}
       <div
+        ref={tabListRef}
         data-tauri-drag-region
         role="tablist"
         aria-label="已打开的标签页"
-        className="flex h-full min-w-0 flex-1 items-end gap-0.5 pt-1.5"
+        className="relative flex h-full min-w-0 flex-1 items-end gap-0.5 pt-[3px]"
       >
+        {/* 跟随目标落位的柔和凹槽占位指示 */}
+        {dragState && (
+          <span
+            aria-hidden="true"
+            style={{
+              width: `${dragState.slotWidth}px`,
+              transform: `translateX(${dragState.slotLeft}px)`,
+            }}
+            className="pointer-events-none absolute bottom-[3px] left-0 z-10 h-[34px] rounded-[8px] border border-dashed border-[var(--border-strong)] bg-[var(--accent-soft)]/45 transition-transform duration-180 ease-[cubic-bezier(0.22,1,0.36,1)]"
+          />
+        )}
+
         {tabs.map((tab, idx) => {
           const isActive = tab.relativePath === activePath;
           const prevTab = idx > 0 ? tabs[idx - 1] : undefined;
-          const showDivider = Boolean(prevTab && !isActive && prevTab.relativePath !== activePath);
+          const showDivider = Boolean(
+            !dragState && prevTab && !isActive && prevTab.relativePath !== activePath
+          );
           const displayTitle = tab.isFolder
             ? tab.title
             : formatAutoUntitledDisplayName(tab.title, tab.relativePath);
-          const isDragging = draggingPath === tab.relativePath;
-          const isDragOver = dragOverPath === tab.relativePath && draggingPath !== tab.relativePath;
+          const isDragging = dragState?.sourcePath === tab.relativePath;
+
+          let siblingShiftX = 0;
+          if (dragState && !isDragging) {
+            if (
+              dragState.targetIdx > dragState.sourceIdx &&
+              idx > dragState.sourceIdx &&
+              idx <= dragState.targetIdx
+            ) {
+              siblingShiftX = -dragState.shiftStep;
+            } else if (
+              dragState.targetIdx < dragState.sourceIdx &&
+              idx >= dragState.targetIdx &&
+              idx < dragState.sourceIdx
+            ) {
+              siblingShiftX = dragState.shiftStep;
+            }
+          }
 
           return (
             <React.Fragment key={tab.relativePath}>
               {showDivider && (
                 <span
                   aria-hidden="true"
-                  className="mb-2.5 h-3.5 w-px shrink-0 bg-[var(--border-default)]/75"
+                  className="mb-[13px] h-3.5 w-px shrink-0 bg-[var(--border-default)]/75"
                 />
               )}
               <ContextMenu>
                 <ContextMenuTrigger asChild>
                   <div
                     role="tab"
+                    data-tab-path={tab.relativePath}
                     aria-selected={isActive}
-                    draggable
-                    onDragStart={(e) => {
-                      setDraggingPath(tab.relativePath);
-                      e.dataTransfer.effectAllowed = 'move';
-                      e.dataTransfer.setData('text/plain', tab.relativePath);
-                      // 拖动标签时立即将预览标签转为固定标签
-                      if (tab.isPreview) {
-                        onPromotePreviewTab?.(tab.relativePath);
-                      }
+                    style={
+                      isDragging
+                        ? {
+                            transform: `translateX(${dragState.offsetX}px) scale(1.015)`,
+                            zIndex: 40,
+                          }
+                        : dragState
+                          ? {
+                              transform: `translateX(${siblingShiftX}px)`,
+                              transition: 'transform 180ms cubic-bezier(0.22, 1, 0.36, 1)',
+                            }
+                          : undefined
+                    }
+                    onPointerDown={(e) => {
+                      if (e.button !== 0) return;
+                      if ((e.target as HTMLElement).closest('button')) return;
+                      pressRef.current = {
+                        sourcePath: tab.relativePath,
+                        startX: e.clientX,
+                        activated: false,
+                        isPreview: Boolean(tab.isPreview),
+                        containerLeft: 0,
+                        containerRight: 0,
+                        sourceIdx: idx,
+                        targetIdx: idx,
+                        shiftStep: 0,
+                        rects: [],
+                      };
                     }}
-                    onDragOver={(e) => {
-                      if (!draggingPath || draggingPath === tab.relativePath) return;
-                      e.preventDefault();
-                      e.dataTransfer.dropEffect = 'move';
-                      if (dragOverPath !== tab.relativePath) {
-                        setDragOverPath(tab.relativePath);
-                      }
+                    onClick={() => {
+                      if (suppressNextClickRef.current) return;
+                      onSelectTab(tab.relativePath);
                     }}
-                    onDragLeave={() => {
-                      if (dragOverPath === tab.relativePath) {
-                        setDragOverPath(null);
-                      }
-                    }}
-                    onDrop={(e) => {
-                      e.preventDefault();
-                      const source = draggingPath || e.dataTransfer.getData('text/plain');
-                      if (source && source !== tab.relativePath) {
-                        onReorderTabs?.(source, tab.relativePath);
-                      }
-                      setDraggingPath(null);
-                      setDragOverPath(null);
-                    }}
-                    onDragEnd={() => {
-                      setDraggingPath(null);
-                      setDragOverPath(null);
-                    }}
-                    onClick={() => onSelectTab(tab.relativePath)}
                     onDoubleClick={() => {
                       if (tab.isPreview) {
                         onPromotePreviewTab?.(tab.relativePath);
@@ -169,15 +364,15 @@ export function WorkspaceTabBar({
                     className={cn(
                       'group relative flex min-w-[34px] max-w-[200px] flex-1 basis-0 cursor-pointer items-center gap-1.5 px-3 text-[0.8125rem] select-none',
                       tabs.length === 1 && 'flex-none min-w-[140px] max-w-[220px]',
-                      isActive
-                        ? 'z-30 -mb-px h-[35px] rounded-t-[10px] border-x border-t border-[var(--border-default)] bg-[var(--bg-surface)] pb-px font-medium text-[var(--fg-primary)]'
-                        : 'h-[34px] rounded-t-[10px] border-x border-t border-transparent bg-transparent text-[var(--fg-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]',
-                      isDragging && 'opacity-50',
-                      isDragOver && 'ring-1 ring-[var(--accent)]'
+                      isActive && !isDragging
+                        ? 'z-30 -mb-px h-[38px] rounded-t-[10px] border-x border-t border-[var(--border-default)] bg-[var(--bg-surface)] pb-[3px] font-medium text-[var(--fg-primary)]'
+                        : isDragging
+                          ? 'z-40 mb-[3px] h-[34px] cursor-grabbing rounded-[8px] border border-[var(--border-default)] bg-[var(--bg-elevated)] font-medium text-[var(--fg-primary)] shadow-[var(--shadow-md)]'
+                          : 'h-[37px] rounded-t-[10px] border-x border-t border-transparent bg-transparent pb-[2px] text-[var(--fg-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
                     )}
                   >
-                    {/* 浏览器激活标签页左下 / 右下外翻凹圆角（含与主画布完全同色的 1px 连续描边） */}
-                    {isActive && (
+                    {/* 浏览器激活标签页左下 / 右下外翻凹圆角（含与主画布完全同色的 1px 连续描边，拖动浮起时隐藏避免分离） */}
+                    {isActive && !isDragging && (
                       <>
                         <svg
                           aria-hidden="true"
@@ -266,7 +461,7 @@ export function WorkspaceTabBar({
                       <span
                         title="有未保存的修改"
                         className={cn(
-                          'pointer-events-none absolute right-2.5 top-1/2 h-1.5 w-1.5 -translate-y-1/2 rounded-full bg-[var(--accent)]',
+                          'pointer-events-none absolute right-2.5 top-[calc(50%-1.5px)] h-1.5 w-1.5 -translate-y-1/2 rounded-full bg-[var(--accent)]',
                           !tab.isPinned && 'group-hover:opacity-0',
                           isActive && !tab.isPinned && 'opacity-0',
                           isCompact && 'right-1.5 top-1.5 translate-y-0'
@@ -282,7 +477,7 @@ export function WorkspaceTabBar({
                           onCloseTab(tab.relativePath);
                         }}
                         className={cn(
-                          'absolute right-1.5 top-1/2 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded-md text-[var(--fg-muted)] hover:bg-[var(--bg-active)] hover:text-[var(--fg-primary)] cursor-pointer',
+                          'absolute right-1.5 top-[calc(50%-1.5px)] flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded-md text-[var(--fg-muted)] hover:bg-[var(--bg-active)] hover:text-[var(--fg-primary)] cursor-pointer',
                           isActive
                             ? 'opacity-75 hover:opacity-100'
                             : 'opacity-0 group-hover:opacity-100'
@@ -326,6 +521,22 @@ export function WorkspaceTabBar({
           );
         })}
 
+        {/* 紧贴标签右侧的新建标签页按钮 */}
+        {onNewTab && (
+          <button
+            type="button"
+            title="新建标签页 (Ctrl+N)"
+            aria-label="新建标签页"
+            onClick={onNewTab}
+            className={cn(
+              'mb-[6px] flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--fg-secondary)] outline-none transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] focus-visible:ring-1 focus-visible:ring-[var(--accent)] cursor-pointer',
+              tabs.length > 0 && 'ml-1.5'
+            )}
+          >
+            <Plus className="h-4 w-4" strokeWidth={1.75} />
+          </button>
+        )}
+
         {/* 仅在标签非常多时紧贴最后一个标签显示「查看全部标签页」下拉按钮 */}
         {isCompact && (
           <DropdownMenu>
@@ -334,7 +545,7 @@ export function WorkspaceTabBar({
                 type="button"
                 title={`查看全部标签页 (${tabs.length})`}
                 aria-label="查看全部标签页"
-                className="mb-[3px] ml-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--fg-secondary)] outline-none transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] focus-visible:ring-1 focus-visible:ring-[var(--accent)] cursor-pointer"
+                className="mb-[6px] ml-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--fg-secondary)] outline-none transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] focus-visible:ring-1 focus-visible:ring-[var(--accent)] cursor-pointer"
               >
                 <ChevronDown className="h-3.5 w-3.5" />
               </button>

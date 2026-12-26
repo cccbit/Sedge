@@ -26,8 +26,20 @@ import {
   Settings,
   Trash2,
 } from 'lucide-react';
-import { formatAutoUntitledDisplayName } from '@sedge/core';
-import { CONTENT_KIND_META, type ContentKind, type WorkspaceNode } from '@sedge/shared-types';
+import {
+  formatAutoUntitledDisplayName,
+  formatSortPolicyLabel,
+  normalizeTreeSortConfig,
+  resolveFolderSortPolicy,
+} from '@sedge/core';
+import {
+  CONTENT_KIND_META,
+  type ContentKind,
+  type TreeSortDirection,
+  type TreeSortMode,
+  type TreeSortPolicy,
+  type WorkspaceNode,
+} from '@sedge/shared-types';
 import {
   AssetManagerDialog,
   Button,
@@ -56,7 +68,6 @@ import {
   TrashDialog,
   VirtualizedFileTree,
   WorkspaceTabBar,
-  type FileTreeSortMode,
 } from '@sedge/ui';
 import {
   DatabaseEmojiPicker,
@@ -102,8 +113,7 @@ export function App() {
     null
   );
 
-  const [newFolderParent, setNewFolderParent] = useState<string | null>(null);
-  const [newFolderName, setNewFolderName] = useState('');
+  const [autoRenamePath, setAutoRenamePath] = useState<string | null>(null);
   const [renameWorkspaceOpen, setRenameWorkspaceOpen] = useState(false);
   const [workspaceNameDraft, setWorkspaceNameDraft] = useState('');
   const [batchMode, setBatchMode] = useState(false);
@@ -142,23 +152,6 @@ export function App() {
     window.addEventListener('mouseup', onUp);
   }, [sidebarWidth]);
   const [selectedPaths, setSelectedPaths] = useState<Set<string>>(() => new Set());
-  const [sortMode, setSortMode] = useState<FileTreeSortMode>(() => {
-    try {
-      const saved = window.localStorage.getItem('sedge_tree_sort_mode_v1');
-      if (
-        saved === 'default' ||
-        saved === 'name-asc' ||
-        saved === 'name-desc' ||
-        saved === 'updated-desc' ||
-        saved === 'created-desc'
-      ) {
-        return saved;
-      }
-    } catch {
-      // ignore
-    }
-    return 'default';
-  });
   const [documentIcons, setDocumentIcons] = useState<Record<string, string>>({});
   const [showTreeIndentGuides, setShowTreeIndentGuides] = useState<boolean>(
     () => loadUiTypographySettings().showTreeIndentGuides === true
@@ -274,7 +267,61 @@ export function App() {
   const createFolder = useWorkspaceStore((s) => s.createFolder);
   const renameNode = useWorkspaceStore((s) => s.renameNode);
   const moveNode = useWorkspaceStore((s) => s.moveNode);
+  const setDefaultTreeSort = useWorkspaceStore((s) => s.setDefaultTreeSort);
+  const setFolderTreeSortOverride = useWorkspaceStore((s) => s.setFolderTreeSortOverride);
+  const setTreeSortConfig = useWorkspaceStore((s) => s.setTreeSortConfig);
+  const reorderTreeNode = useWorkspaceStore((s) => s.reorderTreeNode);
   const uploadAsset = useWorkspaceStore((s) => s.uploadAsset);
+
+  const treeSortConfig = useMemo(
+    () => normalizeTreeSortConfig(config?.treeSort),
+    [config?.treeSort]
+  );
+  const globalSortPolicy = useMemo(
+    () => resolveFolderSortPolicy(treeSortConfig, '').policy,
+    [treeSortConfig]
+  );
+
+  const globalSortPresets: ReadonlyArray<{
+    readonly mode: TreeSortMode;
+    readonly direction: TreeSortDirection;
+    readonly label: string;
+  }> = [
+    { mode: 'manual', direction: 'asc', label: '手动排序' },
+    { mode: 'name', direction: 'asc', label: '名称 (A → Z)' },
+    { mode: 'name', direction: 'desc', label: '名称 (Z → A)' },
+    { mode: 'updated', direction: 'desc', label: '最近修改' },
+    { mode: 'updated', direction: 'asc', label: '最早修改' },
+    { mode: 'created', direction: 'desc', label: '最新创建' },
+    { mode: 'created', direction: 'asc', label: '最早创建' },
+    { mode: 'kind', direction: 'asc', label: '按类型' },
+  ];
+
+  const handleApplyGlobalSortPolicy = useCallback(
+    (nextPolicy: TreeSortPolicy) => {
+      void setDefaultTreeSort(nextPolicy).catch((e) => toast.error(String(e)));
+    },
+    [setDefaultTreeSort]
+  );
+
+  const handleApplyFolderSortPolicy = useCallback(
+    (targetFolder: string, nextPolicy: TreeSortPolicy | null) => {
+      if (!targetFolder) {
+        if (nextPolicy) {
+          void setDefaultTreeSort(nextPolicy).catch((e) => toast.error(String(e)));
+        }
+        return;
+      }
+      void setFolderTreeSortOverride(targetFolder, nextPolicy)
+        .then(() => {
+          if (nextPolicy === null) {
+            toast.success('已恢复跟随全局排序');
+          }
+        })
+        .catch((e) => toast.error(String(e)));
+    },
+    [setDefaultTreeSort, setFolderTreeSortOverride]
+  );
   const trashNode = useWorkspaceStore((s) => s.trashNode);
   const restoreTrashItem = useWorkspaceStore((s) => s.restoreTrashItem);
   const permanentlyDeleteTrashItem = useWorkspaceStore((s) => s.permanentlyDeleteTrashItem);
@@ -831,19 +878,44 @@ export function App() {
     }
   };
 
-  const handleConfirmCreateFolder = async () => {
-    if (newFolderParent === null) return;
-    const name = newFolderName.trim();
-    if (!name) return;
-    try {
-      await createFolder(newFolderParent, name);
-      setNewFolderParent(null);
-      setNewFolderName('');
-      toast.success(`已创建文件夹「${name}」`);
-    } catch (err) {
-      toast.error(String(err));
-    }
-  };
+  const handleCreateFolderInline = useCallback(
+    async (parentFolder: string) => {
+      const EMPTY_NODES: readonly WorkspaceNode[] = [];
+      const findChildren = (
+        list: readonly WorkspaceNode[],
+        target: string
+      ): readonly WorkspaceNode[] => {
+        if (!target) return list;
+        for (const n of list) {
+          if (n.nodeType === 'folder') {
+            if (n.relativePath === target) return n.children ?? [];
+            if (n.children?.length) {
+              const found = findChildren(n.children, target);
+              if (found !== EMPTY_NODES) return found;
+            }
+          }
+        }
+        return EMPTY_NODES;
+      };
+      const siblings = findChildren(tree, parentFolder);
+      const existingNames = new Set(siblings.map((n) => n.name.toLowerCase()));
+      let candidateName = '未命名文件夹';
+      if (existingNames.has(candidateName.toLowerCase())) {
+        let seq = 2;
+        while (existingNames.has(`未命名文件夹 (${seq})`.toLowerCase())) {
+          seq += 1;
+        }
+        candidateName = `未命名文件夹 (${seq})`;
+      }
+      try {
+        const created = await createFolder(parentFolder, candidateName);
+        setAutoRenamePath(created.relativePath);
+      } catch (err) {
+        toast.error(String(err));
+      }
+    },
+    [createFolder, tree]
+  );
 
   const isMacDesktop =
     isTauriRuntime() &&
@@ -935,8 +1007,7 @@ export function App() {
 
                     <ContextMenuItem
                       onSelect={() => {
-                        setNewFolderParent('');
-                        setNewFolderName('');
+                        void handleCreateFolderInline('');
                       }}
                     >
                       <FolderPlus className="h-4 w-4 text-[var(--sidebar-icon)]" />
@@ -986,35 +1057,57 @@ export function App() {
                         <span className="flex-1">排序</span>
                         <ChevronRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
                       </ContextMenuSubTrigger>
-                      <ContextMenuSubContent>
-                        {(
-                          [
-                            ['default', '默认顺序'],
-                            ['name-asc', '名称 (A → Z)'],
-                            ['name-desc', '名称 (Z → A)'],
-                            ['updated-desc', '最近修改'],
-                            ['created-desc', '创建时间'],
-                          ] as Array<[FileTreeSortMode, string]>
-                        ).map(([mode, label]) => (
-                          <ContextMenuItem
-                            key={mode}
-                            onSelect={() => {
-                              setSortMode(mode);
-                              try {
-                                window.localStorage.setItem('sedge_tree_sort_mode_v1', mode);
-                              } catch {
-                                // ignore
+                      <ContextMenuSubContent className="w-44">
+                        {globalSortPresets.map((preset) => {
+                          const isActive =
+                            globalSortPolicy.mode === preset.mode &&
+                            (preset.mode === 'manual' ||
+                              globalSortPolicy.direction === preset.direction);
+                          return (
+                            <ContextMenuItem
+                              key={`${preset.mode}-${preset.direction}`}
+                              onSelect={() =>
+                                handleApplyGlobalSortPolicy({
+                                  mode: preset.mode,
+                                  direction: preset.direction,
+                                  foldersFirst:
+                                    preset.mode === 'manual'
+                                      ? false
+                                      : (globalSortPolicy.foldersFirst ?? true),
+                                })
                               }
-                            }}
-                          >
-                            <Check
-                              className={`h-3.5 w-3.5 ${
-                                sortMode === mode ? 'opacity-100 text-[var(--accent)]' : 'opacity-0'
-                              }`}
-                            />
-                            <span>{label}</span>
-                          </ContextMenuItem>
-                        ))}
+                            >
+                              <Check
+                                className={`h-3.5 w-3.5 ${
+                                  isActive ? 'opacity-100 text-[var(--accent)]' : 'opacity-0'
+                                }`}
+                              />
+                              <span>{preset.label}</span>
+                            </ContextMenuItem>
+                          );
+                        })}
+                        {globalSortPolicy.mode !== 'manual' && (
+                          <>
+                            <ContextMenuSeparator />
+                            <ContextMenuItem
+                              onSelect={() =>
+                                handleApplyGlobalSortPolicy({
+                                  ...globalSortPolicy,
+                                  foldersFirst: !(globalSortPolicy.foldersFirst !== false),
+                                })
+                              }
+                            >
+                              <Check
+                                className={`h-3.5 w-3.5 ${
+                                  globalSortPolicy.foldersFirst !== false
+                                    ? 'opacity-100 text-[var(--accent)]'
+                                    : 'opacity-0'
+                                }`}
+                              />
+                              <span>文件夹置顶</span>
+                            </ContextMenuItem>
+                          </>
+                        )}
                       </ContextMenuSubContent>
                     </ContextMenuSub>
 
@@ -1177,6 +1270,75 @@ export function App() {
                   <DropdownMenuTrigger asChild>
                     <button
                       type="button"
+                      title={`排序方式：${formatSortPolicyLabel(globalSortPolicy)}`}
+                      aria-label="排序方式"
+                      className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--sidebar-icon)] outline-none transition-colors hover:bg-[var(--bg-elevated)] active:bg-[var(--bg-elevated)] data-[state=open]:bg-[var(--bg-elevated)] focus-visible:ring-1 focus-visible:ring-[var(--accent)] cursor-pointer"
+                    >
+                      <ArrowUpDown className="h-3.5 w-3.5" strokeWidth={1.75} />
+                    </button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent
+                    align="end"
+                    className="w-44"
+                    onCloseAutoFocus={(e) => e.preventDefault()}
+                  >
+                    {globalSortPresets.map((preset) => {
+                      const isActive =
+                        globalSortPolicy.mode === preset.mode &&
+                        (preset.mode === 'manual' ||
+                          globalSortPolicy.direction === preset.direction);
+                      return (
+                        <DropdownMenuItem
+                          key={`${preset.mode}-${preset.direction}`}
+                          onSelect={() =>
+                            handleApplyGlobalSortPolicy({
+                              mode: preset.mode,
+                              direction: preset.direction,
+                              foldersFirst:
+                                preset.mode === 'manual'
+                                  ? false
+                                  : (globalSortPolicy.foldersFirst ?? true),
+                            })
+                          }
+                        >
+                          <Check
+                            className={`h-3.5 w-3.5 shrink-0 ${
+                              isActive ? 'opacity-100 text-[var(--accent)]' : 'opacity-0'
+                            }`}
+                          />
+                          <span>{preset.label}</span>
+                        </DropdownMenuItem>
+                      );
+                    })}
+                    {globalSortPolicy.mode !== 'manual' && (
+                      <>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem
+                          onSelect={() =>
+                            handleApplyGlobalSortPolicy({
+                              ...globalSortPolicy,
+                              foldersFirst: !(globalSortPolicy.foldersFirst !== false),
+                            })
+                          }
+                        >
+                          <Check
+                            className={`h-3.5 w-3.5 shrink-0 ${
+                              globalSortPolicy.foldersFirst !== false
+                                ? 'opacity-100 text-[var(--accent)]'
+                                : 'opacity-0'
+                            }`}
+                          />
+                          <span>文件夹置顶</span>
+                        </DropdownMenuItem>
+                      </>
+                    )}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <button
+                      type="button"
                       title="新建内容"
                       aria-label="新建内容"
                       className="mr-2 flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--sidebar-icon)] outline-none transition-colors hover:bg-[var(--bg-elevated)] active:bg-[var(--bg-elevated)] data-[state=open]:bg-[var(--bg-elevated)] focus-visible:ring-1 focus-visible:ring-[var(--accent)] cursor-pointer"
@@ -1203,8 +1365,7 @@ export function App() {
                     ))}
                     <DropdownMenuItem
                       onSelect={() => {
-                        setNewFolderParent('');
-                        setNewFolderName('');
+                        void handleCreateFolderInline('');
                       }}
                     >
                       <FolderPlus className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
@@ -1318,7 +1479,7 @@ export function App() {
                       onRemove={onRemove}
                     />
                   )}
-                  sortMode={sortMode}
+                  sortConfig={treeSortConfig}
                   showIndentGuides={showTreeIndentGuides}
                   batchMode={batchMode}
                   selectedPaths={selectedPaths}
@@ -1434,9 +1595,10 @@ export function App() {
                     })().catch((e) => toast.error(String(e)));
                   }}
                   onCreateFolder={(parent) => {
-                    setNewFolderParent(parent);
-                    setNewFolderName('');
+                    void handleCreateFolderInline(parent);
                   }}
+                  autoRenamePath={autoRenamePath}
+                  onAutoRenameHandled={() => setAutoRenamePath(null)}
                   onRenameNode={(node, nextName) => {
                     void renameNode(node, nextName)
                       .then(() => toast.success(`已重命名为「${nextName}」并同步更新全库引用`))
@@ -1449,6 +1611,31 @@ export function App() {
                       )
                       .catch((e) => toast.error(String(e)));
                   }}
+                  onReorderNode={(src, targetPath, position, overrideTargetFolder) => {
+                    void reorderTreeNode(src, targetPath, position, overrideTargetFolder)
+                      .then((res) => {
+                        if (res.autoSwitchedToManualScope && res.previousSortConfig) {
+                          const prev = res.previousSortConfig;
+                          toast(
+                            res.autoSwitchedToManualScope === 'folder'
+                              ? '当前目录已切换为手动排序'
+                              : '已切换为手动排序',
+                            {
+                              action: {
+                                label: '撤销',
+                                onClick: () => {
+                                  void setTreeSortConfig(prev);
+                                },
+                              },
+                            }
+                          );
+                        } else if (res.movedAcrossFolders) {
+                          toast.success('已移动并更新顺序');
+                        }
+                      })
+                      .catch((e) => toast.error(String(e)));
+                  }}
+                  onChangeFolderSortOverride={handleApplyFolderSortPolicy}
                   onTrashNode={(node) => {
                     void trashNode(node)
                       .then(() => toast.success(`已移入回收站「${node.name}」`))
@@ -1468,12 +1655,12 @@ export function App() {
               )}
 
               {/* 侧栏底部轻量常驻工具栏：设置 */}
-              <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-start gap-1 px-2 pb-2 pt-1">
+              <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center px-2 pb-2 pt-1">
                 <button
                   type="button"
                   onClick={() => setSettingsOpen(true)}
                   title="软件设置 (Ctrl+,)"
-                  className="pointer-events-auto flex items-center gap-1.5 rounded-md px-2 py-1.5 text-sm text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
+                  className="pointer-events-auto flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
                 >
                   <Settings className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
                   <span>设置</span>
@@ -1537,7 +1724,10 @@ export function App() {
                 </div>
               )}
 
-              <div className="flex h-full min-w-0 flex-1 items-end overflow-visible">
+              <div
+                data-tauri-drag-region
+                className="flex h-full min-w-0 flex-1 items-end overflow-visible"
+              >
                 <WorkspaceTabBar
                   tabs={tabs}
                   activePath={activeTabPath}
@@ -1555,6 +1745,12 @@ export function App() {
                     if (!isFolderTabPath(p)) {
                       void openDocument(p, { inSplit: true });
                     }
+                  }}
+                  onNewTab={() => {
+                    const targetParent = activeFolderPath ?? '';
+                    void createDocument(targetParent, 'document').catch((e) =>
+                      toast.error(String(e))
+                    );
                   }}
                 />
               </div>
@@ -1585,6 +1781,8 @@ export function App() {
                       folderPath={activeFolderPath}
                       tree={tree}
                       documentIcons={documentIcons}
+                      sortConfig={treeSortConfig}
+                      onChangeSortPolicy={handleApplyFolderSortPolicy}
                       onSelectFolder={(nextFolder) => {
                         openFolder(nextFolder, { preview: true });
                         if (nextFolder && !expandedFolders.has(nextFolder)) {
@@ -1602,8 +1800,7 @@ export function App() {
                         );
                       }}
                       onCreateFolder={(parent) => {
-                        setNewFolderParent(parent);
-                        setNewFolderName('');
+                        void handleCreateFolderInline(parent);
                       }}
                     />
                   )}
@@ -1772,39 +1969,6 @@ export function App() {
 
         {/* 第四阶段：本地快照、整库 ZIP 备份与多端增量同步/冲突合并弹窗 */}
         <SyncBackupDialog open={syncBackupOpen} onOpenChange={setSyncBackupOpen} />
-
-        {/* 新建文件夹弹窗 */}
-        <Dialog
-          open={newFolderParent !== null}
-          onOpenChange={(open) => {
-            if (!open) setNewFolderParent(null);
-          }}
-        >
-          <DialogContent title="新建文件夹" className="max-w-sm">
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                void handleConfirmCreateFolder();
-              }}
-              className="space-y-3"
-            >
-              <Input
-                autoFocus
-                value={newFolderName}
-                onChange={(e) => setNewFolderName(e.target.value)}
-                placeholder="输入文件夹名称…"
-              />
-              <div className="flex justify-end gap-2">
-                <Button variant="ghost" size="sm" onClick={() => setNewFolderParent(null)}>
-                  取消
-                </Button>
-                <Button variant="primary" size="sm" type="submit">
-                  创建
-                </Button>
-              </div>
-            </form>
-          </DialogContent>
-        </Dialog>
 
         {/* 重命名笔记空间弹窗 */}
         <Dialog open={renameWorkspaceOpen} onOpenChange={setRenameWorkspaceOpen}>

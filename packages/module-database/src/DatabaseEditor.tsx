@@ -23,7 +23,6 @@ import {
   ArrowUp,
   ArrowUpAZ,
   ArrowUpDown,
-  Calendar,
   Check,
   ChevronDown,
   ChevronLeft,
@@ -38,8 +37,6 @@ import {
   Filter,
   GripVertical,
   HelpCircle,
-  Kanban,
-  LayoutGrid,
   List,
   Lock,
   MoreHorizontal,
@@ -90,6 +87,7 @@ import {
   DatabaseSelect,
   type AnchorRectLike,
 } from './DatabasePopover';
+import { DatabaseViewPanel, getViewTypeIcon } from './DatabaseViewPanel';
 import {
   AUTO_NUMBER_DATE_FORMATS,
   CURRENCY_OPTIONS,
@@ -148,11 +146,20 @@ export interface DatabaseEditorProps {
   readonly compactToolbar?: boolean;
   /** 隐藏内部视图栏右侧「更多操作」按钮（由外层页面工具栏统一承载时开启） */
   readonly hideMoreMenu?: boolean;
+  /** 隐藏内部工具栏右侧「搜索 / 撤销 / 重做」按钮（由外层页面工具栏统一承载时开启） */
+  readonly hideSearchAndHistoryControls?: boolean;
   /** 由外层页面工具栏触发的数据库快捷操作 */
   readonly actionRequest?: {
-    readonly type: 'copy-markdown' | 'export-csv' | 'import-csv';
+    readonly type: 'copy-markdown' | 'export-csv' | 'import-csv' | 'search' | 'undo' | 'redo';
     readonly token: number;
   } | null;
+  /** 向外层页面工具栏同步搜索与撤销/重做状态 */
+  readonly onToolbarStateChange?: (state: {
+    searchExpanded: boolean;
+    canUndo: boolean;
+    canRedo: boolean;
+    readOnly: boolean;
+  }) => void;
   readonly rawContent: string;
   readonly contentRevision: number;
   readonly colorScheme: 'light' | 'dark';
@@ -313,7 +320,9 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
   showDatabaseHeader = false,
   compactToolbar = false,
   hideMoreMenu = false,
+  hideSearchAndHistoryControls = false,
   actionRequest = null,
+  onToolbarStateChange,
   rawContent,
   contentRevision,
   linkSuggestions = [],
@@ -337,8 +346,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
 
   // 工具栏锚点 ref
   const iconAnchorRef = useRef<HTMLButtonElement | null>(null);
-  const addViewAnchorRef = useRef<HTMLButtonElement | null>(null);
-  const viewMenuAnchorRef = useRef<HTMLElement | null>(null);
+  const viewMenuAnchorRef = useRef<HTMLButtonElement | null>(null);
   const viewSettingsAnchorRef = useRef<HTMLButtonElement | null>(null);
   const filterAnchorRef = useRef<HTMLButtonElement | null>(null);
   const groupAnchorRef = useRef<HTMLButtonElement | null>(null);
@@ -351,7 +359,6 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
   const addColAnchorRef = useRef<HTMLButtonElement | null>(null);
   const bulkStatusAnchorRef = useRef<HTMLButtonElement | null>(null);
   const headerRefs = useRef<Map<string, HTMLElement>>(new Map());
-  const viewTabRefs = useRef<Map<string, HTMLElement>>(new Map());
 
   const [activeCell, setActiveCell] = useState<{ rowIndex: number; colIndex: number } | null>(null);
   const [cellRange, setCellRange] = useState<{
@@ -605,7 +612,6 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
     | 'fill-color'
     | 'search'
     | 'add-column'
-    | 'add-view'
     | 'view-menu'
     | 'view-settings'
     | 'more'
@@ -613,8 +619,6 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
   >(null);
   const [openFillColorSwatchRuleId, setOpenFillColorSwatchRuleId] = useState<string | null>(null);
   const [collapsedGroupKeys, setCollapsedGroupKeys] = useState<Set<string>>(() => new Set());
-  const [menuViewId, setMenuViewId] = useState<string | null>(null);
-  const [viewRenameDraft, setViewRenameDraft] = useState('');
   const [detailRecordId, setDetailRecordId] = useState<string | null>(null);
   const [peekMode, setPeekMode] = useState<'side' | 'center'>('side');
   const [csvModal, setCsvModal] = useState<{
@@ -626,10 +630,6 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
   // 新增列表单状态
   const [newColName, setNewColName] = useState('');
   const [newColType, setNewColType] = useState<DatabaseColumnType>('text');
-
-  // 新增视图表单状态
-  const [newViewName, setNewViewName] = useState('');
-  const [newViewType, setNewViewType] = useState<DatabaseViewType>('table');
 
   useEffect(() => {
     const pathChanged = lastPathRef.current !== relativePath;
@@ -755,12 +755,12 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
   const queryResult = useMemo(
     () =>
       repo.queryRecords({
-        search: '',
+        search: activeView.type === 'table' ? '' : quickSearch,
         filters: activeView.filters,
         filterMatchMode: activeView.filterMatchMode,
         sorts: activeView.sorts,
       }),
-    [repo, activeView.filters, activeView.filterMatchMode, activeView.sorts]
+    [repo, activeView.type, quickSearch, activeView.filters, activeView.filterMatchMode, activeView.sorts]
   );
 
   const columnAggregations = useMemo(() => {
@@ -1495,16 +1495,16 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
     [mutateBundle]
   );
 
-  const handleAddView = () => {
+  const handleAddView = (rawName: string, viewType: DatabaseViewType) => {
     const name =
-      newViewName.trim() ||
-      (newViewType === 'kanban'
+      rawName.trim() ||
+      (viewType === 'kanban'
         ? '看板'
-        : newViewType === 'gallery'
+        : viewType === 'gallery'
           ? '画册'
-          : newViewType === 'calendar'
+          : viewType === 'calendar'
             ? '日历'
-            : newViewType === 'list'
+            : viewType === 'list'
               ? '清单'
               : '表格');
     const groupCol = bundle.schema.columns.find((c) => c.type === 'status' || c.type === 'select');
@@ -1513,10 +1513,10 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
     const view: DatabaseView = {
       id: createUlid('view'),
       name,
-      type: newViewType,
-      groupByColumnId: newViewType === 'kanban' ? groupCol?.id : undefined,
-      dateColumnId: newViewType === 'calendar' ? dateCol?.id : undefined,
-      galleryCoverColumnId: newViewType === 'gallery' ? attachCol?.id : undefined,
+      type: viewType,
+      groupByColumnId: viewType === 'kanban' ? groupCol?.id : undefined,
+      dateColumnId: viewType === 'calendar' ? dateCol?.id : undefined,
+      galleryCoverColumnId: viewType === 'gallery' ? attachCol?.id : undefined,
       galleryCoverFit: 'cover',
       galleryCardSize: 'md',
       filters: [],
@@ -1526,7 +1526,6 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
     };
     mutateBundle((r) => r.updateSchema((s) => ({ ...s, views: [...s.views, view] })));
     setActiveViewId(view.id);
-    setNewViewName('');
     setOpenToolbarPanel(null);
   };
 
@@ -1564,20 +1563,6 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
     setOpenToolbarPanel(null);
   };
 
-  const handleMoveView = (viewId: string, direction: -1 | 1) => {
-    mutateBundle((r) =>
-      r.updateSchema((s) => {
-        const idx = s.views.findIndex((v) => v.id === viewId);
-        const targetIdx = idx + direction;
-        if (idx === -1 || targetIdx < 0 || targetIdx >= s.views.length) return s;
-        const nextViews = [...s.views];
-        const [moved] = nextViews.splice(idx, 1);
-        nextViews.splice(targetIdx, 0, moved!);
-        return { ...s, views: nextViews };
-      })
-    );
-  };
-
   const handleDeleteView = (viewId: string) => {
     if (bundle.schema.views.length <= 1) return;
     const remaining = bundle.schema.views.filter((v) => v.id !== viewId);
@@ -1585,7 +1570,6 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
     if (activeViewId === viewId) {
       setActiveViewId(remaining[0]!.id);
     }
-    setOpenToolbarPanel(null);
   };
 
   const handleCellChange = useCallback(
@@ -2050,11 +2034,6 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
     [detailRecordId, queryResult.records]
   );
 
-  const menuView = useMemo(
-    () => (menuViewId ? bundle.schema.views.find((v) => v.id === menuViewId) ?? null : null),
-    [menuViewId, bundle.schema.views]
-  );
-
   const groupableColumns = useMemo(
     () => bundle.schema.columns.filter((c) => c.type === 'status' || c.type === 'select'),
     [bundle.schema.columns]
@@ -2326,8 +2305,26 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
       if (!readOnlyReason) {
         setCsvModal({ open: true, mode: 'import', text: '' });
       }
+    } else if (actionRequest.type === 'search') {
+      setSearchExpanded(true);
+      requestAnimationFrame(() => searchInputRef.current?.focus());
+    } else if (actionRequest.type === 'undo') {
+      handleUndo();
+    } else if (actionRequest.type === 'redo') {
+      handleRedo();
     }
-  }, [actionRequest, handleCopyMarkdownTable, handleExportCsvAction, readOnlyReason]);
+  }, [actionRequest, handleCopyMarkdownTable, handleExportCsvAction, handleUndo, handleRedo, readOnlyReason]);
+
+  const canUndo = undoStackRef.current.length > 0;
+  const canRedo = redoStackRef.current.length > 0;
+  useEffect(() => {
+    onToolbarStateChange?.({
+      searchExpanded,
+      canUndo,
+      canRedo,
+      readOnly: Boolean(readOnlyReason),
+    });
+  }, [onToolbarStateChange, searchExpanded, canUndo, canRedo, readOnlyReason, historyTick]);
 
   const normalizedCellRange = useMemo(() => {
     if (!cellRange) return null;
@@ -2529,11 +2526,84 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
   const sortCount = activeView.sorts?.length ?? 0;
   const totalTableWidth = visibleColumns.reduce((acc, c) => acc + (c.width ?? 160), 88);
 
+  const floatingSearchBar = searchExpanded ? (
+    <div className="flex items-center gap-2 rounded-2xl border border-[var(--border-default)] bg-[var(--bg-elevated)]/95 px-3.5 py-2 shadow-[0_6px_24px_rgba(15,23,42,0.12)] backdrop-blur-md">
+      <Search className="h-4 w-4 shrink-0 text-[var(--fg-muted)]" />
+      <input
+        ref={searchInputRef}
+        type="text"
+        autoFocus
+        value={quickSearch}
+        onChange={(e) => setQuickSearch(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+          if (e.key === 'Enter' && activeView.type === 'table') {
+            e.preventDefault();
+            if (e.shiftKey) {
+              handlePrevSearchMatch();
+            } else {
+              handleNextSearchMatch();
+            }
+          } else if (e.key === 'Escape') {
+            e.preventDefault();
+            handleCloseSearch();
+          }
+        }}
+        placeholder={activeView.type === 'table' ? '搜索表格内容…' : '搜索记录…'}
+        className="selectable-text w-44 min-w-0 bg-transparent text-sm text-[var(--fg-primary)] outline-none placeholder:text-[var(--fg-muted)]"
+      />
+      {normalizedQuickSearch && (
+        <span className="shrink-0 px-1 text-xs tabular-nums text-[var(--fg-muted)]">
+          {activeView.type === 'table'
+            ? searchMatches.length > 0
+              ? `${safeActiveSearchMatchIdx + 1}/${searchMatches.length}`
+              : '0/0'
+            : `${queryResult.records.length} 条`}
+        </span>
+      )}
+      {activeView.type === 'table' && (
+        <>
+          <button
+            type="button"
+            title="上一个匹配项 (Shift+Enter)"
+            disabled={searchMatches.length === 0}
+            onClick={handlePrevSearchMatch}
+            className="shrink-0 rounded-md p-1 text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] disabled:opacity-35 disabled:hover:bg-transparent cursor-pointer"
+          >
+            <ChevronLeft className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            title="下一个匹配项 (Enter)"
+            disabled={searchMatches.length === 0}
+            onClick={handleNextSearchMatch}
+            className="shrink-0 rounded-md p-1 text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] disabled:opacity-35 disabled:hover:bg-transparent cursor-pointer"
+          >
+            <ChevronRight className="h-4 w-4" />
+          </button>
+        </>
+      )}
+      <button
+        type="button"
+        title="关闭搜索 (Esc)"
+        onClick={handleCloseSearch}
+        className="shrink-0 rounded-md p-1 text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
+      >
+        <X className="h-4 w-4" />
+      </button>
+    </div>
+  ) : null;
+
   return (
     <div className="relative flex h-full w-full flex-1 flex-col overflow-hidden bg-[var(--bg-surface)]">
-      {/* 第一行：可选数据库头部信息 + 多视图标签栏 + 右侧更多操作 */}
+      {/* 右上角浮动搜索条（当搜索图标位于外层页面右上角工具栏时，紧贴其下方弹出） */}
+      {hideSearchAndHistoryControls && floatingSearchBar && (
+        <div className="absolute right-4 top-2 z-40">{floatingSearchBar}</div>
+      )}
+
+      {/* 统一工具栏：左侧（可选头部信息 + 添加记录 + 视图切换），右侧（视图设置 / 筛选 / 排序 / 分组 / 字段 / 行高 / 填色 + 可选搜索与撤销重做 + 可选更多） */}
       <div className="flex items-center justify-between gap-3 border-b border-[var(--border-subtle)] px-5 py-1.5 text-sm">
-        <div className="sedge-scroll flex min-w-0 items-center gap-1.5 overflow-x-auto whitespace-nowrap">
+        <div className="flex min-w-0 shrink-0 items-center gap-1.5">
           {showDatabaseHeader && (
             <>
               <div className="mr-3 flex shrink-0 items-center gap-2">
@@ -2598,107 +2668,15 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
               <span className="mr-1.5 h-5 w-px shrink-0 bg-[var(--border-subtle)]" aria-hidden="true" />
             </>
           )}
-          {bundle.schema.views.map((v) => {
-            const Icon =
-              v.type === 'kanban'
-                ? Kanban
-                : v.type === 'gallery'
-                  ? LayoutGrid
-                  : v.type === 'calendar'
-                    ? Calendar
-                    : v.type === 'list'
-                      ? List
-                      : Table2;
-            const active = v.id === activeView.id;
-            return (
-              <div
-                key={v.id}
-                ref={(el) => {
-                  if (el) viewTabRefs.current.set(v.id, el);
-                  else viewTabRefs.current.delete(v.id);
-                }}
-                onContextMenu={(e) => {
-                  if (readOnlyReason) return;
-                  e.preventDefault();
-                  viewMenuAnchorRef.current = viewTabRefs.current.get(v.id) ?? null;
-                  setMenuViewId(v.id);
-                  setViewRenameDraft(v.name);
-                  setOpenToolbarPanel('view-menu');
-                }}
-                className="relative flex shrink-0 items-center"
-              >
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (active && !readOnlyReason) {
-                      viewMenuAnchorRef.current = viewTabRefs.current.get(v.id) ?? null;
-                      setMenuViewId(v.id);
-                      setViewRenameDraft(v.name);
-                      setOpenToolbarPanel((p) => (p === 'view-menu' && menuViewId === v.id ? null : 'view-menu'));
-                    } else {
-                      setActiveViewId(v.id);
-                    }
-                  }}
-                  className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-sm transition-colors cursor-pointer ${
-                    active
-                      ? 'border-[var(--border-default)] bg-[var(--bg-surface)] font-medium text-[var(--fg-primary)] hover:bg-[var(--bg-hover)]'
-                      : 'border-transparent text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
-                  }`}
-                >
-                  <Icon
-                    className={`h-3.5 w-3.5 shrink-0 ${
-                      active ? 'text-[var(--fg-primary)]' : 'text-[var(--fg-muted)]'
-                    }`}
-                  />
-                  <span>{v.name}</span>
-                  {active && !readOnlyReason && (
-                    <ChevronDown className="h-3 w-3 shrink-0 opacity-60" />
-                  )}
-                </button>
-              </div>
-            );
-          })}
-          {!readOnlyReason && (
-            <button
-              ref={addViewAnchorRef}
-              type="button"
-              onClick={() => setOpenToolbarPanel((p) => (p === 'add-view' ? null : 'add-view'))}
-              title="新建视图"
-              aria-label="新建视图"
-              className="group/addview inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
-            >
-              <Plus className="h-3.5 w-3.5 text-[var(--fg-muted)]/75 transition-colors group-hover/addview:text-[var(--fg-primary)]" />
-            </button>
-          )}
-        </div>
 
-        {!hideMoreMenu && (
-          <button
-            ref={moreAnchorRef}
-            type="button"
-            title="更多操作"
-            aria-label="更多操作"
-            onClick={() => setOpenToolbarPanel((p) => (p === 'more' ? null : 'more'))}
-            className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[var(--sidebar-icon)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer ${
-              openToolbarPanel === 'more' ? 'bg-[var(--bg-active)] text-[var(--fg-primary)]' : ''
-            }`}
-          >
-            <MoreHorizontal className="h-4 w-4" />
-          </button>
-        )}
-      </div>
-
-      {/* 第二行：工具栏（左侧添加记录与常用操作图标，右侧搜索 + 撤销/重做） */}
-      <div className="flex items-center justify-between gap-3 border-b border-[var(--border-subtle)] px-5 py-1.5 text-sm">
-        <div className="sedge-scroll flex min-w-0 items-center gap-1 overflow-x-auto whitespace-nowrap">
           {!readOnlyReason && (
             <button
               type="button"
               title="添加记录"
               aria-label="添加记录"
               onClick={() => handleAddRecord(undefined, true)}
-              className={`inline-flex h-8 shrink-0 items-center justify-center rounded-lg text-sm font-medium text-[var(--accent)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer ${
-                compactToolbar ? 'w-8' : 'mr-1.5 gap-1.5 px-2.5'
+              className={`inline-flex h-8 shrink-0 items-center justify-center rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] text-sm font-medium text-[var(--accent)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer ${
+                compactToolbar ? 'w-8' : 'gap-1.5 px-2.5'
               }`}
             >
               <Plus className="h-3.5 w-3.5" />
@@ -2706,6 +2684,36 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
             </button>
           )}
 
+          {(() => {
+            const ActiveViewIcon = getViewTypeIcon(activeView.type);
+            const viewMenuOpen = openToolbarPanel === 'view-menu';
+            return (
+              <button
+                ref={viewMenuAnchorRef}
+                type="button"
+                aria-expanded={viewMenuOpen}
+                onClick={() =>
+                  setOpenToolbarPanel((p) => (p === 'view-menu' ? null : 'view-menu'))
+                }
+                className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-sm font-medium text-[var(--fg-primary)] transition-colors cursor-pointer ${
+                  viewMenuOpen
+                    ? 'bg-[var(--bg-active)]'
+                    : 'hover:bg-[var(--bg-hover)]'
+                }`}
+              >
+                <ActiveViewIcon className="h-3.5 w-3.5 shrink-0 text-[var(--fg-primary)]" />
+                <span className="max-w-[200px] truncate">{activeView.name}</span>
+                <ChevronDown
+                  className={`h-3 w-3 shrink-0 text-[var(--fg-muted)] transition-transform duration-150 ${
+                    viewMenuOpen ? 'rotate-180 text-[var(--fg-primary)]' : ''
+                  }`}
+                />
+              </button>
+            );
+          })()}
+        </div>
+
+        <div className="sedge-scroll flex min-w-0 items-center justify-end gap-1 overflow-x-auto whitespace-nowrap">
           {(activeView.type === 'kanban' ||
             activeView.type === 'gallery' ||
             (activeView.type === 'calendar' && dateColumns.length > 1)) && (
@@ -2729,7 +2737,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
               onClick={() =>
                 setOpenToolbarPanel((p) => (p === 'view-settings' ? null : 'view-settings'))
               }
-              className={`inline-flex h-8 items-center justify-center rounded-lg text-sm transition-colors cursor-pointer ${
+              className={`inline-flex h-8 shrink-0 items-center justify-center rounded-lg text-sm transition-colors cursor-pointer ${
                 compactToolbar ? 'w-8' : 'gap-1.5 px-2'
               } ${
                 openToolbarPanel === 'view-settings'
@@ -2756,7 +2764,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
             title={filterCount > 0 ? `筛选 (${filterCount})` : '筛选'}
             aria-label="筛选"
             onClick={() => setOpenToolbarPanel((p) => (p === 'filter' ? null : 'filter'))}
-            className={`inline-flex h-8 items-center justify-center rounded-lg text-sm transition-colors cursor-pointer ${
+            className={`inline-flex h-8 shrink-0 items-center justify-center rounded-lg text-sm transition-colors cursor-pointer ${
               compactToolbar ? 'w-8' : 'gap-1.5 px-2'
             } ${
               filterCount > 0 || openToolbarPanel === 'filter'
@@ -2774,7 +2782,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
             title={sortCount > 0 ? `排序 (${sortCount})` : '排序'}
             aria-label="排序"
             onClick={() => setOpenToolbarPanel((p) => (p === 'sort' ? null : 'sort'))}
-            className={`inline-flex h-8 items-center justify-center rounded-lg text-sm transition-colors cursor-pointer ${
+            className={`inline-flex h-8 shrink-0 items-center justify-center rounded-lg text-sm transition-colors cursor-pointer ${
               compactToolbar ? 'w-8' : 'gap-1.5 px-2'
             } ${
               sortCount > 0 || openToolbarPanel === 'sort'
@@ -2792,7 +2800,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
             title={groupCount > 0 ? `分组 (${groupCount})` : '分组'}
             aria-label="分组"
             onClick={() => setOpenToolbarPanel((p) => (p === 'group' ? null : 'group'))}
-            className={`inline-flex h-8 items-center justify-center rounded-lg text-sm transition-colors cursor-pointer ${
+            className={`inline-flex h-8 shrink-0 items-center justify-center rounded-lg text-sm transition-colors cursor-pointer ${
               compactToolbar ? 'w-8' : 'gap-1.5 px-2'
             } ${
               groupCount > 0 || openToolbarPanel === 'group'
@@ -2810,7 +2818,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
             title="字段"
             aria-label="字段"
             onClick={() => setOpenToolbarPanel((p) => (p === 'fields' ? null : 'fields'))}
-            className={`inline-flex h-8 items-center justify-center rounded-lg text-sm transition-colors cursor-pointer ${
+            className={`inline-flex h-8 shrink-0 items-center justify-center rounded-lg text-sm transition-colors cursor-pointer ${
               compactToolbar ? 'w-8' : 'gap-1.5 px-2'
             } ${
               openToolbarPanel === 'fields'
@@ -2829,7 +2837,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
               title="行高"
               aria-label="行高"
               onClick={() => setOpenToolbarPanel((p) => (p === 'row-height' ? null : 'row-height'))}
-              className={`inline-flex h-8 items-center justify-center rounded-lg text-sm transition-colors cursor-pointer ${
+              className={`inline-flex h-8 shrink-0 items-center justify-center rounded-lg text-sm transition-colors cursor-pointer ${
                 compactToolbar ? 'w-8' : 'gap-1.5 px-2'
               } ${
                 openToolbarPanel === 'row-height'
@@ -2868,7 +2876,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                 setOpenFillColorSwatchRuleId(null);
                 setOpenToolbarPanel((p) => (p === 'fill-color' ? null : 'fill-color'));
               }}
-              className={`inline-flex h-8 items-center justify-center rounded-lg text-sm transition-colors cursor-pointer ${
+              className={`inline-flex h-8 shrink-0 items-center justify-center rounded-lg text-sm transition-colors cursor-pointer ${
                 compactToolbar ? 'w-8' : 'gap-1.5 px-2'
               } ${
                 rowColorConditionCount > 0 || openToolbarPanel === 'fill-color'
@@ -2886,47 +2894,68 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
               {!compactToolbar && <span>填色{rowColorConditionCount > 0 ? ` ${rowColorConditionCount}` : ''}</span>}
             </button>
           )}
-        </div>
 
-        <div className="flex shrink-0 items-center gap-1">
-          <button
-            ref={searchAnchorRef}
-            type="button"
-            title="表内搜索"
-            aria-label="表内搜索"
-            onClick={() => {
-              setSearchExpanded(true);
-              requestAnimationFrame(() => searchInputRef.current?.focus());
-            }}
-            className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[var(--sidebar-icon)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
-          >
-            <Search className="h-3.5 w-3.5" />
-          </button>
-
-          {!readOnlyReason && (
+          {!hideSearchAndHistoryControls && (
             <>
-              <span className="mx-1 h-4 w-px bg-[var(--border-subtle)]" aria-hidden="true" />
+              <span className="mx-1 h-4 w-px shrink-0 bg-[var(--border-subtle)]" aria-hidden="true" />
               <button
+                ref={searchAnchorRef}
                 type="button"
-                title="撤销 (Ctrl+Z)"
-                aria-label="撤销"
-                disabled={undoStackRef.current.length === 0}
-                onClick={handleUndo}
-                className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[var(--sidebar-icon)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] disabled:pointer-events-none disabled:opacity-35 cursor-pointer"
+                title="表内搜索"
+                aria-label="表内搜索"
+                onClick={() => {
+                  setSearchExpanded(true);
+                  requestAnimationFrame(() => searchInputRef.current?.focus());
+                }}
+                className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer ${
+                  searchExpanded
+                    ? 'bg-[var(--bg-active)] text-[var(--fg-primary)]'
+                    : 'text-[var(--sidebar-icon)]'
+                }`}
               >
-                <Undo2 className="h-3.5 w-3.5" />
+                <Search className="h-3.5 w-3.5" />
               </button>
-              <button
-                type="button"
-                title="重做 (Ctrl+Y)"
-                aria-label="重做"
-                disabled={redoStackRef.current.length === 0}
-                onClick={handleRedo}
-                className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[var(--sidebar-icon)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] disabled:pointer-events-none disabled:opacity-35 cursor-pointer"
-              >
-                <Redo2 className="h-3.5 w-3.5" />
-              </button>
+
+              {!readOnlyReason && (
+                <>
+                  <button
+                    type="button"
+                    title="撤销 (Ctrl+Z)"
+                    aria-label="撤销"
+                    disabled={undoStackRef.current.length === 0}
+                    onClick={handleUndo}
+                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[var(--sidebar-icon)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] disabled:pointer-events-none disabled:opacity-35 cursor-pointer"
+                  >
+                    <Undo2 className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    title="重做 (Ctrl+Y)"
+                    aria-label="重做"
+                    disabled={redoStackRef.current.length === 0}
+                    onClick={handleRedo}
+                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[var(--sidebar-icon)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] disabled:pointer-events-none disabled:opacity-35 cursor-pointer"
+                  >
+                    <Redo2 className="h-3.5 w-3.5" />
+                  </button>
+                </>
+              )}
             </>
+          )}
+
+          {!hideMoreMenu && (
+            <button
+              ref={moreAnchorRef}
+              type="button"
+              title="更多操作"
+              aria-label="更多操作"
+              onClick={() => setOpenToolbarPanel((p) => (p === 'more' ? null : 'more'))}
+              className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[var(--sidebar-icon)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer ${
+                openToolbarPanel === 'more' ? 'bg-[var(--bg-active)] text-[var(--fg-primary)]' : ''
+              }`}
+            >
+              <MoreHorizontal className="h-4 w-4" />
+            </button>
           )}
         </div>
       </div>
@@ -2976,7 +3005,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
         open={openToolbarPanel === 'filter'}
         anchorEl={filterAnchorRef.current}
         onClose={() => setOpenToolbarPanel(null)}
-        align="start"
+        align="end"
         minWidth={440}
         className="w-[460px] max-w-[92vw] p-4 text-sm"
       >
@@ -3178,7 +3207,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
         open={openToolbarPanel === 'group'}
         anchorEl={groupAnchorRef.current}
         onClose={() => setOpenToolbarPanel(null)}
-        align="start"
+        align="end"
         minWidth={360}
         className="w-[380px] p-4 text-sm"
       >
@@ -3313,7 +3342,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
         open={openToolbarPanel === 'sort'}
         anchorEl={sortAnchorRef.current}
         onClose={() => setOpenToolbarPanel(null)}
-        align="start"
+        align="end"
         minWidth={360}
         className="w-[380px] p-4 text-sm"
       >
@@ -3444,78 +3473,20 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
         </div>
       </AnchoredPopover>
 
-      {/* 视图管理菜单（重命名 / 左移右移 / 复制 / 删除） */}
-      <AnchoredPopover
-        open={openToolbarPanel === 'view-menu' && Boolean(menuView)}
+      {/* 视图切换与管理面板（搜索视图 / 视图列表 + 二级操作菜单 / 添加视图） */}
+      <DatabaseViewPanel
+        open={openToolbarPanel === 'view-menu'}
         anchorEl={viewMenuAnchorRef.current}
+        views={bundle.schema.views}
+        activeViewId={activeView.id}
+        readOnly={Boolean(readOnlyReason)}
         onClose={() => setOpenToolbarPanel(null)}
-        minWidth={224}
-        className="w-56 p-2.5 text-sm"
-      >
-        {menuView && (
-          <div className="space-y-2">
-            <div className="flex items-center gap-1">
-              <input
-                type="text"
-                value={viewRenameDraft}
-                onChange={(e) => setViewRenameDraft(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-                  if (e.key === 'Enter') {
-                    handleRenameView(menuView.id, viewRenameDraft);
-                    setOpenToolbarPanel(null);
-                  }
-                }}
-                className="selectable-text min-w-0 flex-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1 text-sm outline-none focus:border-[var(--accent)]"
-              />
-              <button
-                type="button"
-                onClick={() => {
-                  handleRenameView(menuView.id, viewRenameDraft);
-                  setOpenToolbarPanel(null);
-                }}
-                className="shrink-0 rounded-md bg-[var(--accent)] px-2 py-1 text-[0.875em] text-[var(--accent-fg)]"
-              >
-                保存
-              </button>
-            </div>
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                onClick={() => handleMoveView(menuView.id, -1)}
-                className="flex-1 rounded-md border border-[var(--border-subtle)] py-1 text-[0.875em] hover:bg-[var(--bg-hover)]"
-              >
-                ← 左移
-              </button>
-              <button
-                type="button"
-                onClick={() => handleMoveView(menuView.id, 1)}
-                className="flex-1 rounded-md border border-[var(--border-subtle)] py-1 text-[0.875em] hover:bg-[var(--bg-hover)]"
-              >
-                右移 →
-              </button>
-            </div>
-            <div className="space-y-0.5 border-t border-[var(--border-subtle)] pt-1.5">
-              <button
-                type="button"
-                onClick={() => handleDuplicateView(menuView.id)}
-                className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)]"
-              >
-                <Copy className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" /> 复制视图
-              </button>
-              {bundle.schema.views.length > 1 && (
-                <button
-                  type="button"
-                  onClick={() => handleDeleteView(menuView.id)}
-                  className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-red-500 hover:bg-red-500/10"
-                >
-                  <Trash2 className="h-3.5 w-3.5" /> 删除视图
-                </button>
-              )}
-            </div>
-          </div>
-        )}
-      </AnchoredPopover>
+        onSelectView={(viewId) => setActiveViewId(viewId)}
+        onAddView={handleAddView}
+        onRenameView={handleRenameView}
+        onDuplicateView={handleDuplicateView}
+        onDeleteView={handleDeleteView}
+      />
 
       {/* 看板 / 画册 视图设置浮层 */}
       <AnchoredPopover
@@ -3646,7 +3617,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
         open={openToolbarPanel === 'fields'}
         anchorEl={fieldsAnchorRef.current}
         onClose={() => setOpenToolbarPanel(null)}
-        align="start"
+        align="end"
         minWidth={260}
         className="w-[280px] p-4 text-sm"
       >
@@ -3702,7 +3673,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
           setOpenFillColorSwatchRuleId(null);
           setOpenToolbarPanel(null);
         }}
-        align="start"
+        align="end"
         minWidth={480}
         className="w-[520px] max-w-[92vw] p-4 text-sm"
       >
@@ -4015,84 +3986,10 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
       </AnchoredPopover>
 
       <AnchoredPopover
-        open={openToolbarPanel === 'add-view'}
-        anchorEl={addViewAnchorRef.current}
-        onClose={() => {
-          setNewViewName('');
-          setOpenToolbarPanel(null);
-        }}
-        minWidth={300}
-        className="w-[320px] p-4 text-sm"
-      >
-        <div className="mb-3 text-sm font-medium text-[var(--fg-primary)]">新建视图</div>
-        <div className="space-y-3">
-          <input
-            type="text"
-            autoFocus
-            value={newViewName}
-            onChange={(e) => setNewViewName(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-              if (e.key === 'Enter') {
-                e.preventDefault();
-                handleAddView();
-              }
-            }}
-            placeholder="视图名称…"
-            className="selectable-text h-9 w-full rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] px-3 text-sm text-[var(--fg-primary)] outline-none transition-colors placeholder:text-[var(--fg-muted)] focus:border-[var(--accent)]"
-          />
-          <div className="grid grid-cols-5 gap-1.5">
-            {(
-              [
-                { id: 'table', label: '表格', Icon: Table2 },
-                { id: 'kanban', label: '看板', Icon: Kanban },
-                { id: 'gallery', label: '画册', Icon: LayoutGrid },
-                { id: 'calendar', label: '日历', Icon: Calendar },
-                { id: 'list', label: '清单', Icon: List },
-              ] as const
-            ).map(({ id, label, Icon }) => (
-              <button
-                key={id}
-                type="button"
-                onClick={() => setNewViewType(id)}
-                className={`flex flex-col items-center gap-1 rounded-xl border py-2 text-xs transition-colors cursor-pointer ${
-                  newViewType === id
-                    ? 'border-[var(--accent)]/40 bg-[var(--accent-soft)] font-medium text-[var(--accent)]'
-                    : 'border-[var(--border-default)] bg-[var(--bg-surface)] text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
-                }`}
-              >
-                <Icon className="h-4 w-4" />
-                <span>{label}</span>
-              </button>
-            ))}
-          </div>
-          <div className="flex items-center justify-end gap-2 pt-1">
-            <button
-              type="button"
-              onClick={() => {
-                setNewViewName('');
-                setOpenToolbarPanel(null);
-              }}
-              className="h-8 rounded-lg px-3 text-sm text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]"
-            >
-              取消
-            </button>
-            <button
-              type="button"
-              onClick={handleAddView}
-              className="h-8 rounded-lg bg-[var(--accent)] px-3.5 text-sm font-medium text-[var(--accent-fg)] transition-opacity hover:opacity-90"
-            >
-              创建
-            </button>
-          </div>
-        </div>
-      </AnchoredPopover>
-
-      <AnchoredPopover
         open={openToolbarPanel === 'row-height'}
         anchorEl={rowHeightAnchorRef.current}
         onClose={() => setOpenToolbarPanel(null)}
-        align="start"
+        align="end"
         minWidth={180}
         className="w-48 p-1.5 text-sm"
       >
@@ -5592,68 +5489,10 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
         })()}
       </AnchoredPopover>
 
-      {/* ———— 简化浮动搜索条（参考图样式，点击空白处不消失，点叉关闭） ———— */}
-      {searchExpanded && activeView.type === 'table' && (
-        <div className="relative z-30 h-0 w-full">
-          <div className="absolute right-4 top-2 flex items-center gap-2 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 py-2 shadow-[0_6px_24px_rgba(15,23,42,0.12)]">
-            <Search className="h-4 w-4 shrink-0 text-[var(--fg-muted)]" />
-            <input
-              ref={searchInputRef}
-              type="text"
-              autoFocus
-              value={quickSearch}
-              onChange={(e) => setQuickSearch(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-                if (e.key === 'Enter') {
-                  e.preventDefault();
-                  if (e.shiftKey) {
-                    handlePrevSearchMatch();
-                  } else {
-                    handleNextSearchMatch();
-                  }
-                } else if (e.key === 'Escape') {
-                  e.preventDefault();
-                  handleCloseSearch();
-                }
-              }}
-              placeholder="搜索表格内容…"
-              className="selectable-text w-44 min-w-0 bg-transparent text-sm text-[var(--fg-primary)] outline-none placeholder:text-[var(--fg-muted)]"
-            />
-            {normalizedQuickSearch && (
-              <span className="shrink-0 px-1 text-xs tabular-nums text-[var(--fg-muted)]">
-                {searchMatches.length > 0
-                  ? `${safeActiveSearchMatchIdx + 1}/${searchMatches.length}`
-                  : '0/0'}
-              </span>
-            )}
-            <button
-              type="button"
-              title="上一个匹配项 (Shift+Enter)"
-              disabled={searchMatches.length === 0}
-              onClick={handlePrevSearchMatch}
-              className="shrink-0 rounded-md p-1 text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] disabled:opacity-35 disabled:hover:bg-transparent"
-            >
-              <ChevronLeft className="h-4 w-4" />
-            </button>
-            <button
-              type="button"
-              title="下一个匹配项 (Enter)"
-              disabled={searchMatches.length === 0}
-              onClick={handleNextSearchMatch}
-              className="shrink-0 rounded-md p-1 text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] disabled:opacity-35 disabled:hover:bg-transparent"
-            >
-              <ChevronRight className="h-4 w-4" />
-            </button>
-            <button
-              type="button"
-              title="关闭搜索 (Esc)"
-              onClick={handleCloseSearch}
-              className="shrink-0 rounded-md p-1 text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </div>
+      {/* ———— 简化浮动搜索条（独立/嵌入模式位于工具栏下方） ———— */}
+      {!hideSearchAndHistoryControls && floatingSearchBar && (
+        <div className="relative z-40 h-0 w-full shrink-0">
+          <div className="absolute right-4 top-2">{floatingSearchBar}</div>
         </div>
       )}
 

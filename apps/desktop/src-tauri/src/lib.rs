@@ -22,6 +22,7 @@ use tauri::{
     AppHandle, Manager, State, WindowEvent,
 };
 use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_notification::NotificationExt;
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1154,6 +1155,26 @@ fn open_external_url(url: String) -> Result<(), String> {
     Ok(())
 }
 
+#[tauri::command]
+fn send_system_notification(app: AppHandle, title: String, body: String) -> Result<(), String> {
+    let clean_title = title.trim();
+    let clean_body = body.trim();
+    if clean_title.is_empty() && clean_body.is_empty() {
+        return Ok(());
+    }
+    app.notification()
+        .builder()
+        .title(if clean_title.is_empty() {
+            "Sedge"
+        } else {
+            clean_title
+        })
+        .body(clean_body)
+        .show()
+        .map_err(|e| format!("发送系统通知失败: {}", e))?;
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let default_hook = std::panic::take_hook();
@@ -1180,6 +1201,7 @@ pub fn run() {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
         .manage(VaultWatcherState::default())
         .manage(WorkspaceIoLock::default())
         .manage(AppBehaviorState::default())
@@ -1356,6 +1378,7 @@ pub fn run() {
             reveal_in_explorer,
             open_asset_with_default_app,
             open_external_url,
+            send_system_notification,
         ])
         .run(tauri::generate_context!())
         .expect("启动 Sedge 桌面应用失败");

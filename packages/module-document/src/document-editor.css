@@ -31,8 +31,10 @@
 .sedge-rt-editor .ProseMirror .is-empty[data-placeholder]:not([data-placeholder=""])::before {
   content: attr(data-placeholder);
   position: absolute;
-  left: 0;
+  inset-inline: 0;
   top: 0;
+  padding: inherit;
+  box-sizing: border-box;
   color: var(--fg-muted);
   opacity: 0.55;
   pointer-events: none;
@@ -420,6 +422,36 @@
   margin: 1.15em 0;
 }
 
+/* 分割线：保持 1px 精致细线，同时提供舒适的扩展命中热区以支持鼠标直接按住拖动 */
+.sedge-rt-editor hr {
+  position: relative;
+  border: none;
+  height: 1px;
+  background-color: var(--border-default);
+  margin: 1.25em 0;
+  overflow: visible;
+}
+
+.sedge-rt-editor[contenteditable="true"] hr {
+  cursor: grab;
+}
+
+.sedge-rt-editor[contenteditable="true"] hr:active {
+  cursor: grabbing;
+}
+
+.sedge-rt-editor[contenteditable="true"] hr::before {
+  content: '';
+  position: absolute;
+  inset: -10px 0;
+  border-radius: 6px;
+  transition: background-color 140ms ease;
+}
+
+.sedge-rt-editor[contenteditable="true"] hr:hover::before {
+  background-color: var(--bg-hover);
+}
+
 /* 行内文档引用胶囊 */
 .sedge-rt-docref {
   display: inline-flex;
@@ -647,4 +679,19 @@
 
 .sedge-columns-content [data-sedge-column] > :last-child {
   margin-bottom: 0;
+}
+
+/* 块级拖拽期间隐藏图片/媒体节点上的悬浮工具条与缩放控制柄，并禁止正文文本被误选 */
+[data-block-dragging='true'] [data-drag-ghost-omit='true'] {
+  display: none !important;
+}
+
+[data-block-dragging='true'],
+[data-block-dragging='true'] * {
+  user-select: none !important;
+  -webkit-user-select: none !important;
+}
+
+[data-block-dragging='true'] ::selection {
+  background: transparent !important;
 }

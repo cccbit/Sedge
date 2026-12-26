@@ -1089,6 +1089,9 @@ export function SettingsPage({
                 编辑
               </h1>
 
+              <h2 className="mb-2.5 text-[0.8125rem] font-semibold text-[var(--fg-primary)]">
+                基本
+              </h2>
               <SettingsCard>
                 <SettingsRow
                   title="新建双链写入格式"
@@ -1106,15 +1109,6 @@ export function SettingsPage({
                       });
                     }}
                   />
-                </SettingsRow>
-
-                <SettingsRow
-                  title="Markdown 边输边显"
-                  description="输入标题、列表（如输入 · + 空格）和引用时即时渲染，无需切换预览模式。"
-                >
-                  <span className="rounded-md bg-[var(--bg-muted)] px-2.5 py-1 text-xs text-[var(--fg-secondary)]">
-                    始终开启
-                  </span>
                 </SettingsRow>
 
                 <SettingsRow

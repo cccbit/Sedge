@@ -5,6 +5,28 @@ import { Check, PencilLine } from 'lucide-react';
 
 export const LINK_RULE_HINT = '请输入以 https://、http://、mailto:、/ 或 # 开头的地址';
 
+export const LinkMenuIcon: React.FC<{ className?: string; strokeWidth?: number }> = ({
+  className,
+  strokeWidth = 2.1,
+}) => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth={strokeWidth}
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    className={className}
+    aria-hidden="true"
+  >
+    <g transform="translate(12 12) rotate(-45)">
+      <path d="M-1.8 3.1H-4.6a3.1 3.1 0 0 1 0-6.2h2.8" />
+      <path d="M1.8-3.1h2.8a3.1 3.1 0 0 1 0 6.2H1.8" />
+      <line x1="-3.4" y1="0" x2="3.4" y2="0" />
+    </g>
+  </svg>
+);
+
 const UnlinkSlashIcon: React.FC<{ className?: string }> = ({ className }) => (
   <svg
     viewBox="0 0 24 24"

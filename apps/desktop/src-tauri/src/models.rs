@@ -3,6 +3,25 @@ use std::collections::HashMap;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct TreeSortPolicy {
+    pub mode: String,
+    pub direction: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folders_first: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceTreeSortConfig {
+    pub default_policy: TreeSortPolicy,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder_overrides: Option<HashMap<String, TreeSortPolicy>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub manual_order: Option<HashMap<String, Vec<String>>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct WorkspaceConfig {
     pub schema_version: u32,
     pub workspace_id: String,
@@ -11,6 +30,8 @@ pub struct WorkspaceConfig {
     pub preferred_link_format: String,
     pub pinned_paths: Vec<String>,
     pub expanded_folders: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tree_sort: Option<WorkspaceTreeSortConfig>,
     pub updated_at: String,
 }
 

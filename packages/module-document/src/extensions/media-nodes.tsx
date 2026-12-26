@@ -9,6 +9,7 @@ import {
   AlignCenter,
   AlignLeft,
   AlignRight,
+  AppWindow,
   Check,
   Copy,
   CreditCard,
@@ -21,13 +22,18 @@ import {
   FileText,
   FileVideo,
   Captions,
-  Link2,
   Paperclip,
   RotateCcw,
   Trash2,
   X,
 } from 'lucide-react';
 import { extractAssetSubPathFromRef } from '@sedge/core';
+import {
+  AttachmentFullscreenModal,
+  ImageAttachmentPreview,
+  PdfAttachmentPreview,
+  TextAttachmentPreview,
+} from './AttachmentPreview';
 /* ============================================================================
    4. SedgeImageNode 图片/附件块（仅存相对路径，绝不写 Base64；支持非破坏性就地裁剪）
    ============================================================================ */
@@ -185,6 +191,7 @@ function SedgeImageNodeView({
   extension,
   selected,
   deleteNode,
+  getPos,
 }: NodeViewProps) {
   const assetPath = String(node.attrs.assetPath ?? '');
   const caption = String(node.attrs.caption ?? '');
@@ -203,9 +210,11 @@ function SedgeImageNodeView({
   const [cropDraft, setCropDraft] = useState<ImageCropRect>(savedCrop ?? FULL_CROP);
   const [cropAspect, setCropAspect] = useState<'free' | '1:1' | '4:3' | '16:9'>('free');
   const [cropDragging, setCropDragging] = useState(false);
+  const [fullscreenOpen, setFullscreenOpen] = useState(false);
   const figureRef = React.useRef<HTMLDivElement | null>(null);
   const imgBoxRef = React.useRef<HTMLDivElement | null>(null);
   const captionInputRef = React.useRef<HTMLInputElement | null>(null);
+  const imgPointerDownRef = React.useRef<{ x: number; y: number; wasSelected: boolean } | null>(null);
 
   useEffect(() => {
     setNaturalSize(null);
@@ -311,6 +320,20 @@ function SedgeImageNodeView({
     };
   }, [assetPath, resolver]);
 
+  const selectThisNode = () => {
+    setActive(true);
+    if (typeof getPos === 'function') {
+      const pos = getPos();
+      if (typeof pos === 'number') {
+        const sel = editor.state.selection as { from: number; to: number; node?: unknown };
+        const alreadySelected = Boolean(sel.node && sel.from === pos);
+        if (!alreadySelected) {
+          editor.commands.setNodeSelection(pos);
+        }
+      }
+    }
+  };
+
   useEffect(() => {
     if (!active && !cropping) return;
     const onDocDown = (e: MouseEvent) => {
@@ -326,7 +349,11 @@ function SedgeImageNodeView({
   useEffect(() => {
     if (!active) return;
     const onSelectionUpdate = () => {
-      if (!editingCaption && !cropping && !selected) {
+      if (editingCaption || cropping) return;
+      const pos = typeof getPos === 'function' ? getPos() : null;
+      const sel = editor.state.selection as { from: number; to: number; node?: unknown };
+      const isThisNodeSelected = typeof pos === 'number' && Boolean(sel.node && sel.from === pos);
+      if (!isThisNodeSelected) {
         setActive(false);
       }
     };
@@ -334,13 +361,7 @@ function SedgeImageNodeView({
     return () => {
       editor.off('selectionUpdate', onSelectionUpdate);
     };
-  }, [editor, active, selected, editingCaption, cropping]);
-
-  useEffect(() => {
-    if (!selected && active && !editingCaption && !cropping && editor.state.selection.empty) {
-      setActive(false);
-    }
-  }, [selected, active, editingCaption, cropping, editor]);
+  }, [editor, active, getPos, editingCaption, cropping]);
 
   const startCropDrag = (mode: CropDragMode, e: React.PointerEvent) => {
     const box = imgBoxRef.current;
@@ -516,13 +537,18 @@ function SedgeImageNodeView({
     >
       <div
         ref={figureRef}
-        onClick={() => setActive(true)}
+        onClick={selectThisNode}
+        onContextMenu={() => {
+          selectThisNode();
+        }}
         className={`group relative flex flex-col ${alignClass}`}
         style={{ width: `${displayWidth}%` }}
       >
         {/* 顶部悬浮快捷调节工具条（裁剪模式下无缝切换为就地裁剪控制条） */}
         {editor.isEditable && resolvedSrc && !cropping && (
           <div
+            data-no-block-drag="true"
+            data-drag-ghost-omit="true"
             onMouseDown={(e) => e.stopPropagation()}
             className={`absolute bottom-full z-40 pb-2.5 transition-opacity ${align === 'left' ? 'left-0' : align === 'right' ? 'right-0' : 'left-1/2 -translate-x-1/2'} ${
               isSelected ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto'
@@ -634,6 +660,8 @@ function SedgeImageNodeView({
         {/* 就地裁剪控制条 */}
         {editor.isEditable && resolvedSrc && cropping && (
           <div
+            data-no-block-drag="true"
+            data-drag-ghost-omit="true"
             onMouseDown={(e) => e.stopPropagation()}
             className={`absolute bottom-full z-40 pb-2.5 ${align === 'left' ? 'left-0' : align === 'right' ? 'right-0' : 'left-1/2 -translate-x-1/2'}`}
           >
@@ -691,7 +719,33 @@ function SedgeImageNodeView({
 
         <div
           ref={imgBoxRef}
+          data-no-block-drag={cropping ? 'true' : undefined}
+          onPointerDown={(e) => {
+            if (e.button !== 0 || cropping) return;
+            imgPointerDownRef.current = {
+              x: e.clientX,
+              y: e.clientY,
+              wasSelected: isSelected,
+            };
+          }}
+          onClick={(e) => {
+            if (cropping || !resolvedSrc) return;
+            const down = imgPointerDownRef.current;
+            imgPointerDownRef.current = null;
+            const moved = down ? Math.hypot(e.clientX - down.x, e.clientY - down.y) > 5 : false;
+            if (moved) return;
+            if (!editor.isEditable || down?.wasSelected) {
+              e.stopPropagation();
+              setFullscreenOpen(true);
+            }
+          }}
           className={`relative w-full overflow-hidden transition-shadow ${
+            !cropping && resolvedSrc
+              ? isSelected || !editor.isEditable
+                ? 'cursor-zoom-in'
+                : 'cursor-grab active:cursor-grabbing'
+              : ''
+          } ${
             cropping
               ? 'ring-1 ring-[var(--border-default)]'
               : isSelected
@@ -830,6 +884,8 @@ function SedgeImageNodeView({
           {editor.isEditable && resolvedSrc && !cropping && (
             <>
               <div
+                data-no-block-drag="true"
+                data-drag-ghost-omit="true"
                 onMouseDown={(e) => startCornerResize('nw', e)}
                 title="拖动左上角缩放图片"
                 className={`absolute -left-1.5 -top-1.5 z-10 h-3 w-3 rounded-full border-[1.5px] border-[#2563eb] bg-white shadow-sm transition-opacity cursor-nwse-resize ${
@@ -837,6 +893,8 @@ function SedgeImageNodeView({
                 }`}
               />
               <div
+                data-no-block-drag="true"
+                data-drag-ghost-omit="true"
                 onMouseDown={(e) => startCornerResize('ne', e)}
                 title="拖动右上角缩放图片"
                 className={`absolute -right-1.5 -top-1.5 z-10 h-3 w-3 rounded-full border-[1.5px] border-[#2563eb] bg-white shadow-sm transition-opacity cursor-nesw-resize ${
@@ -844,6 +902,8 @@ function SedgeImageNodeView({
                 }`}
               />
               <div
+                data-no-block-drag="true"
+                data-drag-ghost-omit="true"
                 onMouseDown={(e) => startCornerResize('sw', e)}
                 title="拖动左下角缩放图片"
                 className={`absolute -bottom-1.5 -left-1.5 z-10 h-3 w-3 rounded-full border-[1.5px] border-[#2563eb] bg-white shadow-sm transition-opacity cursor-nesw-resize ${
@@ -851,6 +911,8 @@ function SedgeImageNodeView({
                 }`}
               />
               <div
+                data-no-block-drag="true"
+                data-drag-ghost-omit="true"
                 onMouseDown={(e) => startCornerResize('se', e)}
                 title="拖动右下角缩放图片"
                 className={`absolute -bottom-1.5 -right-1.5 z-10 h-3 w-3 rounded-full border-[1.5px] border-[#2563eb] bg-white shadow-sm transition-opacity cursor-nwse-resize ${
@@ -885,6 +947,23 @@ function SedgeImageNodeView({
           }}
         />
       </div>
+
+      {resolvedSrc && (
+        <AttachmentFullscreenModal
+          open={fullscreenOpen}
+          kind="image"
+          srcUrl={resolvedSrc}
+          fileName={caption.trim() || assetPath.split('/').pop() || '图片预览'}
+          icon={<ImageFileBadgeIcon className="h-4 w-3.5 shrink-0" />}
+          onDownload={() => {
+            const a = document.createElement('a');
+            a.href = resolvedSrc;
+            a.download = assetPath.split('/').pop() || 'image.png';
+            a.click();
+          }}
+          onClose={() => setFullscreenOpen(false)}
+        />
+      )}
     </NodeViewWrapper>
   );
 }
@@ -902,10 +981,26 @@ export const SedgeImageNode = Node.create<SedgeImageNodeOptions>({
 
   addAttributes() {
     return {
-      assetPath: { default: '' },
-      caption: { default: '' },
-      widthPercent: { default: 100 },
-      align: { default: 'center' },
+      assetPath: {
+        default: '',
+        parseHTML: (el) => el.getAttribute('data-asset-path') || el.getAttribute('assetPath') || el.getAttribute('assetpath') || '',
+      },
+      caption: {
+        default: '',
+        parseHTML: (el) => el.getAttribute('data-caption') || el.getAttribute('caption') || '',
+      },
+      widthPercent: {
+        default: 100,
+        parseHTML: (el) => {
+          const raw = el.getAttribute('data-width-percent') || el.getAttribute('widthPercent') || el.getAttribute('widthpercent');
+          const n = raw ? Number(raw) : 100;
+          return Number.isFinite(n) && n >= 10 && n <= 100 ? n : 100;
+        },
+      },
+      align: {
+        default: 'center',
+        parseHTML: (el) => el.getAttribute('data-align') || el.getAttribute('align') || 'center',
+      },
       crop: { default: null },
     };
   },
@@ -1019,6 +1114,12 @@ function isImageAttachment(fileName: string, mimeType: string): boolean {
   ].includes(ext);
 }
 
+function isPdfAttachment(fileName: string, mimeType: string): boolean {
+  if (mimeType.toLowerCase() === 'application/pdf') return true;
+  const ext = fileName.split('.').pop()?.toLowerCase() ?? '';
+  return ext === 'pdf';
+}
+
 function isTextAttachment(fileName: string, mimeType: string): boolean {
   const mime = mimeType.toLowerCase();
   if (
@@ -1092,6 +1193,43 @@ function isTextAttachment(fileName: string, mimeType: string): boolean {
   ].includes(ext);
 }
 
+function TextViewIcon({ className, strokeWidth = 1.85 }: { className?: string; strokeWidth?: number }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={strokeWidth}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={className}
+    >
+      <rect x="3" y="7.5" width="6.5" height="9" rx="1.5" />
+      <path d="M12.5 12h8.5" />
+    </svg>
+  );
+}
+
+function PdfFileBadgeIcon({ className }: { className: string }) {
+  return (
+    <svg viewBox="0 0 36 40" fill="none" aria-hidden="true" className={className}>
+      <path
+        d="M6 2C3.79086 2 2 3.79086 2 6V34C2 36.2091 3.79086 38 6 38H30C32.2091 38 34 36.2091 34 34V12L24 2H6Z"
+        fill="#F14B3E"
+      />
+      <path d="M24 2V9C24 10.6569 25.3431 12 27 12H34L24 2Z" fill="#D1382C" />
+      <path
+        d="M17.2 15.2C18.3 15.2 18.6 17.6 17.6 20.6C16.5 23.8 14.3 27.6 12.1 29.8C10.9 31.0 9.6 31.2 9.2 30.3C8.8 29.3 10.2 27.8 13.0 26.5C16.3 25.0 20.8 23.9 24.3 23.9C26.5 23.9 27.8 24.6 27.6 25.7C27.4 26.8 25.6 27.2 23.4 26.3C20.5 25.1 17.6 22.3 16.5 19.3C15.8 17.2 16.1 15.2 17.2 15.2Z"
+        stroke="white"
+        strokeWidth="2.1"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
 function ImageFileBadgeIcon({ className }: { className: string }) {
   return (
     <svg viewBox="0 0 36 40" fill="none" aria-hidden="true" className={className}>
@@ -1145,10 +1283,26 @@ function SedgeFileNodeView({
   const assetPath = String(node.attrs.assetPath ?? '');
   const fileName = String(node.attrs.fileName ?? '') || assetPath.split('/').pop() || '附件文件';
   const sizeBytes = Number(node.attrs.sizeBytes ?? 0);
-  const viewMode: 'card' | 'text' = node.attrs.viewMode === 'text' ? 'text' : 'card';
   const [downloading, setDownloading] = useState(false);
   const [active, setActive] = useState(false);
+  const [dragHeight, setDragHeight] = useState<number | null>(null);
+  const [resolvedPreviewUrl, setResolvedPreviewUrl] = useState<string | null>(null);
+  const [fullscreenOpen, setFullscreenOpen] = useState(false);
   const cardRef = useRef<HTMLDivElement | null>(null);
+
+  const selectThisNode = () => {
+    setActive(true);
+    if (typeof getPos === 'function') {
+      const pos = getPos();
+      if (typeof pos === 'number') {
+        const sel = editor.state.selection as { from: number; to: number; node?: unknown };
+        const alreadySelected = Boolean(sel.node && sel.from === pos);
+        if (!alreadySelected) {
+          editor.commands.setNodeSelection(pos);
+        }
+      }
+    }
+  };
 
   useEffect(() => {
     if (!active) return;
@@ -1158,7 +1312,10 @@ function SedgeFileNodeView({
       }
     };
     const onSelectionUpdate = () => {
-      if (!selected) {
+      const pos = typeof getPos === 'function' ? getPos() : null;
+      const sel = editor.state.selection as { from: number; to: number; node?: unknown };
+      const isThisNodeSelected = typeof pos === 'number' && Boolean(sel.node && sel.from === pos);
+      if (!isThisNodeSelected) {
         setActive(false);
       }
     };
@@ -1168,7 +1325,7 @@ function SedgeFileNodeView({
       document.removeEventListener('mousedown', onDocDown, true);
       editor.off('selectionUpdate', onSelectionUpdate);
     };
-  }, [active, editor, selected]);
+  }, [active, editor, getPos]);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [missing, setMissing] = useState(false);
   const options = extension.options as SedgeFileNodeOptions;
@@ -1178,8 +1335,79 @@ function SedgeFileNodeView({
   const onOpenAsset = options.onOpenAsset;
   const isVideo = isVideoAttachment(fileName, String(node.attrs.mimeType ?? ''));
   const isImage = !isVideo && isImageAttachment(fileName, String(node.attrs.mimeType ?? ''));
-  const openWithSystem =
-    isImage || (!isVideo && isTextAttachment(fileName, String(node.attrs.mimeType ?? '')));
+  const isPdf = !isVideo && !isImage && isPdfAttachment(fileName, String(node.attrs.mimeType ?? ''));
+  const isText = !isVideo && !isImage && !isPdf && isTextAttachment(fileName, String(node.attrs.mimeType ?? ''));
+  const canPreview = isPdf || isText || isImage;
+  const previewKind: 'pdf' | 'image' | 'text' = isPdf ? 'pdf' : isImage ? 'image' : 'text';
+  const viewMode: 'preview' | 'card' | 'text' =
+    node.attrs.viewMode === 'preview' && canPreview
+      ? 'preview'
+      : node.attrs.viewMode === 'text'
+        ? 'text'
+        : 'card';
+  const defaultPreviewHeight = isPdf ? 460 : isImage ? 380 : 340;
+  const savedPreviewHeight =
+    Number(node.attrs.previewHeight ?? 0) > 0
+      ? Number(node.attrs.previewHeight)
+      : defaultPreviewHeight;
+  const effectivePreviewHeight = Math.max(220, Math.min(840, dragHeight ?? savedPreviewHeight));
+  const openWithSystem = isImage || isPdf || isText;
+
+  // 仅在预览视图或全屏查看激活时按需解析资源 URL，卡片/文字视图零开销
+  useEffect(() => {
+    if ((viewMode !== 'preview' && !fullscreenOpen) || !canPreview || !assetPath) {
+      setResolvedPreviewUrl(null);
+      return;
+    }
+    if (
+      assetPath.startsWith('http://') ||
+      assetPath.startsWith('https://') ||
+      assetPath.startsWith('data:') ||
+      assetPath.startsWith('blob:')
+    ) {
+      setResolvedPreviewUrl(assetPath);
+      return;
+    }
+    const sub = extractAssetSubPathFromRef(assetPath);
+    if (!sub || !resolver) {
+      setResolvedPreviewUrl(null);
+      return;
+    }
+    let cancelled = false;
+    void resolver(sub)
+      .then((url) => {
+        if (!cancelled) setResolvedPreviewUrl(url ?? null);
+      })
+      .catch(() => {
+        if (!cancelled) setResolvedPreviewUrl(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [viewMode, fullscreenOpen, canPreview, assetPath, resolver]);
+
+  const handlePreviewResizeMouseDown = (e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const startY = e.clientY;
+    const startH = effectivePreviewHeight;
+    let latestH = startH;
+
+    const onMove = (ev: MouseEvent) => {
+      latestH = Math.max(220, Math.min(840, Math.round(startH + (ev.clientY - startY))));
+      setDragHeight(latestH);
+    };
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+      setDragHeight(null);
+      if (latestH !== savedPreviewHeight) {
+        updateAttributes({ previewHeight: latestH });
+      }
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
 
   useEffect(() => {
     const sub = extractAssetSubPathFromRef(assetPath);
@@ -1268,12 +1496,19 @@ function SedgeFileNodeView({
     >
       <div
         ref={cardRef}
-        onClick={() => setActive(true)}
-        className="group relative inline-flex w-fit max-w-full flex-col font-[family-name:var(--font-ui)]"
+        onClick={selectThisNode}
+        onContextMenu={() => {
+          selectThisNode();
+        }}
+        className={`group relative flex flex-col font-[family-name:var(--font-ui)] ${
+          viewMode === 'preview' ? 'w-full' : 'inline-flex w-fit max-w-full'
+        }`}
       >
         {/* 顶部悬浮操作工具条（选中或悬停时显示，与图片/视频工具条风格一致） */}
         {editor.isEditable && (
           <div
+            data-no-block-drag="true"
+            data-drag-ghost-omit="true"
             onMouseDown={(e) => e.stopPropagation()}
             className={`absolute bottom-full z-40 pb-2.5 transition-opacity ${
               viewMode === 'text' ? 'left-0' : 'left-1/2 -translate-x-1/2'
@@ -1284,6 +1519,21 @@ function SedgeFileNodeView({
             }`}
           >
             <div className="flex items-center gap-1 whitespace-nowrap rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] px-2 py-1.5 text-[12.5px] text-[var(--fg-primary)] shadow-[var(--shadow-lg)]">
+            {canPreview && (
+              <button
+                type="button"
+                title="预览视图"
+                aria-label="预览视图"
+                onClick={() => updateAttributes({ viewMode: 'preview' })}
+                className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors cursor-pointer ${
+                  viewMode === 'preview'
+                    ? 'bg-[var(--bg-hover)] text-[var(--fg-primary)]'
+                    : 'text-[var(--sidebar-icon)] hover:bg-[var(--bg-hover)]'
+                }`}
+              >
+                <AppWindow className="h-[18px] w-[18px]" />
+              </button>
+            )}
             <button
               type="button"
               title="卡片视图"
@@ -1336,7 +1586,7 @@ function SedgeFileNodeView({
                   : 'text-[var(--sidebar-icon)] hover:bg-[var(--bg-hover)]'
               }`}
             >
-              <Link2 className="h-[18px] w-[18px]" />
+              <TextViewIcon className="h-[18px] w-[18px]" strokeWidth={1.85} />
             </button>
             <span className="mx-1 h-5 w-px bg-[var(--border-subtle)]" />
             <button
@@ -1381,7 +1631,105 @@ function SedgeFileNodeView({
           </div>
         )}
 
-        {viewMode === 'text' ? (
+        {viewMode === 'preview' && canPreview ? (
+          <div
+            className={`w-full overflow-hidden rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] transition-shadow ${
+              isSelected ? 'ring-[1.5px] ring-[#2563eb]' : ''
+            }`}
+          >
+            {/* 预览卡片头部 */}
+            <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-1.5">
+              <div className="flex min-w-0 items-center gap-2">
+                {isPdf ? (
+                  <PdfFileBadgeIcon className="h-4 w-3.5 shrink-0" />
+                ) : isImage ? (
+                  <ImageFileBadgeIcon className="h-4 w-3.5 shrink-0" />
+                ) : (
+                  <svg
+                    viewBox="0 0 36 40"
+                    fill="none"
+                    aria-hidden="true"
+                    className="h-4 w-3.5 shrink-0"
+                  >
+                    <path
+                      d="M6 2C3.79086 2 2 3.79086 2 6V34C2 36.2091 3.79086 38 6 38H30C32.2091 38 34 36.2091 34 34V12L24 2H6Z"
+                      fill="#8E96A0"
+                    />
+                    <path d="M24 2V9C24 10.6569 25.3431 12 27 12H34L24 2Z" fill="#C4CAD1" />
+                    <rect x="8" y="18" width="20" height="2.6" rx="1.3" fill="white" fillOpacity="0.92" />
+                    <rect x="8" y="23.5" width="20" height="2.6" rx="1.3" fill="white" fillOpacity="0.92" />
+                    <rect x="8" y="29" width="13" height="2.6" rx="1.3" fill="white" fillOpacity="0.92" />
+                  </svg>
+                )}
+                <button
+                  type="button"
+                  title="点击全屏查看"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setFullscreenOpen(true);
+                  }}
+                  className="truncate text-left text-[13px] font-medium text-[var(--fg-primary)] transition-colors hover:text-[var(--accent)] hover:underline cursor-pointer"
+                >
+                  {fileName}
+                </button>
+                {sizeLabel && (
+                  <span className="shrink-0 text-[11px] tabular-nums text-[var(--fg-muted)]">
+                    {sizeLabel}
+                  </span>
+                )}
+              </div>
+              <button
+                type="button"
+                title="全屏查看"
+                aria-label="全屏查看"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setFullscreenOpen(true);
+                }}
+                className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--sidebar-icon)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
+              >
+                <Eye className="h-3.5 w-3.5" />
+              </button>
+            </div>
+
+            {/* 预览主体：PDF / 图片 / 文本 */}
+            {isPdf ? (
+              <PdfAttachmentPreview
+                srcUrl={resolvedPreviewUrl}
+                missing={missing}
+                height={effectivePreviewHeight}
+                onOpenFullscreen={() => setFullscreenOpen(true)}
+              />
+            ) : isImage ? (
+              <ImageAttachmentPreview
+                srcUrl={resolvedPreviewUrl}
+                fileName={fileName}
+                missing={missing}
+                height={effectivePreviewHeight}
+                onOpenFullscreen={() => setFullscreenOpen(true)}
+              />
+            ) : (
+              <TextAttachmentPreview
+                srcUrl={resolvedPreviewUrl}
+                fileName={fileName}
+                missing={missing}
+                height={effectivePreviewHeight}
+              />
+            )}
+
+            {/* 底部拖拽调高手柄 */}
+            {editor.isEditable && (
+              <div
+                data-no-block-drag="true"
+                onMouseDown={handlePreviewResizeMouseDown}
+                title="拖拽调整预览高度"
+                className="flex h-2.5 w-full cursor-ns-resize items-center justify-center border-t border-[var(--border-subtle)] bg-[var(--bg-elevated)]/70 transition-colors hover:bg-[var(--bg-hover)]"
+              >
+                <span className="h-0.5 w-8 rounded-full bg-[var(--border-strong,var(--border-default))]" />
+              </div>
+            )}
+          </div>
+        ) : viewMode === 'text' ? (
           <div
             onDoubleClick={(e) => {
               e.stopPropagation();
@@ -1418,6 +1766,8 @@ function SedgeFileNodeView({
               </svg>
             ) : isImage ? (
               <ImageFileBadgeIcon className="h-4 w-3.5 shrink-0" />
+            ) : isPdf ? (
+              <PdfFileBadgeIcon className="h-4 w-3.5 shrink-0" />
             ) : (
               <svg
                 viewBox="0 0 36 40"
@@ -1467,6 +1817,8 @@ function SedgeFileNodeView({
                 </svg>
               ) : isImage ? (
                 <ImageFileBadgeIcon className="h-9 w-8 shrink-0" />
+              ) : isPdf ? (
+                <PdfFileBadgeIcon className="h-9 w-8 shrink-0" />
               ) : (
                 /* 简约圆角文档图标 */
                 <svg
@@ -1533,11 +1885,13 @@ function SedgeFileNodeView({
             ) : (
               <button
                 type="button"
-                title={openWithSystem ? '使用系统软件打开' : '在资源管理器中显示'}
-                aria-label={openWithSystem ? '使用系统软件打开' : '在资源管理器中显示'}
+                title={canPreview ? '全屏查看' : openWithSystem ? '使用系统软件打开' : '在资源管理器中显示'}
+                aria-label={canPreview ? '全屏查看' : openWithSystem ? '使用系统软件打开' : '在资源管理器中显示'}
                 onClick={(e) => {
                   e.stopPropagation();
-                  if (openWithSystem) {
+                  if (canPreview) {
+                    setFullscreenOpen(true);
+                  } else if (openWithSystem) {
                     handlePlay();
                   } else {
                     handleReveal();
@@ -1551,6 +1905,42 @@ function SedgeFileNodeView({
           </div>
         )}
       </div>
+
+      {canPreview && (
+        <AttachmentFullscreenModal
+          open={fullscreenOpen}
+          kind={previewKind}
+          srcUrl={resolvedPreviewUrl}
+          fileName={fileName}
+          sizeLabel={sizeLabel}
+          missing={missing}
+          icon={
+            isPdf ? (
+              <PdfFileBadgeIcon className="h-4 w-3.5 shrink-0" />
+            ) : isImage ? (
+              <ImageFileBadgeIcon className="h-4 w-3.5 shrink-0" />
+            ) : (
+              <svg
+                viewBox="0 0 36 40"
+                fill="none"
+                aria-hidden="true"
+                className="h-4 w-3.5 shrink-0"
+              >
+                <path
+                  d="M6 2C3.79086 2 2 3.79086 2 6V34C2 36.2091 3.79086 38 6 38H30C32.2091 38 34 36.2091 34 34V12L24 2H6Z"
+                  fill="#8E96A0"
+                />
+                <path d="M24 2V9C24 10.6569 25.3431 12 27 12H34L24 2Z" fill="#C4CAD1" />
+                <rect x="8" y="18" width="20" height="2.6" rx="1.3" fill="white" fillOpacity="0.92" />
+                <rect x="8" y="23.5" width="20" height="2.6" rx="1.3" fill="white" fillOpacity="0.92" />
+                <rect x="8" y="29" width="13" height="2.6" rx="1.3" fill="white" fillOpacity="0.92" />
+              </svg>
+            )
+          }
+          onDownload={() => void handleDownload()}
+          onClose={() => setFullscreenOpen(false)}
+        />
+      )}
     </NodeViewWrapper>
   );
 }
@@ -1578,6 +1968,7 @@ export const SedgeFileNode = Node.create<SedgeFileNodeOptions>({
       mimeType: { default: '' },
       sizeBytes: { default: 0 },
       viewMode: { default: 'card' },
+      previewHeight: { default: 0 },
     };
   },
 
@@ -1610,8 +2001,10 @@ function SedgeFileInlineNodeView({
   const onOpenAsset = options.onOpenAsset;
   const isVideo = isVideoAttachment(fileName, String(node.attrs.mimeType ?? ''));
   const isImage = !isVideo && isImageAttachment(fileName, String(node.attrs.mimeType ?? ''));
-  const openWithSystem =
-    isImage || (!isVideo && isTextAttachment(fileName, String(node.attrs.mimeType ?? '')));
+  const isPdf = !isVideo && !isImage && isPdfAttachment(fileName, String(node.attrs.mimeType ?? ''));
+  const isText = !isVideo && !isImage && !isPdf && isTextAttachment(fileName, String(node.attrs.mimeType ?? ''));
+  const canPreview = isPdf || isText || isImage;
+  const openWithSystem = isImage || isPdf || isText;
   const sizeLabel = formatBytesLabel(sizeBytes);
 
   const [hovered, setHovered] = useState(false);
@@ -1655,7 +2048,7 @@ function SedgeFileInlineNodeView({
     else if (onRevealAsset) onRevealAsset(assetPath);
   };
 
-  const switchToCard = () => {
+  const switchToBlock = (targetViewMode: 'card' | 'preview') => {
     const pos = typeof getPos === 'function' ? getPos() : null;
     if (typeof pos !== 'number') return;
     editor
@@ -1671,11 +2064,24 @@ function SedgeFileInlineNodeView({
             caption: String(node.attrs.caption ?? ''),
             mimeType: String(node.attrs.mimeType ?? ''),
             sizeBytes,
-            viewMode: 'card',
+            viewMode: targetViewMode,
           },
         }
       )
       .run();
+  };
+
+  const selectThisNode = () => {
+    if (typeof getPos === 'function') {
+      const pos = getPos();
+      if (typeof pos === 'number') {
+        const sel = editor.state.selection as { from: number; to: number; node?: unknown };
+        const alreadySelected = Boolean(sel.node && sel.from === pos);
+        if (!alreadySelected) {
+          editor.commands.setNodeSelection(pos);
+        }
+      }
+    }
   };
 
   return (
@@ -1683,6 +2089,9 @@ function SedgeFileInlineNodeView({
       as="span"
       onMouseEnter={handleMouseEnter}
       onMouseLeave={handleMouseLeave}
+      onContextMenu={() => {
+        selectThisNode();
+      }}
       className="relative inline-flex items-baseline align-baseline"
     >
       <button
@@ -1690,6 +2099,7 @@ function SedgeFileInlineNodeView({
         contentEditable={false}
         onClick={(e) => {
           e.preventDefault();
+          selectThisNode();
         }}
         onDoubleClick={(e) => {
           e.preventDefault();
@@ -1729,6 +2139,8 @@ function SedgeFileInlineNodeView({
           </svg>
         ) : isImage ? (
           <ImageFileBadgeIcon className="h-4 w-3.5 shrink-0" />
+        ) : isPdf ? (
+          <PdfFileBadgeIcon className="h-4 w-3.5 shrink-0" />
         ) : (
           <svg
             viewBox="0 0 36 40"
@@ -1752,6 +2164,7 @@ function SedgeFileInlineNodeView({
       {editor.isEditable && (
         <span
           contentEditable={false}
+          data-drag-ghost-omit="true"
           onMouseEnter={handleMouseEnter}
           onMouseLeave={handleMouseLeave}
           className={`absolute bottom-full left-0 z-40 pb-1.5 transition-opacity ${
@@ -1761,6 +2174,21 @@ function SedgeFileInlineNodeView({
           }`}
         >
           <span className="flex items-center gap-1 whitespace-nowrap rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 font-[family-name:var(--font-ui)] text-[var(--fg-primary)] shadow-[var(--shadow-lg)]">
+            {canPreview && (
+              <button
+                type="button"
+                title="预览视图"
+                aria-label="预览视图"
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  switchToBlock('preview');
+                }}
+                className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-[var(--sidebar-icon)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]"
+              >
+                <AppWindow className="h-[18px] w-[18px]" />
+              </button>
+            )}
             <button
               type="button"
               title="卡片视图"
@@ -1768,7 +2196,7 @@ function SedgeFileInlineNodeView({
               onClick={(e) => {
                 e.preventDefault();
                 e.stopPropagation();
-                switchToCard();
+                switchToBlock('card');
               }}
               className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-[var(--sidebar-icon)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]"
             >
@@ -1785,7 +2213,7 @@ function SedgeFileInlineNodeView({
               }}
               className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg bg-[var(--bg-hover)] text-[var(--fg-primary)] transition-colors"
             >
-              <Link2 className="h-[18px] w-[18px]" />
+              <TextViewIcon className="h-[18px] w-[18px]" strokeWidth={1.85} />
             </button>
             <span className="mx-1 h-5 w-px shrink-0 bg-[var(--border-subtle)]" />
             <button

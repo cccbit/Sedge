@@ -1,15 +1,25 @@
 import { create } from 'zustand';
 import { toast } from 'sonner';
 import {
+  appendFileNameToManualOrder,
   buildFileNameForKind,
   getParentFolder,
   GLOBAL_DEFAULT_DOCUMENT_THEME_ID,
   inferContentKindFromPath,
+  insertFileNameIntoManualOrder,
   isAutoUntitledPath,
   joinRelativePath,
   markAutoUntitledPath,
+  mergePairedDocumentEntries,
+  migrateSortConfigOnPathChange,
   moveAutoUntitledPath,
+  normalizeTreeSortConfig,
+  removePathFromSortConfig,
+  reorderSiblingInSortConfig,
   resolveDocLinkTarget,
+  setDefaultTreeSortPolicy,
+  setFolderTreeSortOverride,
+  sortPairedWorkspaceEntries,
   stripContentExtension,
   unmarkAutoUntitledPath,
 } from '@sedge/core';
@@ -23,8 +33,10 @@ import type {
   IndexStatus,
   LinkSuggestionItem,
   TrashItem,
+  TreeSortPolicy,
   WorkspaceConfig,
   WorkspaceNode,
+  WorkspaceTreeSortConfig,
 } from '@sedge/shared-types';
 import type { OpenTabItem } from '@sedge/ui';
 import { getPlatformAdapter } from '../platform';
@@ -367,6 +379,19 @@ export interface WorkspaceState {
   toggleFocusMode(): void;
   toggleFolder(folderPath: string): void;
   collapseAllFolders(): void;
+  setDefaultTreeSort(policy: TreeSortPolicy): Promise<void>;
+  setFolderTreeSortOverride(folderPath: string, policy: TreeSortPolicy | null): Promise<void>;
+  setTreeSortConfig(nextSortConfig: WorkspaceTreeSortConfig): Promise<void>;
+  reorderTreeNode(
+    sourcePath: string,
+    targetPath: string,
+    position: 'before' | 'after',
+    overrideTargetFolderPath?: string
+  ): Promise<{
+    movedAcrossFolders: boolean;
+    autoSwitchedToManualScope: 'global' | 'folder' | null;
+    previousSortConfig?: WorkspaceTreeSortConfig;
+  }>;
   jumpToOutlineAnchor(relativePath: string, anchorId: string): void;
 
   openDocument(
@@ -568,6 +593,13 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
             }))
           : Promise.resolve({ canRename: true, reason: null }),
       ]);
+
+      // 清理旧版全局 localStorage 排序残留，确保未配置 treeSort 的工作区严格默认按「名称 A → Z 自然排序」
+      try {
+        window.localStorage.removeItem('sedge_tree_sort_mode_v1');
+      } catch {
+        // ignore
+      }
 
       set({
         initialized: true,
@@ -917,6 +949,141 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
         set({ config: nextCfg });
         void getPlatformAdapter().saveWorkspaceConfig(rootPath, nextCfg);
       }
+    },
+
+    setDefaultTreeSort: async (policy) => {
+      const { rootPath, config } = get();
+      if (!rootPath || !config) return;
+      const nextSort = setDefaultTreeSortPolicy(config.treeSort, policy);
+      const nextCfg: WorkspaceConfig = {
+        ...config,
+        treeSort: nextSort,
+        updatedAt: new Date().toISOString(),
+      };
+      set({ config: nextCfg });
+      await getPlatformAdapter().saveWorkspaceConfig(rootPath, nextCfg);
+    },
+
+    setFolderTreeSortOverride: async (folderPath, policy) => {
+      const { rootPath, config } = get();
+      if (!rootPath || !config) return;
+      const nextSort = setFolderTreeSortOverride(config.treeSort, folderPath, policy);
+      const nextCfg: WorkspaceConfig = {
+        ...config,
+        treeSort: nextSort,
+        updatedAt: new Date().toISOString(),
+      };
+      set({ config: nextCfg });
+      await getPlatformAdapter().saveWorkspaceConfig(rootPath, nextCfg);
+    },
+
+    setTreeSortConfig: async (nextSortConfig) => {
+      const { rootPath, config } = get();
+      if (!rootPath || !config) return;
+      const nextCfg: WorkspaceConfig = {
+        ...config,
+        treeSort: normalizeTreeSortConfig(nextSortConfig),
+        updatedAt: new Date().toISOString(),
+      };
+      set({ config: nextCfg });
+      await getPlatformAdapter().saveWorkspaceConfig(rootPath, nextCfg);
+    },
+
+    reorderTreeNode: async (sourcePath, targetPath, position, overrideTargetFolderPath) => {
+      const { rootPath, config, tree } = get();
+      if (!rootPath || !config) {
+        return { movedAcrossFolders: false, autoSwitchedToManualScope: null };
+      }
+      const sourceParent = getParentFolder(sourcePath);
+      const sourceFileName = sourcePath.split('/').pop() ?? sourcePath;
+      const targetFolder =
+        overrideTargetFolderPath !== undefined
+          ? overrideTargetFolderPath
+          : getParentFolder(targetPath);
+      const targetFileName = targetPath.split('/').pop() ?? targetPath;
+
+      const previousSortConfig = normalizeTreeSortConfig(config.treeSort);
+
+      // 情形 1：同级手动重排
+      if (sourceParent === targetFolder) {
+        if (sourcePath === targetPath) {
+          return { movedAcrossFolders: false, autoSwitchedToManualScope: null };
+        }
+        const siblings = findFolderChildren(tree, targetFolder) ?? [];
+        const visibleEntries = sortPairedWorkspaceEntries(
+          mergePairedDocumentEntries(siblings),
+          targetFolder,
+          previousSortConfig
+        );
+        const visibleFileNames = visibleEntries.map((e) => e.node.fileName);
+        const { nextConfig, autoSwitchedToManualScope } = reorderSiblingInSortConfig(
+          previousSortConfig,
+          targetFolder,
+          visibleFileNames,
+          sourceFileName,
+          targetFileName,
+          position
+        );
+        const nextCfg: WorkspaceConfig = {
+          ...config,
+          treeSort: nextConfig,
+          updatedAt: new Date().toISOString(),
+        };
+        set({ config: nextCfg });
+        await getPlatformAdapter().saveWorkspaceConfig(rootPath, nextCfg);
+        return {
+          movedAcrossFolders: false,
+          autoSwitchedToManualScope,
+          previousSortConfig,
+        };
+      }
+
+      // 情形 2：跨目录拖拽到目标节点的上方/下方（或展开文件夹/母文档的子级首位）
+      if (targetFolder === sourcePath || targetFolder.startsWith(`${sourcePath}/`)) {
+        return { movedAcrossFolders: false, autoSwitchedToManualScope: null };
+      }
+
+      const targetSiblingsBefore = findFolderChildren(tree, targetFolder) ?? [];
+      const targetVisibleBefore = sortPairedWorkspaceEntries(
+        mergePairedDocumentEntries(targetSiblingsBefore),
+        targetFolder,
+        previousSortConfig
+      ).map((e) => e.node.fileName);
+
+      await get().moveNode(sourcePath, targetFolder);
+
+      const latestConfig = get().config;
+      if (!latestConfig) {
+        return { movedAcrossFolders: true, autoSwitchedToManualScope: null };
+      }
+
+      const anchorFileName =
+        overrideTargetFolderPath !== undefined
+          ? targetVisibleBefore[0]
+          : targetFileName;
+      const insertPos: 'before' | 'after' =
+        overrideTargetFolderPath !== undefined ? 'before' : position;
+
+      const { nextConfig, autoSwitchedToManualScope } = insertFileNameIntoManualOrder(
+        latestConfig.treeSort,
+        targetFolder,
+        targetVisibleBefore,
+        sourceFileName,
+        anchorFileName,
+        insertPos
+      );
+      const nextCfg: WorkspaceConfig = {
+        ...latestConfig,
+        treeSort: nextConfig,
+        updatedAt: new Date().toISOString(),
+      };
+      set({ config: nextCfg });
+      await getPlatformAdapter().saveWorkspaceConfig(rootPath, nextCfg);
+      return {
+        movedAcrossFolders: true,
+        autoSwitchedToManualScope,
+        previousSortConfig,
+      };
     },
 
     jumpToOutlineAnchor: (relativePath, anchorId) => {
@@ -1752,6 +1919,31 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
         nextExpanded.add(parentFolder);
         set({ expandedFolders: nextExpanded });
       }
+      // 决策 4-A：手动排序模式下，新建文档追加到当前目录末尾
+      const cfgBeforeCreate = get().config;
+      if (cfgBeforeCreate) {
+        const siblingsBefore = findFolderChildren(tree, parentFolder) ?? [];
+        const visibleBefore = sortPairedWorkspaceEntries(
+          mergePairedDocumentEntries(siblingsBefore),
+          parentFolder,
+          cfgBeforeCreate.treeSort
+        ).map((e) => e.node.fileName);
+        const nextSort = appendFileNameToManualOrder(
+          cfgBeforeCreate.treeSort,
+          parentFolder,
+          node.fileName,
+          visibleBefore
+        );
+        if (nextSort !== cfgBeforeCreate.treeSort) {
+          const nextCfg: WorkspaceConfig = {
+            ...cfgBeforeCreate,
+            treeSort: nextSort,
+            updatedAt: new Date().toISOString(),
+          };
+          set({ config: nextCfg });
+          void getPlatformAdapter().saveWorkspaceConfig(rootPath, nextCfg);
+        }
+      }
       await get().refreshTreeAndStatus();
       // 规则 5：新建笔记直接打开为固定标签
       await get().openDocument(node.relativePath, { preview: false });
@@ -1759,12 +1951,37 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
     },
 
     createFolder: async (parentFolder, folderName) => {
-      const { rootPath } = get();
+      const { rootPath, tree } = get();
       const node = await getPlatformAdapter().createFolder(rootPath, parentFolder, folderName);
       const nextExpanded = new Set(get().expandedFolders);
       if (parentFolder) nextExpanded.add(parentFolder);
       nextExpanded.add(node.relativePath);
       set({ expandedFolders: nextExpanded });
+      // 决策 4-A：手动排序模式下，新建文件夹追加到当前目录末尾
+      const cfgBeforeCreate = get().config;
+      if (cfgBeforeCreate) {
+        const siblingsBefore = findFolderChildren(tree, parentFolder) ?? [];
+        const visibleBefore = sortPairedWorkspaceEntries(
+          mergePairedDocumentEntries(siblingsBefore),
+          parentFolder,
+          cfgBeforeCreate.treeSort
+        ).map((e) => e.node.fileName);
+        const nextSort = appendFileNameToManualOrder(
+          cfgBeforeCreate.treeSort,
+          parentFolder,
+          node.fileName,
+          visibleBefore
+        );
+        if (nextSort !== cfgBeforeCreate.treeSort) {
+          const nextCfg: WorkspaceConfig = {
+            ...cfgBeforeCreate,
+            treeSort: nextSort,
+            updatedAt: new Date().toISOString(),
+          };
+          set({ config: nextCfg });
+          void getPlatformAdapter().saveWorkspaceConfig(rootPath, nextCfg);
+        }
+      }
       await get().refreshTreeAndStatus();
       return node;
     },
@@ -1807,13 +2024,39 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
       }
 
       const adapter = getPlatformAdapter();
+      // 检测带子文档的母文档是否存在同名伴生文件夹，重命名时一并联动避免子文档脱钩
+      const pairedFolderNode =
+        node.nodeType === 'document'
+          ? siblings.find((n) => n.nodeType === 'folder' && n.name === node.name)
+          : undefined;
+      const nextDisplayNameResolved =
+        node.nodeType === 'document' ? stripContentExtension(nextFileName) : nextFileName;
+      const oldPairedFolderPath = pairedFolderNode?.relativePath;
+      const newPairedFolderPath = pairedFolderNode
+        ? joinRelativePath(parent, nextDisplayNameResolved)
+        : undefined;
+
       await adapter.renameOrMoveNode(rootPath, node.relativePath, nextRelPath);
+      if (
+        oldPairedFolderPath &&
+        newPairedFolderPath &&
+        oldPairedFolderPath !== newPairedFolderPath &&
+        !siblings.some((n) => n.nodeType === 'folder' && n.relativePath === newPairedFolderPath)
+      ) {
+        await adapter.renameOrMoveNode(rootPath, oldPairedFolderPath, newPairedFolderPath);
+      }
       const docMetaStore = await adapter.readDocumentMetadataStore(rootPath);
 
       const mapPath = (p: string) => {
         if (p === node.relativePath) return nextRelPath;
         if (node.nodeType === 'folder' && p.startsWith(`${node.relativePath}/`)) {
           return `${nextRelPath}${p.slice(node.relativePath.length)}`;
+        }
+        if (oldPairedFolderPath && newPairedFolderPath) {
+          if (p === oldPairedFolderPath) return newPairedFolderPath;
+          if (p.startsWith(`${oldPairedFolderPath}/`)) {
+            return `${newPairedFolderPath}${p.slice(oldPairedFolderPath.length)}`;
+          }
         }
         return p;
       };
@@ -1882,10 +2125,33 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
         };
       });
       await get().refreshTreeAndStatus();
+      const cfgAfterRename = get().config;
+      if (cfgAfterRename?.treeSort) {
+        const nextSort = migrateSortConfigOnPathChange(
+          cfgAfterRename.treeSort,
+          node.relativePath,
+          nextRelPath,
+          {
+            isFolder: node.nodeType === 'folder',
+            oldPairedFolderPath,
+            newPairedFolderPath,
+          }
+        );
+        const nextCfg: WorkspaceConfig = {
+          ...cfgAfterRename,
+          treeSort: nextSort,
+          updatedAt: new Date().toISOString(),
+        };
+        set({ config: nextCfg });
+        void adapter.saveWorkspaceConfig(rootPath, nextCfg);
+      }
       if (node.nodeType === 'folder') {
         moveAutoUntitledPath(node.relativePath, nextRelPath);
       } else {
         unmarkAutoUntitledPath(node.relativePath);
+        if (oldPairedFolderPath && newPairedFolderPath) {
+          moveAutoUntitledPath(oldPairedFolderPath, newPairedFolderPath);
+        }
       }
       const active = get().activeTabPath;
       if (active && !isFolderTabPath(active)) {
@@ -1896,19 +2162,48 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
 
     moveNode: async (sourcePath, targetFolderPath) => {
       await get().flushAllDirtyDocuments();
-      const { rootPath } = get();
+      const { rootPath, tree } = get();
       const fileName = sourcePath.split('/').pop() ?? sourcePath;
       const nextRelPath = joinRelativePath(targetFolderPath, fileName);
       if (nextRelPath === sourcePath) return;
 
+      const sourceParent = getParentFolder(sourcePath);
+      const sourceSiblings = findFolderChildren(tree, sourceParent) ?? [];
+      const sourceNode = sourceSiblings.find((n) => n.relativePath === sourcePath);
+      const isFolder = sourceNode?.nodeType === 'folder';
+      // 若移动的是带子文档的母文档，同步移动其同名伴生文件夹
+      const pairedFolderNode =
+        sourceNode?.nodeType === 'document'
+          ? sourceSiblings.find((n) => n.nodeType === 'folder' && n.name === sourceNode.name)
+          : undefined;
+      const oldPairedFolderPath = pairedFolderNode?.relativePath;
+      const newPairedFolderPath = pairedFolderNode
+        ? joinRelativePath(targetFolderPath, pairedFolderNode.fileName)
+        : undefined;
+
       const adapter = getPlatformAdapter();
       await adapter.renameOrMoveNode(rootPath, sourcePath, nextRelPath);
+      if (
+        oldPairedFolderPath &&
+        newPairedFolderPath &&
+        oldPairedFolderPath !== newPairedFolderPath &&
+        !targetFolderPath.startsWith(`${oldPairedFolderPath}/`) &&
+        targetFolderPath !== oldPairedFolderPath
+      ) {
+        await adapter.renameOrMoveNode(rootPath, oldPairedFolderPath, newPairedFolderPath);
+      }
       const docMetaStore = await adapter.readDocumentMetadataStore(rootPath);
 
       const mapPath = (p: string) => {
         if (p === sourcePath) return nextRelPath;
         if (p.startsWith(`${sourcePath}/`)) {
           return `${nextRelPath}${p.slice(sourcePath.length)}`;
+        }
+        if (oldPairedFolderPath && newPairedFolderPath) {
+          if (p === oldPairedFolderPath) return newPairedFolderPath;
+          if (p.startsWith(`${oldPairedFolderPath}/`)) {
+            return `${newPairedFolderPath}${p.slice(oldPairedFolderPath.length)}`;
+          }
         }
         return p;
       };
@@ -1950,7 +2245,30 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
         };
       });
       await get().refreshTreeAndStatus();
+      const cfgAfterMove = get().config;
+      if (cfgAfterMove?.treeSort) {
+        const nextSort = migrateSortConfigOnPathChange(
+          cfgAfterMove.treeSort,
+          sourcePath,
+          nextRelPath,
+          {
+            isFolder,
+            oldPairedFolderPath,
+            newPairedFolderPath,
+          }
+        );
+        const nextCfg: WorkspaceConfig = {
+          ...cfgAfterMove,
+          treeSort: nextSort,
+          updatedAt: new Date().toISOString(),
+        };
+        set({ config: nextCfg });
+        void adapter.saveWorkspaceConfig(rootPath, nextCfg);
+      }
       moveAutoUntitledPath(sourcePath, nextRelPath);
+      if (oldPairedFolderPath && newPairedFolderPath) {
+        moveAutoUntitledPath(oldPairedFolderPath, newPairedFolderPath);
+      }
       const active = get().activeTabPath;
       if (active && !isFolderTabPath(active)) {
         const backlinks = await adapter.getBacklinks(rootPath, active);
@@ -2011,6 +2329,19 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
       });
 
       await get().refreshTreeAndStatus();
+      const cfgAfterTrash = get().config;
+      if (cfgAfterTrash?.treeSort) {
+        const nextSort = removePathFromSortConfig(cfgAfterTrash.treeSort, node.relativePath, {
+          isFolder: node.nodeType === 'folder',
+        });
+        const nextCfg: WorkspaceConfig = {
+          ...cfgAfterTrash,
+          treeSort: nextSort,
+          updatedAt: new Date().toISOString(),
+        };
+        set({ config: nextCfg });
+        void getPlatformAdapter().saveWorkspaceConfig(rootPath, nextCfg);
+      }
       const active = get().activeTabPath;
       if (active && rootPath && !isFolderTabPath(active)) {
         const backlinks = await getPlatformAdapter().getBacklinks(rootPath, active).catch(() => []);

@@ -37,6 +37,7 @@
   --border-default: rgba(15, 23, 42, 0.12);
   --border-strong: rgba(15, 23, 42, 0.2);
   --tree-guide-color: rgba(15, 23, 42, 0.11);
+  --tree-guide-active-color: rgba(15, 23, 42, 0.24);
 
   --accent: #181a1f;
   --accent-hover: #2d3139;
@@ -89,6 +90,7 @@
   --border-default: rgba(255, 255, 255, 0.13);
   --border-strong: rgba(255, 255, 255, 0.22);
   --tree-guide-color: rgba(255, 255, 255, 0.11);
+  --tree-guide-active-color: rgba(255, 255, 255, 0.26);
 
   --accent: #eceef2;
   --accent-hover: #d5d9e2;
@@ -489,9 +491,9 @@ textarea,
   font-family: var(--doc-font-heading, var(--doc-font-body));
   font-weight: var(--doc-font-weight-heading, 600);
   color: var(--doc-heading-color, var(--doc-fg));
-  margin-top: var(--doc-heading-mt, 1.5em);
-  margin-bottom: var(--doc-heading-mb, 0.55em);
-  line-height: 1.32;
+  margin-top: var(--doc-heading-mt, 1em);
+  margin-bottom: var(--doc-heading-mb, 0.38em);
+  line-height: 1.4;
   letter-spacing: -0.015em;
   text-decoration: none;
   border-bottom: none;
@@ -508,15 +510,45 @@ textarea,
   font-size: 1.7em;
 }
 
+/* 对标飞书文档 H1~H5 标题字号与间距梯度（正文 16px 基准：26/22/20/18/16px，margin-top = 1em） */
 .doc-theme-article h1 {
-  font-size: 1.85em;
-  margin-top: 0;
+  font-size: 1.625em;
+  line-height: 1.35;
+  margin-bottom: var(--doc-h1-mb, 0.385em);
 }
 .doc-theme-article h2 {
-  font-size: 1.42em;
+  font-size: 1.375em;
+  line-height: 1.4;
+  margin-bottom: var(--doc-h2-mb, 0.364em);
 }
 .doc-theme-article h3 {
-  font-size: 1.18em;
+  font-size: 1.25em;
+  line-height: 1.4;
+  margin-bottom: var(--doc-h3-mb, 0.4em);
+}
+.doc-theme-article h4 {
+  font-size: 1.125em;
+  line-height: 1.45;
+  margin-bottom: var(--doc-h4-mb, 0.333em);
+}
+.doc-theme-article h5 {
+  font-size: 1em;
+  line-height: 1.5;
+  margin-bottom: var(--doc-h5-mb, 0.375em);
+}
+
+/* 仅文档首行标题顶部归零，避免正文中的 H1 上间距被误清零 */
+.doc-theme-article > h1:first-child,
+.doc-theme-article > h2:first-child,
+.doc-theme-article > h3:first-child,
+.doc-theme-article > h4:first-child,
+.doc-theme-article > h5:first-child,
+.doc-theme-article .ProseMirror > h1:first-child,
+.doc-theme-article .ProseMirror > h2:first-child,
+.doc-theme-article .ProseMirror > h3:first-child,
+.doc-theme-article .ProseMirror > h4:first-child,
+.doc-theme-article .ProseMirror > h5:first-child {
+  margin-top: 0;
 }
 
 .doc-theme-article p {

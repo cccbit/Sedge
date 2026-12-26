@@ -90,6 +90,24 @@ export interface TrashItem {
   readonly deletedAtMs: number;
 }
 
+export type TreeSortMode = 'manual' | 'name' | 'updated' | 'created' | 'kind';
+export type TreeSortDirection = 'asc' | 'desc';
+
+export interface TreeSortPolicy {
+  readonly mode: TreeSortMode;
+  readonly direction: TreeSortDirection;
+  /** 自动排序模式下是否将纯文件夹置顶（带子文档的母文档归类为文档） */
+  readonly foldersFirst?: boolean;
+}
+
+export interface WorkspaceTreeSortConfig {
+  readonly defaultPolicy: TreeSortPolicy;
+  /** 单文件夹 / 母文档伴生目录的独立排序覆盖，key 为规范化目录相对路径 */
+  readonly folderOverrides?: Record<string, TreeSortPolicy>;
+  /** 按父目录分桶的手动排序序列，key 为父目录相对路径（根目录为 ""），值为子项的 fileName 列表 */
+  readonly manualOrder?: Record<string, string[]>;
+}
+
 export interface WorkspaceConfig {
   readonly schemaVersion: number;
   readonly workspaceId: string;
@@ -98,6 +116,7 @@ export interface WorkspaceConfig {
   readonly preferredLinkFormat: 'relative-markdown' | 'wikilink';
   readonly pinnedPaths: string[];
   readonly expandedFolders: string[];
+  readonly treeSort?: WorkspaceTreeSortConfig;
   readonly updatedAt: string;
 }
 

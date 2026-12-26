@@ -24,9 +24,11 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Paperclip,
+  Redo2,
   Search,
   SlidersHorizontal,
   Trash2,
+  Undo2,
   Upload,
   X,
 } from 'lucide-react';
@@ -608,9 +610,15 @@ export function StageViewer({
     token: number;
   } | null>(null);
   const [databaseActionRequest, setDatabaseActionRequest] = useState<{
-    type: 'copy-markdown' | 'export-csv' | 'import-csv';
+    type: 'copy-markdown' | 'export-csv' | 'import-csv' | 'search' | 'undo' | 'redo';
     token: number;
   } | null>(null);
+  const [databaseToolbarState, setDatabaseToolbarState] = useState({
+    searchExpanded: false,
+    canUndo: false,
+    canRedo: false,
+    readOnly: false,
+  });
   const [convertDialogState, setConvertDialogState] = useState<{
     open: boolean;
     markdown: string;
@@ -1435,6 +1443,66 @@ export function StageViewer({
 
           {/* 右侧：页面快捷操作按钮 + 更多设置 */}
           <div className="flex shrink-0 items-center gap-1">
+            {contentKind === 'database' && (
+              <>
+                <button
+                  type="button"
+                  title="表内搜索"
+                  aria-label="表内搜索"
+                  onClick={() =>
+                    setDatabaseActionRequest((prev) => ({
+                      type: 'search',
+                      token: (prev?.token ?? 0) + 1,
+                    }))
+                  }
+                  className={`flex h-7 w-7 items-center justify-center rounded-md text-[var(--sidebar-icon)] transition-colors cursor-pointer ${
+                    databaseToolbarState.searchExpanded
+                      ? 'bg-[var(--bg-hover)] text-[var(--fg-primary)]'
+                      : 'hover:bg-[var(--bg-hover)]'
+                  }`}
+                >
+                  <Search className="h-4 w-4" strokeWidth={1.75} />
+                </button>
+
+                {!databaseToolbarState.readOnly && (
+                  <>
+                    <button
+                      type="button"
+                      title="撤销 (Ctrl+Z)"
+                      aria-label="撤销"
+                      disabled={!databaseToolbarState.canUndo}
+                      onClick={() =>
+                        setDatabaseActionRequest((prev) => ({
+                          type: 'undo',
+                          token: (prev?.token ?? 0) + 1,
+                        }))
+                      }
+                      className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--sidebar-icon)] transition-colors hover:bg-[var(--bg-hover)] disabled:pointer-events-none disabled:opacity-35 cursor-pointer"
+                    >
+                      <Undo2 className="h-4 w-4" strokeWidth={1.75} />
+                    </button>
+                    <button
+                      type="button"
+                      title="重做 (Ctrl+Y)"
+                      aria-label="重做"
+                      disabled={!databaseToolbarState.canRedo}
+                      onClick={() =>
+                        setDatabaseActionRequest((prev) => ({
+                          type: 'redo',
+                          token: (prev?.token ?? 0) + 1,
+                        }))
+                      }
+                      className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--sidebar-icon)] transition-colors hover:bg-[var(--bg-hover)] disabled:pointer-events-none disabled:opacity-35 cursor-pointer"
+                    >
+                      <Redo2 className="h-4 w-4" strokeWidth={1.75} />
+                    </button>
+                  </>
+                )}
+
+                <span className="mx-1 h-4 w-px bg-[var(--border-subtle)]" aria-hidden="true" />
+              </>
+            )}
+
             {isTextDocument && (
               <button
                 type="button"
@@ -1807,7 +1875,9 @@ export function StageViewer({
               relativePath={relativePath}
               showDatabaseHeader={showDatabaseHeader}
               hideMoreMenu
+              hideSearchAndHistoryControls
               actionRequest={databaseActionRequest}
+              onToolbarStateChange={setDatabaseToolbarState}
               documentTitle={title}
               onRenameTitle={(nextTitle) => {
                 void renameNode(

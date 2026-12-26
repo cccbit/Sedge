@@ -260,6 +260,7 @@ pub fn open_or_init_vault(root_path: &Path) -> Result<WorkspaceInfo, String> {
             preferred_link_format: "relative-markdown".to_string(),
             pinned_paths: vec![],
             expanded_folders: vec!["Sedge 指南".to_string()],
+            tree_sort: None,
             updated_at: now_iso_approx(),
         };
         let bytes = serde_json::to_vec_pretty(&cfg).map_err(|e| e.to_string())?;

@@ -1,35 +1,69 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
+  Check,
   ChevronRight,
-  FolderOpen,
   FolderPlus,
   LayoutGrid,
   List,
+  MoreHorizontal,
   PanelsTopLeft,
   Plus,
   Search,
   X,
 } from 'lucide-react';
-import { formatAutoUntitledDisplayName } from '@sedge/core';
+import {
+  formatAutoUntitledDisplayName,
+  formatSortPolicyLabel,
+  formatSortPolicyShortLabel,
+  mergePairedDocumentEntries,
+  resolveFolderSortPolicy,
+  sortPairedWorkspaceEntries,
+} from '@sedge/core';
 import {
   CONTENT_KIND_META,
   type ContentKind,
+  type TreeSortDirection,
+  type TreeSortMode,
+  type TreeSortPolicy,
   type WorkspaceNode,
+  type WorkspaceTreeSortConfig,
 } from '@sedge/shared-types';
 import {
-  Button,
   ContentKindIcon,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
   FolderNodeIcon,
 } from '@sedge/ui';
+import emptyFolderDarkImg from '../assets/empty-folder-dark.webp';
+import emptyFolderLightImg from '../assets/empty-folder-light.webp';
 import { getPlatformAdapter } from '../platform';
+import { useWorkspaceStore } from '../store/workspace-store';
 
 export type FolderViewMode = 'grid' | 'masonry' | 'list';
 
+const FOLDER_SORT_PRESETS: ReadonlyArray<{
+  readonly mode: TreeSortMode;
+  readonly direction: TreeSortDirection;
+  readonly label: string;
+}> = [
+  { mode: 'manual', direction: 'asc', label: '手动排序' },
+  { mode: 'name', direction: 'asc', label: '名称 (A → Z)' },
+  { mode: 'name', direction: 'desc', label: '名称 (Z → A)' },
+  { mode: 'updated', direction: 'desc', label: '最近修改' },
+  { mode: 'updated', direction: 'asc', label: '最早修改' },
+  { mode: 'created', direction: 'desc', label: '最新创建' },
+  { mode: 'created', direction: 'asc', label: '最早创建' },
+  { mode: 'kind', direction: 'asc', label: '按类型' },
+];
+
 const VIEW_MODE_STORAGE_KEY = 'sedge_folder_view_mode_v1';
+const SHOW_CONTENT_STORAGE_KEY = 'sedge_folder_show_content_v1';
 const ALL_KINDS: ContentKind[] = ['document', 'markdown', 'database', 'canvas', 'mindmap'];
 const CARD_MIN_WIDTH = 196;
 const CARD_GAP = 20;
@@ -56,6 +90,17 @@ function loadSavedViewMode(): FolderViewMode {
     // ignore
   }
   return 'grid';
+}
+
+function loadSavedShowContent(): boolean {
+  if (typeof window === 'undefined') return true;
+  try {
+    const raw = window.localStorage.getItem(SHOW_CONTENT_STORAGE_KEY);
+    if (raw === 'false') return false;
+  } catch {
+    // ignore
+  }
+  return true;
 }
 
 function formatRelativeTime(ms: number): string {
@@ -314,6 +359,8 @@ export interface FolderBrowserViewProps {
   readonly folderPath: string;
   readonly tree: readonly WorkspaceNode[];
   readonly documentIcons?: Record<string, string>;
+  readonly sortConfig?: WorkspaceTreeSortConfig;
+  readonly onChangeSortPolicy?: (folderPath: string, policy: TreeSortPolicy | null) => void;
   readonly onSelectFolder: (folderPath: string) => void;
   readonly onOpenDocument: (node: WorkspaceNode) => void;
   readonly onCreateDocument: (parentFolder: string, kind: ContentKind) => void;
@@ -326,12 +373,16 @@ export const FolderBrowserView: React.FC<FolderBrowserViewProps> = ({
   folderPath,
   tree,
   documentIcons,
+  sortConfig,
+  onChangeSortPolicy,
   onSelectFolder,
   onOpenDocument,
   onCreateDocument,
   onCreateFolder,
 }) => {
+  const resolvedAppColorScheme = useWorkspaceStore((s) => s.resolvedAppColorScheme);
   const [viewMode, setViewMode] = useState<FolderViewMode>(() => loadSavedViewMode());
+  const [showContent, setShowContent] = useState<boolean>(() => loadSavedShowContent());
   const [filterQuery, setFilterQuery] = useState('');
   const [filterOpen, setFilterOpen] = useState(false);
   const filterInputRef = useRef<HTMLInputElement | null>(null);
@@ -375,6 +426,18 @@ export const FolderBrowserView: React.FC<FolderBrowserViewProps> = ({
     }
   };
 
+  const handleToggleShowContent = () => {
+    setShowContent((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(SHOW_CONTENT_STORAGE_KEY, String(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  };
+
   const folderNode = useMemo(() => {
     if (!folderPath) return null;
     return findFolderNode(tree, folderPath);
@@ -385,28 +448,57 @@ export const FolderBrowserView: React.FC<FolderBrowserViewProps> = ({
     return folderNode?.children ?? [];
   }, [folderPath, folderNode, tree]);
 
+  const { policy: activeSortPolicy, isOverridden: isSortOverridden } = useMemo(
+    () => resolveFolderSortPolicy(sortConfig, folderPath),
+    [sortConfig, folderPath]
+  );
+  const globalSortPolicy = useMemo(
+    () => resolveFolderSortPolicy(sortConfig, '').policy,
+    [sortConfig]
+  );
+
   const items = useMemo(() => {
+    const pairedEntries = mergePairedDocumentEntries(rawItems);
+    const sortedEntries = sortPairedWorkspaceEntries(pairedEntries, folderPath, sortConfig);
+    const sortedNodes = sortedEntries.map((e) => e.node);
     const q = filterQuery.trim().toLowerCase();
-    const list = q
-      ? rawItems.filter((item) => {
-          const display = formatAutoUntitledDisplayName(item.name, item.relativePath).toLowerCase();
-          return display.includes(q);
-        })
-      : [...rawItems];
-
-    return list.sort((a, b) => {
-      const aDir = a.nodeType === 'folder' ? 0 : 1;
-      const bDir = b.nodeType === 'folder' ? 0 : 1;
-      if (aDir !== bDir) return aDir - bDir;
-      return a.name.localeCompare(b.name, 'zh-CN');
+    if (!q) return sortedNodes;
+    return sortedNodes.filter((item) => {
+      const display = formatAutoUntitledDisplayName(item.name, item.relativePath).toLowerCase();
+      return display.includes(q);
     });
-  }, [rawItems, filterQuery]);
+  }, [rawItems, filterQuery, folderPath, sortConfig]);
 
-  const folderCount = useMemo(
-    () => items.filter((i) => i.nodeType === 'folder').length,
+  const subfolders = useMemo(
+    () => items.filter((i) => i.nodeType === 'folder'),
     [items]
   );
-  const docCount = items.length - folderCount;
+  const docs = useMemo(
+    () => items.filter((i) => i.nodeType !== 'folder'),
+    [items]
+  );
+  const visibleDocs = showContent ? docs : [];
+  const hasVisibleItems = subfolders.length > 0 || visibleDocs.length > 0;
+  const shouldMixFoldersAndDocs =
+    showContent &&
+    (activeSortPolicy.mode === 'manual' || activeSortPolicy.foldersFirst === false);
+
+  const handleToggleColumnSort = (mode: Exclude<TreeSortMode, 'manual'>) => {
+    if (!onChangeSortPolicy) return;
+    const defaultDir: TreeSortDirection =
+      mode === 'updated' || mode === 'created' ? 'desc' : 'asc';
+    const nextDir: TreeSortDirection =
+      activeSortPolicy.mode === mode
+        ? activeSortPolicy.direction === 'asc'
+          ? 'desc'
+          : 'asc'
+        : defaultDir;
+    onChangeSortPolicy(folderPath, {
+      mode,
+      direction: nextDir,
+      foldersFirst: activeSortPolicy.foldersFirst ?? true,
+    });
+  };
 
   const breadcrumbs = useMemo(() => {
     if (!folderPath) return [];
@@ -419,14 +511,14 @@ export const FolderBrowserView: React.FC<FolderBrowserViewProps> = ({
 
   // 网格 / 瀑布流视图下轻量预读当前目录文档的内容摘要（带缓存）
   useEffect(() => {
-    if (viewMode === 'list' || !rootPath) return;
+    if (viewMode === 'list' || !showContent || !rootPath) return;
     let cancelled = false;
-    const docs = items.filter((i) => i.nodeType === 'document').slice(0, 36);
+    const docsToRead = docs.slice(0, 36);
     const adapter = getPlatformAdapter();
 
     const cachedBatch: Record<string, DocumentPreviewData> = {};
     const toFetch: WorkspaceNode[] = [];
-    for (const doc of docs) {
+    for (const doc of docsToRead) {
       const cacheKey = `${rootPath}::${doc.relativePath}::${doc.updatedAtMs}`;
       const hit = previewCache.get(cacheKey);
       if (hit !== undefined) {
@@ -460,7 +552,7 @@ export const FolderBrowserView: React.FC<FolderBrowserViewProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [items, rootPath, viewMode]);
+  }, [docs, rootPath, viewMode, showContent]);
 
   const renderDocumentPreviewBody = (preview: DocumentPreviewData | undefined) => {
     if (!preview) {
@@ -632,12 +724,6 @@ export const FolderBrowserView: React.FC<FolderBrowserViewProps> = ({
                 );
               })}
             </div>
-            <span className="ml-1 hidden shrink-0 text-xs text-[var(--fg-muted)] sm:inline">
-              {folderCount > 0 ? `${folderCount} 个文件夹` : ''}
-              {folderCount > 0 && docCount > 0 ? ' · ' : ''}
-              {docCount > 0 ? `${docCount} 篇文档` : ''}
-              {items.length === 0 ? '空文件夹' : ''}
-            </span>
           </div>
 
           {/* 右侧：与文档工具栏一致的轻量无边框图标操作栏 */}
@@ -729,6 +815,106 @@ export const FolderBrowserView: React.FC<FolderBrowserViewProps> = ({
 
             <span aria-hidden="true" className="mx-0.5 h-3.5 w-px bg-[var(--border-subtle)]" />
 
+            {/* 排序方式（与侧边栏共享当前目录排序规则） */}
+            {onChangeSortPolicy && (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <button
+                    type="button"
+                    title={`排序方式：${formatSortPolicyLabel(activeSortPolicy)}${isSortOverridden ? '（此目录独立设置）' : ''}`}
+                    aria-label="排序方式"
+                    className="relative flex h-7 w-7 items-center justify-center rounded-md text-[var(--sidebar-icon)] outline-none transition-colors hover:bg-[var(--bg-hover)] data-[state=open]:bg-[var(--bg-hover)] focus-visible:ring-1 focus-visible:ring-[var(--accent)] cursor-pointer"
+                  >
+                    <ArrowUpDown className="h-4 w-4" strokeWidth={1.75} />
+                    {isSortOverridden && (
+                      <span
+                        aria-hidden="true"
+                        className="absolute top-1 right-1 h-1.5 w-1.5 rounded-full bg-[var(--accent)]"
+                      />
+                    )}
+                  </button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent
+                  align="end"
+                  className="min-w-[204px] w-auto"
+                  onCloseAutoFocus={(e) => e.preventDefault()}
+                >
+                  {folderPath && (
+                    <>
+                      <DropdownMenuItem
+                        onSelect={() => onChangeSortPolicy(folderPath, null)}
+                        className="gap-3"
+                      >
+                        <span className="flex shrink-0 items-center gap-2">
+                          <Check
+                            className={`h-3.5 w-3.5 shrink-0 ${
+                              !isSortOverridden ? 'opacity-100 text-[var(--accent)]' : 'opacity-0'
+                            }`}
+                          />
+                          <span>跟随全局</span>
+                        </span>
+                        <span className="ml-auto shrink-0 text-[11px] text-[var(--fg-muted)]">
+                          {formatSortPolicyShortLabel(globalSortPolicy)}
+                        </span>
+                      </DropdownMenuItem>
+                      <DropdownMenuSeparator />
+                    </>
+                  )}
+                  {FOLDER_SORT_PRESETS.map((preset) => {
+                    const isActive =
+                      (!folderPath || isSortOverridden) &&
+                      activeSortPolicy.mode === preset.mode &&
+                      (preset.mode === 'manual' ||
+                        activeSortPolicy.direction === preset.direction);
+                    return (
+                      <DropdownMenuItem
+                        key={`${preset.mode}-${preset.direction}`}
+                        onSelect={() =>
+                          onChangeSortPolicy(folderPath, {
+                            mode: preset.mode,
+                            direction: preset.direction,
+                            foldersFirst:
+                              preset.mode === 'manual'
+                                ? false
+                                : (activeSortPolicy.foldersFirst ?? true),
+                          })
+                        }
+                      >
+                        <Check
+                          className={`h-3.5 w-3.5 shrink-0 ${
+                            isActive ? 'opacity-100 text-[var(--accent)]' : 'opacity-0'
+                          }`}
+                        />
+                        <span>{preset.label}</span>
+                      </DropdownMenuItem>
+                    );
+                  })}
+                  {activeSortPolicy.mode !== 'manual' && (
+                    <>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem
+                        onSelect={() =>
+                          onChangeSortPolicy(folderPath, {
+                            ...activeSortPolicy,
+                            foldersFirst: !(activeSortPolicy.foldersFirst !== false),
+                          })
+                        }
+                      >
+                        <Check
+                          className={`h-3.5 w-3.5 shrink-0 ${
+                            activeSortPolicy.foldersFirst !== false
+                              ? 'opacity-100 text-[var(--accent)]'
+                              : 'opacity-0'
+                          }`}
+                        />
+                        <span>文件夹置顶</span>
+                      </DropdownMenuItem>
+                    </>
+                  )}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
+
             {/* 在当前文件夹新建 */}
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
@@ -757,6 +943,47 @@ export const FolderBrowserView: React.FC<FolderBrowserViewProps> = ({
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
+
+            {/* 更多操作 */}
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  title="更多操作"
+                  aria-label="更多操作"
+                  className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--sidebar-icon)] outline-none transition-colors hover:bg-[var(--bg-hover)] data-[state=open]:bg-[var(--bg-hover)] focus-visible:ring-1 focus-visible:ring-[var(--accent)] cursor-pointer"
+                >
+                  <MoreHorizontal className="h-4 w-4" strokeWidth={1.75} />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent
+                align="end"
+                className="w-52"
+                onCloseAutoFocus={(e) => e.preventDefault()}
+              >
+                <DropdownMenuItem
+                  onSelect={(e) => {
+                    e.preventDefault();
+                    handleToggleShowContent();
+                  }}
+                  className="justify-between gap-3"
+                >
+                  <span>显示子文件夹内容</span>
+                  <span
+                    aria-hidden="true"
+                    className={`relative inline-flex h-[18px] w-8 shrink-0 items-center rounded-full transition-colors ${
+                      showContent ? 'bg-[var(--accent)]' : 'bg-[var(--bg-active)]'
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-3.5 w-3.5 rounded-full bg-white shadow-xs transition-transform ${
+                        showContent ? 'translate-x-[15px]' : 'translate-x-[2px]'
+                      }`}
+                    />
+                  </span>
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
           </div>
         </div>
       </header>
@@ -766,278 +993,321 @@ export const FolderBrowserView: React.FC<FolderBrowserViewProps> = ({
         ref={contentContainerRef}
         className="sedge-scroll min-h-0 flex-1 overflow-y-auto px-6 pt-[54px] pb-6"
       >
-        {items.length === 0 ? (
-          <div className="flex h-full min-h-[260px] flex-col items-center justify-center text-center">
-            <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--bg-hover)] text-[var(--fg-muted)]">
-              <FolderOpen className="h-6 w-6" />
-            </div>
-            <p className="text-sm font-medium text-[var(--fg-primary)]">
+        {!hasVisibleItems ? (
+          <div className="flex h-full min-h-[260px] flex-col items-center justify-center text-center select-none">
+            <img
+              src={resolvedAppColorScheme === 'dark' ? emptyFolderDarkImg : emptyFolderLightImg}
+              alt="空文件夹"
+              draggable={false}
+              className="pointer-events-none mb-4 h-auto w-36 object-contain"
+            />
+            <p className="text-sm text-[var(--fg-muted)]">
               {filterQuery.trim() ? '未找到匹配的项目' : '此文件夹暂无内容'}
             </p>
-            <p className="mt-1 text-xs text-[var(--fg-muted)]">
-              {filterQuery.trim()
-                ? '试试更换关键词，或清空筛选条件。'
-                : '可以直接在此文件夹内新建文档或子文件夹。'}
-            </p>
-            {!filterQuery.trim() && (
-              <div className="mt-4 flex flex-wrap justify-center gap-2">
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => onCreateDocument(folderPath, 'document')}
-                >
-                  <ContentKindIcon kind="document" className="h-4 w-4 text-[var(--sidebar-icon)]" />
-                  新建富文本文档
-                </Button>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => onCreateFolder(folderPath)}
-                >
-                  <FolderPlus className="h-4 w-4 text-[var(--sidebar-icon)]" />
-                  新建子文件夹
-                </Button>
-              </div>
-            )}
           </div>
-        ) : viewMode === 'grid' ? (
-          /* 1. 网格视图（默认）：3:4 比例文档卡片 */
-          <div className="grid grid-cols-[repeat(auto-fill,minmax(196px,1fr))] gap-5">
-            {items.map((item) => {
-              const isFolder = item.nodeType === 'folder';
-              const displayName = formatAutoUntitledDisplayName(item.name, item.relativePath);
-              const preview = previews[item.relativePath];
-              const childList = item.children ?? [];
+        ) : (
+          <div className="space-y-6">
+            {(() => {
+              const renderGroupHeader = (label: string, count: number) => (
+                <div className="mb-3 flex items-center gap-1.5 text-xs font-medium text-[var(--fg-muted)]">
+                  <span>
+                    {label}（{count}）
+                  </span>
+                </div>
+              );
 
-              if (isFolder) {
-                return (
-                  <button
-                    key={item.relativePath}
-                    type="button"
-                    onClick={() => onSelectFolder(item.relativePath)}
-                    className="group flex aspect-[3/4] w-full flex-col justify-between overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-4 text-left shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition-all hover:-translate-y-0.5 hover:border-[var(--border-strong,var(--border-default))] hover:shadow-md outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)] cursor-pointer"
-                  >
-                    <div className="min-h-0 flex-1 overflow-hidden">
-                      <div className="flex items-center gap-2">
-                        {renderNodeIcon(item)}
-                        <span className="min-w-0 flex-1 truncate text-[13.5px] font-semibold text-[var(--fg-primary)]">
-                          {displayName}
-                        </span>
-                      </div>
-                      <div className="mt-3 space-y-1.5">
-                        {childList.length === 0 ? (
-                          <p className="text-xs text-[var(--fg-muted)]">空文件夹</p>
-                        ) : (
-                          childList.slice(0, 6).map((child) => (
-                            <div
-                              key={child.relativePath}
-                              className="flex items-center gap-1.5 rounded-md bg-[var(--bg-app)]/70 px-2 py-1 text-xs text-[var(--fg-secondary)]"
-                            >
-                              {renderNodeIcon(child, 'h-3.5 w-3.5')}
-                              <span className="truncate">
-                                {formatAutoUntitledDisplayName(child.name, child.relativePath)}
+              const renderGridSection = (list: WorkspaceNode[]) => (
+                <div className="grid grid-cols-[repeat(auto-fill,minmax(196px,1fr))] gap-5">
+                  {list.map((item) => {
+                    const isFolder = item.nodeType === 'folder';
+                    const displayName = formatAutoUntitledDisplayName(item.name, item.relativePath);
+                    const preview = previews[item.relativePath];
+                    const childList = item.children ?? [];
+
+                    if (isFolder) {
+                      return (
+                        <button
+                          key={item.relativePath}
+                          type="button"
+                          onClick={() => onSelectFolder(item.relativePath)}
+                          className="group flex aspect-[3/4] w-full flex-col justify-between overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-4 text-left shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition-all hover:-translate-y-0.5 hover:border-[var(--border-strong,var(--border-default))] hover:shadow-md outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)] cursor-pointer"
+                        >
+                          <div className="min-h-0 flex-1 overflow-hidden">
+                            <div className="flex items-center gap-2">
+                              {renderNodeIcon(item)}
+                              <span className="min-w-0 flex-1 truncate text-[13.5px] font-semibold text-[var(--fg-primary)]">
+                                {displayName}
                               </span>
                             </div>
-                          ))
-                        )}
+                            <div className="mt-3 space-y-1.5">
+                              {childList.length === 0 ? (
+                                <p className="text-xs text-[var(--fg-muted)]">空文件夹</p>
+                              ) : (
+                                childList.slice(0, 6).map((child) => (
+                                  <div
+                                    key={child.relativePath}
+                                    className="flex items-center gap-1.5 rounded-md bg-[var(--bg-app)]/70 px-2 py-1 text-xs text-[var(--fg-secondary)]"
+                                  >
+                                    {renderNodeIcon(child, 'h-3.5 w-3.5')}
+                                    <span className="truncate">
+                                      {formatAutoUntitledDisplayName(child.name, child.relativePath)}
+                                    </span>
+                                  </div>
+                                ))
+                              )}
+                            </div>
+                          </div>
+                          <div className="mt-2 flex items-center justify-between gap-2 pt-2 text-[11px] text-[var(--fg-muted)]">
+                            <span>{childList.length} 项</span>
+                            <span className="truncate">{formatRelativeTime(item.updatedAtMs)}</span>
+                          </div>
+                        </button>
+                      );
+                    }
+
+                    return (
+                      <button
+                        key={item.relativePath}
+                        type="button"
+                        onClick={() => onOpenDocument(item)}
+                        className="group relative flex aspect-[3/4] w-full flex-col overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-left shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition-all hover:-translate-y-0.5 hover:border-[var(--border-strong,var(--border-default))] hover:shadow-md outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)] cursor-pointer"
+                      >
+                        <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden px-4 pt-4 pb-5">
+                          <div className="flex items-center gap-2">
+                            {renderNodeIcon(item)}
+                            <h3 className="min-w-0 flex-1 truncate text-[13.5px] font-semibold tracking-tight text-[var(--fg-primary)]">
+                              {displayName}
+                            </h3>
+                          </div>
+
+                          <div className="mt-3 min-h-0 flex-1 overflow-hidden">
+                            {renderDocumentPreviewBody(preview)}
+                          </div>
+
+                          <div
+                            aria-hidden="true"
+                            className="pointer-events-none absolute inset-x-0 bottom-0 h-12 bg-gradient-to-t from-[var(--bg-elevated)] via-[var(--bg-elevated)]/85 to-transparent"
+                          />
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              );
+
+              const renderMasonrySection = (list: WorkspaceNode[]) => {
+                const cols: Array<Array<{ item: WorkspaceNode; height: number }>> = Array.from(
+                  { length: masonryCols },
+                  () => []
+                );
+                const colHeights = new Array<number>(masonryCols).fill(0);
+
+                list.forEach((item, idx) => {
+                  const height = getMasonryCardHeight(idx);
+                  let minCol = 0;
+                  for (let c = 1; c < masonryCols; c++) {
+                    if (colHeights[c]! < colHeights[minCol]!) {
+                      minCol = c;
+                    }
+                  }
+                  cols[minCol]!.push({ item, height });
+                  colHeights[minCol] = colHeights[minCol]! + height + CARD_GAP;
+                });
+
+                return (
+                  <div
+                    className="grid items-start gap-5"
+                    style={{ gridTemplateColumns: `repeat(${masonryCols}, minmax(0, 1fr))` }}
+                  >
+                    {cols.map((colItems, colIdx) => (
+                      <div key={colIdx} className="flex min-w-0 flex-col gap-5">
+                        {colItems.map(({ item, height }) => {
+                          const isFolder = item.nodeType === 'folder';
+                          const displayName = formatAutoUntitledDisplayName(
+                            item.name,
+                            item.relativePath
+                          );
+                          const preview = previews[item.relativePath];
+                          const childList = item.children ?? [];
+
+                          if (isFolder) {
+                            return (
+                              <button
+                                key={item.relativePath}
+                                type="button"
+                                style={{ height: `${height}px` }}
+                                onClick={() => onSelectFolder(item.relativePath)}
+                                className="group flex w-full flex-col justify-between overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-4 text-left shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition-all hover:-translate-y-0.5 hover:border-[var(--border-strong,var(--border-default))] hover:shadow-md outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)] cursor-pointer"
+                              >
+                                <div className="min-h-0 flex-1 overflow-hidden">
+                                  <div className="flex items-center gap-2">
+                                    {renderNodeIcon(item)}
+                                    <span className="min-w-0 flex-1 truncate text-[13.5px] font-semibold text-[var(--fg-primary)]">
+                                      {displayName}
+                                    </span>
+                                  </div>
+                                  <div className="mt-3 space-y-1.5">
+                                    {childList.length === 0 ? (
+                                      <p className="text-xs text-[var(--fg-muted)]">空文件夹</p>
+                                    ) : (
+                                      childList.slice(0, 7).map((child) => (
+                                        <div
+                                          key={child.relativePath}
+                                          className="flex items-center gap-1.5 rounded-md bg-[var(--bg-app)]/70 px-2 py-1 text-xs text-[var(--fg-secondary)]"
+                                        >
+                                          {renderNodeIcon(child, 'h-3.5 w-3.5')}
+                                          <span className="truncate">
+                                            {formatAutoUntitledDisplayName(
+                                              child.name,
+                                              child.relativePath
+                                            )}
+                                          </span>
+                                        </div>
+                                      ))
+                                    )}
+                                  </div>
+                                </div>
+                                <div className="mt-2 flex items-center justify-between gap-2 pt-2 text-[11px] text-[var(--fg-muted)]">
+                                  <span>{childList.length} 项</span>
+                                  <span className="truncate">{formatRelativeTime(item.updatedAtMs)}</span>
+                                </div>
+                              </button>
+                            );
+                          }
+
+                          return (
+                            <button
+                              key={item.relativePath}
+                              type="button"
+                              style={{ height: `${height}px` }}
+                              onClick={() => onOpenDocument(item)}
+                              className="group relative flex w-full flex-col overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-left shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition-all hover:-translate-y-0.5 hover:border-[var(--border-strong,var(--border-default))] hover:shadow-md outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)] cursor-pointer"
+                            >
+                              <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden px-4 pt-4 pb-5">
+                                <div className="flex items-center gap-2">
+                                  {renderNodeIcon(item)}
+                                  <h3 className="min-w-0 flex-1 truncate text-[13.5px] font-semibold tracking-tight text-[var(--fg-primary)]">
+                                    {displayName}
+                                  </h3>
+                                </div>
+
+                                <div className="mt-3 min-h-0 flex-1 overflow-hidden">
+                                  {renderDocumentPreviewBody(preview)}
+                                </div>
+
+                                <div
+                                  aria-hidden="true"
+                                  className="pointer-events-none absolute inset-x-0 bottom-0 h-12 bg-gradient-to-t from-[var(--bg-elevated)] via-[var(--bg-elevated)]/85 to-transparent"
+                                />
+                              </div>
+                            </button>
+                          );
+                        })}
                       </div>
-                    </div>
-                    <div className="mt-2 flex items-center justify-between gap-2 pt-2 text-[11px] text-[var(--fg-muted)]">
-                      <span>{childList.length} 项</span>
-                      <span className="truncate">{formatRelativeTime(item.updatedAtMs)}</span>
-                    </div>
+                    ))}
+                  </div>
+                );
+              };
+
+              const renderSortColumnHeader = (
+                label: string,
+                mode: Exclude<TreeSortMode, 'manual'>,
+                align: 'left' | 'right' = 'left'
+              ) => {
+                const isActive = activeSortPolicy.mode === mode;
+                const Icon = activeSortPolicy.direction === 'desc' ? ArrowDown : ArrowUp;
+                return (
+                  <button
+                    type="button"
+                    onClick={() => handleToggleColumnSort(mode)}
+                    className={`inline-flex items-center gap-1 transition-colors hover:text-[var(--fg-primary)] cursor-pointer ${
+                      align === 'right' ? 'justify-end' : 'justify-start'
+                    } ${isActive ? 'text-[var(--fg-primary)]' : ''}`}
+                  >
+                    <span>{label}</span>
+                    {isActive && <Icon className="h-3 w-3 shrink-0 text-[var(--accent)]" />}
                   </button>
                 );
-              }
+              };
 
-              return (
-                <button
-                  key={item.relativePath}
-                  type="button"
-                  onClick={() => onOpenDocument(item)}
-                  className="group relative flex aspect-[3/4] w-full flex-col overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-left shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition-all hover:-translate-y-0.5 hover:border-[var(--border-strong,var(--border-default))] hover:shadow-md outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)] cursor-pointer"
-                >
-                  <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden px-4 pt-4 pb-5">
-                    <div className="flex items-center gap-2">
-                      {renderNodeIcon(item)}
-                      <h3 className="min-w-0 flex-1 truncate text-[13.5px] font-semibold tracking-tight text-[var(--fg-primary)]">
-                        {displayName}
-                      </h3>
-                    </div>
-
-                    <div className="mt-3 min-h-0 flex-1 overflow-hidden">
-                      {renderDocumentPreviewBody(preview)}
-                    </div>
-
-                    <div
-                      aria-hidden="true"
-                      className="pointer-events-none absolute inset-x-0 bottom-0 h-12 bg-gradient-to-t from-[var(--bg-elevated)] via-[var(--bg-elevated)]/85 to-transparent"
-                    />
+              const renderListSection = (list: WorkspaceNode[]) => (
+                <div className="overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]">
+                  <div className="grid grid-cols-[minmax(0,1fr)_96px_116px_116px] items-center gap-3 border-b border-[var(--border-subtle)] px-4 py-2 text-[11px] font-medium text-[var(--fg-muted)]">
+                    {renderSortColumnHeader('名称', 'name', 'left')}
+                    {renderSortColumnHeader('类型', 'kind', 'left')}
+                    {renderSortColumnHeader('创建时间', 'created', 'right')}
+                    {renderSortColumnHeader('最近修改', 'updated', 'right')}
                   </div>
-                </button>
-              );
-            })}
-          </div>
-        ) : viewMode === 'masonry' ? (
-          /* 2. 瀑布流视图：与网格完全一致的列数与卡片宽度，最短列优先分配 + 明显错落高度 */
-          (() => {
-            const cols: Array<Array<{ item: WorkspaceNode; height: number }>> = Array.from(
-              { length: masonryCols },
-              () => []
-            );
-            const colHeights = new Array<number>(masonryCols).fill(0);
-
-            items.forEach((item, idx) => {
-              const height = getMasonryCardHeight(idx);
-              let minCol = 0;
-              for (let c = 1; c < masonryCols; c++) {
-                if (colHeights[c]! < colHeights[minCol]!) {
-                  minCol = c;
-                }
-              }
-              cols[minCol]!.push({ item, height });
-              colHeights[minCol] = colHeights[minCol]! + height + CARD_GAP;
-            });
-
-            return (
-              <div
-                className="grid items-start gap-5"
-                style={{ gridTemplateColumns: `repeat(${masonryCols}, minmax(0, 1fr))` }}
-              >
-                {cols.map((colItems, colIdx) => (
-                  <div key={colIdx} className="flex min-w-0 flex-col gap-5">
-                    {colItems.map(({ item, height }) => {
+                  <div className="divide-y divide-[var(--border-subtle)]/70">
+                    {list.map((item) => {
                       const isFolder = item.nodeType === 'folder';
-                      const displayName = formatAutoUntitledDisplayName(
-                        item.name,
-                        item.relativePath
-                      );
-                      const preview = previews[item.relativePath];
-                      const childList = item.children ?? [];
-
-                      if (isFolder) {
-                        return (
-                          <button
-                            key={item.relativePath}
-                            type="button"
-                            style={{ height: `${height}px` }}
-                            onClick={() => onSelectFolder(item.relativePath)}
-                            className="group flex w-full flex-col justify-between overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-4 text-left shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition-all hover:-translate-y-0.5 hover:border-[var(--border-strong,var(--border-default))] hover:shadow-md outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)] cursor-pointer"
-                          >
-                            <div className="min-h-0 flex-1 overflow-hidden">
-                              <div className="flex items-center gap-2">
-                                {renderNodeIcon(item)}
-                                <span className="min-w-0 flex-1 truncate text-[13.5px] font-semibold text-[var(--fg-primary)]">
-                                  {displayName}
-                                </span>
-                              </div>
-                              <div className="mt-3 space-y-1.5">
-                                {childList.length === 0 ? (
-                                  <p className="text-xs text-[var(--fg-muted)]">空文件夹</p>
-                                ) : (
-                                  childList.slice(0, 7).map((child) => (
-                                    <div
-                                      key={child.relativePath}
-                                      className="flex items-center gap-1.5 rounded-md bg-[var(--bg-app)]/70 px-2 py-1 text-xs text-[var(--fg-secondary)]"
-                                    >
-                                      {renderNodeIcon(child, 'h-3.5 w-3.5')}
-                                      <span className="truncate">
-                                        {formatAutoUntitledDisplayName(
-                                          child.name,
-                                          child.relativePath
-                                        )}
-                                      </span>
-                                    </div>
-                                  ))
-                                )}
-                              </div>
-                            </div>
-                            <div className="mt-2 flex items-center justify-between gap-2 pt-2 text-[11px] text-[var(--fg-muted)]">
-                              <span>{childList.length} 项</span>
-                              <span className="truncate">{formatRelativeTime(item.updatedAtMs)}</span>
-                            </div>
-                          </button>
-                        );
-                      }
+                      const displayName = formatAutoUntitledDisplayName(item.name, item.relativePath);
+                      const kindLabel = isFolder
+                        ? '文件夹'
+                        : item.contentKind
+                          ? CONTENT_KIND_META[item.contentKind].shortLabel
+                          : '文档';
 
                       return (
                         <button
                           key={item.relativePath}
                           type="button"
-                          style={{ height: `${height}px` }}
-                          onClick={() => onOpenDocument(item)}
-                          className="group relative flex w-full flex-col overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-left shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition-all hover:-translate-y-0.5 hover:border-[var(--border-strong,var(--border-default))] hover:shadow-md outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)] cursor-pointer"
+                          onClick={() =>
+                            isFolder ? onSelectFolder(item.relativePath) : onOpenDocument(item)
+                          }
+                          className="grid w-full grid-cols-[minmax(0,1fr)_96px_116px_116px] items-center gap-3 px-4 py-2.5 text-left text-sm transition-colors hover:bg-[var(--bg-hover)] outline-none focus-visible:bg-[var(--bg-hover)] cursor-pointer"
                         >
-                          <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden px-4 pt-4 pb-5">
-                            <div className="flex items-center gap-2">
-                              {renderNodeIcon(item)}
-                              <h3 className="min-w-0 flex-1 truncate text-[13.5px] font-semibold tracking-tight text-[var(--fg-primary)]">
-                                {displayName}
-                              </h3>
-                            </div>
-
-                            <div className="mt-3 min-h-0 flex-1 overflow-hidden">
-                              {renderDocumentPreviewBody(preview)}
-                            </div>
-
-                            <div
-                              aria-hidden="true"
-                              className="pointer-events-none absolute inset-x-0 bottom-0 h-12 bg-gradient-to-t from-[var(--bg-elevated)] via-[var(--bg-elevated)]/85 to-transparent"
-                            />
-                          </div>
+                          <span className="flex min-w-0 items-center gap-2.5">
+                            {renderNodeIcon(item)}
+                            <span className="truncate font-medium text-[var(--fg-primary)]">
+                              {displayName}
+                            </span>
+                          </span>
+                          <span className="truncate text-xs text-[var(--fg-muted)]">{kindLabel}</span>
+                          <span className="truncate text-right text-xs tabular-nums text-[var(--fg-muted)]">
+                            {formatRelativeTime(item.createdAtMs)}
+                          </span>
+                          <span className="truncate text-right text-xs tabular-nums text-[var(--fg-muted)]">
+                            {formatRelativeTime(item.updatedAtMs)}
+                          </span>
                         </button>
                       );
                     })}
                   </div>
-                ))}
-              </div>
-            );
-          })()
-        ) : (
-          /* 3. 列表视图 */
-          <div className="overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]">
-            <div className="grid grid-cols-[minmax(0,1fr)_96px_116px_116px] items-center gap-3 border-b border-[var(--border-subtle)] px-4 py-2 text-[11px] font-medium text-[var(--fg-muted)]">
-              <span>名称</span>
-              <span>类型</span>
-              <span className="text-right">创建时间</span>
-              <span className="text-right">最近修改</span>
-            </div>
-            <div className="divide-y divide-[var(--border-subtle)]/70">
-              {items.map((item) => {
-                const isFolder = item.nodeType === 'folder';
-                const displayName = formatAutoUntitledDisplayName(item.name, item.relativePath);
-                const kindLabel = isFolder
-                  ? '文件夹'
-                  : item.contentKind
-                    ? CONTENT_KIND_META[item.contentKind].shortLabel
-                    : '文档';
+                </div>
+              );
 
-                return (
-                  <button
-                    key={item.relativePath}
-                    type="button"
-                    onClick={() =>
-                      isFolder ? onSelectFolder(item.relativePath) : onOpenDocument(item)
-                    }
-                    className="grid w-full grid-cols-[minmax(0,1fr)_96px_116px_116px] items-center gap-3 px-4 py-2.5 text-left text-sm transition-colors hover:bg-[var(--bg-hover)] outline-none focus-visible:bg-[var(--bg-hover)] cursor-pointer"
-                  >
-                    <span className="flex min-w-0 items-center gap-2.5">
-                      {renderNodeIcon(item)}
-                      <span className="truncate font-medium text-[var(--fg-primary)]">
-                        {displayName}
-                      </span>
-                    </span>
-                    <span className="truncate text-xs text-[var(--fg-muted)]">{kindLabel}</span>
-                    <span className="truncate text-right text-xs tabular-nums text-[var(--fg-muted)]">
-                      {formatRelativeTime(item.createdAtMs)}
-                    </span>
-                    <span className="truncate text-right text-xs tabular-nums text-[var(--fg-muted)]">
-                      {formatRelativeTime(item.updatedAtMs)}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
+              const renderSectionBody = (list: WorkspaceNode[]) => {
+                if (viewMode === 'grid') return renderGridSection(list);
+                if (viewMode === 'masonry') return renderMasonrySection(list);
+                return renderListSection(list);
+              };
+
+              if (!showContent) {
+                return renderSectionBody(subfolders);
+              }
+
+              if (shouldMixFoldersAndDocs) {
+                return renderSectionBody(items);
+              }
+
+              return (
+                <>
+                  {subfolders.length > 0 && (
+                    <section>
+                      {renderGroupHeader('子文件夹', subfolders.length)}
+                      {renderSectionBody(subfolders)}
+                    </section>
+                  )}
+                  {docs.length > 0 && (
+                    <section>
+                      {renderGroupHeader('内容', docs.length)}
+                      {renderSectionBody(docs)}
+                    </section>
+                  )}
+                </>
+              );
+            })()}
           </div>
         )}
       </div>

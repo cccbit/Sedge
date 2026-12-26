@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import {
+  ArrowUpDown,
   Check,
   CheckSquare,
   ChevronRight,
@@ -24,12 +25,22 @@ import {
 import {
   AUTO_UNTITLED_CHANGED_EVENT,
   formatAutoUntitledDisplayName,
+  formatSortPolicyLabel,
+  formatSortPolicyShortLabel,
   isAutoUntitledPath,
+  mergePairedDocumentEntries,
+  parseLegacyTreeSortMode,
+  resolveFolderSortPolicy,
+  sortPairedWorkspaceEntries,
 } from '@sedge/core';
 import {
   CONTENT_KIND_META,
   type ContentKind,
+  type TreeSortMode,
+  type TreeSortDirection,
+  type TreeSortPolicy,
   type WorkspaceNode,
+  type WorkspaceTreeSortConfig,
 } from '@sedge/shared-types';
 import { cn } from '../primitives/cn';
 import {
@@ -58,24 +69,64 @@ interface FlattenedRow {
   readonly expanded: boolean;
   /** 从根层级到直接父目录的祖先路径列表（长度等于 depth），用于精准渲染层级引导线 */
   readonly ancestorPaths: readonly string[];
+  /** 每个层级（0..depth）是否还有后续兄弟节点，用于精准决定垂直引导线是否向下延伸 */
+  readonly ancestorHasNext: readonly boolean[];
   /** 若该文档存在同名子目录，记录配对目录路径，使其同时支持展开子文档与点击打开自身 */
   readonly pairedFolderPath?: string;
+  /** 该节点下是否有可见子节点（展开时用于判断是否支持拖入子级首位） */
+  readonly hasChildren: boolean;
 }
 
 interface PointerDragState {
   readonly node: WorkspaceNode;
+  readonly pairedFolderPath?: string;
   readonly x: number;
   readonly y: number;
 }
 
+type DropTargetState =
+  | { readonly kind: 'root' }
+  | {
+      readonly kind: 'inside';
+      readonly targetRowPath: string;
+      readonly targetFolderPath: string;
+      readonly targetName: string;
+      readonly isPairedDoc: boolean;
+    }
+  | {
+      readonly kind: 'line';
+      readonly targetRowPath: string;
+      readonly targetFolderPath: string;
+      readonly position: 'before' | 'after';
+      readonly depth: number;
+      readonly overrideTargetFolderPath?: string;
+    };
+
 export type FileTreeSortMode = 'default' | 'name-asc' | 'name-desc' | 'updated-desc' | 'created-desc';
+
+const FOLDER_SORT_PRESETS: ReadonlyArray<{
+  readonly mode: TreeSortMode;
+  readonly direction: TreeSortDirection;
+  readonly label: string;
+}> = [
+  { mode: 'manual', direction: 'asc', label: '手动排序' },
+  { mode: 'name', direction: 'asc', label: '名称 (A → Z)' },
+  { mode: 'name', direction: 'desc', label: '名称 (Z → A)' },
+  { mode: 'updated', direction: 'desc', label: '最近修改' },
+  { mode: 'updated', direction: 'asc', label: '最早修改' },
+  { mode: 'created', direction: 'desc', label: '最新创建' },
+  { mode: 'created', direction: 'asc', label: '最早创建' },
+  { mode: 'kind', direction: 'asc', label: '按类型' },
+];
 
 export interface VirtualizedFileTreeProps {
   readonly nodes: WorkspaceNode[];
   readonly activePath: string | null;
   readonly expandedFolders: Set<string>;
   readonly documentIcons?: Record<string, string>;
+  /** 兼容旧版简单排序参数；优先使用 sortConfig */
   readonly sortMode?: FileTreeSortMode;
+  readonly sortConfig?: WorkspaceTreeSortConfig;
   /** 是否显示 VS Code 风格的层级连接引导线 */
   readonly showIndentGuides?: boolean;
   readonly batchMode?: boolean;
@@ -99,9 +150,22 @@ export interface VirtualizedFileTreeProps {
   ) => void;
   readonly onRenameNode: (node: WorkspaceNode, nextDisplayName: string) => void;
   readonly onMoveNode: (sourcePath: string, targetFolderPath: string) => void;
+  readonly onReorderNode?: (
+    sourcePath: string,
+    targetPath: string,
+    position: 'before' | 'after',
+    overrideTargetFolderPath?: string
+  ) => void;
+  readonly onChangeFolderSortOverride?: (
+    folderPath: string,
+    policy: TreeSortPolicy | null
+  ) => void;
   readonly onTrashNode: (node: WorkspaceNode) => void;
   readonly onRevealInExplorer?: (relativePath: string) => void;
   readonly onChangeIcon?: (relativePath: string, icon: string) => void;
+  /** 外部请求进入内联重命名状态的节点路径（如新建文件夹后直接编辑名称） */
+  readonly autoRenamePath?: string | null;
+  readonly onAutoRenameHandled?: () => void;
   readonly renderIconPicker?: (opts: {
     selectedIcon: string;
     onSelect: (icon: string) => void;
@@ -118,12 +182,39 @@ function getParentFolderPath(relativePath: string): string {
   return idx >= 0 ? relativePath.slice(0, idx) : '';
 }
 
-function isValidDropTarget(sourcePath: string, targetFolderPath: string): boolean {
+function isValidDropTarget(
+  sourcePath: string,
+  targetFolderPath: string,
+  sourcePairedFolderPath?: string
+): boolean {
   if (!sourcePath) return false;
   if (sourcePath === targetFolderPath) return false;
   if (targetFolderPath && targetFolderPath.startsWith(`${sourcePath}/`)) return false;
+  if (sourcePairedFolderPath) {
+    if (targetFolderPath === sourcePairedFolderPath) return false;
+    if (targetFolderPath && targetFolderPath.startsWith(`${sourcePairedFolderPath}/`)) return false;
+  }
   if (getParentFolderPath(sourcePath) === targetFolderPath) return false;
   return true;
+}
+
+function isDescendantOrSelfFolder(
+  sourcePath: string,
+  targetFolderPath: string,
+  sourcePairedFolderPath?: string
+): boolean {
+  if (!targetFolderPath) return false;
+  if (targetFolderPath === sourcePath || targetFolderPath.startsWith(`${sourcePath}/`)) {
+    return true;
+  }
+  if (
+    sourcePairedFolderPath &&
+    (targetFolderPath === sourcePairedFolderPath ||
+      targetFolderPath.startsWith(`${sourcePairedFolderPath}/`))
+  ) {
+    return true;
+  }
+  return false;
 }
 
 export function VirtualizedFileTree({
@@ -132,6 +223,7 @@ export function VirtualizedFileTree({
   expandedFolders,
   documentIcons,
   sortMode = 'default',
+  sortConfig,
   showIndentGuides = false,
   batchMode = false,
   selectedPaths,
@@ -151,9 +243,13 @@ export function VirtualizedFileTree({
   onImportIntoFolder,
   onRenameNode,
   onMoveNode,
+  onReorderNode,
+  onChangeFolderSortOverride,
   onTrashNode,
   onRevealInExplorer,
   onChangeIcon,
+  autoRenamePath = null,
+  onAutoRenameHandled,
   renderIconPicker,
 }: VirtualizedFileTreeProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -162,8 +258,18 @@ export function VirtualizedFileTree({
   const [renamingPath, setRenamingPath] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
   const [iconMenuPath, setIconMenuPath] = useState<string | null>(null);
-  const [dragOverPath, setDragOverPath] = useState<string | null>(null);
+  const [contextMenuPath, setContextMenuPath] = useState<string | null>(null);
+  const [hoveredPath, setHoveredPath] = useState<string | null>(null);
+  const [dropTarget, setDropTarget] = useState<DropTargetState | null>(null);
   const [draggingState, setDraggingState] = useState<PointerDragState | null>(null);
+
+  const effectiveSortConfig = useMemo<WorkspaceTreeSortConfig>(() => {
+    if (sortConfig) return sortConfig;
+    const legacy = parseLegacyTreeSortMode(sortMode);
+    return {
+      defaultPolicy: legacy ?? { mode: 'name', direction: 'asc', foldersFirst: true },
+    };
+  }, [sortConfig, sortMode]);
 
   const applyNodeIcon = (relativePath: string, nextIcon: string) => {
     const trimmed = nextIcon.trim();
@@ -181,6 +287,7 @@ export function VirtualizedFileTree({
 
   const pressSessionRef = useRef<{
     node: WorkspaceNode;
+    pairedFolderPath?: string;
     startX: number;
     startY: number;
     pointerId: number;
@@ -188,80 +295,87 @@ export function VirtualizedFileTree({
     longPressTimer: number | null;
     hoverExpandTimer: number | null;
     hoverExpandPath: string | null;
-    currentTarget: string | null;
+    currentTarget: DropTargetState | null;
   } | null>(null);
 
   const callbacksRef = useRef({
     expandedFolders,
     onToggleFolder,
     onMoveNode,
+    onReorderNode,
   });
   callbacksRef.current = {
     expandedFolders,
     onToggleFolder,
     onMoveNode,
+    onReorderNode,
   };
 
   const flatRows = useMemo<FlattenedRow[]>(() => {
     const out: FlattenedRow[] = [];
-    const sortList = (list: WorkspaceNode[]): WorkspaceNode[] => {
-      if (sortMode === 'default') return list;
-      const copy = [...list];
-      copy.sort((a, b) => {
-        // 文件夹始终排在文档前面
-        if (a.nodeType !== b.nodeType) {
-          return a.nodeType === 'folder' ? -1 : 1;
-        }
-        switch (sortMode) {
-          case 'name-asc':
-            return a.name.localeCompare(b.name, 'zh-CN');
-          case 'name-desc':
-            return b.name.localeCompare(a.name, 'zh-CN');
-          case 'updated-desc':
-            return (b.updatedAtMs ?? 0) - (a.updatedAtMs ?? 0);
-          case 'created-desc':
-            return (b.createdAtMs ?? 0) - (a.createdAtMs ?? 0);
-          default:
-            return 0;
-        }
-      });
-      return copy;
-    };
-    const walk = (list: WorkspaceNode[], depth: number, ancestorPaths: readonly string[]) => {
-      // 同级内若存在「文档 X」与同名「文件夹 X」，将二者合并渲染为可展开的文档节点，
+    const walk = (
+      list: WorkspaceNode[],
+      folderPath: string,
+      depth: number,
+      ancestorPaths: readonly string[],
+      ancestorHasNext: readonly boolean[]
+    ) => {
+      // 同级内若存在「文档 X」与同名「文件夹 X」，将二者合并渲染为可展开的母文档节点，
       // 既无需移动原文档（零断链风险），又避免目录树出现两个重复同名节点。
-      const folderByName = new Map<string, WorkspaceNode>();
-      const docNames = new Set<string>();
-      for (const n of list) {
-        if (n.nodeType === 'folder') folderByName.set(n.name, n);
-        else docNames.add(n.name);
-      }
-      for (const node of sortList(list)) {
-        if (node.nodeType === 'folder' && docNames.has(node.name)) {
-          continue;
-        }
-        const pairedFolder =
-          node.nodeType === 'document' ? folderByName.get(node.name) : undefined;
+      const pairedEntries = mergePairedDocumentEntries(list);
+      const sortedEntries = sortPairedWorkspaceEntries(
+        pairedEntries,
+        folderPath,
+        effectiveSortConfig
+      );
+      sortedEntries.forEach(({ node, pairedFolder }, idx) => {
+        const hasNext = idx < sortedEntries.length - 1;
+        const nextAncestorHasNext = [...ancestorHasNext, hasNext];
         const expandKey =
           node.nodeType === 'folder' ? node.relativePath : pairedFolder?.relativePath;
+        const childrenToWalk =
+          node.nodeType === 'folder' ? node.children : pairedFolder?.children;
+        const hasChildren = Boolean(childrenToWalk && childrenToWalk.length > 0);
         const isExpanded = Boolean(expandKey && expandedFolders.has(expandKey));
         out.push({
           node,
           depth,
           expanded: isExpanded,
           ancestorPaths,
+          ancestorHasNext: nextAncestorHasNext,
           pairedFolderPath: pairedFolder?.relativePath,
+          hasChildren,
         });
-        const childrenToWalk =
-          node.nodeType === 'folder' ? node.children : pairedFolder?.children;
         if (isExpanded && expandKey && childrenToWalk && childrenToWalk.length > 0) {
-          walk(childrenToWalk, depth + 1, [...ancestorPaths, expandKey]);
+          walk(childrenToWalk, expandKey, depth + 1, [...ancestorPaths, expandKey], nextAncestorHasNext);
         }
-      }
+      });
     };
-    walk(nodes, 0, []);
+    walk(nodes, '', 0, [], []);
     return out;
-  }, [nodes, expandedFolders, sortMode]);
+  }, [nodes, expandedFolders, effectiveSortConfig]);
+
+  const resolveGuideScope = (targetPath: string | null): string | null => {
+    if (!showIndentGuides || !targetPath) return null;
+    const targetRow = flatRows.find((r) => r.node.relativePath === targetPath);
+    if (!targetRow) return null;
+    if (targetRow.expanded) {
+      if (targetRow.node.nodeType === 'folder') return targetRow.node.relativePath;
+      if (targetRow.pairedFolderPath) return targetRow.pairedFolderPath;
+    }
+    return targetRow.ancestorPaths.length > 0
+      ? targetRow.ancestorPaths[targetRow.ancestorPaths.length - 1] ?? null
+      : null;
+  };
+
+  const activeGuideScope = useMemo(
+    () => resolveGuideScope(activePath),
+    [showIndentGuides, activePath, flatRows]
+  );
+  const hoveredGuideScope = useMemo(
+    () => resolveGuideScope(hoveredPath),
+    [showIndentGuides, hoveredPath, flatRows]
+  );
 
   const [rowHeight, setRowHeight] = useState<number>(() => {
     if (typeof window === 'undefined') return 32;
@@ -300,6 +414,19 @@ export function VirtualizedFileTree({
     rowVirtualizer.measure();
   }, [rowHeight, rowVirtualizer]);
 
+  useEffect(() => {
+    if (!autoRenamePath) return;
+    const idx = flatRows.findIndex((r) => r.node.relativePath === autoRenamePath);
+    if (idx === -1) return;
+    const targetRow = flatRows[idx]!;
+    rowVirtualizer.scrollToIndex(idx, { align: 'auto' });
+    setRenamingPath(targetRow.node.relativePath);
+    setRenameDraft(
+      formatAutoUntitledDisplayName(targetRow.node.name, targetRow.node.relativePath)
+    );
+    onAutoRenameHandled?.();
+  }, [autoRenamePath, flatRows, onAutoRenameHandled, rowVirtualizer]);
+
   const [, setAutoUntitledTick] = useState(0);
   useEffect(() => {
     const onAutoUntitledChange = () => setAutoUntitledTick((v) => v + 1);
@@ -330,7 +457,12 @@ export function VirtualizedFileTree({
       }
     };
 
-    const resolveDropTargetAtPoint = (clientX: number, clientY: number, sourcePath: string): string | null => {
+    const resolveDropTargetAtPoint = (
+      clientX: number,
+      clientY: number,
+      sourcePath: string,
+      sourcePairedFolderPath?: string
+    ): DropTargetState | null => {
       const container = scrollRef.current;
       if (!container) return null;
       const rect = container.getBoundingClientRect();
@@ -355,20 +487,101 @@ export function VirtualizedFileTree({
         const rowEl = (el as HTMLElement).closest?.('[data-tree-node-path]') as HTMLElement | null;
         if (!rowEl) continue;
         const rowPath = rowEl.dataset.treeNodePath ?? '';
-        const rowType = rowEl.dataset.treeNodeType ?? 'file';
+        const rowType = rowEl.dataset.treeNodeType ?? 'document';
+        const rowPairedFolder = rowEl.dataset.treePairedFolder ?? '';
+        const rowExpanded = rowEl.dataset.treeExpanded === 'true';
+        const rowHasChildren = rowEl.dataset.treeHasChildren === 'true';
+        const rowDepth = Number.parseInt(rowEl.dataset.treeDepth ?? '0', 10) || 0;
+        const rowName = rowEl.dataset.treeNodeName ?? rowPath.split('/').pop() ?? rowPath;
         if (!rowPath) continue;
-        if (rowType === 'folder') {
-          if (rowPath === sourcePath || rowPath.startsWith(`${sourcePath}/`)) {
+
+        // 拖在自身上时取消落点
+        if (rowPath === sourcePath) {
+          return null;
+        }
+
+        const rowRect = rowEl.getBoundingClientRect();
+        const ratio =
+          rowRect.height > 0 ? Math.max(0, Math.min(1, (clientY - rowRect.top) / rowRect.height)) : 0.5;
+        const rowParent = getParentFolderPath(rowPath);
+
+        // 决策 2-B：文件夹与已有子文档的母文档支持三区落点（上 25% / 中 50% / 下 25%）；
+        // 普通文档仅分上下 50% 排序线（防误触）
+        const isContainer = rowType === 'folder' || Boolean(rowPairedFolder);
+        const containerFolderPath = rowType === 'folder' ? rowPath : rowPairedFolder;
+
+        if (isContainer) {
+          if (ratio < 0.25) {
+            if (isDescendantOrSelfFolder(sourcePath, rowParent, sourcePairedFolderPath)) {
+              return null;
+            }
+            return {
+              kind: 'line',
+              targetRowPath: rowPath,
+              targetFolderPath: rowParent,
+              position: 'before',
+              depth: rowDepth,
+            };
+          }
+          if (ratio > 0.75) {
+            if (rowExpanded && rowHasChildren) {
+              if (
+                isDescendantOrSelfFolder(sourcePath, containerFolderPath, sourcePairedFolderPath)
+              ) {
+                return null;
+              }
+              return {
+                kind: 'line',
+                targetRowPath: rowPath,
+                targetFolderPath: containerFolderPath,
+                position: 'after',
+                depth: rowDepth + 1,
+                overrideTargetFolderPath: containerFolderPath,
+              };
+            }
+            if (isDescendantOrSelfFolder(sourcePath, rowParent, sourcePairedFolderPath)) {
+              return null;
+            }
+            return {
+              kind: 'line',
+              targetRowPath: rowPath,
+              targetFolderPath: rowParent,
+              position: 'after',
+              depth: rowDepth,
+            };
+          }
+          // 中间 50%：移入文件夹或成为母文档子文档
+          if (
+            !isValidDropTarget(sourcePath, containerFolderPath, sourcePairedFolderPath)
+          ) {
             return null;
           }
-          return rowPath;
+          return {
+            kind: 'inside',
+            targetRowPath: rowPath,
+            targetFolderPath: containerFolderPath,
+            targetName: rowName,
+            isPairedDoc: rowType !== 'folder' && Boolean(rowPairedFolder),
+          };
         }
-        // 拖到某个文档上时，默认落入该文档所在的目录（顶层文档则为根目录）
-        const parent = getParentFolderPath(rowPath);
-        return parent || '__root__';
+
+        // 普通文档：上下 50% 排序指示线
+        if (isDescendantOrSelfFolder(sourcePath, rowParent, sourcePairedFolderPath)) {
+          return null;
+        }
+        return {
+          kind: 'line',
+          targetRowPath: rowPath,
+          targetFolderPath: rowParent,
+          position: ratio < 0.5 ? 'before' : 'after',
+          depth: rowDepth,
+        };
       }
 
-      return '__root__';
+      if (isValidDropTarget(sourcePath, '', sourcePairedFolderPath)) {
+        return { kind: 'root' };
+      }
+      return null;
     };
 
     const finishSession = (shouldDrop: boolean) => {
@@ -377,6 +590,7 @@ export function VirtualizedFileTree({
       clearSessionTimers();
       const wasActivated = s.activated;
       const sourcePath = s.node.relativePath;
+      const sourcePaired = s.pairedFolderPath;
       const target = s.currentTarget;
       pressSessionRef.current = null;
 
@@ -390,12 +604,28 @@ export function VirtualizedFileTree({
       }
 
       setDraggingState(null);
-      setDragOverPath(null);
+      setDropTarget(null);
 
-      if (shouldDrop && wasActivated && target !== null) {
-        const targetFolder = target === '__root__' ? '' : target;
-        if (isValidDropTarget(sourcePath, targetFolder)) {
-          callbacksRef.current.onMoveNode(sourcePath, targetFolder);
+      if (!shouldDrop || !wasActivated || !target) return;
+
+      if (target.kind === 'root') {
+        if (isValidDropTarget(sourcePath, '', sourcePaired)) {
+          callbacksRef.current.onMoveNode(sourcePath, '');
+        }
+      } else if (target.kind === 'inside') {
+        if (isValidDropTarget(sourcePath, target.targetFolderPath, sourcePaired)) {
+          callbacksRef.current.onMoveNode(sourcePath, target.targetFolderPath);
+        }
+      } else if (target.kind === 'line') {
+        if (callbacksRef.current.onReorderNode) {
+          callbacksRef.current.onReorderNode(
+            sourcePath,
+            target.targetRowPath,
+            target.position,
+            target.overrideTargetFolderPath
+          );
+        } else if (isValidDropTarget(sourcePath, target.targetFolderPath, sourcePaired)) {
+          callbacksRef.current.onMoveNode(sourcePath, target.targetFolderPath);
         }
       }
     };
@@ -422,24 +652,32 @@ export function VirtualizedFileTree({
         }
       }
 
-      const nextTarget = resolveDropTargetAtPoint(e.clientX, e.clientY, s.node.relativePath);
+      const nextTarget = resolveDropTargetAtPoint(
+        e.clientX,
+        e.clientY,
+        s.node.relativePath,
+        s.pairedFolderPath
+      );
       s.currentTarget = nextTarget;
-      setDraggingState({ node: s.node, x: e.clientX, y: e.clientY });
-      setDragOverPath(nextTarget);
+      setDraggingState({
+        node: s.node,
+        pairedFolderPath: s.pairedFolderPath,
+        x: e.clientX,
+        y: e.clientY,
+      });
+      setDropTarget(nextTarget);
 
-      // 悬停在未展开文件夹上 500ms 自动展开，方便拖入深层目录
-      if (
-        nextTarget &&
-        nextTarget !== '__root__' &&
-        !callbacksRef.current.expandedFolders.has(nextTarget)
-      ) {
-        if (s.hoverExpandPath !== nextTarget) {
+      // 悬停在未展开的文件夹或母文档的中间热区 500ms 自动展开，方便拖入深层目录
+      const expandCandidate =
+        nextTarget?.kind === 'inside' ? nextTarget.targetFolderPath : null;
+      if (expandCandidate && !callbacksRef.current.expandedFolders.has(expandCandidate)) {
+        if (s.hoverExpandPath !== expandCandidate) {
           if (s.hoverExpandTimer !== null) {
             window.clearTimeout(s.hoverExpandTimer);
           }
-          s.hoverExpandPath = nextTarget;
+          s.hoverExpandPath = expandCandidate;
           s.hoverExpandTimer = window.setTimeout(() => {
-            callbacksRef.current.onToggleFolder(nextTarget);
+            callbacksRef.current.onToggleFolder(expandCandidate);
           }, 500);
         }
       } else {
@@ -474,7 +712,11 @@ export function VirtualizedFileTree({
     };
   }, []);
 
-  const handleRowPointerDown = (e: React.PointerEvent<HTMLDivElement>, node: WorkspaceNode) => {
+  const handleRowPointerDown = (
+    e: React.PointerEvent<HTMLDivElement>,
+    node: WorkspaceNode,
+    pairedFolderPath?: string
+  ) => {
     if (e.button !== 0 || renamingPath === node.relativePath) return;
     const targetEl = e.target as HTMLElement | null;
     if (targetEl?.closest('button, input, [role="menu"]')) return;
@@ -488,11 +730,17 @@ export function VirtualizedFileTree({
       s.longPressTimer = null;
       document.body.style.userSelect = 'none';
       document.body.style.cursor = 'grabbing';
-      setDraggingState({ node: s.node, x: startX, y: startY });
+      setDraggingState({
+        node: s.node,
+        pairedFolderPath: s.pairedFolderPath,
+        x: startX,
+        y: startY,
+      });
     }, LONG_PRESS_MS);
 
     pressSessionRef.current = {
       node,
+      pairedFolderPath,
       startX,
       startY,
       pointerId: e.pointerId,
@@ -597,13 +845,130 @@ export function VirtualizedFileTree({
   };
 
   const dragTargetHint = useMemo(() => {
-    if (!draggingState || !dragOverPath) return null;
-    const targetFolder = dragOverPath === '__root__' ? '' : dragOverPath;
-    if (!isValidDropTarget(draggingState.node.relativePath, targetFolder)) return null;
-    if (!targetFolder) return '移至根目录';
-    const folderName = targetFolder.split('/').pop() ?? targetFolder;
-    return `移至「${folderName}」`;
-  }, [draggingState, dragOverPath]);
+    if (!draggingState || !dropTarget) return null;
+    if (dropTarget.kind === 'root') return '移至根目录';
+    if (dropTarget.kind === 'inside') {
+      return dropTarget.isPairedDoc
+        ? `成为「${dropTarget.targetName}」的子文档`
+        : `移至「${dropTarget.targetName}」`;
+    }
+    if (dropTarget.kind === 'line') {
+      const srcParent = getParentFolderPath(draggingState.node.relativePath);
+      if (srcParent === dropTarget.targetFolderPath) {
+        return '调整顺序';
+      }
+      if (!dropTarget.targetFolderPath) return '移至根目录并排序';
+      const folderName =
+        dropTarget.targetFolderPath.split('/').pop() ?? dropTarget.targetFolderPath;
+      return `移至「${folderName}」并排序`;
+    }
+    return null;
+  }, [draggingState, dropTarget]);
+
+  const renderFolderSortSubMenu = (
+    containerFolderPath: string,
+    kind: 'context' | 'dropdown'
+  ) => {
+    if (!onChangeFolderSortOverride) return null;
+    const { policy, isOverridden } = resolveFolderSortPolicy(
+      effectiveSortConfig,
+      containerFolderPath
+    );
+    const globalPolicy = resolveFolderSortPolicy(effectiveSortConfig, '').policy;
+    const Sub = kind === 'context' ? ContextMenuSub : DropdownMenuSub;
+    const SubTrigger = kind === 'context' ? ContextMenuSubTrigger : DropdownMenuSubTrigger;
+    const SubContent = kind === 'context' ? ContextMenuSubContent : DropdownMenuSubContent;
+    const Item = kind === 'context' ? ContextMenuItem : DropdownMenuItem;
+    const Separator = kind === 'context' ? ContextMenuSeparator : DropdownMenuSeparator;
+
+    return (
+      <Sub>
+        <SubTrigger>
+          <ArrowUpDown className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+          <span className="flex-1">排序方式</span>
+          {isOverridden && (
+            <span
+              title={`已独立设置：${formatSortPolicyLabel(policy)}`}
+              className="mr-1 h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--accent)]"
+            />
+          )}
+          <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--fg-muted)]" />
+        </SubTrigger>
+        <SubContent className="min-w-[204px] w-auto">
+          <Item
+            onSelect={() => onChangeFolderSortOverride(containerFolderPath, null)}
+            className="gap-3"
+          >
+            <span className="flex shrink-0 items-center gap-2">
+              <Check
+                className={cn(
+                  'h-3.5 w-3.5 shrink-0',
+                  !isOverridden ? 'opacity-100 text-[var(--accent)]' : 'opacity-0'
+                )}
+              />
+              <span>跟随全局</span>
+            </span>
+            <span className="ml-auto shrink-0 text-[11px] text-[var(--fg-muted)]">
+              {formatSortPolicyShortLabel(globalPolicy)}
+            </span>
+          </Item>
+          <Separator />
+          {FOLDER_SORT_PRESETS.map((preset) => {
+            const active =
+              isOverridden &&
+              policy.mode === preset.mode &&
+              (preset.mode === 'manual' || policy.direction === preset.direction);
+            return (
+              <Item
+                key={`${preset.mode}-${preset.direction}`}
+                onSelect={() =>
+                  onChangeFolderSortOverride(containerFolderPath, {
+                    mode: preset.mode,
+                    direction: preset.direction,
+                    foldersFirst:
+                      preset.mode === 'manual'
+                        ? false
+                        : (policy.foldersFirst ?? true),
+                  })
+                }
+              >
+                <Check
+                  className={cn(
+                    'h-3.5 w-3.5 shrink-0',
+                    active ? 'opacity-100 text-[var(--accent)]' : 'opacity-0'
+                  )}
+                />
+                <span>{preset.label}</span>
+              </Item>
+            );
+          })}
+          {policy.mode !== 'manual' && (
+            <>
+              <Separator />
+              <Item
+                onSelect={() =>
+                  onChangeFolderSortOverride(containerFolderPath, {
+                    ...policy,
+                    foldersFirst: !(policy.foldersFirst !== false),
+                  })
+                }
+              >
+                <Check
+                  className={cn(
+                    'h-3.5 w-3.5 shrink-0',
+                    policy.foldersFirst !== false
+                      ? 'opacity-100 text-[var(--accent)]'
+                      : 'opacity-0'
+                  )}
+                />
+                <span>文件夹置顶</span>
+              </Item>
+            </>
+          )}
+        </SubContent>
+      </Sub>
+    );
+  };
 
   return (
     <ContextMenu>
@@ -670,9 +1035,10 @@ export function VirtualizedFileTree({
               onTrashNode(currentRow.node);
             }
           }}
+          onMouseLeave={() => setHoveredPath(null)}
           className={cn(
             'sedge-scroll sedge-sidebar-tree-mask flex-1 overflow-y-auto px-2 pt-1.5 pb-20 outline-none',
-            dragOverPath === '__root__' && 'bg-[var(--accent-soft)]/50'
+            dropTarget?.kind === 'root' && 'bg-[var(--accent-soft)]/50'
           )}
         >
           <div
@@ -684,14 +1050,28 @@ export function VirtualizedFileTree({
           >
             {rowVirtualizer.getVirtualItems().map((virtualRow) => {
               const row = flatRows[virtualRow.index]!;
-              const { node, depth, expanded, ancestorPaths, pairedFolderPath } = row;
-              const nextRow = flatRows[virtualRow.index + 1];
+              const {
+                node,
+                depth,
+                expanded,
+                ancestorPaths,
+                ancestorHasNext,
+                pairedFolderPath,
+                hasChildren,
+              } = row;
               const isActive = activePath === node.relativePath;
+              const isContextTarget = contextMenuPath === node.relativePath;
               const isRenaming = renamingPath === node.relativePath;
               const isFolder = node.nodeType === 'folder';
               const hasExpandToggle = isFolder || Boolean(pairedFolderPath);
               const expandTargetPath = isFolder ? node.relativePath : pairedFolderPath;
               const isDraggingSelf = draggingState?.node.relativePath === node.relativePath;
+              const isInsideDropTarget =
+                dropTarget?.kind === 'inside' && dropTarget.targetRowPath === node.relativePath;
+              const lineDropTarget =
+                dropTarget?.kind === 'line' && dropTarget.targetRowPath === node.relativePath
+                  ? dropTarget
+                  : null;
               const targetFolderForNew = isFolder
                 ? node.relativePath
                 : node.relativePath.includes('/')
@@ -701,6 +1081,7 @@ export function VirtualizedFileTree({
               return (
                 <div
                   key={node.relativePath}
+                  onMouseEnter={() => setHoveredPath(node.relativePath)}
                   style={{
                     position: 'absolute',
                     top: 0,
@@ -715,23 +1096,74 @@ export function VirtualizedFileTree({
                       aria-hidden="true"
                       className="pointer-events-none absolute inset-0 z-10"
                     >
-                      {ancestorPaths.map((_, level) => {
-                        const continuesBelow = Boolean(nextRow && nextRow.depth > level);
+                      {ancestorPaths.map((ancestorPath, level) => {
+                        const isDirectParent = level === depth - 1;
+                        const continuesBelow = Boolean(ancestorHasNext[level + 1]);
+                        const isHighlighted =
+                          ancestorPath === activeGuideScope ||
+                          ancestorPath === hoveredGuideScope;
+
+                        if (!isDirectParent) {
+                          if (!continuesBelow) return null;
+                          return (
+                            <span
+                              key={level}
+                              style={{
+                                left: `${16 + level * 14}px`,
+                                top: 0,
+                                bottom: 0,
+                                backgroundColor: isHighlighted
+                                  ? 'var(--tree-guide-active-color)'
+                                  : 'var(--tree-guide-color)',
+                              }}
+                              className="absolute w-px transition-colors duration-150"
+                            />
+                          );
+                        }
+
+                        const midY = Math.round(Math.max(28, virtualRow.size - 2) / 2);
+                        const radius = Math.min(7, midY - 2);
+                        const branchPath = continuesBelow
+                          ? `M 0.5 0 L 0.5 ${virtualRow.size}`
+                          : `M 0.5 0 L 0.5 ${midY - radius} Q 0.5 ${midY} ${0.5 + radius} ${midY} L 7.5 ${midY}`;
+
                         return (
-                          <span
+                          <svg
                             key={level}
-                            style={{
-                              left: `${16 + level * 14}px`,
-                              top: 0,
-                              bottom: continuesBelow ? 0 : 4,
-                            }}
-                            className="absolute w-px bg-[var(--tree-guide-color)]"
-                          />
+                            width="8"
+                            height={virtualRow.size}
+                            viewBox={`0 0 8 ${virtualRow.size}`}
+                            fill="none"
+                            style={{ left: `${16 + level * 14}px`, top: 0 }}
+                            className="absolute"
+                          >
+                            <path
+                              d={branchPath}
+                              stroke={
+                                isHighlighted
+                                  ? 'var(--tree-guide-active-color)'
+                                  : 'var(--tree-guide-color)'
+                              }
+                              strokeWidth="1"
+                              strokeLinecap="round"
+                              className="transition-[stroke] duration-150"
+                            />
+                          </svg>
                         );
                       })}
                     </div>
                   )}
-                  <ContextMenu>
+                  <ContextMenu
+                    onOpenChange={(open) => {
+                      setContextMenuPath((prev) =>
+                        open
+                          ? node.relativePath
+                          : prev === node.relativePath
+                            ? null
+                            : prev
+                      );
+                    }}
+                  >
                     <ContextMenuTrigger asChild>
                       <div
                         role="treeitem"
@@ -740,9 +1172,14 @@ export function VirtualizedFileTree({
                         aria-expanded={hasExpandToggle ? expanded : undefined}
                         data-tree-node-path={node.relativePath}
                         data-tree-node-type={node.nodeType}
+                        data-tree-paired-folder={pairedFolderPath ?? ''}
+                        data-tree-expanded={expanded ? 'true' : 'false'}
+                        data-tree-has-children={hasChildren ? 'true' : 'false'}
+                        data-tree-depth={depth}
+                        data-tree-node-name={formatAutoUntitledDisplayName(node.name, node.relativePath)}
                         onPointerDown={(e) => {
                           if (batchMode) return;
-                          handleRowPointerDown(e, node);
+                          handleRowPointerDown(e, node, pairedFolderPath);
                         }}
                         onMouseDown={(e) => {
                           if (e.button === 1) {
@@ -788,18 +1225,35 @@ export function VirtualizedFileTree({
                         }}
                         style={{ paddingLeft: `${8 + depth * 14}px`, height: `${Math.max(28, rowHeight - 2)}px` }}
                         className={cn(
-                          'group flex cursor-pointer items-center gap-1.5 rounded-md pr-2 text-sm transition-colors duration-75 select-none',
+                          'group relative flex cursor-pointer items-center gap-1.5 rounded-md pr-2 text-sm transition-colors duration-75 select-none',
                           batchMode && selectedPaths?.has(node.relativePath)
                             ? 'bg-[var(--accent-soft)] font-medium text-[var(--fg-primary)]'
                             : isActive
-                              ? 'bg-[var(--bg-active)] font-medium text-[var(--fg-primary)]'
-                              : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] has-[[data-state=open]]:bg-[var(--bg-hover)] has-[[data-state=open]]:text-[var(--fg-primary)]',
+                              ? 'bg-[var(--bg-active)] font-medium text-[var(--fg-primary)] has-[[data-state=open]]:ring-1 has-[[data-state=open]]:ring-inset has-[[data-state=open]]:ring-[var(--border-strong)]'
+                              : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] has-[[data-state=open]]:bg-[var(--bg-hover)] has-[[data-state=open]]:text-[var(--fg-primary)] has-[[data-state=open]]:ring-1 has-[[data-state=open]]:ring-inset has-[[data-state=open]]:ring-[var(--border-strong)]',
+                          isContextTarget &&
+                            (isActive
+                              ? 'ring-1 ring-inset ring-[var(--border-strong)]'
+                              : 'bg-[var(--bg-hover)] text-[var(--fg-primary)] ring-1 ring-inset ring-[var(--border-strong)]'),
                           isDraggingSelf && 'opacity-45',
-                          dragOverPath === node.relativePath &&
-                            isFolder &&
-                            'ring-1 ring-[var(--accent)] bg-[var(--accent-soft)]'
+                          isInsideDropTarget && 'ring-1 ring-[var(--accent)] bg-[var(--accent-soft)]'
                         )}
                       >
+                        {lineDropTarget && (
+                          <div
+                            aria-hidden="true"
+                            style={{
+                              left: `${10 + lineDropTarget.depth * 14}px`,
+                              right: '6px',
+                            }}
+                            className={cn(
+                              'pointer-events-none absolute z-30 h-[2px] rounded-full bg-[var(--accent)]',
+                              lineDropTarget.position === 'before' ? '-top-[1px]' : '-bottom-[1px]'
+                            )}
+                          >
+                            <span className="absolute -left-1 -top-[2px] h-1.5 w-1.5 rounded-full bg-[var(--accent)]" />
+                          </div>
+                        )}
                         {batchMode && (
                           <span
                             className={cn(
@@ -906,6 +1360,16 @@ export function VirtualizedFileTree({
 
                         {isRenaming ? (
                           <input
+                            ref={(el) => {
+                              if (el && document.activeElement !== el) {
+                                requestAnimationFrame(() => {
+                                  if (document.body.contains(el) && document.activeElement !== el) {
+                                    el.focus();
+                                    el.select();
+                                  }
+                                });
+                              }
+                            }}
                             autoFocus
                             onFocus={(e) => e.currentTarget.select()}
                             value={renameDraft}
@@ -915,8 +1379,9 @@ export function VirtualizedFileTree({
                               if (e.key === 'Enter') commitRename(node);
                               if (e.key === 'Escape') setRenamingPath(null);
                             }}
+                            onPointerDown={(e) => e.stopPropagation()}
                             onClick={(e) => e.stopPropagation()}
-                            className="h-6 min-w-0 flex-1 rounded border border-[var(--accent)] bg-[var(--bg-surface)] px-1.5 text-sm text-[var(--fg-primary)] outline-none"
+                            className="h-6 min-w-0 flex-1 rounded-md border border-[var(--accent)] bg-[var(--bg-surface)] px-1.5 text-sm text-[var(--fg-primary)] outline-none ring-2 ring-[var(--accent)]/20"
                           />
                         ) : (
                           <span className="min-w-0 flex-1 truncate">
@@ -962,6 +1427,7 @@ export function VirtualizedFileTree({
                                   <Pencil className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
                                   <span>重命名</span>
                                 </DropdownMenuItem>
+                                {renderFolderSortSubMenu(node.relativePath, 'dropdown')}
                                 {onRevealInExplorer && (
                                   <DropdownMenuItem
                                     onSelect={() => onRevealInExplorer(node.relativePath)}
@@ -1129,6 +1595,15 @@ export function VirtualizedFileTree({
                         <FolderPlus className="h-4 w-4 text-[var(--sidebar-icon)]" />
                         新建子文件夹
                       </ContextMenuItem>
+                      {(isFolder || pairedFolderPath) && onChangeFolderSortOverride && (
+                        <>
+                          <ContextMenuSeparator />
+                          {renderFolderSortSubMenu(
+                            isFolder ? node.relativePath : pairedFolderPath!,
+                            'context'
+                          )}
+                        </>
+                      )}
                       <ContextMenuSeparator />
                       {onRevealInExplorer && (
                         <ContextMenuItem onSelect={() => onRevealInExplorer(node.relativePath)}>

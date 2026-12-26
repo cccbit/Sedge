@@ -116,10 +116,10 @@ export function TitleBar({
       data-tauri-drag-region
       className={
         embedded
-          ? 'flex h-10 shrink-0 items-center gap-1 pr-2'
-          : `flex h-10 shrink-0 items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-app)] pr-2.5 ${
-              isTauri && isMacOS ? 'pl-[88px]' : 'pl-2.5'
-            }`
+          ? `flex h-10 shrink-0 items-center gap-1 ${isTauri && !isMacOS ? 'pr-0' : 'pr-2'}`
+          : `flex h-10 shrink-0 items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-app)] ${
+              isTauri && !isMacOS ? 'pr-0' : 'pr-2.5'
+            } ${isTauri && isMacOS ? 'pl-[88px]' : 'pl-2.5'}`
       }
     >
       {/* 仅在非嵌入模式或侧栏收起时显示左侧展开按钮 */}
@@ -163,41 +163,38 @@ export function TitleBar({
         <div id="sedge-page-menu-slot" className="flex items-center" />
 
         {isTauri && !isMacOS && (
-          <div className="ml-1 flex items-center border-l border-[var(--border-subtle)] pl-1">
-            <Button
-              variant="ghost"
-              size="icon"
+          <div className="ml-1 flex h-10 items-center">
+            <button
+              type="button"
               aria-label="最小化"
               onClick={() => void win.minimize()}
               title="最小化"
-              className="text-[var(--sidebar-icon)] hover:text-[var(--sidebar-icon)]"
+              className="flex h-10 w-[46px] cursor-pointer items-center justify-center text-[var(--sidebar-icon)] transition-colors hover:bg-[var(--bg-hover)] active:bg-[var(--bg-active)]"
             >
-              <Minus className="h-4 w-4" strokeWidth={1.75} />
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon"
+              <Minus className="h-4 w-4" strokeWidth={1.6} />
+            </button>
+            <button
+              type="button"
               aria-label={isMaximized ? '还原窗口' : '最大化窗口'}
               onClick={() => void win.toggleMaximize()}
               title={isMaximized ? '还原' : '最大化'}
-              className="text-[var(--sidebar-icon)] hover:text-[var(--sidebar-icon)]"
+              className="flex h-10 w-[46px] cursor-pointer items-center justify-center text-[var(--sidebar-icon)] transition-colors hover:bg-[var(--bg-hover)] active:bg-[var(--bg-active)]"
             >
               {isMaximized ? (
-                <Copy className="h-3.5 w-3.5 -scale-x-100" strokeWidth={1.75} />
+                <Copy className="h-[13px] w-[13px] -scale-x-100" strokeWidth={1.6} />
               ) : (
-                <Square className="h-3.5 w-3.5" strokeWidth={1.75} />
+                <Square className="h-[13px] w-[13px]" strokeWidth={1.6} />
               )}
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon"
+            </button>
+            <button
+              type="button"
               aria-label="关闭窗口"
               onClick={() => void win.close()}
               title="关闭窗口"
-              className="text-[var(--sidebar-icon)] hover:bg-[var(--danger)] hover:text-white"
+              className="flex h-10 w-[46px] cursor-pointer items-center justify-center text-[var(--sidebar-icon)] transition-colors hover:bg-[#e81123] hover:text-white active:bg-[#f1707a] active:text-white"
             >
-              <X className="h-4 w-4" strokeWidth={1.75} />
-            </Button>
+              <X className="h-[17px] w-[17px]" strokeWidth={1.6} />
+            </button>
           </div>
         )}
       </div>

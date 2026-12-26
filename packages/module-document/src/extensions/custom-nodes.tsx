@@ -23,7 +23,6 @@ import {
   GitFork,
   Info,
   Lightbulb,
-  Link2,
   MessageSquareText,
   Palette,
   Pencil,
@@ -37,7 +36,12 @@ import { inferContentKindFromPath } from '@sedge/core';
 import { CONTENT_KIND_META, type ContentKind } from '@sedge/shared-types';
 import { DocEmojiView, EmojiPickerPopover } from '../EmojiPickerPopover';
 import { TEXT_COLORS } from '../color-picker-panel';
-import { LINK_RULE_HINT, normalizeLinkHref, openExternalUrl } from '../LinkHoverToolbar';
+import {
+  LINK_RULE_HINT,
+  LinkMenuIcon,
+  normalizeLinkHref,
+  openExternalUrl,
+} from '../LinkHoverToolbar';
 import { RichDocColorSchemeContext } from './context';
 export { RichDocColorSchemeContext };
 export {
@@ -60,6 +64,12 @@ export {
   createColumnsContent,
   type ColumnPickerPopoverProps,
 } from './columns-node';
+export {
+  CountdownNode,
+  COUNTDOWN_COLORS,
+  type CountdownColorId,
+  type CountdownMode,
+} from './countdown-node';
 const BLOCK_ID_TYPES = [
   'paragraph',
   'heading',
@@ -72,6 +82,7 @@ const BLOCK_ID_TYPES = [
   'detailsBlock',
   'codeBlock',
   'mathBlock',
+  'countdownBlock',
   'sedgeImage',
   'sedgeVideo',
   'sedgeFile',
@@ -857,20 +868,51 @@ export const DetailsBlockNode = Node.create({
 /* ============================================================================
    3. MathBlock 数学公式块（KaTeX 渲染，轻量悬浮输入）
    ============================================================================ */
-function MathBlockNodeView({ node, updateAttributes, editor }: NodeViewProps) {
+function MathBlockNodeView({ node, updateAttributes, editor, getPos }: NodeViewProps) {
   const latex = String(node.attrs.latex ?? '');
   const [editing, setEditing] = useState(!latex);
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const selectThisNode = () => {
+    if (typeof getPos === 'function') {
+      const pos = getPos();
+      if (typeof pos === 'number') {
+        const sel = editor.state.selection as { from: number; to: number; node?: unknown };
+        const alreadySelected = Boolean(sel.node && sel.from === pos);
+        if (!alreadySelected) {
+          editor.commands.setNodeSelection(pos);
+        }
+      }
+    }
+  };
 
   useEffect(() => {
     if (!editing) return;
+    const focusTextarea = () => {
+      const el = textareaRef.current;
+      if (!el) return;
+      el.focus();
+      const len = el.value.length;
+      try {
+        el.setSelectionRange(len, len);
+      } catch {
+        // ignore
+      }
+    };
+    const raf = window.requestAnimationFrame(focusTextarea);
+    const timer = window.setTimeout(focusTextarea, 30);
     const onDocDown = (e: MouseEvent) => {
       if (rootRef.current && !rootRef.current.contains(e.target as globalThis.Node)) {
         setEditing(false);
       }
     };
-    document.addEventListener('mousedown', onDocDown);
-    return () => document.removeEventListener('mousedown', onDocDown);
+    document.addEventListener('mousedown', onDocDown, true);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      window.clearTimeout(timer);
+      document.removeEventListener('mousedown', onDocDown, true);
+    };
   }, [editing]);
 
   const rendered = useMemo(() => {
@@ -894,6 +936,9 @@ function MathBlockNodeView({ node, updateAttributes, editor }: NodeViewProps) {
       as="span"
       className="sedge-rt-math"
       data-block-id={node.attrs.blockId ?? undefined}
+      onContextMenu={() => {
+        selectThisNode();
+      }}
       contentEditable={false}
     >
       <span ref={rootRef} className="relative inline align-baseline">
@@ -923,23 +968,32 @@ function MathBlockNodeView({ node, updateAttributes, editor }: NodeViewProps) {
 
         {editing && editor.isEditable && (
           <span
+            data-no-block-drag="true"
+            onPointerDown={(e) => e.stopPropagation()}
             onMouseDown={(e) => e.stopPropagation()}
-            className="absolute left-0 top-full z-30 mt-1.5 block w-[min(420px,80vw)] rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-2.5 shadow-[var(--shadow-lg)]"
+            onClick={(e) => e.stopPropagation()}
+            className="absolute left-0 top-full z-40 mt-1.5 block w-[min(420px,80vw)] rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-2.5 shadow-[var(--shadow-lg)]"
           >
             <textarea
+              ref={textareaRef}
               autoFocus
               value={latex}
+              style={{ caretColor: 'var(--fg-primary)' }}
               onChange={(e) => updateAttributes({ latex: e.target.value })}
+              onPointerDown={(e) => e.stopPropagation()}
+              onMouseDown={(e) => e.stopPropagation()}
+              onClick={(e) => e.stopPropagation()}
               onKeyDown={(e) => {
                 e.stopPropagation();
                 if (e.key === 'Escape') {
                   e.preventDefault();
                   setEditing(false);
+                  editor.commands.focus();
                 }
               }}
               rows={2}
               placeholder="输入 LaTeX 公式，例如 E = mc^2"
-              className="w-full resize-none rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 py-2 font-[var(--font-mono)] text-[13px] leading-relaxed text-[var(--fg-primary)] placeholder:text-[var(--fg-muted)]/70 outline-none transition-all focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/15"
+              className="w-full resize-none select-text rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 py-2 font-[family-name:var(--font-mono)] text-[13px] leading-relaxed text-[var(--fg-primary)] placeholder:text-[var(--fg-muted)]/70 selection:bg-blue-500/30 selection:text-[var(--fg-primary)] outline-none transition-all focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/15"
             />
             <span className="mt-1.5 block text-[11.5px] text-[var(--fg-muted)]">
               按 ESC 完成输入
@@ -959,7 +1013,11 @@ export const MathBlockNode = Node.create({
 
   addAttributes() {
     return {
-      latex: { default: 'E = mc^2' },
+      latex: {
+        default: 'E = mc^2',
+        parseHTML: (el) => el.getAttribute('latex') || el.getAttribute('data-latex') || 'E = mc^2',
+        renderHTML: (attrs) => ({ latex: String(attrs.latex ?? '') }),
+      },
     };
   },
 
@@ -969,6 +1027,31 @@ export const MathBlockNode = Node.create({
 
   renderHTML({ HTMLAttributes }) {
     return ['span', mergeAttributes(HTMLAttributes, { 'data-sedge-math': '' })];
+  },
+
+  addInputRules() {
+    return [
+      // 双美元 $$...$$ 即时转为公式节点
+      new InputRule({
+        find: /(?<!\\)\$\$([^$\n]+?)\$\$$/,
+        handler: ({ state, range, match }) => {
+          const latex = (match[1] ?? '').trim();
+          if (!latex) return;
+          state.tr.replaceWith(range.from, range.to, this.type.create({ latex }));
+        },
+      }),
+      // 单美元 $...$ 即时转为公式节点（排除开头/结尾空白与货币价格）
+      new InputRule({
+        find: /(?<!\\|\$)\$([^\s$](?:[^$\n]*?[^\s$])?)\$$/,
+        handler: ({ state, range, match }) => {
+          const inner = match[1] ?? '';
+          const latex = inner.trim();
+          if (!latex) return;
+          if (/^\d+(?:[.,]\d+)?\s+[^+\-*/=^_<>\\|()[\]{}]/.test(inner)) return;
+          state.tr.replaceWith(range.from, range.to, this.type.create({ latex }));
+        },
+      }),
+    ];
   },
 
   addNodeView() {
@@ -1042,11 +1125,27 @@ function DocRefNodeView({ node, editor, extension, getPos, deleteNode, selected 
       .run();
   };
 
+  const selectThisNode = () => {
+    if (typeof getPos === 'function') {
+      const pos = getPos();
+      if (typeof pos === 'number') {
+        const sel = editor.state.selection as { from: number; to: number; node?: unknown };
+        const alreadySelected = Boolean(sel.node && sel.from === pos);
+        if (!alreadySelected) {
+          editor.commands.setNodeSelection(pos);
+        }
+      }
+    }
+  };
+
   return (
     <NodeViewWrapper
       as="span"
       onMouseEnter={handleMouseEnter}
       onMouseLeave={handleMouseLeave}
+      onContextMenu={() => {
+        selectThisNode();
+      }}
       className="relative inline-flex items-baseline align-baseline"
     >
       <button
@@ -1120,7 +1219,7 @@ function DocRefNodeView({ node, editor, extension, getPos, deleteNode, selected 
             aria-pressed="true"
             className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg bg-[var(--bg-hover)] text-[var(--fg-primary)] transition-colors"
           >
-            <Link2 className="h-[18px] w-[18px]" strokeWidth={1.75} />
+            <LinkMenuIcon className="h-[18px] w-[18px]" strokeWidth={1.85} />
           </button>
           <span className="mx-1 h-5 w-px shrink-0 bg-[var(--border-subtle)]" />
           <button
@@ -1418,7 +1517,7 @@ function DocumentEmbedNodeView({ node, editor, extension, getPos, deleteNode, up
   }> = [
     { id: 'preview', title: '预览视图', icon: AppWindow },
     { id: 'card', title: '卡片视图', icon: CreditCard },
-    { id: 'link', title: '链接视图', icon: Link2 },
+    { id: 'link', title: '链接视图', icon: LinkMenuIcon },
   ];
 
   const actionControls = (
@@ -1484,11 +1583,27 @@ function DocumentEmbedNodeView({ node, editor, extension, getPos, deleteNode, up
     </div>
   );
 
+  const selectThisNode = () => {
+    if (typeof getPos === 'function') {
+      const pos = getPos();
+      if (typeof pos === 'number') {
+        const sel = editor.state.selection as { from: number; to: number; node?: unknown };
+        const alreadySelected = Boolean(sel.node && sel.from === pos);
+        if (!alreadySelected) {
+          editor.commands.setNodeSelection(pos);
+        }
+      }
+    }
+  };
+
   if (viewMode === 'link') {
     return (
       <NodeViewWrapper
         as="div"
         contentEditable={false}
+        onContextMenu={() => {
+          selectThisNode();
+        }}
         className="group my-2 inline-flex max-w-full items-center gap-1.5"
       >
         <button
@@ -1528,6 +1643,9 @@ function DocumentEmbedNodeView({ node, editor, extension, getPos, deleteNode, up
         as="div"
         contentEditable={false}
         onClick={handleOpenFull}
+        onContextMenu={() => {
+          selectThisNode();
+        }}
         className="group my-3 flex w-fit min-w-[260px] max-w-[min(420px,100%)] items-center justify-between gap-4 rounded-lg border border-[var(--doc-border,var(--border-default))] bg-[var(--bg-surface)] px-3.5 py-2.5 transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-elevated)] cursor-pointer"
       >
         <div className="flex min-w-0 flex-col">
@@ -1582,7 +1700,12 @@ function DocumentEmbedNodeView({ node, editor, extension, getPos, deleteNode, up
       contentEditable={false}
       className="group my-3.5 overflow-hidden rounded-lg border border-[var(--doc-border,var(--border-default))] bg-[var(--bg-surface)]"
     >
-      <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-1.5">
+      <div
+        onContextMenu={() => {
+          selectThisNode();
+        }}
+        className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-1.5"
+      >
         <div className="flex min-w-0 items-center gap-2">
           <EmbedKindIcon
             kind={contentKind}
@@ -1913,7 +2036,7 @@ function normalizeActionUrl(raw: string): string {
   return `https://${trimmed}`;
 }
 
-function ActionButtonNodeView({ node, updateAttributes, editor, extension }: NodeViewProps) {
+function ActionButtonNodeView({ node, updateAttributes, editor, extension, getPos }: NodeViewProps) {
   const opts = extension.options as ActionButtonNodeOptions;
   const buttonType: ActionButtonKind = node.attrs.buttonType === 'duplicate' ? 'duplicate' : 'link';
   const defaultLabel = buttonType === 'duplicate' ? '创建副本' : '打开超链接';
@@ -2013,10 +2136,26 @@ function ActionButtonNodeView({ node, updateAttributes, editor, extension }: Nod
     }
   };
 
+  const selectThisNode = () => {
+    if (typeof getPos === 'function') {
+      const pos = getPos();
+      if (typeof pos === 'number') {
+        const sel = editor.state.selection as { from: number; to: number; node?: unknown };
+        const alreadySelected = Boolean(sel.node && sel.from === pos);
+        if (!alreadySelected) {
+          editor.commands.setNodeSelection(pos);
+        }
+      }
+    }
+  };
+
   return (
     <NodeViewWrapper
       className="my-2"
       data-block-id={node.attrs.blockId ?? undefined}
+      onContextMenu={() => {
+        selectThisNode();
+      }}
       contentEditable={false}
     >
       <div ref={wrapRef} className="group/action-btn relative inline-flex items-center gap-1.5">
@@ -2228,10 +2367,25 @@ export const ActionButtonNode = Node.create<ActionButtonNodeOptions>({
 
   addAttributes() {
     return {
-      buttonType: { default: 'link' },
-      label: { default: '打开超链接' },
-      color: { default: 'blue-soft' },
-      url: { default: '' },
+      buttonType: {
+        default: 'link',
+        parseHTML: (el) =>
+          el.getAttribute('data-button-type') || el.getAttribute('buttonType') || 'link',
+      },
+      label: {
+        default: '打开超链接',
+        parseHTML: (el) =>
+          el.getAttribute('data-label') || el.getAttribute('label') || '打开超链接',
+      },
+      color: {
+        default: 'blue-soft',
+        parseHTML: (el) =>
+          el.getAttribute('data-color') || el.getAttribute('color') || 'blue-soft',
+      },
+      url: {
+        default: '',
+        parseHTML: (el) => el.getAttribute('data-url') || el.getAttribute('url') || '',
+      },
     };
   },
 
