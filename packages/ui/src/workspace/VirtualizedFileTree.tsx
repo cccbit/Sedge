@@ -815,7 +815,7 @@ export function VirtualizedFileTree({
             onSelect={() => onBatchTrashPaths(targetPaths)}
           >
             <Trash2 className="h-3.5 w-3.5" />
-            <span>移入回收站{hasTargets ? `（${targetPaths.length}）` : ''}</span>
+            <span>删除{hasTargets ? `（${targetPaths.length}）` : ''}</span>
           </ContextMenuItem>
         )}
         <ContextMenuSeparator />
@@ -1442,7 +1442,7 @@ export function VirtualizedFileTree({
                                   onSelect={() => onTrashNode(node)}
                                 >
                                   <Trash2 className="h-4 w-4 shrink-0" />
-                                  <span>移入回收站</span>
+                                  <span>删除</span>
                                 </DropdownMenuItem>
                               </DropdownMenuContent>
                             </DropdownMenu>
@@ -1621,7 +1621,7 @@ export function VirtualizedFileTree({
                       </ContextMenuItem>
                       <ContextMenuItem danger onSelect={() => onTrashNode(node)}>
                         <Trash2 className="h-3.5 w-3.5" />
-                        移入回收站
+                        删除
                       </ContextMenuItem>
                         </>
                       )}

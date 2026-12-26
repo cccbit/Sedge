@@ -39,7 +39,7 @@ export const SHAPE_PRESETS = [
   { name: '纯白', fill: '#FFFFFF', stroke: '#94A3B8' },
 ] as const;
 
-export function createEmptyCanvasDocument(title = '未命名画板'): CanvasDocumentV1 {
+export function createEmptyCanvasDocument(title = '未命名白板'): CanvasDocumentV1 {
   return {
     format: 'sedge-canvas',
     schemaVersion: CURRENT_CANVAS_SCHEMA_VERSION,
@@ -414,7 +414,7 @@ function normalizeElement(raw: Record<string, unknown>, fallbackZ: number): Canv
 
 export function parseCanvasDocument(
   rawContent: string,
-  fallbackTitle = '未命名画板'
+  fallbackTitle = '未命名白板'
 ): ParsedCanvasResult {
   if (!rawContent || !rawContent.trim()) {
     return { document: createEmptyCanvasDocument(fallbackTitle), readOnly: false };
@@ -483,7 +483,7 @@ export function parseCanvasDocument(
     return {
       document: createEmptyCanvasDocument(fallbackTitle),
       readOnly: true,
-      readOnlyReason: '无限画板 JSON 格式受损，已锁定为只读保护模式防止自动覆写原文件。',
+      readOnlyReason: '白板 JSON 格式受损，已锁定为只读保护模式防止自动覆写原文件。',
     };
   }
 }

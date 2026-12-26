@@ -126,7 +126,7 @@ function buildSeedVault(): StoredVault {
                     {
                       type: 'tableRow',
                       content: [
-                        { type: 'tableCell', content: [{ type: 'paragraph', content: [{ type: 'text', marks: [{ type: 'bold' }], text: 'Markdown 笔记' }] }] },
+                        { type: 'tableCell', content: [{ type: 'paragraph', content: [{ type: 'text', marks: [{ type: 'bold' }], text: 'Markdown' }] }] },
                         { type: 'tableCell', content: [{ type: 'paragraph', content: [{ type: 'text', text: '极速写作、技术沉淀、代码笔记' }] }] },
                         { type: 'tableCell', content: [{ type: 'paragraph', content: [{ type: 'text', text: '标准 .md 原文件，支持双链' }] }] },
                       ],
@@ -142,7 +142,7 @@ function buildSeedVault(): StoredVault {
                     {
                       type: 'tableRow',
                       content: [
-                        { type: 'tableCell', content: [{ type: 'paragraph', content: [{ type: 'text', marks: [{ type: 'bold' }], text: '无限画板' }] }] },
+                        { type: 'tableCell', content: [{ type: 'paragraph', content: [{ type: 'text', marks: [{ type: 'bold' }], text: '白板' }] }] },
                         { type: 'tableCell', content: [{ type: 'paragraph', content: [{ type: 'text', text: '流程图、架构草图、白板发散' }] }] },
                         { type: 'tableCell', content: [{ type: 'paragraph', content: [{ type: 'text', text: '支持平移缩放与自动连线' }] }] },
                       ],

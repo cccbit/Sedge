@@ -47,7 +47,83 @@ import { loadUiTypographySettings } from '../components/settings-typography';
 const APP_THEME_KEY = 'sedge_app_theme_mode';
 const GLOBAL_DOC_THEME_KEY = 'sedge_global_doc_theme_id';
 const LAST_VAULT_KEY = 'sedge_last_vault_path';
+const KNOWN_WORKSPACES_KEY = 'sedge_known_workspaces_v1';
 const TRASH_AUTO_CLEANUP_DAYS_KEY = 'sedge_trash_auto_cleanup_days';
+
+export interface KnownWorkspaceItem {
+  readonly path: string;
+  readonly name: string;
+  readonly lastOpenedAt: number;
+}
+
+function normalizeWorkspacePathKey(rawPath: string): string {
+  return rawPath.trim().replace(/[\\/]+$/, '').toLowerCase();
+}
+
+function deriveWorkspaceDisplayName(rawPath: string, fallback?: string): string {
+  const trimmedFallback = fallback?.trim();
+  if (trimmedFallback) return trimmedFallback;
+  const cleaned = rawPath.trim().replace(/[\\/]+$/, '');
+  const parts = cleaned.split(/[\\/]/).filter(Boolean);
+  return parts[parts.length - 1] || cleaned || '未命名空间';
+}
+
+function loadKnownWorkspaces(): KnownWorkspaceItem[] {
+  try {
+    if (typeof localStorage === 'undefined') return [];
+    const raw = localStorage.getItem(KNOWN_WORKSPACES_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const seen = new Set<string>();
+    const result: KnownWorkspaceItem[] = [];
+    for (const item of parsed) {
+      if (!item || typeof item !== 'object') continue;
+      const path = typeof item.path === 'string' ? item.path.trim() : '';
+      if (!path) continue;
+      const key = normalizeWorkspacePathKey(path);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      result.push({
+        path,
+        name: deriveWorkspaceDisplayName(
+          path,
+          typeof item.name === 'string' ? item.name : undefined
+        ),
+        lastOpenedAt:
+          typeof item.lastOpenedAt === 'number' && Number.isFinite(item.lastOpenedAt)
+            ? item.lastOpenedAt
+            : Date.now(),
+      });
+    }
+    return result;
+  } catch {
+    return [];
+  }
+}
+
+function saveKnownWorkspaces(items: readonly KnownWorkspaceItem[]): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.setItem(KNOWN_WORKSPACES_KEY, JSON.stringify(items));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function upsertKnownWorkspace(
+  list: readonly KnownWorkspaceItem[],
+  entry: KnownWorkspaceItem
+): KnownWorkspaceItem[] {
+  const key = normalizeWorkspacePathKey(entry.path);
+  const idx = list.findIndex((item) => normalizeWorkspacePathKey(item.path) === key);
+  if (idx >= 0) {
+    const next = list.slice();
+    next[idx] = entry;
+    return next;
+  }
+  return [...list, entry];
+}
 const WORKSPACE_SESSION_PREFIX = 'sedge_workspace_session_v1:';
 export const FOLDER_TAB_PREFIX = 'folder:';
 
@@ -351,6 +427,7 @@ export interface WorkspaceState {
   // 当前工作空间状态
   readonly rootPath: string;
   readonly config: WorkspaceConfig | null;
+  readonly knownWorkspaces: KnownWorkspaceItem[];
   readonly canRenameWorkspace: boolean;
   readonly renameWorkspaceBlockReason: string | null;
   readonly tree: WorkspaceNode[];
@@ -384,7 +461,15 @@ export interface WorkspaceState {
   // Actions
   initApp(): Promise<void>;
   openWorkspace(rootPath: string): Promise<void>;
+  switchWorkspace(targetPath: string): Promise<void>;
   pickAndOpenWorkspace(): Promise<void>;
+  removeKnownWorkspace(targetPath: string): { item: KnownWorkspaceItem; index: number } | null;
+  restoreKnownWorkspace(item: KnownWorkspaceItem, index?: number): void;
+  reorderKnownWorkspaces(
+    sourcePath: string,
+    targetPath: string,
+    position: 'before' | 'after'
+  ): void;
   refreshTreeAndStatus(): Promise<void>;
 
   setAppThemeMode(mode: AppThemeMode): void;
@@ -552,6 +637,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
 
     rootPath: '',
     config: null,
+    knownWorkspaces: loadKnownWorkspaces(),
     canRenameWorkspace: true,
     renameWorkspaceBlockReason: null,
     tree: [],
@@ -624,10 +710,18 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
         // ignore
       }
 
+      const nextKnownWorkspaces = upsertKnownWorkspace(get().knownWorkspaces, {
+        path: info.rootPath,
+        name: deriveWorkspaceDisplayName(info.rootPath, info.config.name),
+        lastOpenedAt: Date.now(),
+      });
+      saveKnownWorkspaces(nextKnownWorkspaces);
+
       set({
         initialized: true,
         rootPath: info.rootPath,
         config: info.config,
+        knownWorkspaces: nextKnownWorkspaces,
         canRenameWorkspace: renameCheck.canRename,
         renameWorkspaceBlockReason: renameCheck.reason ?? null,
         tree,
@@ -788,6 +882,18 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
       await bindExternalChanges(info.rootPath);
     },
 
+    switchWorkspace: async (targetPath) => {
+      const { rootPath } = get();
+      if (
+        rootPath &&
+        normalizeWorkspacePathKey(rootPath) === normalizeWorkspacePathKey(targetPath)
+      ) {
+        return;
+      }
+      await get().flushAllDirtyDocuments();
+      await get().openWorkspace(targetPath);
+    },
+
     pickAndOpenWorkspace: async () => {
       const { rootPath } = get();
       const adapter = getPlatformAdapter();
@@ -799,6 +905,63 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
         await get().flushAllDirtyDocuments();
         await get().openWorkspace(picked);
       }
+    },
+
+    removeKnownWorkspace: (targetPath) => {
+      const { knownWorkspaces, rootPath } = get();
+      const targetKey = normalizeWorkspacePathKey(targetPath);
+      if (rootPath && normalizeWorkspacePathKey(rootPath) === targetKey) {
+        return null;
+      }
+      const index = knownWorkspaces.findIndex(
+        (item) => normalizeWorkspacePathKey(item.path) === targetKey
+      );
+      if (index < 0) return null;
+      const removed = knownWorkspaces[index]!;
+      const next = knownWorkspaces.filter((_, i) => i !== index);
+      saveKnownWorkspaces(next);
+      set({ knownWorkspaces: next });
+      return { item: removed, index };
+    },
+
+    restoreKnownWorkspace: (item, index) => {
+      const { knownWorkspaces } = get();
+      const key = normalizeWorkspacePathKey(item.path);
+      if (knownWorkspaces.some((w) => normalizeWorkspacePathKey(w.path) === key)) {
+        return;
+      }
+      const next = knownWorkspaces.slice();
+      const insertAt =
+        typeof index === 'number' && index >= 0 && index <= next.length ? index : next.length;
+      next.splice(insertAt, 0, item);
+      saveKnownWorkspaces(next);
+      set({ knownWorkspaces: next });
+    },
+
+    reorderKnownWorkspaces: (sourcePath, targetPath, position) => {
+      const { knownWorkspaces } = get();
+      const sourceKey = normalizeWorkspacePathKey(sourcePath);
+      const targetKey = normalizeWorkspacePathKey(targetPath);
+      if (sourceKey === targetKey) return;
+      const sourceIdx = knownWorkspaces.findIndex(
+        (item) => normalizeWorkspacePathKey(item.path) === sourceKey
+      );
+      const targetIdx = knownWorkspaces.findIndex(
+        (item) => normalizeWorkspacePathKey(item.path) === targetKey
+      );
+      if (sourceIdx < 0 || targetIdx < 0) return;
+
+      const next = knownWorkspaces.slice();
+      const [moved] = next.splice(sourceIdx, 1);
+      if (!moved) return;
+      const newTargetIdx = next.findIndex(
+        (item) => normalizeWorkspacePathKey(item.path) === targetKey
+      );
+      if (newTargetIdx < 0) return;
+      const insertIdx = position === 'before' ? newTargetIdx : newTargetIdx + 1;
+      next.splice(insertIdx, 0, moved);
+      saveKnownWorkspaces(next);
+      set({ knownWorkspaces: next });
     },
 
     refreshTreeAndStatus: async () => {
@@ -918,9 +1081,28 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
           }))
         : { canRename: true, reason: null };
 
+      const oldKey = normalizeWorkspacePathKey(rootPath);
+      const nextKnownWorkspaces = (() => {
+        const list = get().knownWorkspaces;
+        const idx = list.findIndex((item) => normalizeWorkspacePathKey(item.path) === oldKey);
+        const updatedEntry: KnownWorkspaceItem = {
+          path: nextRootPath,
+          name: trimmed,
+          lastOpenedAt: Date.now(),
+        };
+        if (idx >= 0) {
+          const next = list.slice();
+          next[idx] = updatedEntry;
+          return next;
+        }
+        return upsertKnownWorkspace(list, updatedEntry);
+      })();
+      saveKnownWorkspaces(nextKnownWorkspaces);
+
       set((s) => ({
         rootPath: nextRootPath,
         config: nextCfg,
+        knownWorkspaces: nextKnownWorkspaces,
         canRenameWorkspace: renameCheck.canRename,
         renameWorkspaceBlockReason: renameCheck.reason ?? null,
         tabs: s.tabs.map((t) =>
@@ -1958,7 +2140,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
         markdown: '未命名笔记',
         document: '未命名文档',
         database: '未命名数据库',
-        canvas: '未命名画板',
+        canvas: '未命名白板',
         mindmap: '未命名导图',
       };
       let base = customName?.trim() || defaultTitleMap[kind];

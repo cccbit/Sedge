@@ -18,7 +18,7 @@ export interface ContentKindMeta {
 export const CONTENT_KIND_META: Record<ContentKind, ContentKindMeta> = {
   markdown: {
     kind: 'markdown',
-    label: 'Markdown 笔记',
+    label: 'Markdown',
     shortLabel: 'Markdown',
     extension: '.md',
     isDirectoryContainer: false,
@@ -36,7 +36,7 @@ export const CONTENT_KIND_META: Record<ContentKind, ContentKindMeta> = {
   },
   database: {
     kind: 'database',
-    label: '数据库表格',
+    label: '数据库',
     shortLabel: '数据库',
     extension: '.table',
     isDirectoryContainer: true,
@@ -45,8 +45,8 @@ export const CONTENT_KIND_META: Record<ContentKind, ContentKindMeta> = {
   },
   canvas: {
     kind: 'canvas',
-    label: '无限画板',
-    shortLabel: '画板',
+    label: '白板',
+    shortLabel: '白板',
     extension: '.canvas.json',
     isDirectoryContainer: false,
     supportsDocumentTheme: false,

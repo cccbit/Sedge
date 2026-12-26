@@ -446,8 +446,8 @@ export const SyncBackupPanel: React.FC<SyncBackupPanelProps> = ({
       await reloadAllOpenTabs();
       toast.success(
         mode === 'adopt-conflict'
-          ? '已采纳冲突副本覆盖主文件，并将冲突副本移入回收站'
-          : '已保留本地主文件，并将冲突副本移入回收站'
+          ? '已采纳冲突副本覆盖主文件，并删除冲突副本'
+          : '已保留本地主文件，并删除冲突副本'
       );
     } catch (err) {
       toast.error(`处理冲突失败：${String(err)}`);

@@ -354,7 +354,7 @@ fn seed_welcome_notes(root_path: &Path) -> Result<(), String> {
                         {
                             "type": "tableRow",
                             "content": [
-                                { "type": "tableCell", "content": [{ "type": "paragraph", "content": [{ "type": "text", "marks": [{ "type": "bold" }], "text": "Markdown 笔记" }] }] },
+                                { "type": "tableCell", "content": [{ "type": "paragraph", "content": [{ "type": "text", "marks": [{ "type": "bold" }], "text": "Markdown" }] }] },
                                 { "type": "tableCell", "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "极速写作、技术沉淀、代码笔记" }] }] },
                                 { "type": "tableCell", "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "标准 .md 原文件，支持双链" }] }] }
                             ]
@@ -370,7 +370,7 @@ fn seed_welcome_notes(root_path: &Path) -> Result<(), String> {
                         {
                             "type": "tableRow",
                             "content": [
-                                { "type": "tableCell", "content": [{ "type": "paragraph", "content": [{ "type": "text", "marks": [{ "type": "bold" }], "text": "无限画板" }] }] },
+                                { "type": "tableCell", "content": [{ "type": "paragraph", "content": [{ "type": "text", "marks": [{ "type": "bold" }], "text": "白板" }] }] },
                                 { "type": "tableCell", "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "流程图、架构草图、白板发散" }] }] },
                                 { "type": "tableCell", "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "支持平移缩放与自动连线" }] }] }
                             ]
@@ -1697,7 +1697,7 @@ pub fn move_to_trash(root_path: &Path, relative_path: &str) -> Result<TrashItem,
 
     let dest = trash_root(root_path).join(&trash_id);
     fs::create_dir_all(trash_root(root_path)).map_err(|e| e.to_string())?;
-    fs::rename(&source, &dest).map_err(|e| format!("移入回收站失败: {}", e))?;
+    fs::rename(&source, &dest).map_err(|e| format!("删除失败: {}", e))?;
 
     let icon = if content_kind.as_deref() == Some("document") {
         read_doc_icon_from_file(&dest)

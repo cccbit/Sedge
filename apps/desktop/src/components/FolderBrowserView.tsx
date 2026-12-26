@@ -686,44 +686,105 @@ export const FolderBrowserView: React.FC<FolderBrowserViewProps> = ({
       >
         <div aria-hidden="true" className="sedge-page-toolbar-backdrop" />
         <div className="pointer-events-auto relative z-10 flex h-11 items-center justify-between gap-3 px-5">
-          {/* 左侧：文件夹图标 + 路径面包屑 + 同行轻量计数 */}
-          <div className="flex min-w-0 flex-1 items-center gap-1.5 text-[13px]">
-            <FolderNodeIcon
-              expanded={false}
-              className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]"
-            />
-            <div className="flex min-w-0 items-center gap-1">
-              <button
-                type="button"
-                onClick={() => onSelectFolder('')}
-                className={`max-w-[160px] truncate rounded px-1 py-0.5 transition-colors hover:bg-[var(--bg-hover)] cursor-pointer ${
-                  breadcrumbs.length === 0
-                    ? 'font-medium text-[var(--fg-primary)]'
-                    : 'text-[var(--fg-muted)] hover:text-[var(--fg-primary)]'
-                }`}
-              >
-                {workspaceName}
-              </button>
-              {breadcrumbs.map((crumb, idx) => {
-                const isLast = idx === breadcrumbs.length - 1;
-                return (
-                  <React.Fragment key={crumb.path}>
-                    <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--fg-muted)] opacity-60" />
-                    <button
-                      type="button"
-                      onClick={() => onSelectFolder(crumb.path)}
-                      className={`max-w-[180px] truncate rounded px-1 py-0.5 transition-colors hover:bg-[var(--bg-hover)] cursor-pointer ${
-                        isLast
-                          ? 'font-medium text-[var(--fg-primary)]'
-                          : 'text-[var(--fg-muted)] hover:text-[var(--fg-primary)]'
-                      }`}
-                    >
-                      {crumb.label}
-                    </button>
-                  </React.Fragment>
-                );
-              })}
-            </div>
+          {/* 左侧：文件夹路径面包屑（超长中间折叠 + 当前目录前置图标） */}
+          <div className="flex min-w-0 flex-1 items-center gap-0.5 text-[13px]">
+            {(() => {
+              const allCrumbs = [
+                { label: workspaceName, path: '' },
+                ...breadcrumbs.map((b) => ({ label: b.label, path: b.path })),
+              ];
+              const currentCrumb = allCrumbs[allCrumbs.length - 1]!;
+              const parentCrumbs = allCrumbs.slice(0, -1);
+              const isCollapsed = parentCrumbs.length > 2;
+              const firstCrumb = parentCrumbs[0];
+              const hiddenCrumbs = isCollapsed ? parentCrumbs.slice(1, -1) : [];
+              const lastParentCrumb = isCollapsed
+                ? parentCrumbs[parentCrumbs.length - 1]
+                : null;
+
+              const renderParentBtn = (crumb: { label: string; path: string }) => (
+                <button
+                  key={crumb.path || '__root__'}
+                  type="button"
+                  title={crumb.label}
+                  onClick={() => onSelectFolder(crumb.path)}
+                  className="max-w-[136px] shrink truncate rounded-md px-1.5 py-0.5 text-[var(--fg-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
+                >
+                  {crumb.label}
+                </button>
+              );
+
+              const renderSep = (key: string) => (
+                <span
+                  key={key}
+                  aria-hidden="true"
+                  className="shrink-0 select-none text-[var(--fg-muted)]/50"
+                >
+                  /
+                </span>
+              );
+
+              return (
+                <>
+                  {isCollapsed && firstCrumb ? (
+                    <>
+                      {renderParentBtn(firstCrumb)}
+                      {renderSep('sep-first')}
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <button
+                            type="button"
+                            title={`展开 ${hiddenCrumbs.length} 级中间目录`}
+                            aria-label="展开中间目录"
+                            className="flex h-6 shrink-0 items-center justify-center rounded-md px-1.5 text-[var(--fg-muted)] outline-none transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] data-[state=open]:bg-[var(--bg-hover)] data-[state=open]:text-[var(--fg-primary)] cursor-pointer"
+                          >
+                            <MoreHorizontal className="h-3.5 w-3.5" strokeWidth={1.75} />
+                          </button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent
+                          align="start"
+                          className="w-48"
+                          onCloseAutoFocus={(e) => e.preventDefault()}
+                        >
+                          {hiddenCrumbs.map((crumb) => (
+                            <DropdownMenuItem
+                              key={crumb.path}
+                              onSelect={() => onSelectFolder(crumb.path)}
+                              title={crumb.label}
+                            >
+                              <FolderNodeIcon
+                                expanded={false}
+                                className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]"
+                              />
+                              <span className="truncate">{crumb.label}</span>
+                            </DropdownMenuItem>
+                          ))}
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                      {renderSep('sep-ellipsis')}
+                      {lastParentCrumb && renderParentBtn(lastParentCrumb)}
+                      {renderSep('sep-last')}
+                    </>
+                  ) : (
+                    parentCrumbs.map((crumb) => (
+                      <React.Fragment key={crumb.path || '__root__'}>
+                        {renderParentBtn(crumb)}
+                        {renderSep(`sep-${crumb.path || 'root'}`)}
+                      </React.Fragment>
+                    ))
+                  )}
+
+                  <button
+                    type="button"
+                    title={currentCrumb.label}
+                    onClick={() => onSelectFolder(currentCrumb.path)}
+                    className="min-w-0 truncate rounded-md px-1.5 py-0.5 font-medium text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                  >
+                    {currentCrumb.label}
+                  </button>
+                </>
+              );
+            })()}
           </div>
 
           {/* 右侧：与文档工具栏一致的轻量无边框图标操作栏 */}

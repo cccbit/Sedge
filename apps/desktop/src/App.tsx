@@ -17,8 +17,10 @@ import {
   FileText,
   FolderOpen,
   FolderPlus,
+  GripVertical,
   Images,
   Import,
+  MoreHorizontal,
   PanelLeft,
   Pencil,
   Plus,
@@ -26,6 +28,7 @@ import {
   Search,
   Settings,
   Trash2,
+  X,
 } from 'lucide-react';
 import {
   formatAutoUntitledDisplayName,
@@ -252,12 +255,199 @@ export function App() {
     : null;
   const splitContainerRef = useRef<HTMLDivElement | null>(null);
   const [isDraggingSplit, setIsDraggingSplit] = useState(false);
-
   const initApp = useWorkspaceStore((s) => s.initApp);
+  const knownWorkspaces = useWorkspaceStore((s) => s.knownWorkspaces);
   const pickAndOpenWorkspace = useWorkspaceStore((s) => s.pickAndOpenWorkspace);
+  const switchWorkspace = useWorkspaceStore((s) => s.switchWorkspace);
+  const removeKnownWorkspace = useWorkspaceStore((s) => s.removeKnownWorkspace);
+  const restoreKnownWorkspace = useWorkspaceStore((s) => s.restoreKnownWorkspace);
+  const reorderKnownWorkspaces = useWorkspaceStore((s) => s.reorderKnownWorkspaces);
   const syncSystemColorScheme = useWorkspaceStore((s) => s.syncSystemColorScheme);
   const setPreferredLinkFormat = useWorkspaceStore((s) => s.setPreferredLinkFormat);
   const renameWorkspace = useWorkspaceStore((s) => s.renameWorkspace);
+
+  const [workspaceMenuOpen, setWorkspaceMenuOpen] = useState(false);
+  const [workspaceSearch, setWorkspaceSearch] = useState('');
+  const [draggingWorkspacePath, setDraggingWorkspacePath] = useState<string | null>(null);
+  const [workspaceDropTarget, setWorkspaceDropTarget] = useState<{
+    path: string;
+    position: 'before' | 'after';
+  } | null>(null);
+  const workspaceSearchInputRef = useRef<HTMLInputElement | null>(null);
+  const workspaceListRef = useRef<HTMLDivElement | null>(null);
+  const suppressWorkspaceClickRef = useRef(false);
+
+  const normalizeWsKey = (p: string) => p.trim().replace(/[\\/]+$/, '').toLowerCase();
+  const formatMiddleEllipsisPath = (rawPath: string, maxLen = 22) => {
+    const cleaned = rawPath.trim().replace(/[\\/]+$/, '');
+    if (cleaned.length <= maxLen) return cleaned;
+    const headLen = Math.max(4, Math.floor((maxLen - 1) * 0.42));
+    const tailLen = Math.max(4, maxLen - 1 - headLen);
+    return `${cleaned.slice(0, headLen)}…${cleaned.slice(-tailLen)}`;
+  };
+
+  const displayedWorkspaces = useMemo(() => {
+    const list =
+      knownWorkspaces.length > 0
+        ? knownWorkspaces
+        : rootPath
+          ? [{ path: rootPath, name: config?.name ?? 'Sedge 知识库', lastOpenedAt: 0 }]
+          : [];
+    const q = workspaceSearch.trim().toLowerCase();
+    if (!q) return list;
+    return list.filter(
+      (item) =>
+        item.name.toLowerCase().includes(q) || item.path.toLowerCase().includes(q)
+    );
+  }, [knownWorkspaces, rootPath, config?.name, workspaceSearch]);
+
+  const handleSelectWorkspace = useCallback(
+    async (targetPath: string, targetName: string) => {
+      setWorkspaceMenuOpen(false);
+      setWorkspaceSearch('');
+      if (rootPath && normalizeWsKey(rootPath) === normalizeWsKey(targetPath)) {
+        return;
+      }
+      try {
+        await switchWorkspace(targetPath);
+        toast.success(`已切换至空间「${targetName}」`);
+      } catch (err) {
+        toast.error(`无法打开空间「${targetName}」：${String(err)}`, {
+          action: {
+            label: '移出列表',
+            onClick: () => {
+              removeKnownWorkspace(targetPath);
+            },
+          },
+        });
+      }
+    },
+    [rootPath, switchWorkspace, removeKnownWorkspace]
+  );
+
+  const handleRemoveWorkspaceFromList = useCallback(
+    (e: React.MouseEvent, targetPath: string) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const removed = removeKnownWorkspace(targetPath);
+      if (!removed) return;
+      toast.success(`已将「${removed.item.name}」移出空间列表（本地文件未删除）`, {
+        action: {
+          label: '撤销',
+          onClick: () => {
+            restoreKnownWorkspace(removed.item, removed.index);
+          },
+        },
+      });
+    },
+    [removeKnownWorkspace, restoreKnownWorkspace]
+  );
+
+  // 使用 Pointer Events 实现拖拽排序（兼容 Tauri WebView2 与 Radix DropdownMenu，避免 HTML5 DnD 被拦截）
+  const handleWorkspaceRowPointerDown = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>, sourcePath: string, canDrag: boolean) => {
+      if (!canDrag || e.button !== 0) return;
+      const targetEl = e.target as HTMLElement | null;
+      if (targetEl?.closest('button')) return;
+
+      const startX = e.clientX;
+      const startY = e.clientY;
+      let started = false;
+      let latestTarget: { path: string; position: 'before' | 'after' } | null = null;
+      const sourceKey = normalizeWsKey(sourcePath);
+
+      const computeTarget = (clientY: number) => {
+        const container = workspaceListRef.current;
+        if (!container) return null;
+        const rows = Array.from(
+          container.querySelectorAll<HTMLElement>('[data-workspace-item-path]')
+        );
+        if (rows.length === 0) return null;
+
+        for (const row of rows) {
+          const rect = row.getBoundingClientRect();
+          if (clientY >= rect.top && clientY <= rect.bottom) {
+            const path = row.dataset.workspaceItemPath;
+            if (!path || normalizeWsKey(path) === sourceKey) return null;
+            return {
+              path,
+              position: (clientY < rect.top + rect.height / 2 ? 'before' : 'after') as
+                | 'before'
+                | 'after',
+            };
+          }
+        }
+
+        const firstRow = rows[0]!;
+        const lastRow = rows[rows.length - 1]!;
+        if (clientY < firstRow.getBoundingClientRect().top) {
+          const path = firstRow.dataset.workspaceItemPath;
+          return path && normalizeWsKey(path) !== sourceKey
+            ? { path, position: 'before' as const }
+            : null;
+        }
+        if (clientY > lastRow.getBoundingClientRect().bottom) {
+          const path = lastRow.dataset.workspaceItemPath;
+          return path && normalizeWsKey(path) !== sourceKey
+            ? { path, position: 'after' as const }
+            : null;
+        }
+        return null;
+      };
+
+      const onPointerMove = (moveEvent: PointerEvent) => {
+        if (!started) {
+          const dx = moveEvent.clientX - startX;
+          const dy = moveEvent.clientY - startY;
+          if (Math.hypot(dx, dy) < 4) return;
+          started = true;
+          suppressWorkspaceClickRef.current = true;
+          setDraggingWorkspacePath(sourcePath);
+          document.body.style.cursor = 'grabbing';
+        }
+        moveEvent.preventDefault();
+        const nextTarget = computeTarget(moveEvent.clientY);
+        latestTarget = nextTarget;
+        setWorkspaceDropTarget((prev) => {
+          if (!nextTarget) return prev === null ? prev : null;
+          if (prev && prev.path === nextTarget.path && prev.position === nextTarget.position) {
+            return prev;
+          }
+          return nextTarget;
+        });
+      };
+
+      const cleanup = () => {
+        window.removeEventListener('pointermove', onPointerMove);
+        window.removeEventListener('pointerup', onPointerUp);
+        window.removeEventListener('pointercancel', onPointerCancel);
+        document.body.style.cursor = '';
+        setDraggingWorkspacePath(null);
+        setWorkspaceDropTarget(null);
+        if (started) {
+          window.setTimeout(() => {
+            suppressWorkspaceClickRef.current = false;
+          }, 0);
+        }
+      };
+
+      const onPointerUp = () => {
+        if (started && latestTarget && normalizeWsKey(latestTarget.path) !== sourceKey) {
+          reorderKnownWorkspaces(sourcePath, latestTarget.path, latestTarget.position);
+        }
+        cleanup();
+      };
+
+      const onPointerCancel = () => {
+        cleanup();
+      };
+
+      window.addEventListener('pointermove', onPointerMove);
+      window.addEventListener('pointerup', onPointerUp);
+      window.addEventListener('pointercancel', onPointerCancel);
+    },
+    [reorderKnownWorkspaces]
+  );
   const toggleSidebar = useWorkspaceStore((s) => s.toggleSidebar);
   const toggleFolder = useWorkspaceStore((s) => s.toggleFolder);
   const collapseAllFolders = useWorkspaceStore((s) => s.collapseAllFolders);
@@ -991,9 +1181,19 @@ export function App() {
               <SaveStatusIndicator />
             </div>
 
-            {/* 侧栏第二行：空间切换 + 新建 */}
-            <div className="flex h-10 shrink-0 items-center justify-between gap-1 px-2">
-              <DropdownMenu>
+            {/* 侧栏第二行：空间切换 + 更多操作 + 新建 */}
+            <div className="group/ws-header flex h-10 shrink-0 items-center justify-between gap-1 px-2">
+              <DropdownMenu
+                open={workspaceMenuOpen}
+                onOpenChange={(open) => {
+                  setWorkspaceMenuOpen(open);
+                  if (!open) {
+                    setWorkspaceSearch('');
+                    setDraggingWorkspacePath(null);
+                    setWorkspaceDropTarget(null);
+                  }
+                }}
+              >
                 <ContextMenu>
                   <ContextMenuTrigger asChild>
                     <DropdownMenuTrigger asChild>
@@ -1211,11 +1411,158 @@ export function App() {
                   </ContextMenuContent>
                 </ContextMenu>
 
-                <DropdownMenuContent align="start" className="w-60">
+                <DropdownMenuContent
+                  align="start"
+                  className="w-72 p-1.5"
+                  onCloseAutoFocus={(e) => e.preventDefault()}
+                >
+                  {/* 顶部无边框背景直输搜索框 */}
+                  <div className="flex items-center gap-2 border-b border-[var(--border-subtle)] px-2 pb-2 pt-1">
+                    <Search className="h-3.5 w-3.5 shrink-0 text-[var(--fg-muted)]" />
+                    <input
+                      ref={workspaceSearchInputRef}
+                      type="text"
+                      value={workspaceSearch}
+                      onChange={(e) => setWorkspaceSearch(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape') {
+                          setWorkspaceMenuOpen(false);
+                          return;
+                        }
+                        if (e.key === 'Enter' && displayedWorkspaces.length > 0) {
+                          e.preventDefault();
+                          const first = displayedWorkspaces[0]!;
+                          void handleSelectWorkspace(first.path, first.name);
+                          return;
+                        }
+                        e.stopPropagation();
+                      }}
+                      placeholder="搜索空间…"
+                      aria-label="搜索空间"
+                      className="min-w-0 flex-1 bg-transparent text-xs text-[var(--fg-primary)] placeholder:text-[var(--fg-muted)]/75 outline-none"
+                    />
+                    {workspaceSearch && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setWorkspaceSearch('');
+                          workspaceSearchInputRef.current?.focus();
+                        }}
+                        aria-label="清空搜索"
+                        className="flex h-4 w-4 shrink-0 items-center justify-center rounded text-[var(--fg-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    )}
+                  </div>
+
+                  {/* 空间列表（单行显示 + 路径中间省略 + 指针拖拽改顺序） */}
+                  <div
+                    ref={workspaceListRef}
+                    className="sedge-scroll max-h-[220px] space-y-0.5 overflow-y-auto py-1"
+                  >
+                    {displayedWorkspaces.length === 0 ? (
+                      <div className="px-2.5 py-4 text-center text-xs text-[var(--fg-muted)]">
+                        未找到匹配的工作空间
+                      </div>
+                    ) : (
+                      displayedWorkspaces.map((item) => {
+                        const isActive =
+                          Boolean(rootPath) &&
+                          normalizeWsKey(item.path) === normalizeWsKey(rootPath);
+                        const canDrag =
+                          !workspaceSearch.trim() && displayedWorkspaces.length > 1;
+                        const isDragging =
+                          draggingWorkspacePath !== null &&
+                          normalizeWsKey(draggingWorkspacePath) === normalizeWsKey(item.path);
+                        const dropPos =
+                          workspaceDropTarget &&
+                          normalizeWsKey(workspaceDropTarget.path) === normalizeWsKey(item.path)
+                            ? workspaceDropTarget.position
+                            : null;
+
+                        return (
+                          <div
+                            key={item.path}
+                            role="menuitem"
+                            tabIndex={0}
+                            data-workspace-item-path={item.path}
+                            title={`${item.name}\n${item.path}`}
+                            onPointerDown={(e) =>
+                              handleWorkspaceRowPointerDown(e, item.path, canDrag)
+                            }
+                            onClick={() => {
+                              if (suppressWorkspaceClickRef.current) return;
+                              void handleSelectWorkspace(item.path, item.name);
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                void handleSelectWorkspace(item.path, item.name);
+                              }
+                            }}
+                            className={`group relative flex items-center gap-2 rounded-md px-2 py-1.5 text-sm transition-colors cursor-pointer select-none ${
+                              isActive
+                                ? 'bg-[var(--bg-hover)]/80 text-[var(--fg-primary)]'
+                                : 'text-[var(--fg-primary)] hover:bg-[var(--bg-hover)]'
+                            } ${isDragging ? 'opacity-45' : ''}`}
+                          >
+                            {dropPos === 'before' && (
+                              <span
+                                aria-hidden="true"
+                                className="pointer-events-none absolute inset-x-2 -top-[1px] h-[2px] rounded-full bg-[var(--accent)]"
+                              />
+                            )}
+                            {dropPos === 'after' && (
+                              <span
+                                aria-hidden="true"
+                                className="pointer-events-none absolute inset-x-2 -bottom-[1px] h-[2px] rounded-full bg-[var(--accent)]"
+                              />
+                            )}
+
+                            {canDrag && (
+                              <GripVertical
+                                aria-hidden="true"
+                                className="h-3.5 w-3.5 shrink-0 text-[var(--fg-muted)]/45 transition-colors group-hover:text-[var(--fg-muted)] cursor-grab active:cursor-grabbing"
+                              />
+                            )}
+
+                            <span className="max-w-[116px] shrink-0 truncate text-[13px] font-medium">
+                              {item.name}
+                            </span>
+
+                            <span className="min-w-0 flex-1 truncate text-[11px] text-[var(--fg-muted)]">
+                              {formatMiddleEllipsisPath(item.path)}
+                            </span>
+
+                            {isActive ? (
+                              <Check className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+                            ) : (
+                              <button
+                                type="button"
+                                title="从列表移除（不会删除本地文件）"
+                                aria-label={`移出空间 ${item.name}`}
+                                onClick={(e) => handleRemoveWorkspaceFromList(e, item.path)}
+                                className="flex h-4 w-4 shrink-0 items-center justify-center rounded text-[var(--fg-muted)] opacity-0 transition-opacity hover:bg-[var(--bg-active)] hover:text-[var(--fg-primary)] group-hover:opacity-100 cursor-pointer"
+                              >
+                                <X className="h-3 w-3" />
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+
                   {isTauriRuntime() ? (
-                    <DropdownMenuItem onSelect={() => void pickAndOpenWorkspace()}>
-                      <FolderOpen className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
-                      <span>切换或新建空间…</span>
+                    <DropdownMenuItem
+                      onSelect={() => {
+                        setWorkspaceMenuOpen(false);
+                        void pickAndOpenWorkspace();
+                      }}
+                    >
+                      <Plus className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                      <span>添加或打开空间…</span>
                     </DropdownMenuItem>
                   ) : (
                     <DropdownMenuItem disabled>
@@ -1223,55 +1570,7 @@ export function App() {
                       <span>桌面端可挂载本地目录</span>
                     </DropdownMenuItem>
                   )}
-                  <DropdownMenuSeparator />
-                  <div className="px-2.5 pb-1 pt-1 text-[11px] font-medium text-[var(--fg-muted)]">
-                    双链格式
-                  </div>
-                  <DropdownMenuItem
-                    className="justify-between gap-3"
-                    onSelect={() =>
-                      void setPreferredLinkFormat('relative-markdown').then(() =>
-                        toast.success('双链格式已设为：相对链接')
-                      )
-                    }
-                  >
-                    <span className="flex min-w-0 items-center gap-2">
-                      <Check
-                        className={`h-3.5 w-3.5 shrink-0 ${
-                          (config?.preferredLinkFormat ?? 'relative-markdown') ===
-                          'relative-markdown'
-                            ? 'opacity-100 text-[var(--accent)]'
-                            : 'opacity-0'
-                        }`}
-                      />
-                      <span>相对链接</span>
-                    </span>
-                    <span className="shrink-0 font-mono text-[11px] text-[var(--fg-muted)]">
-                      [标题](./路径)
-                    </span>
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    className="justify-between gap-3"
-                    onSelect={() =>
-                      void setPreferredLinkFormat('wikilink').then(() =>
-                        toast.success('双链格式已设为：WikiLink')
-                      )
-                    }
-                  >
-                    <span className="flex min-w-0 items-center gap-2">
-                      <Check
-                        className={`h-3.5 w-3.5 shrink-0 ${
-                          config?.preferredLinkFormat === 'wikilink'
-                            ? 'opacity-100 text-[var(--accent)]'
-                            : 'opacity-0'
-                        }`}
-                      />
-                      <span>WikiLink</span>
-                    </span>
-                    <span className="shrink-0 font-mono text-[11px] text-[var(--fg-muted)]">
-                      [[路径]]
-                    </span>
-                  </DropdownMenuItem>
+
                   <DropdownMenuSeparator />
                   <DropdownMenuItem
                     className="justify-between gap-3"
@@ -1308,68 +1607,161 @@ export function App() {
                   <DropdownMenuTrigger asChild>
                     <button
                       type="button"
-                      title={`排序方式：${formatSortPolicyLabel(globalSortPolicy)}`}
-                      aria-label="排序方式"
-                      className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--sidebar-icon)] outline-none transition-colors hover:bg-[var(--bg-hover)] active:bg-[var(--bg-active)] data-[state=open]:bg-[var(--bg-hover)] focus-visible:ring-1 focus-visible:ring-[var(--accent)] cursor-pointer"
+                      title="更多操作"
+                      aria-label="更多操作"
+                      className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--sidebar-icon)] opacity-0 outline-none transition-[opacity,background-color] hover:bg-[var(--bg-hover)] active:bg-[var(--bg-active)] group-hover/ws-header:opacity-100 group-focus-within/ws-header:opacity-100 data-[state=open]:bg-[var(--bg-hover)] data-[state=open]:opacity-100 focus-visible:ring-1 focus-visible:ring-[var(--accent)] cursor-pointer"
                     >
-                      <ArrowUpDown className="h-3.5 w-3.5" strokeWidth={1.75} />
+                      <MoreHorizontal className="h-4 w-4" strokeWidth={1.75} />
                     </button>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent
                     align="end"
-                    className="w-44"
+                    className="w-52"
                     onCloseAutoFocus={(e) => e.preventDefault()}
                   >
-                    {globalSortPresets.map((preset) => {
-                      const isActive =
-                        globalSortPolicy.mode === preset.mode &&
-                        (preset.mode === 'manual' ||
-                          globalSortPolicy.direction === preset.direction);
-                      return (
-                        <DropdownMenuItem
-                          key={`${preset.mode}-${preset.direction}`}
-                          onSelect={() =>
-                            handleApplyGlobalSortPolicy({
-                              mode: preset.mode,
-                              direction: preset.direction,
-                              foldersFirst:
-                                preset.mode === 'manual'
-                                  ? false
-                                  : (globalSortPolicy.foldersFirst ?? true),
-                            })
-                          }
-                        >
-                          <Check
-                            className={`h-3.5 w-3.5 shrink-0 ${
-                              isActive ? 'opacity-100 text-[var(--accent)]' : 'opacity-0'
-                            }`}
-                          />
-                          <span>{preset.label}</span>
-                        </DropdownMenuItem>
-                      );
-                    })}
-                    {globalSortPolicy.mode !== 'manual' && (
-                      <>
-                        <DropdownMenuSeparator />
-                        <DropdownMenuItem
-                          onSelect={() =>
-                            handleApplyGlobalSortPolicy({
-                              ...globalSortPolicy,
-                              foldersFirst: !(globalSortPolicy.foldersFirst !== false),
-                            })
-                          }
-                        >
-                          <Check
-                            className={`h-3.5 w-3.5 shrink-0 ${
-                              globalSortPolicy.foldersFirst !== false
-                                ? 'opacity-100 text-[var(--accent)]'
-                                : 'opacity-0'
-                            }`}
-                          />
-                          <span>文件夹置顶</span>
-                        </DropdownMenuItem>
-                      </>
+                    <DropdownMenuItem
+                      disabled={!canRenameWorkspace}
+                      title={renameWorkspaceBlockReason ?? '重命名本地空间文件夹'}
+                      onSelect={() => {
+                        if (!canRenameWorkspace) return;
+                        setWorkspaceNameDraft(config?.name ?? 'Sedge 知识库');
+                        setRenameWorkspaceOpen(true);
+                      }}
+                    >
+                      <Pencil className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                      <span>重命名</span>
+                    </DropdownMenuItem>
+
+                    <DropdownMenuSub>
+                      <DropdownMenuSubTrigger>
+                        <ArrowUpDown className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                        <span className="flex-1">排序</span>
+                        <ChevronRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                      </DropdownMenuSubTrigger>
+                      <DropdownMenuSubContent className="w-44">
+                        {globalSortPresets.map((preset) => {
+                          const isActive =
+                            globalSortPolicy.mode === preset.mode &&
+                            (preset.mode === 'manual' ||
+                              globalSortPolicy.direction === preset.direction);
+                          return (
+                            <DropdownMenuItem
+                              key={`${preset.mode}-${preset.direction}`}
+                              onSelect={() =>
+                                handleApplyGlobalSortPolicy({
+                                  mode: preset.mode,
+                                  direction: preset.direction,
+                                  foldersFirst:
+                                    preset.mode === 'manual'
+                                      ? false
+                                      : (globalSortPolicy.foldersFirst ?? true),
+                                })
+                              }
+                            >
+                              <Check
+                                className={`h-3.5 w-3.5 shrink-0 ${
+                                  isActive ? 'opacity-100 text-[var(--accent)]' : 'opacity-0'
+                                }`}
+                              />
+                              <span>{preset.label}</span>
+                            </DropdownMenuItem>
+                          );
+                        })}
+                        {globalSortPolicy.mode !== 'manual' && (
+                          <>
+                            <DropdownMenuSeparator />
+                            <DropdownMenuItem
+                              onSelect={() =>
+                                handleApplyGlobalSortPolicy({
+                                  ...globalSortPolicy,
+                                  foldersFirst: !(globalSortPolicy.foldersFirst !== false),
+                                })
+                              }
+                            >
+                              <Check
+                                className={`h-3.5 w-3.5 shrink-0 ${
+                                  globalSortPolicy.foldersFirst !== false
+                                    ? 'opacity-100 text-[var(--accent)]'
+                                    : 'opacity-0'
+                                }`}
+                              />
+                              <span>文件夹置顶</span>
+                            </DropdownMenuItem>
+                          </>
+                        )}
+                      </DropdownMenuSubContent>
+                    </DropdownMenuSub>
+
+                    <DropdownMenuSeparator />
+
+                    {isTauriRuntime() && (
+                      <DropdownMenuItem
+                        onSelect={() => {
+                          if (!rootPath) return;
+                          void revealNodeInExplorer(rootPath, '').catch((e) =>
+                            toast.error(String(e))
+                          );
+                        }}
+                      >
+                        <FolderOpen className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                        <span>在资源管理器中显示</span>
+                      </DropdownMenuItem>
                     )}
+
+                    <DropdownMenuItem
+                      onSelect={() => {
+                        const adapter = getPlatformAdapter();
+                        if (!rootPath || !adapter.exportVaultZip) {
+                          toast.error('当前运行环境暂不支持导出压缩包');
+                          return;
+                        }
+                        const runZipExport = async () => {
+                          const safeName =
+                            (config?.name ?? 'Sedge')
+                              .replace(/[\\/:*?"<>|]/g, '_')
+                              .trim() || 'Sedge';
+                          const stamp = new Date().toISOString().slice(0, 10);
+                          const defaultName = `${safeName}-${stamp}.zip`;
+                          let targetZipPath: string | undefined;
+                          if (isTauriRuntime()) {
+                            const picked = await pickSaveZipDialog(defaultName);
+                            if (!picked) return;
+                            targetZipPath = picked;
+                          }
+                          const exportToast = createExportToast(defaultName);
+                          exportToast.start();
+                          try {
+                            await flushAllDirtyDocuments();
+                            const res = await adapter.exportVaultZip!(rootPath, targetZipPath);
+                            exportToast.success({ savedPath: res.outputPath });
+                          } catch (e) {
+                            exportToast.error(e, () => {
+                              void runZipExport();
+                            });
+                          }
+                        };
+                        void runZipExport();
+                      }}
+                    >
+                      <Archive className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                      <span>导出为压缩包...</span>
+                    </DropdownMenuItem>
+
+                    <DropdownMenuItem
+                      onSelect={() => {
+                        if (!rootPath) {
+                          toast.error('当前无可用的工作空间路径');
+                          return;
+                        }
+                        void navigator.clipboard
+                          ?.writeText(rootPath)
+                          .then(() => toast.success('已复制空间路径'))
+                          .catch(() => toast.error('复制路径失败'));
+                      }}
+                    >
+                      <Copy className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                      <span>复制路径</span>
+                    </DropdownMenuItem>
                   </DropdownMenuContent>
                 </DropdownMenu>
 
@@ -1379,7 +1771,7 @@ export function App() {
                       type="button"
                       title="新建内容"
                       aria-label="新建内容"
-                      className="mr-2 flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--sidebar-icon)] outline-none transition-colors hover:bg-[var(--bg-hover)] active:bg-[var(--bg-active)] data-[state=open]:bg-[var(--bg-hover)] focus-visible:ring-1 focus-visible:ring-[var(--accent)] cursor-pointer"
+                      className="mr-2 flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--sidebar-icon)] opacity-0 outline-none transition-[opacity,background-color] hover:bg-[var(--bg-hover)] active:bg-[var(--bg-active)] group-hover/ws-header:opacity-100 group-focus-within/ws-header:opacity-100 data-[state=open]:bg-[var(--bg-hover)] data-[state=open]:opacity-100 focus-visible:ring-1 focus-visible:ring-[var(--accent)] cursor-pointer"
                     >
                       <Plus className="h-4 w-4" strokeWidth={1.75} />
                     </button>
@@ -1480,7 +1872,7 @@ export function App() {
                           }
                           setSelectedPaths(new Set());
                           setBatchMode(false);
-                          toast.success(`已批量移入回收站 ${count} 项`);
+                          toast.success(`已批量删除 ${count} 项`);
                         })().catch((e) => toast.error(String(e)));
                       }}
                       className="text-[var(--danger)] hover:bg-[var(--danger-soft)]"
@@ -1573,7 +1965,7 @@ export function App() {
                       setSelectedPaths(new Set());
                       setBatchMode(false);
                       if (count > 0) {
-                        toast.success(`已批量移入回收站 ${count} 项`);
+                        toast.success(`已批量删除 ${count} 项`);
                       }
                     })().catch((e) => toast.error(String(e)));
                   }}
@@ -1676,7 +2068,7 @@ export function App() {
                   onChangeFolderSortOverride={handleApplyFolderSortPolicy}
                   onTrashNode={(node) => {
                     void trashNode(node)
-                      .then(() => toast.success(`已移入回收站「${node.name}」`))
+                      .then(() => toast.success(`已删除「${node.name}」`))
                       .catch((e) => toast.error(String(e)));
                   }}
                   onRevealInExplorer={

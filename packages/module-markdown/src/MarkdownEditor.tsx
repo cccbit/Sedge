@@ -860,70 +860,100 @@ export function MarkdownEditor({
       window.removeEventListener('sedge:editor-focus-modes-changed', onFocusModesChanged);
   }, []);
 
-  // 平滑光标：在光标移动时使用硬件加速 translate3d 平滑过渡
+  // 平滑光标：在光标移动时使用硬件加速 translate3d 平滑过渡（通过 CM6 requestMeasure 读写分离）
   useEffect(() => {
     if (!smoothCaret || embedded || locked) {
       smoothCaretUpdateFnRef.current = null;
       return;
     }
+    let disposed = false;
     let idleTimer = 0;
     let hasShown = false;
+
+    const snap = (val: number) => {
+      const dpr = window.devicePixelRatio || 1;
+      return Math.round(val * dpr) / dpr;
+    };
 
     const hideCaret = () => {
       const el = smoothCaretRef.current;
       if (!el) return;
       el.style.opacity = '0';
       el.classList.remove('is-idle');
+      window.clearTimeout(idleTimer);
       hasShown = false;
     };
 
     const updateCaret = (forceHide = false) => {
+      if (disposed) return;
       if (forceHide) {
         hideCaret();
         return;
       }
       const view = viewRef.current;
-      const host = editorHostRef.current;
-      const el = smoothCaretRef.current;
-      if (!view || !host || !el || !view.hasFocus || !view.state.selection.main.empty) {
-        hideCaret();
-        return;
-      }
-      const coords = view.coordsAtPos(view.state.selection.main.head);
-      if (!coords) {
-        hideCaret();
-        return;
-      }
-      const hostRect = host.getBoundingClientRect();
-      const x = coords.left - hostRect.left;
-      const y = coords.top - hostRect.top;
-      const h = Math.max(14, coords.bottom - coords.top);
-      if (!hasShown) {
-        el.classList.add('is-no-transition');
-        el.style.transform = `translate3d(${x}px, ${y}px, 0)`;
-        el.style.height = `${h}px`;
-        el.style.opacity = '1';
-        void el.offsetWidth;
-        el.classList.remove('is-no-transition');
-        hasShown = true;
-      } else {
-        el.style.transform = `translate3d(${x}px, ${y}px, 0)`;
-        el.style.height = `${h}px`;
-        el.style.opacity = '1';
-      }
-      el.classList.remove('is-idle');
-      window.clearTimeout(idleTimer);
-      idleTimer = window.setTimeout(() => {
-        el.classList.add('is-idle');
-      }, 420);
+      if (!view) return;
+      view.requestMeasure({
+        key: 'sedge-smooth-caret',
+        read(v) {
+          const host = editorHostRef.current;
+          if (!host || !v.hasFocus || !v.state.selection.main.empty) {
+            return { kind: 'hide' as const };
+          }
+          try {
+            const coords = v.coordsAtPos(v.state.selection.main.head);
+            if (!coords) return { kind: 'skip' as const };
+            const hostRect = host.getBoundingClientRect();
+            return {
+              kind: 'show' as const,
+              x: snap(coords.left - hostRect.left),
+              y: snap(coords.top - hostRect.top),
+              h: snap(Math.max(14, coords.bottom - coords.top)),
+            };
+          } catch {
+            // coordsAtPos 偶发异常时保留上一帧位置，避免闪烁与重置 hasShown
+            return { kind: 'skip' as const };
+          }
+        },
+        write(result) {
+          if (disposed) return;
+          if (result.kind === 'skip') return;
+          if (result.kind === 'hide') {
+            hideCaret();
+            return;
+          }
+          const el = smoothCaretRef.current;
+          if (!el) return;
+          if (!hasShown) {
+            el.classList.add('is-no-transition');
+            el.style.transform = `translate3d(${result.x}px, ${result.y}px, 0)`;
+            el.style.height = `${result.h}px`;
+            el.style.opacity = '1';
+            void el.offsetWidth;
+            el.classList.remove('is-no-transition');
+            hasShown = true;
+          } else {
+            el.style.transform = `translate3d(${result.x}px, ${result.y}px, 0)`;
+            el.style.height = `${result.h}px`;
+            el.style.opacity = '1';
+          }
+          el.classList.remove('is-idle');
+          window.clearTimeout(idleTimer);
+          idleTimer = window.setTimeout(() => {
+            if (!disposed) {
+              el.classList.add('is-idle');
+            }
+          }, 550);
+        },
+      });
     };
 
     smoothCaretUpdateFnRef.current = updateCaret;
     const onResize = () => updateCaret();
     window.addEventListener('resize', onResize);
-    requestAnimationFrame(() => updateCaret());
+    updateCaret();
 
     return () => {
+      disposed = true;
       smoothCaretUpdateFnRef.current = null;
       window.clearTimeout(idleTimer);
       window.removeEventListener('resize', onResize);
@@ -1160,9 +1190,7 @@ export function MarkdownEditor({
               update(update: ViewUpdate) {
                 if (update.docChanged || update.selectionSet || update.focusChanged) {
                   this.decorations = this.buildDecorations(update.view);
-                  if (smoothCaretUpdateFnRef.current) {
-                    requestAnimationFrame(() => smoothCaretUpdateFnRef.current?.());
-                  }
+                  smoothCaretUpdateFnRef.current?.();
                 }
                 if (
                   document.documentElement.dataset.typewriterMode === 'true' &&

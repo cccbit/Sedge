@@ -55,8 +55,13 @@ import { CONTENT_KIND_META, type ContentKind, type LinkSuggestionItem, type Work
 import {
   Button,
   ContentKindIcon,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
   EditorErrorBoundary,
   ExternalConflictDiffDialog,
+  FolderNodeIcon,
   LossyConvertDialog,
   type LossyWarningItem,
 } from '@sedge/ui';
@@ -923,7 +928,7 @@ export function StageViewer({
         convertDialogState.markdown
       );
       setConvertDialogState((s) => ({ ...s, open: false }));
-      toast.success(`已另存为 Markdown 笔记「${created.name}」（原文档已完整保留）`);
+      toast.success(`已另存为 Markdown「${created.name}」（原文档已完整保留）`);
     } catch (err) {
       toast.error(`另存为 Markdown 失败：${String(err)}`);
     }
@@ -940,7 +945,7 @@ export function StageViewer({
         `${title} (富文本)`,
         JSON.stringify(payload, null, 2)
       );
-      toast.success(`已另存为文档「${created.name}」（原 Markdown 笔记已完整保留）`);
+      toast.success(`已另存为文档「${created.name}」（原 Markdown 已完整保留）`);
     } catch (err) {
       toast.error(`另存为富文本失败：${String(err)}`);
     }
@@ -1183,8 +1188,8 @@ export function StageViewer({
     if (!currentNode) return;
     setPageMenuOpen(false);
     void trashNode(currentNode)
-      .then(() => toast.success(`已将「${title}」移入回收站`))
-      .catch((err) => toast.error(`移入回收站失败：${String(err)}`));
+      .then(() => toast.success(`已删除「${title}」`))
+      .catch((err) => toast.error(`删除失败：${String(err)}`));
   };
 
   const closePageMenu = () => {
@@ -1804,7 +1809,7 @@ export function StageViewer({
                     className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-red-500 transition-colors hover:bg-red-500/10 cursor-pointer"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
-                    <span>移入回收站</span>
+                    <span>删除</span>
                   </button>
                 )}
 
@@ -1845,33 +1850,95 @@ export function StageViewer({
         )}
         <div className="pointer-events-auto relative z-10 flex h-11 items-center justify-between gap-3 px-5">
           {/* 左侧：文档路径面包屑与当前文档名 */}
-          <div className="flex min-w-0 flex-1 items-center gap-1.5 text-[13px]">
-            <ContentKindIcon
-              kind={contentKind}
-              className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]"
-            />
-            {parentFolderSegments.length > 0 && (
-              <div className="hidden min-w-0 items-center gap-1 text-[var(--fg-muted)] sm:flex">
-                {parentFolderSegments.map((seg, idx) => {
-                  const targetFolder = parentFolderSegments.slice(0, idx + 1).join('/');
-                  return (
-                    <React.Fragment key={targetFolder}>
-                      <button
-                        type="button"
-                        onClick={() => onSelectFolder?.(targetFolder)}
-                        className="max-w-[140px] truncate rounded px-1 py-0.5 transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
-                      >
-                        {seg}
-                      </button>
-                      <ChevronRight className="h-3.5 w-3.5 shrink-0 opacity-60" />
-                    </React.Fragment>
-                  );
-                })}
-              </div>
-            )}
+          <div className="flex min-w-0 flex-1 items-center gap-1 text-[13px]">
+            {parentFolderSegments.length > 0 && (() => {
+              const folderCrumbs = parentFolderSegments.map((seg, idx) => ({
+                label: seg,
+                path: parentFolderSegments.slice(0, idx + 1).join('/'),
+              }));
+              const isCollapsed = folderCrumbs.length > 2;
+              const firstCrumb = folderCrumbs[0]!;
+              const hiddenCrumbs = isCollapsed ? folderCrumbs.slice(1, -1) : [];
+              const lastCrumb = isCollapsed ? folderCrumbs[folderCrumbs.length - 1]! : null;
+              const visibleDirect = isCollapsed ? [] : folderCrumbs;
+
+              const renderCrumbBtn = (crumb: { label: string; path: string }) => (
+                <button
+                  key={crumb.path}
+                  type="button"
+                  title={crumb.label}
+                  onClick={() => onSelectFolder?.(crumb.path)}
+                  className="max-w-[136px] shrink truncate rounded-md px-1.5 py-0.5 text-[var(--fg-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
+                >
+                  {crumb.label}
+                </button>
+              );
+
+              const renderSep = (key: string) => (
+                <span
+                  key={key}
+                  aria-hidden="true"
+                  className="shrink-0 select-none text-[var(--fg-muted)]/50"
+                >
+                  /
+                </span>
+              );
+
+              return (
+                <div className="flex min-w-0 shrink items-center gap-0.5">
+                  {isCollapsed ? (
+                    <>
+                      {renderCrumbBtn(firstCrumb)}
+                      {renderSep('sep-first')}
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <button
+                            type="button"
+                            title={`展开 ${hiddenCrumbs.length} 级中间目录`}
+                            aria-label="展开中间目录"
+                            className="flex h-6 shrink-0 items-center justify-center rounded-md px-1.5 text-[var(--fg-muted)] outline-none transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] data-[state=open]:bg-[var(--bg-hover)] data-[state=open]:text-[var(--fg-primary)] cursor-pointer"
+                          >
+                            <MoreHorizontal className="h-3.5 w-3.5" strokeWidth={1.75} />
+                          </button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent
+                          align="start"
+                          className="w-48"
+                          onCloseAutoFocus={(e) => e.preventDefault()}
+                        >
+                          {hiddenCrumbs.map((crumb) => (
+                            <DropdownMenuItem
+                              key={crumb.path}
+                              onSelect={() => onSelectFolder?.(crumb.path)}
+                              title={crumb.label}
+                            >
+                              <FolderNodeIcon
+                                expanded={false}
+                                className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]"
+                              />
+                              <span className="truncate">{crumb.label}</span>
+                            </DropdownMenuItem>
+                          ))}
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                      {renderSep('sep-ellipsis')}
+                      {lastCrumb && renderCrumbBtn(lastCrumb)}
+                      {renderSep('sep-last')}
+                    </>
+                  ) : (
+                    visibleDirect.map((crumb) => (
+                      <React.Fragment key={crumb.path}>
+                        {renderCrumbBtn(crumb)}
+                        {renderSep(`sep-${crumb.path}`)}
+                      </React.Fragment>
+                    ))
+                  )}
+                </div>
+              );
+            })()}
             <span
               title={displayTitle}
-              className="min-w-0 truncate font-medium text-[var(--fg-primary)]"
+              className="min-w-0 truncate pl-0.5 font-medium text-[var(--fg-primary)]"
             >
               {displayTitle}
             </span>

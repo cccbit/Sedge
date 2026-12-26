@@ -1586,8 +1586,8 @@ export function SettingsPage({
                   title="自动清理已删除文档"
                   description={
                     trashAutoCleanupDays > 0
-                      ? `文档移入回收站满 ${trashAutoCleanupDays} 天后将自动彻底删除，不可恢复。`
-                      : '文档移入回收站后将永久保留，直到手动彻底删除或清空回收站。'
+                      ? `文档删除满 ${trashAutoCleanupDays} 天后将自动彻底删除，不可恢复。`
+                      : '文档删除后将永久保留，直到手动彻底删除或清空回收站。'
                   }
                 >
                   <div className="flex items-center gap-2">

@@ -49,7 +49,7 @@ export function DocumentThemePanel({
     return (
       <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-app)] p-3 text-xs leading-relaxed text-[var(--fg-secondary)]">
         <div className="mb-1 font-medium text-[var(--fg-primary)]">独立模块视觉配置</div>
-        画板、思维导图与数据库表格保留各自专属的画布与视图视觉配置，不强制套用文档排版主题。
+        白板、思维导图与数据库保留各自专属的画布与视图视觉配置，不强制套用文档排版主题。
       </div>
     );
   }

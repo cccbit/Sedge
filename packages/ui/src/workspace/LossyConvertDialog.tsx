@@ -31,7 +31,7 @@ export function LossyConvertDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
-        title="富文本转换为 Markdown 笔记（有损降级确认）"
+        title="富文本转换为 Markdown（有损降级确认）"
         description={`将 notes/${sourcePath} 转换为标准 .md 笔记。为确保数据安全，系统将另存为新的 .md 文件并完整保留原 .doc.json 文档。`}
         className="max-w-2xl"
       >
@@ -79,7 +79,7 @@ export function LossyConvertDialog({
             </Button>
             <Button variant="primary" size="sm" onClick={onConfirmSaveAsMarkdown}>
               <FileOutput className="h-3.5 w-3.5" />
-              另存为 Markdown 笔记（保留原件）
+              另存为 Markdown（保留原件）
             </Button>
           </div>
         </div>

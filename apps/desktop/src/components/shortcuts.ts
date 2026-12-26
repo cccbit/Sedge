@@ -28,7 +28,7 @@ export const SHORTCUT_DEFINITIONS: readonly ShortcutDefinition[] = [
     id: 'newNote',
     group: '通用与导航',
     label: '新建笔记',
-    desc: '在根目录快速创建一篇 Markdown 笔记',
+    desc: '在根目录快速创建一篇 Markdown',
     defaultCombo: 'mod+n',
   },
   {

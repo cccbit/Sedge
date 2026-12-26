@@ -1769,19 +1769,27 @@ export function RichDocumentEditor({
   // 平滑光标：在光标移动时使用硬件加速 translate3d 平滑过渡
   useEffect(() => {
     if (!editor || !smoothCaret || embedded || effectiveReadOnly) return;
-    let rafId = 0;
+    let disposed = false;
+    let microtaskQueued = false;
     let idleTimer = 0;
     let hasShown = false;
+
+    const snap = (val: number) => {
+      const dpr = window.devicePixelRatio || 1;
+      return Math.round(val * dpr) / dpr;
+    };
 
     const hideCaret = () => {
       const el = smoothCaretRef.current;
       if (!el) return;
       el.style.opacity = '0';
       el.classList.remove('is-idle');
+      window.clearTimeout(idleTimer);
       hasShown = false;
     };
 
     const updateCaret = () => {
+      if (disposed) return;
       const el = smoothCaretRef.current;
       if (!el || editor.isDestroyed) return;
       const parent = el.offsetParent as HTMLElement | null;
@@ -1792,9 +1800,9 @@ export function RichDocumentEditor({
       try {
         const coords = editor.view.coordsAtPos(editor.state.selection.head);
         const parentRect = parent.getBoundingClientRect();
-        const x = coords.left - parentRect.left;
-        const y = coords.top - parentRect.top;
-        const h = Math.max(14, coords.bottom - coords.top);
+        const x = snap(coords.left - parentRect.left);
+        const y = snap(coords.top - parentRect.top);
+        const h = snap(Math.max(14, coords.bottom - coords.top));
         if (!hasShown) {
           el.classList.add('is-no-transition');
           el.style.transform = `translate3d(${x}px, ${y}px, 0)`;
@@ -1812,16 +1820,23 @@ export function RichDocumentEditor({
         el.classList.remove('is-idle');
         window.clearTimeout(idleTimer);
         idleTimer = window.setTimeout(() => {
-          el.classList.add('is-idle');
-        }, 420);
+          if (!disposed) {
+            el.classList.add('is-idle');
+          }
+        }, 550);
       } catch {
-        hideCaret();
+        // coordsAtPos 偶发异常时保留上一帧位置，避免闪烁与重置 hasShown
       }
     };
 
+    // 使用 queueMicrotask 合并同一 tick 内的 selectionUpdate / update，避免额外等待一帧 rAF
     const scheduleUpdate = () => {
-      if (rafId) cancelAnimationFrame(rafId);
-      rafId = requestAnimationFrame(updateCaret);
+      if (microtaskQueued || disposed) return;
+      microtaskQueued = true;
+      queueMicrotask(() => {
+        microtaskQueued = false;
+        updateCaret();
+      });
     };
 
     editor.on('selectionUpdate', scheduleUpdate);
@@ -1832,7 +1847,7 @@ export function RichDocumentEditor({
     scheduleUpdate();
 
     return () => {
-      if (rafId) cancelAnimationFrame(rafId);
+      disposed = true;
       window.clearTimeout(idleTimer);
       editor.off('selectionUpdate', scheduleUpdate);
       editor.off('update', scheduleUpdate);

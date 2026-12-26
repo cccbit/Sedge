@@ -32,7 +32,7 @@ function getElementReadableLabel(el: CanvasElement | undefined): string {
 export function extractCanvasSemanticView(
   relativePath: string,
   rawContent: string,
-  fallbackTitle = '未命名画板'
+  fallbackTitle = '未命名白板'
 ): SemanticDocumentView {
   const { document: doc } = parseCanvasDocument(rawContent, fallbackTitle);
   const elements = doc.elements;
