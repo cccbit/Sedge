@@ -70,6 +70,7 @@ export {
   type CountdownColorId,
   type CountdownMode,
 } from './countdown-node';
+export { HtmlPreviewNode } from './html-preview-node';
 const BLOCK_ID_TYPES = [
   'paragraph',
   'heading',
@@ -83,6 +84,7 @@ const BLOCK_ID_TYPES = [
   'codeBlock',
   'mathBlock',
   'countdownBlock',
+  'htmlPreviewBlock',
   'sedgeImage',
   'sedgeVideo',
   'sedgeFile',

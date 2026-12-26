@@ -191,7 +191,7 @@ function buildSeedVault(): StoredVault {
                     {
                       type: 'taskItem',
                       attrs: { checked: false },
-                      content: [{ type: 'paragraph', content: [{ type: 'text', text: '右键任意标签页选择「向右分屏打开」，对照阅读两篇文档' }] }],
+                      content: [{ type: 'paragraph', content: [{ type: 'text', text: '右键任意标签页选择「分屏」，对照阅读两篇文档' }] }],
                     },
                   ],
                 },

@@ -1,8 +1,12 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { toast } from 'sonner';
 import {
   AlertTriangle,
+  AlignCenter,
   AlignLeft,
+  ArrowLeftRight,
+  CaseSensitive,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -11,11 +15,16 @@ import {
   CopyPlus,
   Download,
   Eye,
+  FileCode2,
   FileOutput,
+  FileText,
   FileVideo,
+  Focus,
   FolderOpen,
   GitCompare,
+  HelpCircle,
   History,
+  IndentIncrease,
   Info,
   Lock,
   LockOpen,
@@ -62,14 +71,53 @@ import {
 } from './SettingsPage';
 import {
   exportCsvWithDialog,
+  exportCurrentPageToPdf,
+  exportMarkdownWithAssetsDialog,
   exportMarkdownWithDialog,
+  exportMindmapWithDialog,
+  exportWordWithDialog,
   isTauriRuntime,
   openAssetWithDefaultApp,
+  pickSavePdfDialog,
   revealNodeInExplorer,
 } from '../platform/tauri-adapter';
+import {
+  buildWordDocumentHtml,
+  mountPrintDocumentLayer,
+  printDocumentToPdf,
+  rewriteMarkdownAssetsForBundle,
+  stripMarkdownMediaAndAttachments,
+  type MarkdownExportScope,
+} from '../services/document-export';
+import { createExportToast } from '../services/export-toast';
 import { getPlatformAdapter } from '../platform';
 import { DocumentInfoDrawer } from './DocumentInfoDrawer';
 import { VersionHistoryDrawer } from './VersionHistoryDrawer';
+
+async function saveMindmapExportWithCard(payload: {
+  readonly fileName: string;
+  readonly ext: 'opml' | 'md';
+  readonly content: string;
+}): Promise<void> {
+  const exportToast = createExportToast(payload.fileName);
+  try {
+    const savedPath = await exportMindmapWithDialog(
+      payload.fileName,
+      payload.ext,
+      payload.content,
+      () => exportToast.start()
+    );
+    if (!savedPath) {
+      exportToast.cancel();
+      return;
+    }
+    exportToast.success({ savedPath });
+  } catch (err) {
+    exportToast.error(err, () => {
+      void saveMindmapExportWithCard(payload);
+    });
+  }
+}
 
 const LazyMarkdownEditor = lazy(() =>
   import('@sedge/module-markdown').then((m) => ({ default: m.MarkdownEditor }))
@@ -473,6 +521,7 @@ const EmbeddedDocumentFrame: React.FC<EmbeddedDocumentFrameProps> = ({
             linkSuggestions={linkSuggestions}
             onChange={handleChange}
             onOpenLink={onOpenLink}
+            onSaveExport={isTauriRuntime() ? saveMindmapExportWithCard : undefined}
           />
         ) : resolvedKind === 'markdown' ? (
           <div className="sedge-scroll flex min-h-0 flex-1 flex-col overflow-y-auto">
@@ -552,6 +601,9 @@ const EmbeddedDocumentFrame: React.FC<EmbeddedDocumentFrameProps> = ({
 export interface StageViewerProps {
   readonly relativePath: string;
   readonly isSplitPane?: boolean;
+  readonly isSplitActive?: boolean;
+  readonly isReadOnlyMirror?: boolean;
+  readonly onSwapSplit?: () => void;
   readonly onCloseSplit?: () => void;
   readonly onSelectFolder?: (folderPath: string) => void;
   readonly onOpenAssetPicker?: (
@@ -576,10 +628,14 @@ function findWorkspaceNode(
 export function StageViewer({
   relativePath,
   isSplitPane,
+  isSplitActive,
+  isReadOnlyMirror,
+  onSwapSplit,
   onCloseSplit,
   onSelectFolder,
   onOpenAssetPicker,
 }: StageViewerProps) {
+  const showSplitSubmenu = isSplitActive ?? Boolean(isSplitPane);
   const [diffDialogOpen, setDiffDialogOpen] = useState(false);
   const [docInfoOpen, setDocInfoOpen] = useState(false);
   const [versionHistoryOpen, setVersionHistoryOpen] = useState(false);
@@ -598,11 +654,28 @@ export function StageViewer({
   const [showDatabaseHeader, setShowDatabaseHeader] = useState<boolean>(
     () => document.documentElement.dataset.showDatabaseHeader === 'true'
   );
+  const [globalDocPageWidth, setGlobalDocPageWidth] = useState<'standard' | 'wide' | 'full'>(() => {
+    const raw = document.documentElement.dataset.docPageWidth;
+    return raw === 'wide' || raw === 'full' ? raw : 'standard';
+  });
+  const [typewriterMode, setTypewriterMode] = useState<boolean>(
+    () => document.documentElement.dataset.typewriterMode === 'true'
+  );
+  const [focusParagraphMode, setFocusParagraphMode] = useState<boolean>(
+    () => document.documentElement.dataset.focusParagraphMode === 'true'
+  );
   const [pageMenuOpen, setPageMenuOpen] = useState(false);
-  const [pageMenuView, setPageMenuView] = useState<'main' | 'page-settings' | 'view'>('main');
+  const [pageMenuView, setPageMenuView] = useState<'main' | 'page-settings' | 'view' | 'export' | 'split'>('main');
+  const [markdownExportDialogOpen, setMarkdownExportDialogOpen] = useState(false);
+  const [markdownExportScope, setMarkdownExportScope] = useState<MarkdownExportScope>('text-only');
+  const [exporting, setExporting] = useState(false);
   const pageMenuRef = useRef<HTMLDivElement | null>(null);
   const [findReplaceRequest, setFindReplaceRequest] = useState<{
     mode: 'find' | 'replace';
+    token: number;
+  } | null>(null);
+  const [formatActionRequest, setFormatActionRequest] = useState<{
+    type: 'first-line-indent' | 'capitalize-first-letter';
     token: number;
   } | null>(null);
   const [insertMediaRequest, setInsertMediaRequest] = useState<{
@@ -700,12 +773,16 @@ export function StageViewer({
     const onAppearanceChanged = (e: Event) => {
       const detail = (
         e as CustomEvent<{
+          docPageWidth?: 'standard' | 'wide' | 'full';
           docOutlinePosition?: 'left' | 'right' | 'off';
           showDocInfo?: boolean;
           showDocProperties?: boolean;
           showDatabaseHeader?: boolean;
         }>
       ).detail;
+      if (detail?.docPageWidth) {
+        setGlobalDocPageWidth(detail.docPageWidth);
+      }
       if (detail?.docOutlinePosition) {
         setOutlinePosition(detail.docOutlinePosition);
       }
@@ -719,8 +796,26 @@ export function StageViewer({
         setShowDatabaseHeader(detail.showDatabaseHeader);
       }
     };
+    const onFocusModesChanged = (e: Event) => {
+      const detail = (
+        e as CustomEvent<{
+          typewriterMode?: boolean;
+          focusParagraphMode?: boolean;
+        }>
+      ).detail;
+      if (typeof detail?.typewriterMode === 'boolean') {
+        setTypewriterMode(detail.typewriterMode);
+      }
+      if (typeof detail?.focusParagraphMode === 'boolean') {
+        setFocusParagraphMode(detail.focusParagraphMode);
+      }
+    };
     window.addEventListener('sedge:doc-appearance-changed', onAppearanceChanged);
-    return () => window.removeEventListener('sedge:doc-appearance-changed', onAppearanceChanged);
+    window.addEventListener('sedge:editor-focus-modes-changed', onFocusModesChanged);
+    return () => {
+      window.removeEventListener('sedge:doc-appearance-changed', onAppearanceChanged);
+      window.removeEventListener('sedge:editor-focus-modes-changed', onFocusModesChanged);
+    };
   }, []);
 
   // 切换文档时关闭页面菜单
@@ -855,10 +950,31 @@ export function StageViewer({
     showDocInfo?: boolean;
     showDocProperties?: boolean;
     docOutlinePosition?: DocOutlinePositionId;
+    typewriterMode?: boolean;
+    focusParagraphMode?: boolean;
   }) => {
     const current = loadUiTypographySettings();
     applyUiTypographySettings({ ...current, ...patch });
   };
+
+  const handleFormatActionResult = useCallback(
+    (result: { type: 'first-line-indent' | 'capitalize-first-letter'; count: number }) => {
+      if (result.type === 'first-line-indent') {
+        if (result.count > 0) {
+          toast.success(`已为 ${result.count} 个正文段落设置首行缩进`);
+        } else {
+          toast.info('未发现需要设置首行缩进的正文段落');
+        }
+      } else {
+        if (result.count > 0) {
+          toast.success(`已将 ${result.count} 个正文段落的首字母大写`);
+        } else {
+          toast.info('未发现需要首字母大写的英文开头段落');
+        }
+      }
+    },
+    []
+  );
 
   const handleToggleLockPage = () => {
     const nextLocked = !isPageLocked;
@@ -869,20 +985,55 @@ export function StageViewer({
       .catch((err) => toast.error(`更新锁定状态失败：${String(err)}`));
   };
 
-  const handleExportMarkdown = async () => {
+  const handleExportMarkdown = async (scope: MarkdownExportScope) => {
+    if (exporting) return;
+    setExporting(true);
+    const fileName = `${title || 'document'}.md`;
+    const exportToast = createExportToast(fileName);
     try {
       let markdownText = content;
       if (contentKind === 'document') {
         const { richDocumentToMarkdownWithReport } = await import('@sedge/module-document');
-        markdownText = richDocumentToMarkdownWithReport(content).markdown;
+        const report = richDocumentToMarkdownWithReport(content);
+        markdownText = report.markdown;
       }
-      const fileName = `${title || 'document'}.md`;
-      if (isTauriRuntime()) {
-        const savedPath = await exportMarkdownWithDialog(fileName, markdownText);
-        if (!savedPath) return;
-        toast.success(`已导出至：${savedPath}`);
-        return;
+
+      if (scope === 'text-only') {
+        markdownText = stripMarkdownMediaAndAttachments(markdownText);
+        if (isTauriRuntime()) {
+          const savedPath = await exportMarkdownWithDialog(fileName, markdownText, () =>
+            exportToast.start()
+          );
+          if (!savedPath) {
+            exportToast.cancel();
+            return;
+          }
+          exportToast.success({ savedPath });
+          return;
+        }
+      } else {
+        const bundled = rewriteMarkdownAssetsForBundle(markdownText);
+        if (isTauriRuntime()) {
+          const savedPath =
+            rootPath && bundled.assetSubPaths.length > 0
+              ? await exportMarkdownWithAssetsDialog(
+                  rootPath,
+                  fileName,
+                  bundled.markdown,
+                  bundled.assetSubPaths,
+                  () => exportToast.start()
+                )
+              : await exportMarkdownWithDialog(fileName, markdownText, () => exportToast.start());
+          if (!savedPath) {
+            exportToast.cancel();
+            return;
+          }
+          exportToast.success({ savedPath });
+          return;
+        }
+        markdownText = bundled.markdown;
       }
+
       const blob = new Blob([markdownText], { type: 'text/markdown;charset=utf-8' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -892,11 +1043,134 @@ export function StageViewer({
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
-      toast.success(`已导出为「${fileName}」`);
+      exportToast.success({ fileName, allowOpen: false });
     } catch (err) {
-      toast.error(`导出 Markdown 失败：${String(err)}`);
+      exportToast.error(err, () => {
+        void handleExportMarkdown(scope);
+      });
+    } finally {
+      setExporting(false);
     }
   };
+
+  const handleExportPdf = async () => {
+    if (exporting || (contentKind !== 'document' && contentKind !== 'markdown')) return;
+    setExporting(true);
+    const fileName = `${title || '未命名文档'}.pdf`;
+    const exportToast = createExportToast(fileName);
+    let cleanupLayer: (() => void) | null = null;
+    try {
+      if (isTauriRuntime()) {
+        const targetPath = await pickSavePdfDialog(fileName);
+        if (!targetPath) {
+          exportToast.cancel();
+          return;
+        }
+        exportToast.start();
+        const layer = await mountPrintDocumentLayer({
+          contentKind,
+          content,
+          title: title || '未命名文档',
+          resolveAssetUrl,
+        });
+        cleanupLayer = layer.cleanup;
+        try {
+          const savedPath = await exportCurrentPageToPdf(targetPath);
+          exportToast.success({ savedPath });
+          return;
+        } catch (nativeErr) {
+          if (String(nativeErr).includes('UNSUPPORTED_PLATFORM_PDF')) {
+            cleanupLayer();
+            cleanupLayer = null;
+            await printDocumentToPdf({
+              contentKind,
+              content,
+              title: title || '未命名文档',
+              resolveAssetUrl,
+            });
+            exportToast.success({ fileName, allowOpen: false });
+            return;
+          }
+          throw nativeErr;
+        }
+      }
+
+      exportToast.start();
+      await printDocumentToPdf({
+        contentKind,
+        content,
+        title: title || '未命名文档',
+        resolveAssetUrl,
+      });
+      exportToast.success({ fileName, allowOpen: false });
+    } catch (err) {
+      exportToast.error(err, () => {
+        void handleExportPdf();
+      });
+    } finally {
+      cleanupLayer?.();
+      setExporting(false);
+    }
+  };
+
+  const handleExportWord = async () => {
+    if (exporting || (contentKind !== 'document' && contentKind !== 'markdown')) return;
+    setExporting(true);
+    const fileName = `${title || 'document'}.doc`;
+    const exportToast = createExportToast(fileName);
+    try {
+      const wordHtml = await buildWordDocumentHtml({
+        contentKind,
+        content,
+        title: title || '未命名文档',
+        resolveAssetUrl,
+      });
+      if (isTauriRuntime()) {
+        const savedPath = await exportWordWithDialog(fileName, wordHtml, () =>
+          exportToast.start()
+        );
+        if (!savedPath) {
+          exportToast.cancel();
+          return;
+        }
+        exportToast.success({ savedPath });
+        return;
+      }
+      const blob = new Blob([wordHtml], { type: 'application/msword;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = fileName;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      exportToast.success({ fileName, allowOpen: false });
+    } catch (err) {
+      exportToast.error(err, () => {
+        void handleExportWord();
+      });
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  // 导出 Markdown 设置弹窗键盘快捷键
+  useEffect(() => {
+    if (!markdownExportDialogOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setMarkdownExportDialogOpen(false);
+      } else if (e.key === 'Enter' && !e.isComposing) {
+        e.preventDefault();
+        setMarkdownExportDialogOpen(false);
+        void handleExportMarkdown(markdownExportScope);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [markdownExportDialogOpen, markdownExportScope]);
 
   const handleRevealInExplorer = () => {
     if (!rootPath || !isTauriRuntime()) return;
@@ -951,14 +1225,24 @@ export function StageViewer({
 
           {pageMenuOpen && (
             <div className="absolute right-0 top-full z-50 mt-1.5 w-[264px] rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 font-[family-name:var(--font-ui)] text-sm text-[var(--fg-primary)] shadow-xl">
-              {pageMenuView === 'main' && (
-                <div className="space-y-0.5">
-                  {isTextDocument && (
-                    <>
+              <div className="space-y-0.5">
+                {isTextDocument && (
+                  <>
+                    {/* 页面设置（独立侧出二级面板） */}
+                    <div
+                      className="relative"
+                      onMouseEnter={() => setPageMenuView('page-settings')}
+                    >
                       <button
                         type="button"
-                        onClick={() => setPageMenuView('page-settings')}
-                        className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                        onClick={() =>
+                          setPageMenuView((v) => (v === 'page-settings' ? 'main' : 'page-settings'))
+                        }
+                        className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left transition-colors cursor-pointer ${
+                          pageMenuView === 'page-settings'
+                            ? 'bg-[var(--bg-hover)]'
+                            : 'hover:bg-[var(--bg-hover)]'
+                        }`}
                       >
                         <span className="flex items-center gap-2">
                           <SlidersHorizontal className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
@@ -967,410 +1251,573 @@ export function StageViewer({
                         <ChevronRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
                       </button>
 
+                      {pageMenuView === 'page-settings' && (
+                        <div className="absolute right-full top-0 z-50 pr-1.5">
+                          <div className="w-[272px] rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 font-[family-name:var(--font-ui)] text-sm text-[var(--fg-primary)] shadow-xl">
+                            {/* 页宽选择（参考卡片式缩略图） */}
+                            <div className="px-1.5 pb-1.5 pt-1">
+                              <div className="mb-2 flex items-center gap-1 px-0.5 text-xs text-[var(--fg-muted)]">
+                                <span>为当前窗口选择合适页宽</span>
+                                <span
+                                  title="仅对当前文档生效；未单独设置时继承全局默认页宽"
+                                  className="inline-flex items-center text-[var(--fg-muted)]/80"
+                                >
+                                  <HelpCircle className="h-3.5 w-3.5" strokeWidth={1.75} />
+                                </span>
+                              </div>
+                              <div className="grid grid-cols-3 gap-2">
+                                {(
+                                  [
+                                    { id: 'standard', label: '默认', barWidths: ['w-6', 'w-6', 'w-6', 'w-4'] },
+                                    { id: 'wide', label: '较宽', barWidths: ['w-9', 'w-9', 'w-9', 'w-6'] },
+                                    { id: 'full', label: '全宽', barWidths: ['w-full', 'w-full', 'w-full', 'w-3/5'] },
+                                  ] as const
+                                ).map((opt) => {
+                                  const effectiveWidth = pageWidthOverride ?? globalDocPageWidth;
+                                  const active = effectiveWidth === opt.id;
+                                  return (
+                                    <button
+                                      key={opt.id}
+                                      type="button"
+                                      onClick={() =>
+                                        void updateDocumentMetadata(relativePath, { pageWidth: opt.id })
+                                      }
+                                      className={`flex flex-col items-center rounded-xl border p-1.5 pb-2 transition-colors cursor-pointer ${
+                                        active
+                                          ? 'border-[#60a5fa] bg-[var(--bg-elevated)] text-[#2563eb] dark:border-blue-400/80 dark:text-blue-400'
+                                          : 'border-[var(--border-default)] bg-[var(--bg-elevated)] text-[var(--fg-primary)] hover:bg-[var(--bg-hover)]'
+                                      }`}
+                                    >
+                                      <div
+                                        className={`mb-2 flex h-10 w-full flex-col items-start justify-center gap-[3px] rounded-lg px-1.5 ${
+                                          active
+                                            ? 'bg-[#e8f0fe] dark:bg-blue-500/20'
+                                            : 'bg-[var(--bg-muted)]'
+                                        }`}
+                                      >
+                                        {opt.barWidths.map((w, idx) => (
+                                          <span
+                                            key={idx}
+                                            className={`block h-[2.5px] rounded-full ${
+                                              opt.id === 'full' ? w : `mx-auto ${w}`
+                                            } ${
+                                              active
+                                                ? 'bg-[#60a5fa] dark:bg-blue-400'
+                                                : 'bg-[var(--fg-muted)]/45'
+                                            }`}
+                                          />
+                                        ))}
+                                      </div>
+                                      <span className={`text-xs leading-none ${active ? 'font-medium' : ''}`}>
+                                        {opt.label}
+                                      </span>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+
+                            <div className="my-1 h-px bg-[var(--border-subtle)]" />
+
+                            {/* 标题样式 */}
+                            <div className="px-1.5 py-1">
+                              <div className="mb-1.5 px-1 text-xs text-[var(--fg-muted)]">
+                                标题样式
+                              </div>
+                              <div className="grid grid-cols-4 gap-1 rounded-lg bg-[var(--bg-muted)] p-0.5">
+                                {(
+                                  [
+                                    { id: null, label: '默认' },
+                                    { id: 'standard', label: '标准' },
+                                    { id: 'small', label: '小' },
+                                    { id: 'hidden', label: '隐藏' },
+                                  ] as const
+                                ).map((opt) => {
+                                  const active = (titleStyleOverride ?? null) === opt.id;
+                                  return (
+                                    <button
+                                      key={opt.label}
+                                      type="button"
+                                      onClick={() =>
+                                        void updateDocumentMetadata(relativePath, { titleStyle: opt.id })
+                                      }
+                                      className={`rounded-md py-1 text-xs transition-colors cursor-pointer ${
+                                        active
+                                          ? 'bg-[var(--bg-elevated)] font-medium text-[var(--fg-primary)] shadow-xs'
+                                          : 'text-[var(--fg-muted)] hover:text-[var(--fg-primary)]'
+                                      }`}
+                                    >
+                                      {opt.label}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+
+                            <div className="my-1 h-px bg-[var(--border-subtle)]" />
+
+                            {/* 全文排版操作 */}
+                            <div className="space-y-0.5">
+                              <button
+                                type="button"
+                                disabled={isPageLocked || Boolean(isReadOnlyMirror)}
+                                onClick={() => {
+                                  setFormatActionRequest({
+                                    type: 'first-line-indent',
+                                    token: Date.now(),
+                                  });
+                                  closePageMenu();
+                                }}
+                                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
+                              >
+                                <IndentIncrease className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                                <span>全文首行缩进</span>
+                              </button>
+
+                              <button
+                                type="button"
+                                disabled={isPageLocked || Boolean(isReadOnlyMirror)}
+                                onClick={() => {
+                                  setFormatActionRequest({
+                                    type: 'capitalize-first-letter',
+                                    token: Date.now(),
+                                  });
+                                  closePageMenu();
+                                }}
+                                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
+                              >
+                                <CaseSensitive className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                                <span>全文首字母大写</span>
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* 文档视图（独立侧出二级面板） */}
+                    <div
+                      className="relative"
+                      onMouseEnter={() => setPageMenuView('view')}
+                    >
                       <button
                         type="button"
-                        onClick={() => setPageMenuView('view')}
-                        className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                        onClick={() =>
+                          setPageMenuView((v) => (v === 'view' ? 'main' : 'view'))
+                        }
+                        className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left transition-colors cursor-pointer ${
+                          pageMenuView === 'view'
+                            ? 'bg-[var(--bg-hover)]'
+                            : 'hover:bg-[var(--bg-hover)]'
+                        }`}
                       >
                         <span className="flex items-center gap-2">
                           <Eye className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                          <span>视图</span>
+                          <span>文档视图</span>
                         </span>
                         <ChevronRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
                       </button>
 
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setFindReplaceRequest({
-                            mode: isPageLocked ? 'find' : 'replace',
-                            token: Date.now(),
-                          });
-                          closePageMenu();
-                        }}
-                        className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
-                      >
-                        <span className="flex items-center gap-2">
-                          <Search className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                          <span>查找和替换</span>
-                        </span>
-                        <span className="text-[11px] text-[var(--fg-muted)]">Ctrl+H</span>
-                      </button>
+                      {pageMenuView === 'view' && (
+                        <div className="absolute right-full top-0 z-50 pr-1.5">
+                          <div className="w-[216px] space-y-0.5 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 font-[family-name:var(--font-ui)] text-sm text-[var(--fg-primary)] shadow-xl">
+                            {/* 打字机模式 */}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                updateGlobalAppearance({ typewriterMode: !typewriterMode })
+                              }
+                              className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                            >
+                              <span className="flex items-center gap-2">
+                                <AlignCenter className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                                <span>打字机模式</span>
+                              </span>
+                              <span
+                                aria-hidden="true"
+                                className={`relative inline-flex h-[18px] w-[32px] shrink-0 items-center rounded-full transition-colors ${
+                                  typewriterMode
+                                    ? 'bg-[var(--accent)]'
+                                    : 'bg-[var(--border-strong,var(--bg-muted))]'
+                                }`}
+                              >
+                                <span
+                                  className={`inline-block h-[14px] w-[14px] transform rounded-full bg-white shadow-xs transition-transform ${
+                                    typewriterMode ? 'translate-x-[16px]' : 'translate-x-[2px]'
+                                  }`}
+                                />
+                              </span>
+                            </button>
 
-                      <button
-                        type="button"
-                        onClick={() => {
-                          handleToggleLockPage();
-                          closePageMenu();
-                        }}
-                        className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
-                      >
-                        <span className="flex items-center gap-2">
-                          {isPageLocked ? (
-                            <LockOpen className="h-3.5 w-3.5 text-amber-500" />
-                          ) : (
-                            <Lock className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                          )}
-                          <span>{isPageLocked ? '解锁页面' : '锁定页面'}</span>
-                        </span>
-                        <span
-                          className={`rounded-full px-1.5 py-0.5 text-[10px] font-medium ${
-                            isPageLocked
-                              ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
-                              : 'bg-[var(--bg-muted)] text-[var(--fg-muted)]'
-                          }`}
-                        >
-                          {isPageLocked ? '已锁' : '关'}
-                        </span>
-                      </button>
+                            {/* 段落聚焦 */}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                updateGlobalAppearance({ focusParagraphMode: !focusParagraphMode })
+                              }
+                              className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                            >
+                              <span className="flex items-center gap-2">
+                                <Focus className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                                <span>段落聚焦</span>
+                              </span>
+                              <span
+                                aria-hidden="true"
+                                className={`relative inline-flex h-[18px] w-[32px] shrink-0 items-center rounded-full transition-colors ${
+                                  focusParagraphMode
+                                    ? 'bg-[var(--accent)]'
+                                    : 'bg-[var(--border-strong,var(--bg-muted))]'
+                                }`}
+                              >
+                                <span
+                                  className={`inline-block h-[14px] w-[14px] transform rounded-full bg-white shadow-xs transition-transform ${
+                                    focusParagraphMode ? 'translate-x-[16px]' : 'translate-x-[2px]'
+                                  }`}
+                                />
+                              </span>
+                            </button>
 
-                      <div className="my-1 h-px bg-[var(--border-subtle)]" />
-                    </>
-                  )}
+                            <div className="my-1 h-px bg-[var(--border-subtle)]" />
 
-                  {!isSplitPane && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                toggleFocusMode();
+                                closePageMenu();
+                              }}
+                              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                            >
+                              <Maximize2 className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                              <span>{focusMode ? '退出专注模式' : '沉浸专注模式'}</span>
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
                     <button
                       type="button"
+                      onMouseEnter={() => setPageMenuView('main')}
                       onClick={() => {
-                        void openDocument(relativePath, { inSplit: true });
+                        setFindReplaceRequest({
+                          mode: isPageLocked ? 'find' : 'replace',
+                          token: Date.now(),
+                        });
                         closePageMenu();
                       }}
-                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                      className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
                     >
-                      <Columns2 className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                      <span>向右分屏打开</span>
+                      <span className="flex items-center gap-2">
+                        <Search className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                        <span>查找和替换</span>
+                      </span>
+                      <span className="text-[11px] text-[var(--fg-muted)]">Ctrl+H</span>
                     </button>
-                  )}
 
-                  {contentKind === 'database' && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setDatabaseActionRequest({ type: 'copy-markdown', token: Date.now() });
-                          toast.success('已复制 Markdown 表格');
-                          closePageMenu();
-                        }}
-                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                    <button
+                      type="button"
+                      onMouseEnter={() => setPageMenuView('main')}
+                      onClick={() => {
+                        handleToggleLockPage();
+                        closePageMenu();
+                      }}
+                      className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                    >
+                      <span className="flex items-center gap-2">
+                        {isPageLocked ? (
+                          <LockOpen className="h-3.5 w-3.5 text-amber-500" />
+                        ) : (
+                          <Lock className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                        )}
+                        <span>{isPageLocked ? '解锁页面' : '锁定页面'}</span>
+                      </span>
+                      <span
+                        className={`rounded-full px-1.5 py-0.5 text-[10px] font-medium ${
+                          isPageLocked
+                            ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
+                            : 'bg-[var(--bg-muted)] text-[var(--fg-muted)]'
+                        }`}
                       >
-                        <Copy className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                        <span>复制 Markdown 表格</span>
-                      </button>
+                        {isPageLocked ? '已锁' : '关'}
+                      </span>
+                    </button>
 
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setDatabaseActionRequest({ type: 'import-csv', token: Date.now() });
-                          closePageMenu();
-                        }}
-                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
-                      >
-                        <Upload className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                        <span>导入 CSV</span>
-                      </button>
+                    <div className="my-1 h-px bg-[var(--border-subtle)]" />
+                  </>
+                )}
 
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setDatabaseActionRequest({ type: 'export-csv', token: Date.now() });
-                          closePageMenu();
-                        }}
-                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
-                      >
-                        <Download className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                        <span>导出 CSV</span>
-                      </button>
-                    </>
-                  )}
-
-                  {isTextDocument && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          void handleExportMarkdown();
-                          closePageMenu();
-                        }}
-                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
-                      >
-                        <Download className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                        <span>导出为 Markdown</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (contentKind === 'document') {
-                            void handleRequestConvertDocToMd(content);
-                          } else {
-                            void handleConvertMarkdownToRichDoc();
-                          }
-                          closePageMenu();
-                        }}
-                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
-                      >
-                        <FileOutput className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                        <span>
-                          {contentKind === 'document'
-                            ? '另存为 Markdown 副本'
-                            : '另存为富文本副本'}
-                        </span>
-                      </button>
-                    </>
-                  )}
-
-                  <div className="my-1 h-px bg-[var(--border-subtle)]" />
-
+                {!showSplitSubmenu ? (
                   <button
                     type="button"
+                    onMouseEnter={() => setPageMenuView('main')}
                     onClick={() => {
-                      setDocInfoOpen(true);
+                      void openDocument(relativePath, { inSplit: true });
                       closePageMenu();
                     }}
                     className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
                   >
-                    <Info className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                    <span>文档信息</span>
+                    <Columns2 className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                    <span>分屏</span>
                   </button>
-
-                  {isTauriRuntime() && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setVersionHistoryOpen(true);
-                        closePageMenu();
-                      }}
-                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
-                    >
-                      <History className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                      <span>版本历史</span>
-                    </button>
-                  )}
-
-                  {isTauriRuntime() && rootPath && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        handleRevealInExplorer();
-                        closePageMenu();
-                      }}
-                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
-                    >
-                      <FolderOpen className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                      <span>在文件管理器中显示</span>
-                    </button>
-                  )}
-
-                  {currentNode && (
-                    <button
-                      type="button"
-                      onClick={handleMoveToTrash}
-                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-red-500 transition-colors hover:bg-red-500/10 cursor-pointer"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                      <span>移入回收站</span>
-                    </button>
-                  )}
-
-                  {docStats && (
-                    <div className="mt-1 border-t border-[var(--border-subtle)] px-2.5 pb-0.5 pt-1.5 text-[11px] text-[var(--fg-muted)]">
-                      字数 {docStats.wordCount} · 字符 {docStats.charCount} · 约{' '}
-                      {docStats.readingMinutes} 分钟阅读
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {pageMenuView === 'page-settings' && (
-                <div className="space-y-2.5 p-1">
-                  <button
-                    type="button"
-                    onClick={() => setPageMenuView('main')}
-                    className="flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-xs font-medium text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
+                ) : (
+                  <div
+                    className="relative"
+                    onMouseEnter={() => setPageMenuView('split')}
                   >
-                    <ChevronLeft className="h-3.5 w-3.5" />
-                    <span>页面设置</span>
-                  </button>
-
-                  <div>
-                    <div className="mb-1 px-1 text-[11px] font-medium text-[var(--fg-muted)]">
-                      页面宽度
-                    </div>
-                    <div className="grid grid-cols-4 gap-1 rounded-lg bg-[var(--bg-muted)] p-0.5">
-                      {(
-                        [
-                          { id: null, label: '默认' },
-                          { id: 'standard', label: '标准' },
-                          { id: 'wide', label: '较宽' },
-                          { id: 'full', label: '全宽' },
-                        ] as const
-                      ).map((opt) => {
-                        const active = (pageWidthOverride ?? null) === opt.id;
-                        return (
-                          <button
-                            key={opt.label}
-                            type="button"
-                            onClick={() =>
-                              void updateDocumentMetadata(relativePath, { pageWidth: opt.id })
-                            }
-                            className={`rounded-md py-1 text-[11px] transition-colors cursor-pointer ${
-                              active
-                                ? 'bg-[var(--bg-elevated)] font-medium text-[var(--fg-primary)] shadow-xs'
-                                : 'text-[var(--fg-muted)] hover:text-[var(--fg-primary)]'
-                            }`}
-                          >
-                            {opt.label}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  <div>
-                    <div className="mb-1 px-1 text-[11px] font-medium text-[var(--fg-muted)]">
-                      标题样式
-                    </div>
-                    <div className="grid grid-cols-4 gap-1 rounded-lg bg-[var(--bg-muted)] p-0.5">
-                      {(
-                        [
-                          { id: null, label: '默认' },
-                          { id: 'standard', label: '标准' },
-                          { id: 'small', label: '小' },
-                          { id: 'hidden', label: '隐藏' },
-                        ] as const
-                      ).map((opt) => {
-                        const active = (titleStyleOverride ?? null) === opt.id;
-                        return (
-                          <button
-                            key={opt.label}
-                            type="button"
-                            onClick={() =>
-                              void updateDocumentMetadata(relativePath, { titleStyle: opt.id })
-                            }
-                            className={`rounded-md py-1 text-[11px] transition-colors cursor-pointer ${
-                              active
-                                ? 'bg-[var(--bg-elevated)] font-medium text-[var(--fg-primary)] shadow-xs'
-                                : 'text-[var(--fg-muted)] hover:text-[var(--fg-primary)]'
-                            }`}
-                          >
-                            {opt.label}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  <div>
-                    <div className="mb-1 px-1 text-[11px] font-medium text-[var(--fg-muted)]">
-                      页面排版主题
-                    </div>
-                    <div className="sedge-scroll max-h-32 space-y-0.5 overflow-y-auto rounded-lg border border-[var(--border-subtle)] p-1">
-                      <button
-                        type="button"
-                        onClick={() => void setDocumentThemeOverride(relativePath, 'inherit')}
-                        className="flex w-full items-center justify-between rounded-md px-2 py-1 text-left text-xs transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
-                      >
-                        <span className="truncate">跟随全局默认</span>
-                        {docThemeOverride === 'inherit' && (
-                          <Check className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
-                        )}
-                      </button>
-                      {allDocThemes.map((t) => (
-                        <button
-                          key={t.id}
-                          type="button"
-                          onClick={() => void setDocumentThemeOverride(relativePath, t.id)}
-                          className="flex w-full items-center justify-between rounded-md px-2 py-1 text-left text-xs transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
-                        >
-                          <span className="truncate">{t.name}</span>
-                          {docThemeOverride === t.id && (
-                            <Check className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
-                          )}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                </div>
-              )}
-
-              {pageMenuView === 'view' && (
-                <div className="space-y-2.5 p-1">
-                  <button
-                    type="button"
-                    onClick={() => setPageMenuView('main')}
-                    className="flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-xs font-medium text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
-                  >
-                    <ChevronLeft className="h-3.5 w-3.5" />
-                    <span>视图</span>
-                  </button>
-
-                  <div>
-                    <div className="mb-1 px-1 text-[11px] font-medium text-[var(--fg-muted)]">
-                      文档大纲位置
-                    </div>
-                    <div className="grid grid-cols-3 gap-1 rounded-lg bg-[var(--bg-muted)] p-0.5">
-                      {(
-                        [
-                          { id: 'left', label: '左侧' },
-                          { id: 'right', label: '右侧' },
-                          { id: 'off', label: '关闭' },
-                        ] as const
-                      ).map((opt) => {
-                        const active = outlinePosition === opt.id;
-                        return (
-                          <button
-                            key={opt.id}
-                            type="button"
-                            onClick={() =>
-                              updateGlobalAppearance({ docOutlinePosition: opt.id })
-                            }
-                            className={`rounded-md py-1 text-[11px] transition-colors cursor-pointer ${
-                              active
-                                ? 'bg-[var(--bg-elevated)] font-medium text-[var(--fg-primary)] shadow-xs'
-                                : 'text-[var(--fg-muted)] hover:text-[var(--fg-primary)]'
-                            }`}
-                          >
-                            {opt.label}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  <div className="space-y-0.5 border-t border-[var(--border-subtle)] pt-1.5">
-                    {outlinePosition !== 'off' && outlineItems.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setOutlineCollapsed((v) => !v);
-                          closePageMenu();
-                        }}
-                        className="flex w-full items-center justify-between rounded-md px-1.5 py-1.5 text-xs hover:bg-[var(--bg-hover)] cursor-pointer"
-                      >
-                        <span className="flex items-center gap-2">
-                          <AlignLeft className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                          <span>{outlineCollapsed ? '展开文档大纲' : '收起文档大纲'}</span>
-                        </span>
-                      </button>
-                    )}
-
                     <button
                       type="button"
-                      onClick={() => {
-                        toggleFocusMode();
-                        closePageMenu();
-                      }}
-                      className="flex w-full items-center justify-between rounded-md px-1.5 py-1.5 text-xs hover:bg-[var(--bg-hover)] cursor-pointer"
+                      onClick={() =>
+                        setPageMenuView((v) => (v === 'split' ? 'main' : 'split'))
+                      }
+                      className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors cursor-pointer ${
+                        pageMenuView === 'split'
+                          ? 'bg-[var(--bg-hover)]'
+                          : 'hover:bg-[var(--bg-hover)]'
+                      }`}
                     >
                       <span className="flex items-center gap-2">
-                        <Maximize2 className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                        <span>{focusMode ? '退出专注模式' : '沉浸专注模式'}</span>
+                        <Columns2 className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                        <span>分屏</span>
+                      </span>
+                      <ChevronRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                    </button>
+                    {pageMenuView === 'split' && (
+                      <div className="absolute right-full top-0 z-50 pr-1.5">
+                        <div className="w-[168px] space-y-0.5 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 shadow-xl">
+                          {onSwapSplit && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onSwapSplit();
+                                closePageMenu();
+                              }}
+                              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                            >
+                              <ArrowLeftRight className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                              <span>左右互换</span>
+                            </button>
+                          )}
+                          {onCloseSplit && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onCloseSplit();
+                                closePageMenu();
+                              }}
+                              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                            >
+                              <X className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                              <span>关闭分屏</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {contentKind === 'database' && (
+                  <>
+                    <button
+                      type="button"
+                      onMouseEnter={() => setPageMenuView('main')}
+                      onClick={() => {
+                        setDatabaseActionRequest({ type: 'copy-markdown', token: Date.now() });
+                        toast.success('已复制 Markdown 表格');
+                        closePageMenu();
+                      }}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                    >
+                      <Copy className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                      <span>复制 Markdown 表格</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onMouseEnter={() => setPageMenuView('main')}
+                      onClick={() => {
+                        setDatabaseActionRequest({ type: 'import-csv', token: Date.now() });
+                        closePageMenu();
+                      }}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                    >
+                      <Upload className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                      <span>导入 CSV</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onMouseEnter={() => setPageMenuView('main')}
+                      onClick={() => {
+                        setDatabaseActionRequest({ type: 'export-csv', token: Date.now() });
+                        closePageMenu();
+                      }}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                    >
+                      <Download className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                      <span>导出 CSV</span>
+                    </button>
+                  </>
+                )}
+
+                {isTextDocument && (
+                  <>
+                    {/* 导出（独立侧出二级面板） */}
+                    <div
+                      className="relative"
+                      onMouseEnter={() => setPageMenuView('export')}
+                    >
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPageMenuView((v) => (v === 'export' ? 'main' : 'export'))
+                        }
+                        className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left transition-colors cursor-pointer ${
+                          pageMenuView === 'export'
+                            ? 'bg-[var(--bg-hover)]'
+                            : 'hover:bg-[var(--bg-hover)]'
+                        }`}
+                      >
+                        <span className="flex items-center gap-2">
+                          <Download className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                          <span>导出</span>
+                        </span>
+                        <ChevronRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                      </button>
+
+                      {pageMenuView === 'export' && (
+                        <div className="absolute right-full top-0 z-50 pr-1.5">
+                          <div className="w-[168px] space-y-0.5 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 shadow-xl">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                closePageMenu();
+                                setMarkdownExportDialogOpen(true);
+                              }}
+                              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                            >
+                              <FileCode2 className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                              <span>Markdown</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => {
+                                closePageMenu();
+                                void handleExportPdf();
+                              }}
+                              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                            >
+                              <FileOutput className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                              <span>PDF</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => {
+                                closePageMenu();
+                                void handleExportWord();
+                              }}
+                              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                            >
+                              <FileText className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                              <span>Word</span>
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    <button
+                      type="button"
+                      onMouseEnter={() => setPageMenuView('main')}
+                      onClick={() => {
+                        if (contentKind === 'document') {
+                          void handleRequestConvertDocToMd(content);
+                        } else {
+                          void handleConvertMarkdownToRichDoc();
+                        }
+                        closePageMenu();
+                      }}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                    >
+                      <FileOutput className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                      <span>
+                        {contentKind === 'document'
+                          ? '另存为 Markdown 副本'
+                          : '另存为富文本副本'}
                       </span>
                     </button>
+                  </>
+                )}
+
+                <div className="my-1 h-px bg-[var(--border-subtle)]" />
+
+                <button
+                  type="button"
+                  onMouseEnter={() => setPageMenuView('main')}
+                  onClick={() => {
+                    setDocInfoOpen(true);
+                    closePageMenu();
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                >
+                  <Info className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                  <span>文档信息</span>
+                </button>
+
+                {isTauriRuntime() && (
+                  <button
+                    type="button"
+                    onMouseEnter={() => setPageMenuView('main')}
+                    onClick={() => {
+                      setVersionHistoryOpen(true);
+                      closePageMenu();
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                  >
+                    <History className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                    <span>版本历史</span>
+                  </button>
+                )}
+
+                {isTauriRuntime() && rootPath && (
+                  <button
+                    type="button"
+                    onMouseEnter={() => setPageMenuView('main')}
+                    onClick={() => {
+                      handleRevealInExplorer();
+                      closePageMenu();
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                  >
+                    <FolderOpen className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                    <span>在文件管理器中显示</span>
+                  </button>
+                )}
+
+                {currentNode && (
+                  <button
+                    type="button"
+                    onMouseEnter={() => setPageMenuView('main')}
+                    onClick={handleMoveToTrash}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-red-500 transition-colors hover:bg-red-500/10 cursor-pointer"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span>移入回收站</span>
+                  </button>
+                )}
+
+                {docStats && (
+                  <div
+                    onMouseEnter={() => setPageMenuView('main')}
+                    className="mt-1 border-t border-[var(--border-subtle)] px-2.5 pb-0.5 pt-1.5 text-[11px] text-[var(--fg-muted)]"
+                  >
+                    字数 {docStats.wordCount} · 字符 {docStats.charCount} · 约{' '}
+                    {docStats.readingMinutes} 分钟阅读
                   </div>
-                </div>
-              )}
+                )}
+              </div>
             </div>
           )}
         </div>
@@ -1428,6 +1875,14 @@ export function StageViewer({
             >
               {displayTitle}
             </span>
+            {isReadOnlyMirror && (
+              <span
+                title="左右打开了同一篇文档，右栏自动设为只读对照以防编辑冲突"
+                className="ml-1.5 shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium text-[var(--fg-muted)] bg-[var(--bg-muted)]"
+              >
+                只读对照
+              </span>
+            )}
             {isTextDocument && isPageLocked && (
               <button
                 type="button"
@@ -1506,11 +1961,11 @@ export function StageViewer({
             {isTextDocument && (
               <button
                 type="button"
-                title="查找与替换 (Ctrl+H)"
-                aria-label="查找与替换"
+                title="查找 (Ctrl+F)"
+                aria-label="查找"
                 onClick={() =>
                   setFindReplaceRequest({
-                    mode: isPageLocked ? 'find' : 'replace',
+                    mode: 'find',
                     token: Date.now(),
                   })
                 }
@@ -1518,46 +1973,6 @@ export function StageViewer({
               >
                 <Search className="h-4 w-4" strokeWidth={1.75} />
               </button>
-            )}
-
-            {isTextDocument && outlinePosition !== 'off' && outlineItems.length > 0 && (
-              <button
-                type="button"
-                title={outlineCollapsed ? '展开文档大纲' : '收起文档大纲'}
-                aria-label="切换文档大纲"
-                onClick={() => setOutlineCollapsed((v) => !v)}
-                className={`flex h-7 w-7 items-center justify-center rounded-md text-[var(--sidebar-icon)] transition-colors cursor-pointer ${
-                  !outlineCollapsed
-                    ? 'bg-[var(--bg-hover)]'
-                    : 'hover:bg-[var(--bg-hover)]'
-                }`}
-              >
-                <AlignLeft className="h-4 w-4" strokeWidth={1.75} />
-              </button>
-            )}
-
-            {!isSplitPane ? (
-              <button
-                type="button"
-                title="向右分屏打开"
-                aria-label="向右分屏打开"
-                onClick={() => void openDocument(relativePath, { inSplit: true })}
-                className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--sidebar-icon)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
-              >
-                <Columns2 className="h-4 w-4" strokeWidth={1.75} />
-              </button>
-            ) : (
-              onCloseSplit && (
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  onClick={onCloseSplit}
-                  title="关闭分屏"
-                  className="text-[var(--sidebar-icon)] hover:text-[var(--sidebar-icon)]"
-                >
-                  <X className="h-4 w-4" strokeWidth={1.75} />
-                </Button>
-              )
             )}
 
             {pageMenuElement}
@@ -1710,10 +2125,12 @@ export function StageViewer({
                   onOutlineAnchorChange={setOutlineAnchorTop}
                   createdAtMs={currentNode?.createdAtMs}
                   updatedAtMs={currentNode?.updatedAtMs}
-                  locked={isPageLocked}
+                  locked={isPageLocked || Boolean(isReadOnlyMirror)}
                   pageWidthOverride={pageWidthOverride}
                   titleStyleOverride={titleStyleOverride}
                   findReplaceRequest={findReplaceRequest}
+                  formatActionRequest={formatActionRequest}
+                  onFormatActionResult={handleFormatActionResult}
                   insertMediaRequest={insertMediaRequest}
                 />
               </Suspense>
@@ -1827,10 +2244,12 @@ export function StageViewer({
                   onOutlineAnchorChange={setOutlineAnchorTop}
                   createdAtMs={currentNode?.createdAtMs}
                   updatedAtMs={currentNode?.updatedAtMs}
-                  locked={isPageLocked}
+                  locked={isPageLocked || Boolean(isReadOnlyMirror)}
                   pageWidthOverride={pageWidthOverride}
                   titleStyleOverride={titleStyleOverride}
                   findReplaceRequest={findReplaceRequest}
+                  formatActionRequest={formatActionRequest}
+                  onFormatActionResult={handleFormatActionResult}
                   insertMediaRequest={insertMediaRequest}
                 />
               </Suspense>
@@ -1865,6 +2284,7 @@ export function StageViewer({
               linkSuggestions={linkSuggestions}
               onChange={(nextJson) => updateDocumentDraft(relativePath, nextJson)}
               onOpenLink={handleOpenLink}
+              onSaveExport={isTauriRuntime() ? saveMindmapExportWithCard : undefined}
             />
           </Suspense>
         </div>
@@ -1913,15 +2333,28 @@ export function StageViewer({
               onExportCsv={
                 isTauriRuntime()
                   ? async (defaultFileName, csvText) => {
-                      try {
-                        const savedPath = await exportCsvWithDialog(defaultFileName, csvText);
-                        if (!savedPath) return false;
-                        toast.success(`已导出至：${savedPath}`);
-                        return true;
-                      } catch (err) {
-                        toast.error(`导出 CSV 失败：${String(err)}`);
-                        return false;
-                      }
+                      const runExport = async (): Promise<boolean> => {
+                        const exportToast = createExportToast(defaultFileName);
+                        try {
+                          const savedPath = await exportCsvWithDialog(
+                            defaultFileName,
+                            csvText,
+                            () => exportToast.start()
+                          );
+                          if (!savedPath) {
+                            exportToast.cancel();
+                            return false;
+                          }
+                          exportToast.success({ savedPath });
+                          return true;
+                        } catch (err) {
+                          exportToast.error(err, () => {
+                            void runExport();
+                          });
+                          return false;
+                        }
+                      };
+                      return runExport();
                     }
                   : undefined
               }
@@ -1978,7 +2411,7 @@ export function StageViewer({
         rootPath={rootPath}
         contentKind={contentKind}
         content={content}
-        locked={isPageLocked}
+        locked={isPageLocked || Boolean(isReadOnlyMirror)}
         createdAtMs={currentNode?.createdAtMs}
         updatedAtMs={currentNode?.updatedAtMs}
         wordCount={docStats?.wordCount}
@@ -1997,7 +2430,7 @@ export function StageViewer({
         title={title}
         contentKind={contentKind}
         currentContent={content}
-        locked={isPageLocked}
+        locked={isPageLocked || Boolean(isReadOnlyMirror)}
         onRestoreVersion={async (restoredContent) => {
           await replaceDocumentContent(relativePath, restoredContent);
         }}
@@ -2016,6 +2449,89 @@ export function StageViewer({
           setVersionHistoryOpen(false);
         }}
       />
+
+      {/* 导出 Markdown 设置弹窗（Portal 到 body，避免被父级层叠上下文限制导致标签栏透出） */}
+      {markdownExportDialogOpen &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[130] flex items-center justify-center bg-black/35 p-4 font-[family-name:var(--font-ui)]"
+            onMouseDown={(e) => {
+              if (e.target === e.currentTarget) setMarkdownExportDialogOpen(false);
+            }}
+          >
+          <div className="w-full max-w-[520px] rounded-2xl border border-[var(--border-default)] bg-[var(--bg-elevated)] px-6 py-5 text-[var(--fg-primary)] shadow-2xl">
+            <div className="mb-5 flex items-center justify-between">
+              <h3 className="text-[15px] font-semibold text-[var(--fg-primary)]">
+                导出 Markdown 设置
+              </h3>
+              <button
+                type="button"
+                aria-label="关闭"
+                onClick={() => setMarkdownExportDialogOpen(false)}
+                className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--fg-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-x-6 gap-y-3 py-1">
+              <span className="shrink-0 text-[13.5px] text-[var(--fg-muted)]">内容范围</span>
+              <div className="flex flex-wrap items-center gap-6">
+                {(
+                  [
+                    { id: 'text-only', label: '仅文本（不含图片和附件）' },
+                    { id: 'all', label: '所有内容' },
+                  ] as const
+                ).map((option) => {
+                  const active = markdownExportScope === option.id;
+                  return (
+                    <button
+                      key={option.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      onClick={() => setMarkdownExportScope(option.id)}
+                      className="flex items-center gap-2 text-[13.5px] text-[var(--fg-primary)] cursor-pointer"
+                    >
+                      <span
+                        className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full transition-colors ${
+                          active
+                            ? 'border-[5px] border-[var(--accent)] bg-[var(--bg-elevated)]'
+                            : 'border border-[var(--border-strong)] bg-transparent'
+                        }`}
+                      />
+                      <span>{option.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="mt-7 flex items-center justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={() => setMarkdownExportDialogOpen(false)}
+                className="h-8 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-4 text-[13px] font-medium text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                disabled={exporting}
+                onClick={() => {
+                  setMarkdownExportDialogOpen(false);
+                  void handleExportMarkdown(markdownExportScope);
+                }}
+                className="h-8 rounded-lg bg-[var(--accent)] px-4 text-[13px] font-medium text-[var(--accent-fg)] transition-opacity hover:opacity-90 disabled:opacity-50 cursor-pointer"
+              >
+                导出
+              </button>
+            </div>
+          </div>
+        </div>,
+          document.body
+        )}
     </div>
   );
 }

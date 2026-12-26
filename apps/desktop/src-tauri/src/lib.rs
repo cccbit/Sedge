@@ -13,7 +13,7 @@ use crate::models::{
 };
 use crate::watcher::VaultWatcherState;
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use tauri::{
@@ -49,6 +49,47 @@ struct WorkspaceIoLock(Arc<RwLock<()>>);
 struct CanRenameWorkspaceResult {
     can_rename: bool,
     reason: Option<String>,
+}
+
+/// 进程内本次导出文件白名单：仅允许打开/定位由本次运行导出命令成功写入的路径，杜绝放开任意库外路径访问
+#[derive(Default)]
+struct ExportedFilesState {
+    paths: Mutex<std::collections::HashSet<PathBuf>>,
+}
+
+impl ExportedFilesState {
+    fn normalize_key(path: &Path) -> PathBuf {
+        let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        #[cfg(target_os = "windows")]
+        {
+            let s = canonical
+                .to_string_lossy()
+                .trim_start_matches(r"\\?\")
+                .replace('/', r"\")
+                .to_lowercase();
+            return PathBuf::from(s);
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            canonical
+        }
+    }
+
+    fn register(&self, path: &Path) {
+        let key = Self::normalize_key(path);
+        if let Ok(mut set) = self.paths.lock() {
+            set.insert(key);
+        }
+    }
+
+    fn contains(&self, path: &Path) -> bool {
+        let key = Self::normalize_key(path);
+        if let Ok(set) = self.paths.lock() {
+            set.contains(&key)
+        } else {
+            false
+        }
+    }
 }
 
 struct AppBehaviorState {
@@ -885,17 +926,68 @@ async fn delete_snapshot(root_path: String, snapshot_id: String) -> Result<(), S
 }
 
 #[tauri::command]
-async fn write_exported_text_file(target_path: String, content: String) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+async fn write_exported_text_file(
+    exported_state: State<'_, ExportedFilesState>,
+    target_path: String,
+    content: String,
+) -> Result<String, String> {
+    let written = tauri::async_runtime::spawn_blocking(move || {
         let path = PathBuf::from(&target_path);
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).map_err(|e| format!("创建目标目录失败: {e}"))?;
         }
         std::fs::write(&path, content.as_bytes()).map_err(|e| format!("写入文件失败: {e}"))?;
-        Ok(target_path)
+        Ok::<String, String>(target_path)
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())??;
+    exported_state.register(Path::new(&written));
+    Ok(written)
+}
+
+#[tauri::command]
+async fn export_markdown_with_assets(
+    exported_state: State<'_, ExportedFilesState>,
+    root_path: String,
+    target_path: String,
+    content: String,
+    asset_sub_paths: Vec<String>,
+) -> Result<String, String> {
+    let written = tauri::async_runtime::spawn_blocking(move || {
+        let path = PathBuf::from(&target_path);
+        let parent = path
+            .parent()
+            .ok_or_else(|| "无法解析目标导出目录".to_string())?;
+        std::fs::create_dir_all(parent).map_err(|e| format!("创建目标目录失败: {e}"))?;
+        std::fs::write(&path, content.as_bytes()).map_err(|e| format!("写入 Markdown 文件失败: {e}"))?;
+
+        if !asset_sub_paths.is_empty() {
+            let assets_src_root = PathBuf::from(&root_path).join(".assets");
+            let assets_dst_dir = parent.join("assets");
+            std::fs::create_dir_all(&assets_dst_dir)
+                .map_err(|e| format!("创建附件导出目录失败: {e}"))?;
+
+            for sub in asset_sub_paths {
+                let clean = sub.replace('\\', "/");
+                if clean.is_empty() || clean.contains("..") || clean.starts_with('/') {
+                    continue;
+                }
+                let src = assets_src_root.join(&clean);
+                if !src.is_file() {
+                    continue;
+                }
+                if let Some(file_name) = src.file_name() {
+                    let dst = assets_dst_dir.join(file_name);
+                    let _ = std::fs::copy(&src, &dst);
+                }
+            }
+        }
+        Ok::<String, String>(target_path)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    exported_state.register(Path::new(&written));
+    Ok(written)
 }
 
 #[tauri::command]
@@ -972,14 +1064,111 @@ async fn delete_doc_version(
 
 #[tauri::command]
 async fn export_vault_zip(
+    exported_state: State<'_, ExportedFilesState>,
     root_path: String,
     target_zip_path: Option<String>,
 ) -> Result<ZipBackupResult, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    let res = tauri::async_runtime::spawn_blocking(move || {
         backup::export_vault_zip(&PathBuf::from(root_path), target_zip_path)
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())??;
+    exported_state.register(Path::new(&res.output_path));
+    Ok(res)
+}
+
+#[tauri::command]
+fn open_exported_file(
+    exported_state: State<'_, ExportedFilesState>,
+    file_path: String,
+) -> Result<(), String> {
+    let target = PathBuf::from(&file_path);
+    if !exported_state.contains(&target) {
+        return Err("仅允许打开本次导出生成的文件".to_string());
+    }
+    if !target.exists() {
+        return Err("文件不存在，可能已被移动或删除".to_string());
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        let canonical = std::fs::canonicalize(&target).unwrap_or_else(|_| target.clone());
+        let win_path = canonical
+            .to_string_lossy()
+            .trim_start_matches(r"\\?\")
+            .replace('/', r"\");
+        std::process::Command::new("explorer.exe")
+            .raw_arg(format!("\"{}\"", win_path))
+            .spawn()
+            .map_err(|e| format!("打开文件失败: {}", e))?;
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(&target)
+            .spawn()
+            .map_err(|e| format!("打开文件失败: {}", e))?;
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(&target)
+            .spawn()
+            .map_err(|e| format!("打开文件失败: {}", e))?;
+    }
+
+    Ok(())
+}
+
+#[tauri::command]
+fn reveal_exported_file(
+    exported_state: State<'_, ExportedFilesState>,
+    file_path: String,
+) -> Result<(), String> {
+    let target = PathBuf::from(&file_path);
+    if !exported_state.contains(&target) {
+        return Err("仅允许定位本次导出生成的文件".to_string());
+    }
+    if !target.exists() {
+        return Err("文件不存在，可能已被移动或删除".to_string());
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        let canonical = std::fs::canonicalize(&target).unwrap_or_else(|_| target.clone());
+        let win_path = canonical
+            .to_string_lossy()
+            .trim_start_matches(r"\\?\")
+            .replace('/', r"\");
+        std::process::Command::new("explorer.exe")
+            .raw_arg(format!("/select,\"{}\"", win_path))
+            .spawn()
+            .map_err(|e| format!("打开文件夹失败: {}", e))?;
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg("-R")
+            .arg(&target)
+            .spawn()
+            .map_err(|e| format!("打开访达失败: {}", e))?;
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let open_dir = target.parent().unwrap_or(Path::new("/")).to_path_buf();
+        std::process::Command::new("xdg-open")
+            .arg(open_dir)
+            .spawn()
+            .map_err(|e| format!("打开文件夹失败: {}", e))?;
+    }
+
+    Ok(())
 }
 
 #[tauri::command]
@@ -1001,6 +1190,89 @@ async fn validate_and_restore_vault_zip(
         watcher_state.suppress_temporarily(1500);
     }
     Ok(res)
+}
+
+#[tauri::command]
+async fn export_current_page_to_pdf(
+    window: tauri::WebviewWindow,
+    exported_state: State<'_, ExportedFilesState>,
+    target_path: String,
+) -> Result<String, String> {
+    #[cfg(target_os = "windows")]
+    {
+        let target_buf = PathBuf::from(&target_path);
+        if let Some(parent) = target_buf.parent() {
+            if !parent.as_os_str().is_empty() {
+                std::fs::create_dir_all(parent).map_err(|e| format!("创建目标目录失败: {e}"))?;
+            }
+        }
+
+        let (tx, rx) = std::sync::mpsc::channel::<Result<(), String>>();
+        let target_for_wv = target_path.clone();
+
+        window
+            .with_webview(move |webview| unsafe {
+                use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_7;
+                use webview2_com::PrintToPdfCompletedHandler;
+                use webview2_com::pwstr_from_str;
+                use windows_core::Interface;
+
+                let core = match webview.controller().CoreWebView2() {
+                    Ok(c) => c,
+                    Err(e) => {
+                        let _ = tx.send(Err(format!("获取 WebView2 实例失败: {e}")));
+                        return;
+                    }
+                };
+                let core7: ICoreWebView2_7 = match core.cast() {
+                    Ok(c) => c,
+                    Err(e) => {
+                        let _ = tx.send(Err(format!("当前 WebView2 版本不支持直接导出 PDF: {e}")));
+                        return;
+                    }
+                };
+
+                let tx_cb = tx.clone();
+                let handler = PrintToPdfCompletedHandler::create(Box::new(
+                    move |error_code, is_successful| {
+                        if error_code.is_ok() && is_successful {
+                            let _ = tx_cb.send(Ok(()));
+                        } else {
+                            let _ = tx_cb.send(Err(format!(
+                                "导出 PDF 失败 (HRESULT: {:?}, ok: {})",
+                                error_code,
+                                is_successful
+                            )));
+                        }
+                        Ok(())
+                    },
+                ));
+
+                let path_wstr = pwstr_from_str(&target_for_wv);
+                let result = core7.PrintToPdf(path_wstr, None, &handler);
+                if let Err(e) = result {
+                    let _ = tx.send(Err(format!("调用 PrintToPdf 失败: {e}")));
+                }
+            })
+            .map_err(|e| format!("访问 WebView 失败: {e}"))?;
+
+        let outcome = tauri::async_runtime::spawn_blocking(move || {
+            rx.recv_timeout(std::time::Duration::from_secs(60))
+                .map_err(|_| "导出 PDF 超时，请重试".to_string())?
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+
+        outcome?;
+        exported_state.register(Path::new(&target_path));
+        return Ok(target_path);
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (window, exported_state, target_path);
+        Err("UNSUPPORTED_PLATFORM_PDF".to_string())
+    }
 }
 
 #[tauri::command]
@@ -1205,6 +1477,7 @@ pub fn run() {
         .manage(VaultWatcherState::default())
         .manage(WorkspaceIoLock::default())
         .manage(AppBehaviorState::default())
+        .manage(ExportedFilesState::default())
         .setup(|app| {
             let initial_behavior = load_app_behavior_from_disk(app.handle());
             if let Ok(mut guard) = app.state::<AppBehaviorState>().settings.lock() {
@@ -1369,6 +1642,8 @@ pub fn run() {
             delete_snapshot,
             export_vault_zip,
             write_exported_text_file,
+            export_markdown_with_assets,
+            export_current_page_to_pdf,
             save_doc_version,
             list_doc_versions,
             read_doc_version,
@@ -1376,6 +1651,8 @@ pub fn run() {
             clear_all_doc_versions,
             validate_and_restore_vault_zip,
             reveal_in_explorer,
+            open_exported_file,
+            reveal_exported_file,
             open_asset_with_default_app,
             open_external_url,
             send_system_notification,

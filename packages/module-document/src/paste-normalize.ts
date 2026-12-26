@@ -221,7 +221,7 @@ function normalizeFeishuPastedHtml(html: string): string {
 }
 
 const PASTE_PRESERVED_MEDIA_SELECTOR =
-  'img, video, audio, table, hr, svg, canvas, iframe, input, figure, pre, code, [data-sedge-image], [data-sedge-video], [data-sedge-file], [data-sedge-highlight-block], [data-sedge-callout], [data-sedge-math], [data-sedge-doc-ref], [data-sedge-columns], [data-sedge-column], [data-sedge-action-button], [data-countdown-block]';
+  'img, video, audio, table, hr, svg, canvas, iframe, input, figure, pre, code, [data-sedge-image], [data-sedge-video], [data-sedge-file], [data-sedge-highlight-block], [data-sedge-callout], [data-sedge-math], [data-sedge-doc-ref], [data-sedge-columns], [data-sedge-column], [data-sedge-action-button], [data-countdown-block], [data-html-preview-block]';
 
 const PASTE_BLOCK_TAGS = new Set([
   'ADDRESS',

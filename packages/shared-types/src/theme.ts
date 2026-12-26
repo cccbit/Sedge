@@ -27,6 +27,8 @@ export interface DocumentThemePalette {
   readonly dividerColor: string;
   readonly videoIconColor?: string;
   readonly videoIconFoldColor?: string;
+  readonly codeIconColor?: string;
+  readonly codeIconFoldColor?: string;
 }
 
 export interface DocumentThemeTypographyAndLayout {

@@ -190,14 +190,18 @@ export function App() {
     >
       {statusError && (
         <div
+          role="alert"
           style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}
-          className="flex shrink-0 items-center justify-between gap-2 bg-red-600 px-3 py-1.5 text-xs text-white"
+          className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--border-default)] bg-[var(--bg-elevated)] px-3 py-2 text-xs text-[var(--fg-primary)] shadow-[var(--shadow-xs)]"
         >
-          <span className="truncate">{statusError}</span>
+          <span className="flex min-w-0 items-center gap-2">
+            <span className="h-2 w-2 shrink-0 rounded-full bg-[var(--danger)]" aria-hidden="true" />
+            <span className="truncate">{statusError}</span>
+          </span>
           <button
             type="button"
             onClick={() => setStatusError(null)}
-            className="shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium hover:bg-white/20"
+            className="shrink-0 rounded-md px-2 py-0.5 text-[11px] font-medium text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]"
           >
             关闭
           </button>

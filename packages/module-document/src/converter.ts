@@ -552,6 +552,17 @@ export function richDocumentToMarkdownWithReport(
           }
           break;
         }
+        case 'htmlPreviewBlock': {
+          const assetPath = String(node.attrs?.assetPath ?? '').trim();
+          const title = String(node.attrs?.title ?? '').trim() || 'HTML 预览';
+          const html = String(node.attrs?.html ?? '').trim();
+          if (assetPath) {
+            blocks.push(`[🌐 ${title}](${assetPath})`);
+          } else if (html) {
+            blocks.push(`\`\`\`html\n${html}\n\`\`\``);
+          }
+          break;
+        }
         case 'sedgeImage': {
           const assetPath = String(node.attrs?.assetPath ?? '');
           const caption = String(node.attrs?.caption ?? '');

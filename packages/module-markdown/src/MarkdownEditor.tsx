@@ -4,6 +4,8 @@ import {
   Decoration,
   type DecorationSet,
   EditorView,
+  ViewPlugin,
+  type ViewUpdate,
   keymap,
   drawSelection,
   placeholder as cmPlaceholder,
@@ -111,6 +113,16 @@ export interface MarkdownEditorProps {
   readonly titleStyleOverride?: 'standard' | 'small' | 'hidden';
   /** 外部请求打开页内查找/替换栏 */
   readonly findReplaceRequest?: { mode: 'find' | 'replace'; token: number } | null;
+  /** 外部请求执行全文格式化操作 */
+  readonly formatActionRequest?: {
+    type: 'first-line-indent' | 'capitalize-first-letter';
+    token: number;
+  } | null;
+  /** 全文格式化操作完成后的结果回调（返回实际处理的段落数量） */
+  readonly onFormatActionResult?: (result: {
+    type: 'first-line-indent' | 'capitalize-first-letter';
+    count: number;
+  }) => void;
   /** 外部请求插入本地视频或文件 */
   readonly insertMediaRequest?: { kind: 'video' | 'file'; token: number } | null;
   /** 是否作为内嵌文档渲染（隐藏标题/日期/属性并收紧间距） */
@@ -267,6 +279,8 @@ export function MarkdownEditor({
   pageWidthOverride,
   titleStyleOverride,
   findReplaceRequest,
+  formatActionRequest,
+  onFormatActionResult,
   insertMediaRequest,
   embedded = false,
 }: MarkdownEditorProps) {
@@ -810,6 +824,182 @@ export function MarkdownEditor({
     window.setTimeout(() => findInputRef.current?.focus(), 20);
   }, [findReplaceRequest]);
 
+  const [typewriterMode, setTypewriterMode] = useState<boolean>(
+    () => document.documentElement.dataset.typewriterMode === 'true'
+  );
+  const [focusParagraphMode, setFocusParagraphMode] = useState<boolean>(
+    () => document.documentElement.dataset.focusParagraphMode === 'true'
+  );
+  const [smoothCaret, setSmoothCaret] = useState<boolean>(
+    () => document.documentElement.dataset.smoothCaret === 'true'
+  );
+  const smoothCaretRef = useRef<HTMLSpanElement | null>(null);
+  const smoothCaretUpdateFnRef = useRef<((forceHide?: boolean) => void) | null>(null);
+
+  useEffect(() => {
+    const onFocusModesChanged = (e: Event) => {
+      const detail = (
+        e as CustomEvent<{
+          typewriterMode?: boolean;
+          focusParagraphMode?: boolean;
+          smoothCaret?: boolean;
+        }>
+      ).detail;
+      if (typeof detail?.typewriterMode === 'boolean') {
+        setTypewriterMode(detail.typewriterMode);
+      }
+      if (typeof detail?.focusParagraphMode === 'boolean') {
+        setFocusParagraphMode(detail.focusParagraphMode);
+      }
+      if (typeof detail?.smoothCaret === 'boolean') {
+        setSmoothCaret(detail.smoothCaret);
+      }
+    };
+    window.addEventListener('sedge:editor-focus-modes-changed', onFocusModesChanged);
+    return () =>
+      window.removeEventListener('sedge:editor-focus-modes-changed', onFocusModesChanged);
+  }, []);
+
+  // 平滑光标：在光标移动时使用硬件加速 translate3d 平滑过渡
+  useEffect(() => {
+    if (!smoothCaret || embedded || locked) {
+      smoothCaretUpdateFnRef.current = null;
+      return;
+    }
+    let idleTimer = 0;
+    let hasShown = false;
+
+    const hideCaret = () => {
+      const el = smoothCaretRef.current;
+      if (!el) return;
+      el.style.opacity = '0';
+      el.classList.remove('is-idle');
+      hasShown = false;
+    };
+
+    const updateCaret = (forceHide = false) => {
+      if (forceHide) {
+        hideCaret();
+        return;
+      }
+      const view = viewRef.current;
+      const host = editorHostRef.current;
+      const el = smoothCaretRef.current;
+      if (!view || !host || !el || !view.hasFocus || !view.state.selection.main.empty) {
+        hideCaret();
+        return;
+      }
+      const coords = view.coordsAtPos(view.state.selection.main.head);
+      if (!coords) {
+        hideCaret();
+        return;
+      }
+      const hostRect = host.getBoundingClientRect();
+      const x = coords.left - hostRect.left;
+      const y = coords.top - hostRect.top;
+      const h = Math.max(14, coords.bottom - coords.top);
+      if (!hasShown) {
+        el.classList.add('is-no-transition');
+        el.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+        el.style.height = `${h}px`;
+        el.style.opacity = '1';
+        void el.offsetWidth;
+        el.classList.remove('is-no-transition');
+        hasShown = true;
+      } else {
+        el.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+        el.style.height = `${h}px`;
+        el.style.opacity = '1';
+      }
+      el.classList.remove('is-idle');
+      window.clearTimeout(idleTimer);
+      idleTimer = window.setTimeout(() => {
+        el.classList.add('is-idle');
+      }, 420);
+    };
+
+    smoothCaretUpdateFnRef.current = updateCaret;
+    const onResize = () => updateCaret();
+    window.addEventListener('resize', onResize);
+    requestAnimationFrame(() => updateCaret());
+
+    return () => {
+      smoothCaretUpdateFnRef.current = null;
+      window.clearTimeout(idleTimer);
+      window.removeEventListener('resize', onResize);
+      hideCaret();
+    };
+  }, [smoothCaret, embedded, locked]);
+
+  // 外部触发全文格式化（首行缩进 / 英文段落首字母大写）
+  const lastFormatActionTokenRef = useRef<number>(0);
+  useEffect(() => {
+    if (!formatActionRequest || locked) return;
+    if (formatActionRequest.token === lastFormatActionTokenRef.current) return;
+    lastFormatActionTokenRef.current = formatActionRequest.token;
+    const view = viewRef.current;
+    if (!view) return;
+
+    const doc = view.state.doc;
+    const changes: Array<{ from: number; to: number; insert: string }> = [];
+    let inCodeFence = false;
+    let inFrontmatter = doc.lines > 0 && doc.line(1).text.trim() === '---';
+
+    for (let i = 1; i <= doc.lines; i += 1) {
+      const line = doc.line(i);
+      const text = line.text;
+      const trimmed = text.trim();
+
+      if (inFrontmatter) {
+        if (i > 1 && trimmed === '---') {
+          inFrontmatter = false;
+        }
+        continue;
+      }
+
+      if (/^```/.test(trimmed) || /^~~~/.test(trimmed)) {
+        inCodeFence = !inCodeFence;
+        continue;
+      }
+      if (inCodeFence || !trimmed) continue;
+
+      const isNonBody =
+        /^#{1,6}\s/.test(trimmed) ||
+        /^>/.test(trimmed) ||
+        /^[-*+]\s/.test(trimmed) ||
+        /^\d+\.\s/.test(trimmed) ||
+        /^\|/.test(trimmed) ||
+        /^(-{3,}|\*{3,}|_{3,})$/.test(trimmed);
+      if (isNonBody) continue;
+
+      if (formatActionRequest.type === 'first-line-indent') {
+        if (!text.startsWith('\u3000\u3000')) {
+          const leadingHalf = text.match(/^[ \t]+/)?.[0].length ?? 0;
+          changes.push({
+            from: line.from,
+            to: line.from + leadingHalf,
+            insert: '\u3000\u3000',
+          });
+        }
+      } else if (formatActionRequest.type === 'capitalize-first-letter') {
+        const match = text.match(/^[\s\u3000]*([a-z])/);
+        if (match && match[1]) {
+          const offset = match[0].length - 1;
+          changes.push({
+            from: line.from + offset,
+            to: line.from + offset + 1,
+            insert: match[1].toUpperCase(),
+          });
+        }
+      }
+    }
+
+    if (changes.length > 0) {
+      view.dispatch({ changes });
+    }
+    onFormatActionResult?.({ type: formatActionRequest.type, count: changes.length });
+  }, [formatActionRequest, locked, onFormatActionResult]);
+
   // 外部触发插入视频或文件
   useEffect(() => {
     if (!insertMediaRequest || locked) return;
@@ -961,6 +1151,64 @@ export function MarkdownEditor({
             EditorState.readOnly.of(lockedRef.current),
             EditorView.editable.of(!lockedRef.current),
           ]),
+          ViewPlugin.fromClass(
+            class {
+              decorations: DecorationSet;
+              constructor(view: EditorView) {
+                this.decorations = this.buildDecorations(view);
+              }
+              update(update: ViewUpdate) {
+                if (update.docChanged || update.selectionSet || update.focusChanged) {
+                  this.decorations = this.buildDecorations(update.view);
+                  if (smoothCaretUpdateFnRef.current) {
+                    requestAnimationFrame(() => smoothCaretUpdateFnRef.current?.());
+                  }
+                }
+                if (
+                  document.documentElement.dataset.typewriterMode === 'true' &&
+                  update.view.hasFocus &&
+                  (update.selectionSet || update.docChanged)
+                ) {
+                  requestAnimationFrame(() => {
+                    const scroller = update.view.dom.closest(
+                      '.overflow-y-auto, .overflow-auto'
+                    ) as HTMLElement | null;
+                    if (!scroller) return;
+                    const coords = update.view.coordsAtPos(update.view.state.selection.main.head);
+                    if (!coords) return;
+                    const rect = scroller.getBoundingClientRect();
+                    const targetY = rect.top + rect.height / 2;
+                    const delta = coords.top - targetY;
+                    if (Math.abs(delta) > 4) {
+                      scroller.scrollTop += delta;
+                    }
+                  });
+                }
+              }
+              buildDecorations(view: EditorView): DecorationSet {
+                const { doc, selection } = view.state;
+                const activeLineNo = doc.lineAt(selection.main.head).number;
+                let startLine = activeLineNo;
+                let endLine = activeLineNo;
+                while (startLine > 1 && doc.line(startLine - 1).text.trim() !== '') {
+                  startLine -= 1;
+                }
+                while (endLine < doc.lines && doc.line(endLine + 1).text.trim() !== '') {
+                  endLine += 1;
+                }
+                const decos = [];
+                for (let n = startLine; n <= endLine; n += 1) {
+                  decos.push(
+                    Decoration.line({ class: 'cm-focused-paragraph-line' }).range(
+                      doc.line(n).from
+                    )
+                  );
+                }
+                return Decoration.set(decos);
+              }
+            },
+            { decorations: (v) => v.decorations }
+          ),
           history(),
           drawSelection(),
           bracketMatching(),
@@ -1650,7 +1898,9 @@ export function MarkdownEditor({
                 setFindBarOpen(false);
               }
             }}
-            className="absolute right-6 top-3 z-40 w-[372px] rounded-[10px] border border-[var(--border-default)] bg-[var(--bg-elevated)]/95 p-2 font-[family-name:var(--font-ui)] shadow-[var(--shadow-lg)] backdrop-blur-md"
+            className={`absolute right-6 z-40 w-[372px] rounded-[10px] border border-[var(--border-default)] bg-[var(--bg-elevated)]/95 p-2 font-[family-name:var(--font-ui)] shadow-[var(--shadow-lg)] backdrop-blur-md ${
+              embedded ? 'top-3' : 'top-[52px]'
+            }`}
           >
             <div className="flex items-center gap-1.5">
               <button
@@ -1925,8 +2175,16 @@ export function MarkdownEditor({
           )}
           <div
             ref={editorHostRef}
-            className={`sedge-cm-host is-live-mode flex-1 min-w-0${embedded ? ' is-embedded' : ''}`}
-          />
+            className={`sedge-cm-host is-live-mode relative flex-1 min-w-0${embedded ? ' is-embedded' : ''}${
+              !embedded && focusParagraphMode ? ' is-focus-paragraph-mode' : ''
+            }${!embedded && typewriterMode ? ' is-typewriter-mode' : ''}${
+              !embedded && smoothCaret && !locked ? ' is-smooth-caret' : ''
+            }`}
+          >
+            {!embedded && smoothCaret && !locked && (
+              <span ref={smoothCaretRef} aria-hidden="true" className="sedge-smooth-caret" />
+            )}
+          </div>
         </div>
 
         {/* "/" 或中文 "、" 快捷插入菜单浮层 */}

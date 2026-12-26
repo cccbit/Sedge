@@ -27,6 +27,7 @@ import type {
 import { Button, Dialog, DialogContent, Input } from '@sedge/ui';
 import { getPlatformAdapter } from '../platform';
 import { isTauriRuntime, pickSaveZipDialog } from '../platform/tauri-adapter';
+import { createExportToast } from '../services/export-toast';
 import { useWorkspaceStore } from '../store/workspace-store';
 
 export interface SyncBackupDialogProps {
@@ -252,20 +253,30 @@ export const SyncBackupPanel: React.FC<SyncBackupPanelProps> = ({
       return;
     }
     setBusy(true);
+    let exportToast: ReturnType<typeof createExportToast> | null = null;
     try {
+      const stamp = new Date().toISOString().slice(0, 10);
+      const defaultName = `sedge-backup-${stamp}.zip`;
       let targetZipPath: string | undefined;
       if (isTauriRuntime()) {
-        const stamp = new Date().toISOString().slice(0, 10);
-        const picked = await pickSaveZipDialog(`sedge-backup-${stamp}.zip`);
+        const picked = await pickSaveZipDialog(defaultName);
         if (!picked) return;
         targetZipPath = picked;
       }
+      exportToast = createExportToast(defaultName);
+      exportToast.start();
       await flushAllDirtyDocuments();
       const res = await adapter.exportVaultZip(rootPath, targetZipPath);
       setZipInputPath(res.outputPath);
-      toast.success(`已导出整库 ZIP (${res.fileCount} 文件): ${res.outputPath}`);
+      exportToast.success({ savedPath: res.outputPath });
     } catch (err) {
-      toast.error(`导出 ZIP 失败：${String(err)}`);
+      if (exportToast) {
+        exportToast.error(err, () => {
+          void handleExportZip();
+        });
+      } else {
+        toast.error(`导出 ZIP 失败：${String(err)}`);
+      }
     } finally {
       setBusy(false);
     }

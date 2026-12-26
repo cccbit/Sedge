@@ -436,7 +436,39 @@ export function SettingsPage({
       }));
     };
     window.addEventListener('sedge:doc-appearance-changed', onAppearanceChanged);
-    return () => window.removeEventListener('sedge:doc-appearance-changed', onAppearanceChanged);
+    const onFocusModesChanged = (e: Event) => {
+      const detail = (
+        e as CustomEvent<{
+          typewriterMode?: boolean;
+          focusParagraphMode?: boolean;
+          smoothCaret?: boolean;
+        }>
+      ).detail;
+      if (
+        typeof detail?.typewriterMode !== 'boolean' &&
+        typeof detail?.focusParagraphMode !== 'boolean' &&
+        typeof detail?.smoothCaret !== 'boolean'
+      ) {
+        return;
+      }
+      setUiTypo((prev) => ({
+        ...prev,
+        ...(typeof detail.typewriterMode === 'boolean'
+          ? { typewriterMode: detail.typewriterMode }
+          : {}),
+        ...(typeof detail.focusParagraphMode === 'boolean'
+          ? { focusParagraphMode: detail.focusParagraphMode }
+          : {}),
+        ...(typeof detail.smoothCaret === 'boolean'
+          ? { smoothCaret: detail.smoothCaret }
+          : {}),
+      }));
+    };
+    window.addEventListener('sedge:editor-focus-modes-changed', onFocusModesChanged);
+    return () => {
+      window.removeEventListener('sedge:doc-appearance-changed', onAppearanceChanged);
+      window.removeEventListener('sedge:editor-focus-modes-changed', onFocusModesChanged);
+    };
   }, []);
 
   useEffect(() => {
@@ -1145,6 +1177,42 @@ export function SettingsPage({
                     onChange={(enableIdeographicCommaSlash) =>
                       updateUiTypo({ enableIdeographicCommaSlash })
                     }
+                  />
+                </SettingsRow>
+              </SettingsCard>
+
+              <h2 className="mb-2.5 mt-7 text-[0.8125rem] font-semibold text-[var(--fg-primary)]">
+                专注写作
+              </h2>
+              <SettingsCard>
+                <SettingsRow
+                  title="打字机模式"
+                  description="正在输入的一行始终停在页面中间。"
+                >
+                  <SettingsSwitch
+                    checked={uiTypo.typewriterMode === true}
+                    ariaLabel="打字机模式"
+                    onChange={(typewriterMode) => updateUiTypo({ typewriterMode })}
+                  />
+                </SettingsRow>
+                <SettingsRow
+                  title="段落聚焦"
+                  description="正在写的段落保持清晰，其余变淡。"
+                >
+                  <SettingsSwitch
+                    checked={uiTypo.focusParagraphMode === true}
+                    ariaLabel="段落聚焦"
+                    onChange={(focusParagraphMode) => updateUiTypo({ focusParagraphMode })}
+                  />
+                </SettingsRow>
+                <SettingsRow
+                  title="平滑光标"
+                  description="光标移动时平滑滑到新位置，不直接跳转。"
+                >
+                  <SettingsSwitch
+                    checked={uiTypo.smoothCaret === true}
+                    ariaLabel="平滑光标"
+                    onChange={(smoothCaret) => updateUiTypo({ smoothCaret })}
                   />
                 </SettingsRow>
               </SettingsCard>

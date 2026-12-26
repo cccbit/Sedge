@@ -695,3 +695,62 @@
 [data-block-dragging='true'] ::selection {
   background: transparent !important;
 }
+
+/* 段落聚焦模式：仅当前光标所在顶层块保持清晰，其余柔和变淡 */
+.sedge-rt-editor.is-focus-paragraph-mode .ProseMirror > * {
+  opacity: 0.3;
+  transition: opacity 160ms ease;
+}
+
+.sedge-rt-editor.is-focus-paragraph-mode .ProseMirror > .sedge-focused-block {
+  opacity: 1;
+}
+
+/* 打字机模式：为底部留出半屏滚动空间，确保末尾行也能居中 */
+.sedge-rt-editor.is-typewriter-mode .ProseMirror {
+  padding-bottom: 45vh;
+}
+
+/* 平滑光标模式 */
+.sedge-rt-editor.is-smooth-caret .ProseMirror {
+  caret-color: transparent !important;
+}
+
+.sedge-rt-editor .sedge-smooth-caret {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 2px;
+  border-radius: 1px;
+  background-color: var(--doc-fg, var(--fg-primary));
+  pointer-events: none;
+  z-index: 30;
+  opacity: 0;
+  transform: translate3d(0, 0, 0);
+  transition:
+    transform 95ms cubic-bezier(0.22, 1, 0.36, 1),
+    height 95ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 120ms ease;
+}
+
+.sedge-rt-editor .sedge-smooth-caret.is-no-transition {
+  transition: opacity 120ms ease;
+}
+
+.sedge-rt-editor .sedge-smooth-caret.is-idle {
+  animation: sedge-caret-blink 1.05s ease-in-out infinite;
+}
+
+@keyframes sedge-caret-blink {
+  0%,
+  45% {
+    opacity: 1;
+  }
+  55%,
+  95% {
+    opacity: 0.15;
+  }
+  100% {
+    opacity: 1;
+  }
+}

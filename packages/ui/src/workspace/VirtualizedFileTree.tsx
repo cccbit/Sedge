@@ -1399,7 +1399,7 @@ export function VirtualizedFileTree({
                                   aria-label="文件夹更多操作"
                                   onPointerDown={(e) => e.stopPropagation()}
                                   onClick={(e) => e.stopPropagation()}
-                                  className="pointer-events-none flex h-6 w-6 items-center justify-center rounded-md text-[var(--sidebar-icon)] opacity-0 outline-none transition-colors hover:bg-[var(--bg-elevated)] active:bg-[var(--bg-elevated)] focus-visible:ring-1 focus-visible:ring-[var(--accent)] group-hover:pointer-events-auto group-hover:opacity-100 data-[state=open]:pointer-events-auto data-[state=open]:bg-[var(--bg-elevated)] data-[state=open]:opacity-100 cursor-pointer"
+                                  className="pointer-events-none flex h-6 w-6 items-center justify-center rounded-md text-[var(--sidebar-icon)] opacity-0 outline-none transition-colors hover:bg-[var(--bg-hover)] active:bg-[var(--bg-active)] focus-visible:ring-1 focus-visible:ring-[var(--accent)] group-hover:pointer-events-auto group-hover:opacity-100 data-[state=open]:pointer-events-auto data-[state=open]:bg-[var(--bg-hover)] data-[state=open]:opacity-100 cursor-pointer"
                                 >
                                   <MoreHorizontal className="h-4 w-4" strokeWidth={1.75} />
                                 </button>
@@ -1454,7 +1454,7 @@ export function VirtualizedFileTree({
                                   title="在此目录新建内容"
                                   onPointerDown={(e) => e.stopPropagation()}
                                   onClick={(e) => e.stopPropagation()}
-                                  className="pointer-events-none flex h-6 w-6 items-center justify-center rounded-md text-[var(--sidebar-icon)] opacity-0 outline-none transition-colors hover:bg-[var(--bg-elevated)] active:bg-[var(--bg-elevated)] focus-visible:ring-1 focus-visible:ring-[var(--accent)] group-hover:pointer-events-auto group-hover:opacity-100 data-[state=open]:pointer-events-auto data-[state=open]:bg-[var(--bg-elevated)] data-[state=open]:opacity-100 cursor-pointer"
+                                  className="pointer-events-none flex h-6 w-6 items-center justify-center rounded-md text-[var(--sidebar-icon)] opacity-0 outline-none transition-colors hover:bg-[var(--bg-hover)] active:bg-[var(--bg-active)] focus-visible:ring-1 focus-visible:ring-[var(--accent)] group-hover:pointer-events-auto group-hover:opacity-100 data-[state=open]:pointer-events-auto data-[state=open]:bg-[var(--bg-hover)] data-[state=open]:opacity-100 cursor-pointer"
                                 >
                                   <Plus className="h-4 w-4" strokeWidth={1.75} />
                                 </button>
@@ -1557,7 +1557,7 @@ export function VirtualizedFileTree({
                         <>
                           <ContextMenuItem onSelect={() => onOpenSplitDocument(node)}>
                             <Columns2 className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                            向右分屏打开
+                            分屏
                           </ContextMenuItem>
                           {onCreateSubDocument && (
                             <ContextMenuSub>

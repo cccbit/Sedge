@@ -1193,7 +1193,7 @@ function isTextAttachment(fileName: string, mimeType: string): boolean {
   ].includes(ext);
 }
 
-function TextViewIcon({ className, strokeWidth = 1.85 }: { className?: string; strokeWidth?: number }) {
+export function TextViewIcon({ className, strokeWidth = 1.85 }: { className?: string; strokeWidth?: number }) {
   return (
     <svg
       viewBox="0 0 24 24"
@@ -1223,6 +1223,106 @@ function PdfFileBadgeIcon({ className }: { className: string }) {
         d="M17.2 15.2C18.3 15.2 18.6 17.6 17.6 20.6C16.5 23.8 14.3 27.6 12.1 29.8C10.9 31.0 9.6 31.2 9.2 30.3C8.8 29.3 10.2 27.8 13.0 26.5C16.3 25.0 20.8 23.9 24.3 23.9C26.5 23.9 27.8 24.6 27.6 25.7C27.4 26.8 25.6 27.2 23.4 26.3C20.5 25.1 17.6 22.3 16.5 19.3C15.8 17.2 16.1 15.2 17.2 15.2Z"
         stroke="white"
         strokeWidth="2.1"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+export function isCodeAttachment(fileName: string, mimeType: string): boolean {
+  const ext = fileName.split('.').pop()?.toLowerCase() ?? '';
+  if (
+    [
+      'html',
+      'htm',
+      'js',
+      'jsx',
+      'ts',
+      'tsx',
+      'mjs',
+      'cjs',
+      'css',
+      'scss',
+      'sass',
+      'less',
+      'json',
+      'jsonc',
+      'xml',
+      'yaml',
+      'yml',
+      'toml',
+      'py',
+      'rs',
+      'go',
+      'java',
+      'c',
+      'h',
+      'cpp',
+      'hpp',
+      'cc',
+      'cs',
+      'php',
+      'rb',
+      'swift',
+      'kt',
+      'dart',
+      'sh',
+      'bash',
+      'zsh',
+      'ps1',
+      'sql',
+      'vue',
+      'svelte',
+      'graphql',
+      'dockerfile',
+    ].includes(ext)
+  ) {
+    return true;
+  }
+  const lowerMime = mimeType.toLowerCase();
+  return (
+    lowerMime === 'text/html' ||
+    lowerMime === 'text/css' ||
+    lowerMime === 'text/javascript' ||
+    lowerMime === 'application/javascript' ||
+    lowerMime === 'application/json' ||
+    lowerMime === 'application/xml' ||
+    lowerMime === 'text/x-python'
+  );
+}
+
+export function CodeFileBadgeIcon({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 36 40" fill="none" aria-hidden="true" className={className}>
+      <path
+        d="M6 2C3.79086 2 2 3.79086 2 6V34C2 36.2091 3.79086 38 6 38H30C32.2091 38 34 36.2091 34 34V12L24 2H6Z"
+        fill="var(--doc-code-icon, #2962ff)"
+      />
+      <path
+        d="M24 2V9C24 10.6569 25.3431 12 27 12H34L24 2Z"
+        fill="var(--doc-code-icon-fold, #1947c2)"
+      />
+      <path
+        d="M13.2 19.2L8.8 23.6L13.2 28"
+        stroke="white"
+        strokeOpacity="0.96"
+        strokeWidth="2.4"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M19.5 16.8L16.5 30.4"
+        stroke="white"
+        strokeOpacity="0.96"
+        strokeWidth="2.4"
+        strokeLinecap="round"
+      />
+      <path
+        d="M22.8 19.2L27.2 23.6L22.8 28"
+        stroke="white"
+        strokeOpacity="0.96"
+        strokeWidth="2.4"
         strokeLinecap="round"
         strokeLinejoin="round"
       />
@@ -1335,6 +1435,7 @@ function SedgeFileNodeView({
   const onOpenAsset = options.onOpenAsset;
   const isVideo = isVideoAttachment(fileName, String(node.attrs.mimeType ?? ''));
   const isImage = !isVideo && isImageAttachment(fileName, String(node.attrs.mimeType ?? ''));
+  const isCode = !isVideo && !isImage && isCodeAttachment(fileName, String(node.attrs.mimeType ?? ''));
   const isPdf = !isVideo && !isImage && isPdfAttachment(fileName, String(node.attrs.mimeType ?? ''));
   const isText = !isVideo && !isImage && !isPdf && isTextAttachment(fileName, String(node.attrs.mimeType ?? ''));
   const canPreview = isPdf || isText || isImage;
@@ -1644,6 +1745,8 @@ function SedgeFileNodeView({
                   <PdfFileBadgeIcon className="h-4 w-3.5 shrink-0" />
                 ) : isImage ? (
                   <ImageFileBadgeIcon className="h-4 w-3.5 shrink-0" />
+                ) : isCode ? (
+                  <CodeFileBadgeIcon className="h-4 w-3.5 shrink-0" />
                 ) : (
                   <svg
                     viewBox="0 0 36 40"
@@ -1768,6 +1871,8 @@ function SedgeFileNodeView({
               <ImageFileBadgeIcon className="h-4 w-3.5 shrink-0" />
             ) : isPdf ? (
               <PdfFileBadgeIcon className="h-4 w-3.5 shrink-0" />
+            ) : isCode ? (
+              <CodeFileBadgeIcon className="h-4 w-3.5 shrink-0" />
             ) : (
               <svg
                 viewBox="0 0 36 40"
@@ -1819,6 +1924,8 @@ function SedgeFileNodeView({
                 <ImageFileBadgeIcon className="h-9 w-8 shrink-0" />
               ) : isPdf ? (
                 <PdfFileBadgeIcon className="h-9 w-8 shrink-0" />
+              ) : isCode ? (
+                <CodeFileBadgeIcon className="h-9 w-8 shrink-0" />
               ) : (
                 /* 简约圆角文档图标 */
                 <svg
@@ -1919,6 +2026,8 @@ function SedgeFileNodeView({
               <PdfFileBadgeIcon className="h-4 w-3.5 shrink-0" />
             ) : isImage ? (
               <ImageFileBadgeIcon className="h-4 w-3.5 shrink-0" />
+            ) : isCode ? (
+              <CodeFileBadgeIcon className="h-4 w-3.5 shrink-0" />
             ) : (
               <svg
                 viewBox="0 0 36 40"
@@ -2001,6 +2110,7 @@ function SedgeFileInlineNodeView({
   const onOpenAsset = options.onOpenAsset;
   const isVideo = isVideoAttachment(fileName, String(node.attrs.mimeType ?? ''));
   const isImage = !isVideo && isImageAttachment(fileName, String(node.attrs.mimeType ?? ''));
+  const isCode = !isVideo && !isImage && isCodeAttachment(fileName, String(node.attrs.mimeType ?? ''));
   const isPdf = !isVideo && !isImage && isPdfAttachment(fileName, String(node.attrs.mimeType ?? ''));
   const isText = !isVideo && !isImage && !isPdf && isTextAttachment(fileName, String(node.attrs.mimeType ?? ''));
   const canPreview = isPdf || isText || isImage;
@@ -2141,6 +2251,8 @@ function SedgeFileInlineNodeView({
           <ImageFileBadgeIcon className="h-4 w-3.5 shrink-0" />
         ) : isPdf ? (
           <PdfFileBadgeIcon className="h-4 w-3.5 shrink-0" />
+        ) : isCode ? (
+          <CodeFileBadgeIcon className="h-4 w-3.5 shrink-0" />
         ) : (
           <svg
             viewBox="0 0 36 40"

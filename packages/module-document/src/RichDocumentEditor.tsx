@@ -1,4 +1,4 @@
-﻿import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Extension, type JSONContent } from '@tiptap/core';
 import { Plugin, PluginKey, TextSelection } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
@@ -42,6 +42,7 @@ import {
   Copy,
   Eraser,
   ExternalLink,
+  FileCode2,
   FileOutput,
   GripVertical,
   Heading1,
@@ -122,6 +123,7 @@ import {
   createColumnsContent,
   type EmbeddedDocumentRenderParams,
 } from './extensions/custom-nodes';
+import { HtmlPreviewNode, MAX_HTML_PREVIEW_FILE_BYTES } from './extensions/html-preview-node';
 import { DateReminderNode, getTomorrowIsoDate } from './extensions/date-reminder-node';
 import { DocEmojiView, EmojiPickerPopover } from './EmojiPickerPopover';
 import { TableOverlayControls } from './TableOverlayControls';
@@ -249,6 +251,16 @@ export interface RichDocumentEditorProps {
   readonly titleStyleOverride?: 'standard' | 'small' | 'hidden';
   /** 外部请求打开页内查找/替换栏 */
   readonly findReplaceRequest?: { mode: 'find' | 'replace'; token: number } | null;
+  /** 外部请求执行全文格式化操作 */
+  readonly formatActionRequest?: {
+    type: 'first-line-indent' | 'capitalize-first-letter';
+    token: number;
+  } | null;
+  /** 全文格式化操作完成后的结果回调（返回实际处理的段落数量） */
+  readonly onFormatActionResult?: (result: {
+    type: 'first-line-indent' | 'capitalize-first-letter';
+    count: number;
+  }) => void;
   /** 外部请求插入本地视频或文件 */
   readonly insertMediaRequest?: { kind: 'video' | 'file'; token: number } | null;
   /** 是否作为内嵌文档渲染（隐藏底部大留白等） */
@@ -541,11 +553,56 @@ const FindHighlightExtension = Extension.create({
   },
 });
 
+const FocusParagraphExtension = Extension.create({
+  name: 'focusParagraph',
+  addProseMirrorPlugins() {
+    return [
+      new Plugin({
+        key: new PluginKey('focusParagraph'),
+        props: {
+          decorations(state) {
+            if (document.documentElement.dataset.focusParagraphMode !== 'true') {
+              return DecorationSet.empty;
+            }
+            const { $head } = state.selection;
+            if ($head.depth < 1) return DecorationSet.empty;
+            const blockPos = $head.before(1);
+            const blockNode = state.doc.nodeAt(blockPos);
+            if (!blockNode) return DecorationSet.empty;
+            return DecorationSet.create(state.doc, [
+              Decoration.node(blockPos, blockPos + blockNode.nodeSize, {
+                class: 'sedge-focused-block',
+              }),
+            ]);
+          },
+        },
+      }),
+    ];
+  },
+});
+
 const BlockTextAlign = Extension.create({
   name: 'blockTextAlign',
   priority: 120,
   addGlobalAttributes() {
     return [
+      {
+        types: ['paragraph'],
+        attributes: {
+          firstLineIndent: {
+            default: false,
+            parseHTML: (element: HTMLElement) => {
+              const raw = element.style.textIndent || '';
+              const val = Number.parseFloat(raw);
+              return Number.isFinite(val) && val > 0;
+            },
+            renderHTML: (attributes: Record<string, unknown>) => {
+              if (!attributes.firstLineIndent) return {};
+              return { style: 'text-indent: 2em' };
+            },
+          },
+        },
+      },
       {
         types: ['paragraph', 'heading'],
         attributes: {
@@ -657,6 +714,8 @@ export function RichDocumentEditor({
   pageWidthOverride,
   titleStyleOverride,
   findReplaceRequest,
+  formatActionRequest,
+  onFormatActionResult,
   insertMediaRequest,
   embedded = false,
   renderEmbeddedDocument,
@@ -766,6 +825,7 @@ export function RichDocumentEditor({
   }, [buttonDialog]);
   const [ctxColumnPickerOpen, setCtxColumnPickerOpen] = useState(false);
   const [bubblePos, setBubblePos] = useState<BubbleToolbarPos | null>(null);
+  const [bubbleBlockTypeOpen, setBubbleBlockTypeOpen] = useState(false);
   const [bubbleColorOpen, setBubbleColorOpen] = useState(false);
   const [bubbleAlignOpen, setBubbleAlignOpen] = useState(false);
   const [formatPainterStyle, setFormatPainterStyle] = useState<{
@@ -1274,6 +1334,43 @@ export function RichDocumentEditor({
       .run();
   };
 
+  const insertHtmlPreviewBlock = (assetSubPath: string, fileName = '', sizeBytes = 0) => {
+    const ed = editorRef.current;
+    if (!ed || ed.isDestroyed) return;
+    const relPath = computeAssetRelativePath(callbacksRef.current.relativePath, assetSubPath);
+    ed.chain()
+      .focus()
+      .insertContent([
+        {
+          type: 'htmlPreviewBlock',
+          attrs: { assetPath: relPath, html: '', title: fileName, sizeBytes, height: 360 },
+        },
+        { type: 'paragraph' },
+      ])
+      .run();
+  };
+
+  const uploadHtmlFileToAssets = async (
+    file: File
+  ): Promise<{ assetPath: string; title: string; sizeBytes: number } | null> => {
+    const originPath = callbacksRef.current.relativePath;
+    const bytesBase64 = await fileToBase64(file);
+    const assetSubPath = await callbacksRef.current.onUploadAsset({
+      fileName: file.name || `page_${Date.now()}.html`,
+      mimeType: 'text/html',
+      bytesBase64,
+    });
+    if (callbacksRef.current.relativePath !== originPath) return null;
+    const relPath = computeAssetRelativePath(originPath, assetSubPath);
+    return {
+      assetPath: relPath,
+      title: file.name || 'HTML 预览',
+      sizeBytes: file.size,
+    };
+  };
+  const uploadHtmlFileRef = useRef(uploadHtmlFileToAssets);
+  uploadHtmlFileRef.current = uploadHtmlFileToAssets;
+
   const handleUploadAndInsertMedia = async (
     files: File[],
     preferredKind?: 'image' | 'video' | 'file'
@@ -1316,6 +1413,15 @@ export function RichDocumentEditor({
           bytesBase64,
         });
         if (callbacksRef.current.relativePath !== originPath) continue;
+        // 插入 .html / .htm 文件（≤ 10MB）时，独立存于 .assets/ 并自动识别为 HTML 沙箱预览块
+        const isHtmlFile =
+          preferredKind !== 'image' &&
+          file.size <= MAX_HTML_PREVIEW_FILE_BYTES &&
+          (/\.html?$/i.test(file.name) || file.type === 'text/html');
+        if (isHtmlFile) {
+          insertHtmlPreviewBlock(assetSubPath, file.name || 'HTML 预览', file.size);
+          continue;
+        }
         const kind =
           preferredKind === 'image' || (!preferredKind && file.type.startsWith('image/'))
             ? 'image'
@@ -1373,6 +1479,7 @@ export function RichDocumentEditor({
         }),
         UniqueBlockId,
         BlockTextAlign,
+        FocusParagraphExtension,
         Underline,
         TextStyle,
         Color,
@@ -1391,6 +1498,10 @@ export function RichDocumentEditor({
         MathBlockNode,
         DateReminderNode,
         CountdownNode,
+        HtmlPreviewNode.configure({
+          resolveAssetUrl: (subPath) => callbacksRef.current.resolveAssetUrl(subPath),
+          onUploadHtmlFile: (file) => uploadHtmlFileRef.current(file),
+        }),
         ActionButtonNode.configure({
           onDuplicateDocument: onDuplicateDocument
             ? () => onDuplicateDocumentRef.current?.()
@@ -1616,6 +1727,214 @@ export function RichDocumentEditor({
     setShowReplaceRow(findReplaceRequest.mode === 'replace');
     window.setTimeout(() => findInputRef.current?.focus(), 20);
   }, [findReplaceRequest]);
+
+  const [typewriterMode, setTypewriterMode] = useState<boolean>(
+    () => document.documentElement.dataset.typewriterMode === 'true'
+  );
+  const [focusParagraphMode, setFocusParagraphMode] = useState<boolean>(
+    () => document.documentElement.dataset.focusParagraphMode === 'true'
+  );
+  const [smoothCaret, setSmoothCaret] = useState<boolean>(
+    () => document.documentElement.dataset.smoothCaret === 'true'
+  );
+  const smoothCaretRef = useRef<HTMLSpanElement | null>(null);
+
+  useEffect(() => {
+    const onFocusModesChanged = (e: Event) => {
+      const detail = (
+        e as CustomEvent<{
+          typewriterMode?: boolean;
+          focusParagraphMode?: boolean;
+          smoothCaret?: boolean;
+        }>
+      ).detail;
+      if (typeof detail?.typewriterMode === 'boolean') {
+        setTypewriterMode(detail.typewriterMode);
+      }
+      if (typeof detail?.focusParagraphMode === 'boolean') {
+        setFocusParagraphMode(detail.focusParagraphMode);
+      }
+      if (typeof detail?.smoothCaret === 'boolean') {
+        setSmoothCaret(detail.smoothCaret);
+      }
+      if (editor && !editor.isDestroyed) {
+        editor.view.dispatch(editor.state.tr.setMeta('focusParagraphRefresh', true));
+      }
+    };
+    window.addEventListener('sedge:editor-focus-modes-changed', onFocusModesChanged);
+    return () =>
+      window.removeEventListener('sedge:editor-focus-modes-changed', onFocusModesChanged);
+  }, [editor]);
+
+  // 平滑光标：在光标移动时使用硬件加速 translate3d 平滑过渡
+  useEffect(() => {
+    if (!editor || !smoothCaret || embedded || effectiveReadOnly) return;
+    let rafId = 0;
+    let idleTimer = 0;
+    let hasShown = false;
+
+    const hideCaret = () => {
+      const el = smoothCaretRef.current;
+      if (!el) return;
+      el.style.opacity = '0';
+      el.classList.remove('is-idle');
+      hasShown = false;
+    };
+
+    const updateCaret = () => {
+      const el = smoothCaretRef.current;
+      if (!el || editor.isDestroyed) return;
+      const parent = el.offsetParent as HTMLElement | null;
+      if (!parent || !editor.isFocused || !editor.state.selection.empty) {
+        hideCaret();
+        return;
+      }
+      try {
+        const coords = editor.view.coordsAtPos(editor.state.selection.head);
+        const parentRect = parent.getBoundingClientRect();
+        const x = coords.left - parentRect.left;
+        const y = coords.top - parentRect.top;
+        const h = Math.max(14, coords.bottom - coords.top);
+        if (!hasShown) {
+          el.classList.add('is-no-transition');
+          el.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+          el.style.height = `${h}px`;
+          el.style.opacity = '1';
+          // 强制重排以让首次显现不带位移过渡
+          void el.offsetWidth;
+          el.classList.remove('is-no-transition');
+          hasShown = true;
+        } else {
+          el.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+          el.style.height = `${h}px`;
+          el.style.opacity = '1';
+        }
+        el.classList.remove('is-idle');
+        window.clearTimeout(idleTimer);
+        idleTimer = window.setTimeout(() => {
+          el.classList.add('is-idle');
+        }, 420);
+      } catch {
+        hideCaret();
+      }
+    };
+
+    const scheduleUpdate = () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(updateCaret);
+    };
+
+    editor.on('selectionUpdate', scheduleUpdate);
+    editor.on('update', scheduleUpdate);
+    editor.on('focus', scheduleUpdate);
+    editor.on('blur', hideCaret);
+    window.addEventListener('resize', scheduleUpdate);
+    scheduleUpdate();
+
+    return () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      window.clearTimeout(idleTimer);
+      editor.off('selectionUpdate', scheduleUpdate);
+      editor.off('update', scheduleUpdate);
+      editor.off('focus', scheduleUpdate);
+      editor.off('blur', hideCaret);
+      window.removeEventListener('resize', scheduleUpdate);
+      hideCaret();
+    };
+  }, [editor, smoothCaret, embedded, effectiveReadOnly]);
+
+  // 打字机模式：始终将正在输入的行滚动至视口垂直居中
+  useEffect(() => {
+    if (!editor || !typewriterMode || embedded) return;
+    let rafId = 0;
+    const centerCaret = () => {
+      if (editor.isDestroyed || !editor.isFocused) return;
+      const viewport = scrollViewportRef.current;
+      if (!viewport) return;
+      try {
+        const coords = editor.view.coordsAtPos(editor.state.selection.head);
+        const rect = viewport.getBoundingClientRect();
+        const targetY = rect.top + rect.height / 2;
+        const delta = coords.top - targetY;
+        if (Math.abs(delta) > 4) {
+          viewport.scrollTop += delta;
+        }
+      } catch {
+        // ignore invalid coords during rapid updates
+      }
+    };
+    const scheduleCenter = () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(centerCaret);
+    };
+    editor.on('selectionUpdate', scheduleCenter);
+    editor.on('update', scheduleCenter);
+    scheduleCenter();
+    return () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      editor.off('selectionUpdate', scheduleCenter);
+      editor.off('update', scheduleCenter);
+    };
+  }, [editor, typewriterMode, embedded]);
+
+  // 外部触发全文格式化（首行缩进 / 英文段落首字母大写）
+  const lastFormatActionTokenRef = useRef<number>(0);
+  useEffect(() => {
+    if (!formatActionRequest || !editor || effectiveReadOnly) return;
+    if (formatActionRequest.token === lastFormatActionTokenRef.current) return;
+    lastFormatActionTokenRef.current = formatActionRequest.token;
+
+    const { doc, schema } = editor.state;
+    const tr = editor.state.tr;
+    let affectedCount = 0;
+
+    if (formatActionRequest.type === 'first-line-indent') {
+      doc.descendants((node, pos, parent) => {
+        if (node.type.name === 'paragraph' && parent?.type.name === 'doc') {
+          if (!node.attrs.firstLineIndent) {
+            tr.setNodeMarkup(pos, undefined, { ...node.attrs, firstLineIndent: true });
+            affectedCount += 1;
+          }
+          return false;
+        }
+        return true;
+      });
+    } else if (formatActionRequest.type === 'capitalize-first-letter') {
+      const replacements: Array<{ pos: number; char: string; marks: typeof doc.marks }> = [];
+      doc.descendants((node, pos, parent) => {
+        if (node.type.name === 'paragraph' && parent?.type.name === 'doc') {
+          let found = false;
+          node.forEach((child, offset) => {
+            if (found || !child.isText || !child.text) return;
+            const match = child.text.match(/^[\s\u3000]*([a-z])/);
+            if (match && match[1]) {
+              const charOffsetInText = match[0].length - 1;
+              replacements.push({
+                pos: pos + 1 + offset + charOffsetInText,
+                char: match[1].toUpperCase(),
+                marks: child.marks,
+              });
+              found = true;
+            } else if (/[^\s\u3000]/.test(child.text)) {
+              found = true;
+            }
+          });
+          return false;
+        }
+        return true;
+      });
+      affectedCount = replacements.length;
+      for (let i = replacements.length - 1; i >= 0; i -= 1) {
+        const rep = replacements[i]!;
+        tr.replaceWith(rep.pos, rep.pos + 1, schema.text(rep.char, rep.marks));
+      }
+    }
+
+    if (tr.docChanged) {
+      editor.view.dispatch(tr);
+    }
+    onFormatActionResult?.({ type: formatActionRequest.type, count: affectedCount });
+  }, [formatActionRequest, editor, effectiveReadOnly, onFormatActionResult]);
 
   // 外部触发插入视频或文件（统一按附件处理）
   useEffect(() => {
@@ -1949,8 +2268,19 @@ export function RichDocumentEditor({
       );
     } catch {
       setBubblePos(null);
+      setBubbleColorOpen(false);
+      setBubbleAlignOpen(false);
     }
   };
+
+  // 工具条隐藏时自动收起其子面板，避免下次重新出现时残留展开态
+  useEffect(() => {
+    if (!bubblePos) {
+      setBubbleBlockTypeOpen(false);
+      setBubbleColorOpen(false);
+      setBubbleAlignOpen(false);
+    }
+  }, [bubblePos]);
 
   // 每次文本变更也刷新斜杠/双链浮层与选区浮动工具栏
   useEffect(() => {
@@ -2413,6 +2743,33 @@ export function RichDocumentEditor({
             .run();
         },
       },
+      {
+        id: 'htmlPreview',
+        group: 'common',
+        title: 'HTML',
+        keywords: ['html', 'htm', 'preview', 'sandbox', 'embed', 'widget', '网页', '预览', '沙箱', '互动'],
+        icon: FileCode2,
+        run: () => {
+          clearTrigger();
+          editor
+            .chain()
+            .focus()
+            .insertContent([
+              {
+                type: 'htmlPreviewBlock',
+                attrs: {
+                  assetPath: '',
+                  html: '',
+                  title: '',
+                  sizeBytes: 0,
+                  height: 360,
+                },
+              },
+              { type: 'paragraph' },
+            ])
+            .run();
+        },
+      },
       // 团队协作
       {
         id: 'dateReminder',
@@ -2706,6 +3063,8 @@ function navigateSlashMenuIndex(
         return { id: 'actionButton', badge: <MousePointerClick className={iconCls} strokeWidth={2} />, label: '按钮' };
       case 'countdownBlock':
         return { id: 'countdownBlock', badge: <Timer className={iconCls} strokeWidth={2} />, label: '倒计时' };
+      case 'htmlPreviewBlock':
+        return { id: 'htmlPreviewBlock', badge: <FileCode2 className={iconCls} strokeWidth={2} />, label: 'HTML' };
       case 'documentEmbed':
       case 'databaseEmbed': {
         const rawKind = node.attrs.contentKind;
@@ -2812,6 +3171,7 @@ function navigateSlashMenuIndex(
       | 'taskList'
       | 'codeBlock'
       | 'blockquote'
+      | 'highlightBlock'
   ) => {
     if (!editor || !editor.isEditable) return;
     const info = getTopLevelBlockRange(idx);
@@ -2852,6 +3212,40 @@ function navigateSlashMenuIndex(
       case 'blockquote':
         chain.toggleBlockquote().run();
         break;
+      case 'highlightBlock': {
+        if (info.node.type.name === 'highlightBlock') {
+          const innerContent = info.node.content.toJSON();
+          editor
+            .chain()
+            .focus()
+            .insertContentAt(
+              { from: info.start, to: info.end },
+              Array.isArray(innerContent) && innerContent.length > 0
+                ? innerContent
+                : [{ type: 'paragraph' }]
+            )
+            .run();
+        } else {
+          const text = info.node.textContent;
+          const innerParagraph = text
+            ? { type: 'paragraph', content: [{ type: 'text', text }] }
+            : { type: 'paragraph' };
+          editor
+            .chain()
+            .focus()
+            .insertContentAt(
+              { from: info.start, to: info.end },
+              {
+                type: 'highlightBlock',
+                attrs: { emoji: pickRandomHighlightEmoji(), color: 'amber' },
+                content: [innerParagraph],
+              }
+            )
+            .setTextSelection(Math.min(info.start + 2, editor.state.doc.content.size))
+            .run();
+        }
+        break;
+      }
     }
     closeBlockMenu();
   };
@@ -3770,6 +4164,8 @@ function navigateSlashMenuIndex(
         draggingBlockIdxRef.current = blockIndex;
         setDraggingBlockIdx(blockIndex);
         setBubblePos(null);
+        setBubbleColorOpen(false);
+        setBubbleAlignOpen(false);
         setBlockMenuOpen(false);
         setBlockSubmenu(null);
         window.getSelection()?.removeAllRanges();
@@ -3915,6 +4311,7 @@ function navigateSlashMenuIndex(
     'bookmark',
     'documentEmbed',
     'countdownBlock',
+    'htmlPreviewBlock',
   ]);
 
   const handleDirectAtomBlockPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -4031,7 +4428,9 @@ function navigateSlashMenuIndex(
               setFindBarOpen(false);
             }
           }}
-          className="absolute right-6 top-3 z-40 w-[372px] rounded-[10px] border border-[var(--border-default)] bg-[var(--bg-elevated)]/95 p-2 font-[family-name:var(--font-ui)] shadow-[var(--shadow-lg)] backdrop-blur-md"
+          className={`absolute right-6 z-40 w-[372px] rounded-[10px] border border-[var(--border-default)] bg-[var(--bg-elevated)]/95 p-2 font-[family-name:var(--font-ui)] shadow-[var(--shadow-lg)] backdrop-blur-md ${
+            embedded ? 'top-3' : 'top-[52px]'
+          }`}
         >
           <div className="flex items-center gap-1.5">
             <button
@@ -4342,8 +4741,15 @@ function navigateSlashMenuIndex(
           }
           data-embedded={embedded ? 'true' : undefined}
           data-has-cover={docCover ? 'true' : undefined}
-          className="doc-theme-article sedge-rt-editor relative w-full"
+          className={`doc-theme-article sedge-rt-editor relative w-full${
+            !embedded && focusParagraphMode ? ' is-focus-paragraph-mode' : ''
+          }${!embedded && typewriterMode ? ' is-typewriter-mode' : ''}${
+            !embedded && smoothCaret && !effectiveReadOnly ? ' is-smooth-caret' : ''
+          }`}
         >
+          {!embedded && smoothCaret && !effectiveReadOnly && (
+            <span ref={smoothCaretRef} aria-hidden="true" className="sedge-smooth-caret" />
+          )}
           {/* 点击或悬停左侧块图标时，对应右侧整块显示淡蓝色高亮遮罩（拖拽期间隐藏保持视野干净） */}
           {activeBlockHighlightRect && draggingBlockIdx === null && editor.isEditable && (
             <div
@@ -4422,7 +4828,7 @@ function navigateSlashMenuIndex(
               { id: 'h5', label: 'H5', title: '五级标题' },
             ];
             const row2Items: Array<{
-              id: 'orderedList' | 'bulletList' | 'taskList' | 'codeBlock' | 'blockquote';
+              id: 'orderedList' | 'bulletList' | 'taskList' | 'codeBlock' | 'blockquote' | 'highlightBlock';
               title: string;
               icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
             }> = [
@@ -4431,6 +4837,7 @@ function navigateSlashMenuIndex(
               { id: 'taskList', title: '任务', icon: CheckSquare },
               { id: 'codeBlock', title: '代码块', icon: CodeBlockMenuIcon },
               { id: 'blockquote', title: '引用', icon: QuoteMenuIcon },
+              { id: 'highlightBlock', title: '高亮块', icon: HighlightBlockIcon },
             ];
 
             return (
@@ -4483,54 +4890,91 @@ function navigateSlashMenuIndex(
                 )}
                 </div>
 
-                {blockMenuOpen && (
-                  <div className="pointer-events-auto ml-1.5 mt-1.5 w-[236px] rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] px-1.5 pb-1.5 pt-2.5 font-[family-name:var(--font-ui)] text-sm leading-normal text-[var(--fg-primary)] shadow-xl">
-                    {/* 第一行：正文 + H1-H5 快速切换 */}
-                    <div className="grid grid-cols-6 gap-0.5">
-                      {row1Items.map((item) => {
-                        const active = currentMeta.id === item.id;
-                        return (
-                          <button
-                            key={item.id}
-                            type="button"
-                            title={item.title}
-                            onClick={() => convertHoveredBlockTo(hoveredBlock.index, item.id)}
-                            className={`mx-auto flex h-6 w-7 items-center justify-center rounded-md text-[12px] font-medium [-webkit-text-stroke:0.25px_currentColor] transition-colors cursor-pointer ${
-                              active
-                                ? 'bg-[color-mix(in_srgb,var(--doc-accent,var(--accent))_12%,transparent)] text-[var(--doc-accent,var(--accent))]'
-                                : 'text-[var(--fg-primary)] hover:bg-[color-mix(in_srgb,var(--doc-accent,var(--accent))_10%,transparent)] hover:text-[var(--doc-accent,var(--accent))]'
-                            }`}
-                          >
-                            {item.label}
-                          </button>
-                        );
-                      })}
-                    </div>
+                {blockMenuOpen && (() => {
+                  const showQuickConvert = [
+                    'paragraph',
+                    'h1',
+                    'h2',
+                    'h3',
+                    'h4',
+                    'h5',
+                    'orderedList',
+                    'bulletList',
+                    'taskList',
+                    'codeBlock',
+                    'blockquote',
+                    'highlightBlock',
+                  ].includes(currentMeta.id);
+                  const showTextColorMenu = [
+                    'paragraph',
+                    'h1',
+                    'h2',
+                    'h3',
+                    'h4',
+                    'h5',
+                    'orderedList',
+                    'bulletList',
+                    'taskList',
+                    'blockquote',
+                    'highlightBlock',
+                    'callout',
+                  ].includes(currentMeta.id);
+                  return (
+                  <div
+                    className={`pointer-events-auto ml-1.5 mt-1.5 w-[236px] rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] px-1.5 pb-1.5 ${
+                      showQuickConvert ? 'pt-2.5' : 'pt-1.5'
+                    } font-[family-name:var(--font-ui)] text-sm leading-normal text-[var(--fg-primary)] shadow-xl`}
+                  >
+                    {showQuickConvert && (
+                      <>
+                        {/* 第一行：正文 + H1-H5 快速切换 */}
+                        <div className="grid grid-cols-6 gap-0.5">
+                          {row1Items.map((item) => {
+                            const active = currentMeta.id === item.id;
+                            return (
+                              <button
+                                key={item.id}
+                                type="button"
+                                title={item.title}
+                                onClick={() => convertHoveredBlockTo(hoveredBlock.index, item.id)}
+                                className={`mx-auto flex h-6 w-7 items-center justify-center rounded-md text-[12px] font-medium [-webkit-text-stroke:0.25px_currentColor] transition-colors cursor-pointer ${
+                                  active
+                                    ? 'bg-[color-mix(in_srgb,var(--doc-accent,var(--accent))_12%,transparent)] text-[var(--doc-accent,var(--accent))]'
+                                    : 'text-[var(--fg-primary)] hover:bg-[color-mix(in_srgb,var(--doc-accent,var(--accent))_10%,transparent)] hover:text-[var(--doc-accent,var(--accent))]'
+                                }`}
+                              >
+                                {item.label}
+                              </button>
+                            );
+                          })}
+                        </div>
 
-                    {/* 第二行：列表、待办、代码、引用、提示框快速切换 */}
-                    <div className="mt-1 grid grid-cols-6 gap-0.5">
-                      {row2Items.map((item) => {
-                        const Icon = item.icon;
-                        const active = currentMeta.id === item.id;
-                        return (
-                          <button
-                            key={item.id}
-                            type="button"
-                            title={item.title}
-                            onClick={() => convertHoveredBlockTo(hoveredBlock.index, item.id)}
-                            className={`mx-auto flex h-6 w-7 items-center justify-center rounded-md transition-colors cursor-pointer ${
-                              active
-                                ? 'bg-[color-mix(in_srgb,var(--doc-accent,var(--accent))_12%,transparent)] text-[var(--doc-accent,var(--accent))]'
-                                : 'text-[var(--sidebar-icon)] hover:bg-[color-mix(in_srgb,var(--doc-accent,var(--accent))_10%,transparent)] hover:text-[var(--doc-accent,var(--accent))]'
-                            }`}
-                          >
-                            <Icon className="h-4 w-4" strokeWidth={2.2} />
-                          </button>
-                        );
-                      })}
-                    </div>
+                        {/* 第二行：列表、待办、代码、引用、高亮块快速切换 */}
+                        <div className="mt-1 grid grid-cols-6 gap-0.5">
+                          {row2Items.map((item) => {
+                            const Icon = item.icon;
+                            const active = currentMeta.id === item.id;
+                            return (
+                              <button
+                                key={item.id}
+                                type="button"
+                                title={item.title}
+                                onClick={() => convertHoveredBlockTo(hoveredBlock.index, item.id)}
+                                className={`mx-auto flex h-6 w-7 items-center justify-center rounded-md transition-colors cursor-pointer ${
+                                  active
+                                    ? 'bg-[color-mix(in_srgb,var(--doc-accent,var(--accent))_12%,transparent)] text-[var(--doc-accent,var(--accent))]'
+                                    : 'text-[var(--sidebar-icon)] hover:bg-[color-mix(in_srgb,var(--doc-accent,var(--accent))_10%,transparent)] hover:text-[var(--doc-accent,var(--accent))]'
+                                }`}
+                              >
+                                <Icon className="h-4 w-4" strokeWidth={2.2} />
+                              </button>
+                            );
+                          })}
+                        </div>
 
-                    <div className="my-1.5 h-px bg-[var(--border-subtle)]" />
+                        <div className="my-1.5 h-px bg-[var(--border-subtle)]" />
+                      </>
+                    )}
 
                     {/* 缩进和对齐子菜单 */}
                     <div
@@ -4625,32 +5069,34 @@ function navigateSlashMenuIndex(
                       )}
                     </div>
 
-                    {/* 颜色子菜单 */}
-                    <div
-                      className="relative"
-                      onMouseEnter={() => setBlockSubmenu('color')}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => setBlockSubmenu((v) => (v === 'color' ? null : 'color'))}
-                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                    {/* 颜色子菜单（仅文字相关块显示） */}
+                    {showTextColorMenu && (
+                      <div
+                        className="relative"
+                        onMouseEnter={() => setBlockSubmenu('color')}
                       >
-                        <Palette className="h-4 w-4 text-[var(--sidebar-icon)]" />
-                        <span className="flex-1">颜色</span>
-                        <ChevronRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
-                      </button>
-                      {blockSubmenu === 'color' && (
-                        <div className="absolute left-full top-0 z-50 ml-1.5">
-                          <TextColorPickerPanel
-                            activeTextColor={String(editor.getAttributes('textStyle').color ?? '')}
-                            activeBgColor={String(editor.getAttributes('highlight').color ?? '')}
-                            onPickTextColor={(val) => applyHoveredBlockColor(hoveredBlock.index, val)}
-                            onPickBgColor={(val) => applyHoveredBlockBgColor(hoveredBlock.index, val)}
-                            onReset={() => resetHoveredBlockColors(hoveredBlock.index)}
-                          />
-                        </div>
-                      )}
-                    </div>
+                        <button
+                          type="button"
+                          onClick={() => setBlockSubmenu((v) => (v === 'color' ? null : 'color'))}
+                          className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                        >
+                          <Palette className="h-4 w-4 text-[var(--sidebar-icon)]" />
+                          <span className="flex-1">颜色</span>
+                          <ChevronRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                        </button>
+                        {blockSubmenu === 'color' && (
+                          <div className="absolute left-full top-0 z-50 ml-1.5">
+                            <TextColorPickerPanel
+                              activeTextColor={String(editor.getAttributes('textStyle').color ?? '')}
+                              activeBgColor={String(editor.getAttributes('highlight').color ?? '')}
+                              onPickTextColor={(val) => applyHoveredBlockColor(hoveredBlock.index, val)}
+                              onPickBgColor={(val) => applyHoveredBlockBgColor(hoveredBlock.index, val)}
+                              onReset={() => resetHoveredBlockColors(hoveredBlock.index)}
+                            />
+                          </div>
+                        )}
+                      </div>
+                    )}
 
                     <div className="my-1.5 h-px bg-[var(--border-subtle)]" />
 
@@ -4672,19 +5118,6 @@ function navigateSlashMenuIndex(
                     >
                       <Copy className="h-4 w-4 text-[var(--sidebar-icon)]" />
                       复制
-                    </button>
-                    <button
-                      type="button"
-                      onMouseEnter={() => setBlockSubmenu(null)}
-                      onClick={() => {
-                        focusTopLevelBlock(hoveredBlock.index);
-                        captureCurrentFormat();
-                        closeBlockMenu();
-                      }}
-                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
-                    >
-                      <Paintbrush className="h-4 w-4 text-[var(--sidebar-icon)]" />
-                      {formatPainterStyle ? '取消格式刷' : '格式刷'}
                     </button>
                     <button
                       type="button"
@@ -4793,7 +5226,8 @@ function navigateSlashMenuIndex(
                       )}
                     </div>
                   </div>
-                )}
+                  );
+                })()}
               </div>
             );
           })()}
@@ -4805,6 +5239,116 @@ function navigateSlashMenuIndex(
               onMouseDown={(e) => e.preventDefault()}
               className="absolute z-30 flex items-center gap-1 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 text-[var(--fg-primary)] shadow-[var(--shadow-lg)]"
             >
+              {(() => {
+                const { $from } = editor.state.selection;
+                const topIdx = $from.depth > 0 ? $from.index(0) : -1;
+                const blockMeta = getBlockStyleMeta(topIdx);
+                const allowedIds = [
+                  'paragraph',
+                  'h1',
+                  'h2',
+                  'h3',
+                  'h4',
+                  'h5',
+                  'orderedList',
+                  'bulletList',
+                  'taskList',
+                  'codeBlock',
+                  'blockquote',
+                  'highlightBlock',
+                ] as const;
+                if (topIdx < 0 || !allowedIds.includes(blockMeta.id as (typeof allowedIds)[number])) {
+                  return null;
+                }
+                const menuItems: Array<{
+                  id: (typeof allowedIds)[number];
+                  label: string;
+                  icon: React.ReactNode;
+                  dividerBefore?: boolean;
+                }> = [
+                  { id: 'paragraph', label: '正文', icon: <span className="text-[13px] font-semibold leading-none">T</span> },
+                  { id: 'h1', label: '一级标题', icon: <span className="text-[12px] font-semibold leading-none">H1</span> },
+                  { id: 'h2', label: '二级标题', icon: <span className="text-[12px] font-semibold leading-none">H2</span> },
+                  { id: 'h3', label: '三级标题', icon: <span className="text-[12px] font-semibold leading-none">H3</span> },
+                  { id: 'h4', label: '四级标题', icon: <span className="text-[12px] font-semibold leading-none">H4</span> },
+                  { id: 'h5', label: '五级标题', icon: <span className="text-[12px] font-semibold leading-none">H5</span> },
+                  { id: 'orderedList', label: '有序列表', icon: <ListOrdered className="h-4 w-4" strokeWidth={2} /> },
+                  { id: 'bulletList', label: '无序列表', icon: <List className="h-4 w-4" strokeWidth={2} /> },
+                  { id: 'taskList', label: '任务', icon: <CheckSquare className="h-4 w-4" strokeWidth={2} /> },
+                  { id: 'codeBlock', label: '代码块', icon: <CodeBlockMenuIcon className="h-4 w-4" /> },
+                  { id: 'blockquote', label: '引用', icon: <QuoteMenuIcon className="h-4 w-4" />, dividerBefore: true },
+                  { id: 'highlightBlock', label: '高亮块', icon: <HighlightBlockIcon className="h-4 w-4" /> },
+                ];
+                return (
+                  <>
+                    <div className="relative">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setBubbleColorOpen(false);
+                          setBubbleAlignOpen(false);
+                          setLinkPopoverOpen(false);
+                          setBubbleBlockTypeOpen((v) => !v);
+                        }}
+                        title={`切换块类型（当前：${blockMeta.label}）`}
+                        className={`flex h-8 items-center gap-0.5 rounded-lg border px-1.5 transition-colors cursor-pointer ${
+                          bubbleBlockTypeOpen
+                            ? 'border-[var(--border-strong)] bg-[var(--bg-hover)]'
+                            : 'border-transparent hover:bg-[var(--bg-hover)]'
+                        }`}
+                      >
+                        <span className="flex h-5 min-w-[18px] items-center justify-center text-[13px] font-semibold leading-none text-[var(--fg-primary)]">
+                          {blockMeta.badge}
+                        </span>
+                        <span className="flex items-center justify-center text-[var(--fg-muted)]">
+                          {bubbleBlockTypeOpen ? (
+                            <ChevronUp className="h-3.5 w-3.5" />
+                          ) : (
+                            <ChevronDown className="h-3.5 w-3.5" />
+                          )}
+                        </span>
+                      </button>
+                      {bubbleBlockTypeOpen && (
+                        <div className="sedge-scroll absolute left-0 top-full z-40 mt-2 max-h-[360px] w-[168px] overflow-y-auto rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 font-[family-name:var(--font-ui)] shadow-xl">
+                          {menuItems.map((item) => {
+                            const active = blockMeta.id === item.id;
+                            return (
+                              <React.Fragment key={item.id}>
+                                {item.dividerBefore && (
+                                  <div className="my-1 h-px bg-[var(--border-subtle)]" />
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    convertHoveredBlockTo(topIdx, item.id);
+                                    setBubbleBlockTypeOpen(false);
+                                  }}
+                                  className={`flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-[13px] transition-colors cursor-pointer ${
+                                    active
+                                      ? 'bg-[color-mix(in_srgb,var(--doc-accent,var(--accent))_10%,transparent)] font-medium text-[var(--doc-accent,var(--accent))]'
+                                      : 'text-[var(--fg-primary)] hover:bg-[var(--bg-hover)]'
+                                  }`}
+                                >
+                                  <span
+                                    className={`flex h-4 w-5 shrink-0 items-center justify-center ${
+                                      active ? 'text-[var(--doc-accent,var(--accent))]' : 'text-[var(--sidebar-icon)]'
+                                    }`}
+                                  >
+                                    {item.icon}
+                                  </span>
+                                  <span className="flex-1 truncate">{item.label}</span>
+                                  {active && <Check className="h-3.5 w-3.5 shrink-0" />}
+                                </button>
+                              </React.Fragment>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                    <span className="mx-0.5 h-4 w-px bg-[var(--border-default)]" aria-hidden="true" />
+                  </>
+                );
+              })()}
               <button
                 type="button"
                 onClick={() => editor.chain().focus().toggleBold().run()}
@@ -4863,6 +5407,7 @@ function navigateSlashMenuIndex(
                     <button
                       type="button"
                       onClick={() => {
+                        setBubbleBlockTypeOpen(false);
                         setBubbleAlignOpen(false);
                         setBubbleColorOpen((v) => !v);
                       }}
@@ -4942,6 +5487,7 @@ function navigateSlashMenuIndex(
                     <button
                       type="button"
                       onClick={() => {
+                        setBubbleBlockTypeOpen(false);
                         setBubbleColorOpen(false);
                         setLinkPopoverOpen(false);
                         setBubbleAlignOpen((v) => !v);
@@ -6279,8 +6825,10 @@ function navigateSlashMenuIndex(
                     </button>
                     {activeSubmenu === 'insert' && (
                       <div
-                        className={`absolute top-0 z-50 w-44 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 shadow-xl ${
+                        className={`absolute z-50 w-44 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 shadow-xl ${
                           ctxMenu.x + 390 > window.innerWidth ? 'right-full mr-1' : 'left-full ml-1'
+                        } ${
+                          ctxMenu.y + 520 > window.innerHeight ? 'bottom-0' : 'top-0'
                         }`}
                       >
                         {onOpenAssetPicker && (
@@ -6351,7 +6899,11 @@ function navigateSlashMenuIndex(
                           </button>
                           {ctxColumnPickerOpen && (
                             <ColumnPickerPopover
-                              className="absolute left-full top-0 z-50 ml-1"
+                              className={`absolute z-50 ${
+                                ctxMenu.x + 620 > window.innerWidth ? 'right-full mr-1' : 'left-full ml-1'
+                              } ${
+                                ctxMenu.y + 380 > window.innerHeight ? 'bottom-0' : 'top-0'
+                              }`}
                               onSelect={(cols) => {
                                 closeCtxMenu();
                                 setCtxColumnPickerOpen(false);
@@ -6432,8 +6984,10 @@ function navigateSlashMenuIndex(
                     </button>
                     {activeSubmenu === 'convert' && (
                       <div
-                        className={`absolute top-0 z-50 w-44 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 shadow-xl ${
+                        className={`absolute z-50 w-44 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 shadow-xl ${
                           ctxMenu.x + 390 > window.innerWidth ? 'right-full mr-1' : 'left-full ml-1'
+                        } ${
+                          ctxMenu.y + 520 > window.innerHeight ? 'bottom-0' : 'top-0'
                         }`}
                       >
                         <button
@@ -6556,8 +7110,10 @@ function navigateSlashMenuIndex(
                     </button>
                     {activeSubmenu === 'align' && (
                       <div
-                        className={`absolute top-0 z-50 w-36 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 shadow-xl ${
+                        className={`absolute z-50 w-36 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 shadow-xl ${
                           ctxMenu.x + 390 > window.innerWidth ? 'right-full mr-1' : 'left-full ml-1'
+                        } ${
+                          ctxMenu.y + 390 > window.innerHeight ? 'bottom-0' : 'top-0'
                         }`}
                       >
                         <button

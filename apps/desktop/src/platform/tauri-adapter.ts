@@ -93,6 +93,14 @@ export async function revealNodeInExplorer(rootPath: string, relativePath: strin
   await invoke<void>('reveal_in_explorer', { rootPath, relativePath });
 }
 
+export async function openExportedFile(filePath: string): Promise<void> {
+  await invoke<void>('open_exported_file', { filePath });
+}
+
+export async function revealExportedFile(filePath: string): Promise<void> {
+  await invoke<void>('reveal_exported_file', { filePath });
+}
+
 export async function openAssetWithDefaultApp(rootPath: string, relativePath: string): Promise<void> {
   await invoke<void>('open_asset_with_default_app', { rootPath, relativePath });
 }
@@ -106,9 +114,23 @@ export async function pickSaveZipDialog(defaultFileName: string): Promise<string
   return typeof selected === 'string' ? selected : null;
 }
 
+export async function pickSavePdfDialog(defaultFileName: string): Promise<string | null> {
+  const selected = await saveDialog({
+    title: '导出为 PDF',
+    defaultPath: defaultFileName,
+    filters: [{ name: 'PDF 文档', extensions: ['pdf'] }],
+  });
+  return typeof selected === 'string' ? selected : null;
+}
+
+export async function exportCurrentPageToPdf(targetPath: string): Promise<string> {
+  return invoke<string>('export_current_page_to_pdf', { targetPath });
+}
+
 export async function exportMarkdownWithDialog(
   defaultFileName: string,
-  content: string
+  content: string,
+  onSaveStarted?: (selectedPath: string) => void
 ): Promise<string | null> {
   const selected = await saveDialog({
     title: '导出为 Markdown',
@@ -116,15 +138,57 @@ export async function exportMarkdownWithDialog(
     filters: [{ name: 'Markdown 文件', extensions: ['md'] }],
   });
   if (typeof selected !== 'string' || !selected) return null;
+  onSaveStarted?.(selected);
   return invoke<string>('write_exported_text_file', {
     targetPath: selected,
     content,
   });
 }
 
+export async function exportMarkdownWithAssetsDialog(
+  rootPath: string,
+  defaultFileName: string,
+  content: string,
+  assetSubPaths: string[],
+  onSaveStarted?: (selectedPath: string) => void
+): Promise<string | null> {
+  const selected = await saveDialog({
+    title: '导出为 Markdown',
+    defaultPath: defaultFileName,
+    filters: [{ name: 'Markdown 文件', extensions: ['md'] }],
+  });
+  if (typeof selected !== 'string' || !selected) return null;
+  onSaveStarted?.(selected);
+  return invoke<string>('export_markdown_with_assets', {
+    rootPath,
+    targetPath: selected,
+    content,
+    assetSubPaths,
+  });
+}
+
+export async function exportWordWithDialog(
+  defaultFileName: string,
+  wordHtmlContent: string,
+  onSaveStarted?: (selectedPath: string) => void
+): Promise<string | null> {
+  const selected = await saveDialog({
+    title: '导出为 Word 文档',
+    defaultPath: defaultFileName,
+    filters: [{ name: 'Word 文档', extensions: ['doc'] }],
+  });
+  if (typeof selected !== 'string' || !selected) return null;
+  onSaveStarted?.(selected);
+  return invoke<string>('write_exported_text_file', {
+    targetPath: selected,
+    content: wordHtmlContent,
+  });
+}
+
 export async function exportCsvWithDialog(
   defaultFileName: string,
-  content: string
+  content: string,
+  onSaveStarted?: (selectedPath: string) => void
 ): Promise<string | null> {
   const selected = await saveDialog({
     title: '导出为 CSV',
@@ -132,6 +196,30 @@ export async function exportCsvWithDialog(
     filters: [{ name: 'CSV 文件', extensions: ['csv'] }],
   });
   if (typeof selected !== 'string' || !selected) return null;
+  onSaveStarted?.(selected);
+  return invoke<string>('write_exported_text_file', {
+    targetPath: selected,
+    content,
+  });
+}
+
+export async function exportMindmapWithDialog(
+  defaultFileName: string,
+  ext: 'opml' | 'md',
+  content: string,
+  onSaveStarted?: (selectedPath: string) => void
+): Promise<string | null> {
+  const selected = await saveDialog({
+    title: ext === 'opml' ? '导出为 OPML' : '导出为 Markdown 大纲',
+    defaultPath: defaultFileName,
+    filters: [
+      ext === 'opml'
+        ? { name: 'OPML 文件', extensions: ['opml'] }
+        : { name: 'Markdown 文件', extensions: ['md'] },
+    ],
+  });
+  if (typeof selected !== 'string' || !selected) return null;
+  onSaveStarted?.(selected);
   return invoke<string>('write_exported_text_file', {
     targetPath: selected,
     content,

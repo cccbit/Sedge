@@ -99,6 +99,13 @@ interface PersistedWorkspaceSession {
   tabs: Array<{ relativePath: string; isPinned?: boolean }>;
   activeTabPath: string | null;
   splitTabPath: string | null;
+  splitAnchorPath?: string | null;
+  splitRatio?: number;
+}
+
+function clampSplitRatio(ratio: number | undefined): number {
+  if (typeof ratio !== 'number' || !Number.isFinite(ratio)) return 0.5;
+  return Math.min(0.75, Math.max(0.25, ratio));
 }
 
 let isRestoringSession = false;
@@ -133,6 +140,9 @@ function readWorkspaceSession(
       ),
       activeTabPath: typeof parsed.activeTabPath === 'string' ? parsed.activeTabPath : null,
       splitTabPath: typeof parsed.splitTabPath === 'string' ? parsed.splitTabPath : null,
+      splitAnchorPath:
+        typeof parsed.splitAnchorPath === 'string' ? parsed.splitAnchorPath : null,
+      splitRatio: clampSplitRatio(parsed.splitRatio),
     };
   } catch {
     return null;
@@ -143,7 +153,9 @@ function writeWorkspaceSession(
   storageKey: string,
   tabs: OpenTabItem[],
   activeTabPath: string | null,
-  splitTabPath: string | null
+  splitTabPath: string | null,
+  splitRatio = 0.5,
+  splitAnchorPath: string | null = null
 ): void {
   if (typeof window === 'undefined' || !storageKey || isRestoringSession) return;
   try {
@@ -154,6 +166,8 @@ function writeWorkspaceSession(
       })),
       activeTabPath,
       splitTabPath,
+      splitAnchorPath,
+      splitRatio: clampSplitRatio(splitRatio),
     };
     window.localStorage.setItem(
       `${WORKSPACE_SESSION_PREFIX}${storageKey}`,
@@ -354,6 +368,9 @@ export interface WorkspaceState {
   readonly tabs: OpenTabItem[];
   readonly activeTabPath: string | null;
   readonly splitTabPath: string | null;
+  readonly splitAnchorPath: string | null;
+  readonly activePane: 'left' | 'right';
+  readonly splitRatio: number;
   readonly documentContents: Record<string, string>;
   /** 每次外部磁盘重载或移动重写后递增，通知对应编辑器安全刷新 */
   readonly contentRevisions: Record<string, number>;
@@ -410,6 +427,9 @@ export interface WorkspaceState {
   promotePreviewTab(relativePath: string): void;
   reorderTabs(sourcePath: string, targetPath: string): void;
   closeSplitPane(): void;
+  setActivePane(pane: 'left' | 'right'): void;
+  setSplitRatio(ratio: number): void;
+  swapSplitPanes(): void;
 
   updateDocumentDraft(relativePath: string, content: string): void;
   replaceDocumentContent(relativePath: string, content: string): Promise<boolean>;
@@ -547,6 +567,9 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
     tabs: [],
     activeTabPath: null,
     splitTabPath: null,
+    splitAnchorPath: null,
+    activePane: 'left',
+    splitRatio: 0.5,
     documentContents: {},
     contentRevisions: {},
     externalModifiedPaths: {},
@@ -723,16 +746,23 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
                 : validSessionTabs[0]!.relativePath;
             const validSplit =
               savedSession.splitTabPath &&
-              savedSession.splitTabPath !== validActive &&
               validSessionTabs.some((t) => t.relativePath === savedSession.splitTabPath)
                 ? savedSession.splitTabPath
+                : null;
+            const candidateAnchor = savedSession.splitAnchorPath ?? validActive;
+            const validAnchor =
+              validSplit && validSessionTabs.some((t) => t.relativePath === candidateAnchor)
+                ? candidateAnchor
                 : null;
             set((s) => ({
               tabs: s.tabs.map((t) =>
                 pinnedSet.has(t.relativePath) ? { ...t, isPinned: true } : t
               ),
               activeTabPath: validActive,
-              splitTabPath: validSplit,
+              splitTabPath: validAnchor ? validSplit : null,
+              splitAnchorPath: validAnchor,
+              activePane: 'left',
+              splitRatio: clampSplitRatio(savedSession.splitRatio),
             }));
           } finally {
             isRestoringSession = false;
@@ -742,7 +772,9 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
             wsStorageKey,
             finalState.tabs,
             finalState.activeTabPath,
-            finalState.splitTabPath
+            finalState.splitTabPath,
+            finalState.splitRatio,
+            finalState.splitAnchorPath
           );
         } else {
           const rememberedDoc = lastOpenDocPath ? findDocByPath(tree, lastOpenDocPath) : null;
@@ -1097,14 +1129,28 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
     },
 
     openDocument: async (relativePath, options) => {
-      const { rootPath, tabs, documentContents, activeTabPath } = get();
+      const {
+        rootPath,
+        tabs,
+        documentContents,
+        activeTabPath,
+        splitTabPath,
+        splitAnchorPath,
+        activePane,
+      } = get();
       if (!rootPath) return;
 
-      const wantPreview = Boolean(options?.preview && !options?.inSplit);
+      const isViewingSplit = Boolean(
+        splitTabPath && splitAnchorPath && activeTabPath === splitAnchorPath
+      );
+      const openInSplit =
+        options?.inSplit === true ||
+        (options?.inSplit === undefined && isViewingSplit && activePane === 'right');
+      const wantPreview = Boolean(options?.preview && !openInSplit);
       const existingTab = tabs.find((t) => t.relativePath === relativePath);
 
       // 规则 4：目标笔记已在某个标签中打开时，直接切换过去，不重复创建；非预览打开（如双击/Ctrl+点击）则同时将其固定
-      if (existingTab && !options?.inSplit) {
+      if (existingTab && !openInSplit) {
         if (activeTabPath && activeTabPath !== relativePath) {
           const prevTab = tabs.find((t) => t.relativePath === activeTabPath);
           if (prevTab?.isDirty) {
@@ -1211,8 +1257,10 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
           documentContents: nextContents,
           externalModifiedPaths: nextExt,
           externalDiskSnapshots: nextSnaps,
-          activeTabPath: options?.inSplit ? s.activeTabPath ?? relativePath : relativePath,
-          splitTabPath: options?.inSplit ? relativePath : s.splitTabPath,
+          activeTabPath: openInSplit ? s.activeTabPath ?? relativePath : relativePath,
+          splitTabPath: openInSplit ? relativePath : s.splitTabPath,
+          splitAnchorPath: openInSplit ? s.activeTabPath ?? relativePath : s.splitAnchorPath,
+          activePane: openInSplit ? 'right' : s.activePane,
         };
       });
       try {
@@ -1389,7 +1437,10 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
         const curIdx = cur.tabs.findIndex((t) => t.relativePath === relativePath);
         if (curIdx === -1) return;
         const nextTabs = cur.tabs.filter((t) => t.relativePath !== relativePath);
-        const nextSplit = cur.splitTabPath === relativePath ? null : cur.splitTabPath;
+        const closesSplit =
+          cur.splitTabPath === relativePath || cur.splitAnchorPath === relativePath;
+        const nextSplit = closesSplit ? null : cur.splitTabPath;
+        const nextAnchor = closesSplit ? null : cur.splitAnchorPath;
         let nextActive = cur.activeTabPath;
         if (cur.activeTabPath === relativePath) {
           nextActive = nextTabs[Math.max(0, curIdx - 1)]?.relativePath ?? nextTabs[0]?.relativePath ?? null;
@@ -1405,6 +1456,8 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
             tabs: nextTabs,
             activeTabPath: nextActive,
             splitTabPath: nextSplit,
+            splitAnchorPath: nextAnchor,
+            activePane: closesSplit ? 'left' : s.activePane,
             documentContents: nextContents,
             externalModifiedPaths: nextExt,
             externalDiskSnapshots: nextSnaps,
@@ -1549,7 +1602,27 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
       });
     },
 
-    closeSplitPane: () => set({ splitTabPath: null }),
+    closeSplitPane: () => set({ splitTabPath: null, splitAnchorPath: null, activePane: 'left' }),
+    setActivePane: (pane) =>
+      set((s) => (s.activePane === pane ? s : { activePane: pane })),
+    setSplitRatio: (ratio) =>
+      set((s) => {
+        const next = clampSplitRatio(ratio);
+        return Math.abs(s.splitRatio - next) < 0.001 ? s : { splitRatio: next };
+      }),
+    swapSplitPanes: () =>
+      set((s) => {
+        if (!s.splitTabPath || !s.splitAnchorPath || s.splitTabPath === s.splitAnchorPath) return s;
+        const nextLeft = s.splitTabPath;
+        const nextRight = s.splitAnchorPath;
+        return {
+          activeTabPath:
+            s.activeTabPath === s.splitAnchorPath ? nextLeft : s.activeTabPath,
+          splitAnchorPath: nextLeft,
+          splitTabPath: nextRight,
+          activePane: s.activePane === 'left' ? 'right' : 'left',
+        };
+      }),
 
     updateDocumentDraft: (relativePath, content) => {
       if (get().documentContents[relativePath] === content) return;
@@ -2102,6 +2175,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
           contentRevisions: nextRevisions,
           activeTabPath: s.activeTabPath ? mapTabPath(s.activeTabPath) : null,
           splitTabPath: s.splitTabPath ? mapTabPath(s.splitTabPath) : null,
+      splitAnchorPath: s.splitAnchorPath ? mapTabPath(s.splitAnchorPath) : null,
           tabs: s.tabs.map((t) => {
             const mapped = mapTabPath(t.relativePath);
             if (mapped === t.relativePath) return t;
@@ -2238,6 +2312,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
           contentRevisions: nextRevisions,
           activeTabPath: s.activeTabPath ? mapTabPath(s.activeTabPath) : null,
           splitTabPath: s.splitTabPath ? mapTabPath(s.splitTabPath) : null,
+      splitAnchorPath: s.splitAnchorPath ? mapTabPath(s.splitAnchorPath) : null,
           tabs: s.tabs.map((t) => ({
             ...t,
             relativePath: mapTabPath(t.relativePath),
@@ -2633,6 +2708,8 @@ if (typeof window !== 'undefined') {
       state.tabs.map((t) => [t.relativePath, Boolean(t.isPinned)]),
       state.activeTabPath,
       state.splitTabPath,
+      state.splitAnchorPath,
+      Math.round(state.splitRatio * 100),
     ]);
     if (sig === prevSessionSig) return;
     prevSessionSig = sig;
@@ -2642,6 +2719,8 @@ if (typeof window !== 'undefined') {
       tabs: state.tabs,
       activeTabPath: state.activeTabPath,
       splitTabPath: state.splitTabPath,
+      splitAnchorPath: state.splitAnchorPath,
+      splitRatio: state.splitRatio,
     };
     sessionSaveTimer = setTimeout(() => {
       sessionSaveTimer = null;
@@ -2649,7 +2728,9 @@ if (typeof window !== 'undefined') {
         snapshot.wsKey,
         snapshot.tabs,
         snapshot.activeTabPath,
-        snapshot.splitTabPath
+        snapshot.splitTabPath,
+        snapshot.splitRatio,
+        snapshot.splitAnchorPath
       );
     }, 200);
   });

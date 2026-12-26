@@ -55,6 +55,8 @@ export const BUILTIN_DOCUMENT_THEMES: readonly DocumentThemeDefinition[] = [
       dividerColor: '#eceef2',
       videoIconColor: '#8e51ff',
       videoIconFoldColor: '#c19fff',
+      codeIconColor: '#2962ff',
+      codeIconFoldColor: '#1947c2',
     },
     dark: {
       background: '#16181d',
@@ -75,6 +77,8 @@ export const BUILTIN_DOCUMENT_THEMES: readonly DocumentThemeDefinition[] = [
       dividerColor: '#252932',
       videoIconColor: '#8e51ff',
       videoIconFoldColor: '#c19fff',
+      codeIconColor: '#2962ff',
+      codeIconFoldColor: '#1947c2',
     },
   },
   {

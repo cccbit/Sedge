@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, ChevronDown, Columns2, Folder, Pin, Plus, X } from 'lucide-react';
+import { ArrowLeftRight, Check, ChevronDown, Columns2, Folder, Pin, Plus, X } from 'lucide-react';
 import {
   AUTO_UNTITLED_CHANGED_EVENT,
   formatAutoUntitledDisplayName,
@@ -36,6 +36,13 @@ export function WorkspaceTabBar({
   activePath,
   documentIcons,
   className,
+  isSplitMode = false,
+  splitPath = null,
+  splitAnchorPath = null,
+  activePane = 'left',
+  onSelectPane,
+  onSwapSplit,
+  onCloseSplit,
   onSelectTab,
   onCloseTab,
   onCloseOtherTabs,
@@ -49,6 +56,13 @@ export function WorkspaceTabBar({
   activePath: string | null;
   documentIcons?: Record<string, string>;
   className?: string;
+  isSplitMode?: boolean;
+  splitPath?: string | null;
+  splitAnchorPath?: string | null;
+  activePane?: 'left' | 'right';
+  onSelectPane?: (pane: 'left' | 'right') => void;
+  onSwapSplit?: () => void;
+  onCloseSplit?: () => void;
   onSelectTab: (path: string) => void;
   onCloseTab: (path: string) => void;
   onCloseOtherTabs: (path: string) => void;
@@ -267,6 +281,151 @@ export function WorkspaceTabBar({
 
         {tabs.map((tab, idx) => {
           const isActive = tab.relativePath === activePath;
+          const effectiveAnchor = splitAnchorPath ?? (isSplitMode ? activePath : null);
+          const hasSplitGroup = Boolean(splitPath && effectiveAnchor);
+          const isGroupAnchor = hasSplitGroup && tab.relativePath === effectiveAnchor;
+          const isViewingThisGroup = Boolean(isGroupAnchor && isActive);
+
+          // 分屏组中的右侧文档合并进主锚点标签的「双联胶囊」，跳过其独立占位避免重复显示
+          if (hasSplitGroup && !isGroupAnchor && tab.relativePath === splitPath) {
+            return null;
+          }
+
+          if (isGroupAnchor) {
+            const leftTab = tab;
+            const rightTab =
+              splitPath === effectiveAnchor
+                ? tab
+                : tabs.find((t) => t.relativePath === splitPath) ?? tab;
+            const leftTitle = leftTab.isFolder
+              ? leftTab.title
+              : formatAutoUntitledDisplayName(leftTab.title, leftTab.relativePath);
+            const rightTitle = rightTab.isFolder
+              ? rightTab.title
+              : formatAutoUntitledDisplayName(rightTab.title, rightTab.relativePath);
+            const leftFocused = isViewingThisGroup && activePane === 'left';
+            const rightFocused = isViewingThisGroup && activePane === 'right';
+            const leftCustomIcon = documentIcons?.[leftTab.relativePath];
+            const rightCustomIcon = documentIcons?.[rightTab.relativePath];
+
+            return (
+              <div
+                key={`split-group::${leftTab.relativePath}::${rightTab.relativePath}`}
+                role="tablist"
+                aria-label="分屏标签组"
+                className={cn(
+                  'group/split z-30 mb-[4px] flex h-[32px] max-w-[360px] min-w-[190px] flex-[1.6] basis-0 items-center gap-[2px] rounded-[8px] border p-[2px] select-none transition-colors',
+                  isViewingThisGroup
+                    ? 'border-[var(--border-default)] bg-[var(--bg-surface)] shadow-[var(--shadow-xs)]'
+                    : 'border-[var(--border-subtle)] bg-[var(--bg-surface)]/55 hover:border-[var(--border-default)] hover:bg-[var(--bg-surface)]/85'
+                )}
+              >
+                {/* 左半标签 */}
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={leftFocused}
+                  title={leftTitle}
+                  onClick={() => onSelectPane?.('left')}
+                  className={cn(
+                    'group flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-[6px] px-2 text-[0.78125rem] transition-colors cursor-pointer',
+                    leftFocused
+                      ? 'bg-[var(--bg-muted)] font-medium text-[var(--fg-primary)]'
+                      : 'text-[var(--fg-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
+                  )}
+                >
+                  <span className="flex shrink-0 items-center">
+                    {leftCustomIcon ? (
+                      <span className="text-[13px] leading-none">{leftCustomIcon}</span>
+                    ) : (
+                      <ContentKindIcon kind={leftTab.contentKind ?? 'markdown'} className="h-3.5 w-3.5" />
+                    )}
+                  </span>
+                  <span className="min-w-0 flex-1 truncate text-left">{leftTitle}</span>
+                  <span
+                    role="button"
+                    tabIndex={-1}
+                    aria-label={`关闭 ${leftTitle}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (splitPath === effectiveAnchor) {
+                        onCloseSplit?.();
+                      } else {
+                        const targetRight = splitPath!;
+                        onCloseSplit?.();
+                        onCloseTab(leftTab.relativePath);
+                        onSelectTab(targetRight);
+                      }
+                    }}
+                    className="flex h-4 w-4 shrink-0 items-center justify-center rounded text-[var(--fg-muted)] opacity-60 transition-colors hover:bg-[var(--bg-active)] hover:text-[var(--fg-primary)] hover:opacity-100"
+                  >
+                    <X className="h-3 w-3" />
+                  </span>
+                </button>
+
+                {splitPath !== effectiveAnchor && onSwapSplit ? (
+                  <button
+                    type="button"
+                    title="左右互换"
+                    aria-label="左右互换"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onSwapSplit();
+                    }}
+                    className="relative flex h-5 w-4 shrink-0 items-center justify-center rounded text-[var(--fg-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
+                  >
+                    <span
+                      className="h-3.5 w-px bg-[var(--border-default)] transition-opacity group-hover/split:opacity-0"
+                      aria-hidden="true"
+                    />
+                    <ArrowLeftRight
+                      className="absolute h-3 w-3 opacity-0 transition-opacity group-hover/split:opacity-100"
+                      strokeWidth={2}
+                    />
+                  </button>
+                ) : (
+                  <span className="h-3.5 w-px shrink-0 bg-[var(--border-default)]" aria-hidden="true" />
+                )}
+
+                {/* 右半标签 */}
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={rightFocused}
+                  title={splitPath === effectiveAnchor ? `${rightTitle}（对照只读）` : rightTitle}
+                  onClick={() => onSelectPane?.('right')}
+                  className={cn(
+                    'group flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-[6px] px-2 text-[0.78125rem] transition-colors cursor-pointer',
+                    rightFocused
+                      ? 'bg-[var(--bg-muted)] font-medium text-[var(--fg-primary)]'
+                      : 'text-[var(--fg-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
+                  )}
+                >
+                  <span className="flex shrink-0 items-center">
+                    {rightCustomIcon ? (
+                      <span className="text-[13px] leading-none">{rightCustomIcon}</span>
+                    ) : (
+                      <ContentKindIcon kind={rightTab.contentKind ?? 'markdown'} className="h-3.5 w-3.5" />
+                    )}
+                  </span>
+                  <span className="min-w-0 flex-1 truncate text-left">{rightTitle}</span>
+                  <span
+                    role="button"
+                    tabIndex={-1}
+                    aria-label="关闭分屏"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onCloseSplit?.();
+                    }}
+                    className="flex h-4 w-4 shrink-0 items-center justify-center rounded text-[var(--fg-muted)] opacity-60 transition-colors hover:bg-[var(--bg-active)] hover:text-[var(--fg-primary)] hover:opacity-100"
+                  >
+                    <X className="h-3 w-3" />
+                  </span>
+                </button>
+              </div>
+            );
+          }
+
           const prevTab = idx > 0 ? tabs[idx - 1] : undefined;
           const showDivider = Boolean(
             !dragState && prevTab && !isActive && prevTab.relativePath !== activePath
@@ -364,15 +523,21 @@ export function WorkspaceTabBar({
                     className={cn(
                       'group relative flex min-w-[34px] max-w-[200px] flex-1 basis-0 cursor-pointer items-center gap-1.5 px-3 text-[0.8125rem] select-none',
                       tabs.length === 1 && 'flex-none min-w-[140px] max-w-[220px]',
-                      isActive && !isDragging
-                        ? 'z-30 -mb-px h-[38px] rounded-t-[10px] border-x border-t border-[var(--border-default)] bg-[var(--bg-surface)] pb-[3px] font-medium text-[var(--fg-primary)]'
-                        : isDragging
-                          ? 'z-40 mb-[3px] h-[34px] cursor-grabbing rounded-[8px] border border-[var(--border-default)] bg-[var(--bg-elevated)] font-medium text-[var(--fg-primary)] shadow-[var(--shadow-md)]'
-                          : 'h-[37px] rounded-t-[10px] border-x border-t border-transparent bg-transparent pb-[2px] text-[var(--fg-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
+                      isSplitMode
+                        ? isDragging
+                          ? 'z-40 mb-[4px] h-[31px] cursor-grabbing rounded-[8px] border border-[var(--border-default)] bg-[var(--bg-elevated)] font-medium text-[var(--fg-primary)] shadow-[var(--shadow-md)]'
+                          : isActive
+                            ? 'z-30 mb-[4px] h-[31px] rounded-[8px] border border-[var(--border-default)] bg-[var(--bg-surface)] font-medium text-[var(--fg-primary)] shadow-[var(--shadow-xs)]'
+                            : 'mb-[4px] h-[31px] rounded-[8px] border border-transparent bg-transparent text-[var(--fg-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
+                        : isActive && !isDragging
+                          ? 'z-30 -mb-px h-[38px] rounded-t-[10px] border-x border-t border-[var(--border-default)] bg-[var(--bg-surface)] pb-[3px] font-medium text-[var(--fg-primary)]'
+                          : isDragging
+                            ? 'z-40 mb-[3px] h-[34px] cursor-grabbing rounded-[8px] border border-[var(--border-default)] bg-[var(--bg-elevated)] font-medium text-[var(--fg-primary)] shadow-[var(--shadow-md)]'
+                            : 'h-[37px] rounded-t-[10px] border-x border-t border-transparent bg-transparent pb-[2px] text-[var(--fg-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
                     )}
                   >
-                    {/* 浏览器激活标签页左下 / 右下外翻凹圆角（含与主画布完全同色的 1px 连续描边，拖动浮起时隐藏避免分离） */}
-                    {isActive && !isDragging && (
+                    {/* 浏览器激活标签页左下 / 右下外翻凹圆角（分屏独立卡片模式或拖动浮起时隐藏避免与下方卡片接缝错位） */}
+                    {isActive && !isDragging && !isSplitMode && (
                       <>
                         <svg
                           aria-hidden="true"
@@ -499,7 +664,7 @@ export function WorkspaceTabBar({
                   {!tab.isFolder && (
                     <ContextMenuItem onSelect={() => onSplitRight(tab.relativePath)}>
                       <Columns2 className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                      向右分屏对照打开
+                      分屏
                     </ContextMenuItem>
                   )}
                   <ContextMenuItem onSelect={() => onTogglePinTab(tab.relativePath)}>

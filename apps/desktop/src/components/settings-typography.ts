@@ -49,6 +49,9 @@ export interface UiTypographySettings {
   readonly codeBlockIndent?: '4spaces' | '2spaces' | 'tab';
   readonly tableStripedRows?: boolean;
   readonly enableIdeographicCommaSlash?: boolean;
+  readonly typewriterMode?: boolean;
+  readonly focusParagraphMode?: boolean;
+  readonly smoothCaret?: boolean;
 }
 
 const UI_TYPOGRAPHY_STORAGE_KEY = 'sedge_ui_typography_v2';
@@ -184,6 +187,9 @@ const DEFAULT_UI_TYPOGRAPHY_SETTINGS: UiTypographySettings = {
   codeBlockIndent: '4spaces',
   tableStripedRows: false,
   enableIdeographicCommaSlash: true,
+  typewriterMode: false,
+  focusParagraphMode: false,
+  smoothCaret: false,
 };
 
 export function loadUiTypographySettings(): UiTypographySettings {
@@ -301,6 +307,9 @@ export function loadUiTypographySettings(): UiTypographySettings {
           : '4spaces',
       tableStripedRows: parsed.tableStripedRows === true,
       enableIdeographicCommaSlash: parsed.enableIdeographicCommaSlash !== false,
+      typewriterMode: parsed.typewriterMode === true,
+      focusParagraphMode: parsed.focusParagraphMode === true,
+      smoothCaret: parsed.smoothCaret === true,
     };
   } catch {
     return { ...DEFAULT_UI_TYPOGRAPHY_SETTINGS };
@@ -359,6 +368,18 @@ export function applyUiTypographySettings(settings: UiTypographySettings): void 
   window.dispatchEvent(
     new CustomEvent('sedge:ideographic-comma-slash-changed', {
       detail: enableIdeographicCommaSlash,
+    }),
+  );
+
+  const typewriterMode = settings.typewriterMode === true;
+  const focusParagraphMode = settings.focusParagraphMode === true;
+  const smoothCaret = settings.smoothCaret === true;
+  root.dataset.typewriterMode = typewriterMode ? 'true' : 'false';
+  root.dataset.focusParagraphMode = focusParagraphMode ? 'true' : 'false';
+  root.dataset.smoothCaret = smoothCaret ? 'true' : 'false';
+  window.dispatchEvent(
+    new CustomEvent('sedge:editor-focus-modes-changed', {
+      detail: { typewriterMode, focusParagraphMode, smoothCaret },
     }),
   );
 

@@ -116,6 +116,8 @@ export function documentThemeToCssVariables(
     '--doc-divider': p.dividerColor,
     '--doc-video-icon': p.videoIconColor ?? '#8e51ff',
     '--doc-video-icon-fold': p.videoIconFoldColor ?? '#c19fff',
+    '--doc-code-icon': p.codeIconColor ?? '#2962ff',
+    '--doc-code-icon-fold': p.codeIconFoldColor ?? '#1947c2',
     '--doc-font-body': layout.fontBody,
     '--doc-font-heading': layout.fontHeading,
     '--doc-font-mono': layout.fontMono,

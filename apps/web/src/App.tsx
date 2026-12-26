@@ -157,6 +157,22 @@ export function App() {
     void loadWorkspace();
   }, [loadWorkspace]);
 
+  useEffect(() => {
+    const onCountdownFinished = (e: Event) => {
+      const detail = (e as CustomEvent<{ id?: string; title?: string; message?: string }>).detail;
+      if (!detail?.title) return;
+      toast.info(detail.title, {
+        toasterId: 'sedge-countdown',
+        id: `countdown:${detail.id ?? Date.now()}`,
+        description: detail.message,
+        duration: Infinity,
+        closeButton: true,
+      });
+    };
+    window.addEventListener('sedge:countdown-finished', onCountdownFinished);
+    return () => window.removeEventListener('sedge:countdown-finished', onCountdownFinished);
+  }, []);
+
   const handleOpenDoc = async (relPath: string) => {
     if (!rootPath) return;
     await flushPendingSave();
@@ -214,12 +230,13 @@ export function App() {
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `sedge-web-vault-${Date.now()}.zip`;
+      const fileName = `sedge-web-vault-${Date.now()}.zip`;
+      a.download = fileName;
       a.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
-      toast.success(`已导出整库 ZIP（${res.fileCount} 文件）`);
+      toast.success(fileName, { duration: 6000 });
     } catch (err) {
-      toast.error(`导出 ZIP 失败：${err instanceof Error ? err.message : String(err)}`);
+      toast.error(`导出失败：${err instanceof Error ? err.message : String(err)}`, { duration: 7000 });
     }
   };
 
@@ -255,7 +272,25 @@ export function App() {
 
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-[var(--bg-app)] text-[var(--fg-primary)]">
-      <Toaster position="bottom-right" />
+      <Toaster
+        position="bottom-right"
+        duration={3000}
+        visibleToasts={3}
+        closeButton={false}
+        toastOptions={{
+          style: { fontFamily: 'var(--font-ui)' },
+        }}
+      />
+      <Toaster
+        id="sedge-countdown"
+        position="top-right"
+        visibleToasts={5}
+        expand
+        closeButton
+        toastOptions={{
+          style: { fontFamily: 'var(--font-ui)' },
+        }}
+      />
       <aside className="flex w-64 shrink-0 flex-col border-r border-[var(--border-subtle)] bg-[var(--bg-sidebar)]">
         <div className="border-b border-[var(--border-subtle)] px-3.5 py-3">
           <div className="text-sm font-semibold">Sedge Web</div>

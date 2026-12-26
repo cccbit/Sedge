@@ -3,7 +3,6 @@ import { createPortal } from 'react-dom';
 import { Node, mergeAttributes } from '@tiptap/core';
 import { NodeViewWrapper, ReactNodeViewRenderer, type NodeViewProps } from '@tiptap/react';
 import {
-  BellRing,
   Calendar as CalendarIcon,
   Check,
   ChevronLeft,
@@ -430,9 +429,16 @@ const CountdownDateTimePicker: React.FC<CountdownDateTimePickerProps> = ({
   );
 };
 
-interface CountdownToastState {
-  readonly id: number;
-  readonly message: string;
+function formatDurationCompact(ms: number): string {
+  const totalSec = Math.max(1, Math.round(ms / 1000));
+  const h = Math.floor(totalSec / 3600);
+  const m = Math.floor((totalSec % 3600) / 60);
+  const s = totalSec % 60;
+  const parts: string[] = [];
+  if (h > 0) parts.push(`${h}小时`);
+  if (m > 0) parts.push(`${m}分`);
+  if (s > 0 || parts.length === 0) parts.push(`${s}秒`);
+  return parts.join('');
 }
 
 const CountdownNodeView: React.FC<NodeViewProps> = ({
@@ -464,7 +470,6 @@ const CountdownNodeView: React.FC<NodeViewProps> = ({
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [toast, setToast] = useState<CountdownToastState | null>(null);
 
   // 设置弹窗草稿状态
   const [draftMode, setDraftMode] = useState<CountdownMode>('duration');
@@ -527,24 +532,24 @@ const CountdownNodeView: React.FC<NodeViewProps> = ({
       const msg =
         mode === 'date'
           ? `已到达设定时间（${formatReadableDateTime(targetAt)}）`
-          : '你设置的倒计时已结束';
-      if (notifyOnEnd) {
-        setToast({ id: Date.now(), message: msg });
+          : `已结束（时长 ${formatDurationCompact(durationMs)}）`;
+      const reminderTitle =
+        mode === 'date'
+          ? `日期倒计时结束 · ${formatReadableDateTime(targetAt)}`
+          : `倒计时结束 · ${formatDurationCompact(durationMs)}`;
+      if (notifyOnEnd && typeof window !== 'undefined') {
+        const instanceId = `${mode}-${targetAt}-${typeof getPos === 'function' ? getPos() : Math.random().toString(36).slice(2, 8)}`;
+        window.dispatchEvent(
+          new CustomEvent('sedge:countdown-finished', {
+            detail: { id: instanceId, title: reminderTitle, message: msg },
+          })
+        );
       }
       if (systemNotifyOnEnd) {
         dispatchSystemNotification('倒计时已结束', msg);
       }
     }
-  }, [remainingMs, notifyOnEnd, systemNotifyOnEnd, isRunning, targetAt, mode]);
-
-  // 气泡提醒 8 秒自动收起
-  useEffect(() => {
-    if (!toast) return;
-    const timer = window.setTimeout(() => {
-      setToast((prev) => (prev?.id === toast.id ? null : prev));
-    }, 8000);
-    return () => window.clearTimeout(timer);
-  }, [toast]);
+  }, [remainingMs, notifyOnEnd, systemNotifyOnEnd, isRunning, targetAt, mode, durationMs, getPos]);
 
   // 点击外部或按 Esc 关闭调色盘
   useEffect(() => {
@@ -1100,36 +1105,7 @@ const CountdownNodeView: React.FC<NodeViewProps> = ({
           document.body
         )}
 
-      {/* 倒计时结束气泡提醒 */}
-      {toast &&
-        typeof document !== 'undefined' &&
-        createPortal(
-          <div
-            role="status"
-            aria-live="polite"
-            className="fixed bottom-6 right-6 z-[140] flex items-center gap-3 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] px-4 py-3 font-[family-name:var(--font-ui)] text-[var(--fg-primary)] shadow-[var(--shadow-lg)]"
-          >
-            <span
-              style={{ backgroundColor: colorPreset.bg }}
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-white"
-            >
-              <BellRing className="h-4 w-4" />
-            </span>
-            <div className="min-w-0">
-              <div className="text-[13px] font-semibold text-[var(--fg-primary)]">倒计时已结束</div>
-              <div className="text-[12px] text-[var(--fg-secondary)]">{toast.message}</div>
-            </div>
-            <button
-              type="button"
-              aria-label="关闭提醒"
-              onClick={() => setToast(null)}
-              className="ml-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--fg-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          </div>,
-          document.body
-        )}
+      {/* 倒计时结束提醒已统一通过 sedge:countdown-finished 事件交由宿主 Toaster（右上角常驻）展示 */}
     </NodeViewWrapper>
   );
 };

@@ -70,6 +70,12 @@ export interface MindmapEditorProps {
   readonly linkSuggestions?: readonly MindmapDocSuggestion[];
   readonly onChange: (nextJson: string) => void;
   readonly onOpenLink?: (targetPath: string) => void;
+  /** 宿主提供自定义导出保存（如桌面端走原生保存对话框）；未提供时回退为浏览器下载 */
+  readonly onSaveExport?: (payload: {
+    readonly fileName: string;
+    readonly ext: 'opml' | 'md';
+    readonly content: string;
+  }) => Promise<void> | void;
 }
 
 interface CustomNodeData extends Record<string, unknown> {
@@ -284,6 +290,7 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
   linkSuggestions = [],
   onChange,
   onOpenLink,
+  onSaveExport,
 }) => {
   const isDark = colorScheme === 'dark';
   const { fitView } = useReactFlow();
@@ -674,14 +681,21 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
 
   const handleDownloadIoExport = () => {
     const ext = ioModal.mode === 'export-opml' ? 'opml' : 'md';
+    const safeTitle = (doc.title || 'mindmap').replace(/[\\/:*?"<>|]/g, '_');
+    const fileName = `${safeTitle}.${ext}`;
+
+    if (onSaveExport) {
+      void onSaveExport({ fileName, ext, content: ioModal.text });
+      return;
+    }
+
     const mime =
       ioModal.mode === 'export-opml' ? 'text/xml;charset=utf-8' : 'text/markdown;charset=utf-8';
-    const safeTitle = (doc.title || 'mindmap').replace(/[\\/:*?"<>|]/g, '_');
     const blob = new Blob([ioModal.text], { type: mime });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${safeTitle}.${ext}`;
+    a.download = fileName;
     a.click();
     URL.revokeObjectURL(url);
   };

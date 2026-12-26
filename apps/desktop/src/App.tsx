@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Toaster, toast } from 'sonner';
+import { createExportToast } from './services/export-toast';
 import {
   Archive,
   ArrowUpDown,
@@ -240,9 +241,17 @@ export function App() {
   const tabs = useWorkspaceStore((s) => s.tabs);
   const activeTabPath = useWorkspaceStore((s) => s.activeTabPath);
   const splitTabPath = useWorkspaceStore((s) => s.splitTabPath);
+  const splitAnchorPath = useWorkspaceStore((s) => s.splitAnchorPath);
+  const activePane = useWorkspaceStore((s) => s.activePane);
+  const splitRatio = useWorkspaceStore((s) => s.splitRatio);
+  const isViewingSplit = Boolean(
+    splitTabPath && splitAnchorPath && activeTabPath === splitAnchorPath
+  );
   const activeFolderPath = isFolderTabPath(activeTabPath)
     ? getFolderPathFromTabPath(activeTabPath!)
     : null;
+  const splitContainerRef = useRef<HTMLDivElement | null>(null);
+  const [isDraggingSplit, setIsDraggingSplit] = useState(false);
 
   const initApp = useWorkspaceStore((s) => s.initApp);
   const pickAndOpenWorkspace = useWorkspaceStore((s) => s.pickAndOpenWorkspace);
@@ -261,6 +270,9 @@ export function App() {
   const promotePreviewTab = useWorkspaceStore((s) => s.promotePreviewTab);
   const reorderTabs = useWorkspaceStore((s) => s.reorderTabs);
   const closeSplitPane = useWorkspaceStore((s) => s.closeSplitPane);
+  const setActivePane = useWorkspaceStore((s) => s.setActivePane);
+  const setSplitRatio = useWorkspaceStore((s) => s.setSplitRatio);
+  const swapSplitPanes = useWorkspaceStore((s) => s.swapSplitPanes);
   const saveDocumentNow = useWorkspaceStore((s) => s.saveDocumentNow);
   const flushAllDirtyDocuments = useWorkspaceStore((s) => s.flushAllDirtyDocuments);
   const createDocument = useWorkspaceStore((s) => s.createDocument);
@@ -491,6 +503,22 @@ export function App() {
       toast.error(`初始化工作空间失败：${String(err)}`);
     });
   }, [initApp]);
+
+  useEffect(() => {
+    const onCountdownFinished = (e: Event) => {
+      const detail = (e as CustomEvent<{ id?: string; title?: string; message?: string }>).detail;
+      if (!detail?.title) return;
+      toast.info(detail.title, {
+        toasterId: 'sedge-countdown',
+        id: `countdown:${detail.id ?? Date.now()}`,
+        description: detail.message,
+        duration: Infinity,
+        closeButton: true,
+      });
+    };
+    window.addEventListener('sedge:countdown-finished', onCountdownFinished);
+    return () => window.removeEventListener('sedge:countdown-finished', onCountdownFinished);
+  }, []);
 
   useEffect(() => {
     document.documentElement.dataset.appTheme = resolvedAppColorScheme;
@@ -1134,21 +1162,31 @@ export function App() {
                           toast.error('当前运行环境暂不支持导出压缩包');
                           return;
                         }
-                        void (async () => {
+                        const runZipExport = async () => {
+                          const safeName = (config?.name ?? 'Sedge')
+                            .replace(/[\\/:*?"<>|]/g, '_')
+                            .trim() || 'Sedge';
+                          const stamp = new Date().toISOString().slice(0, 10);
+                          const defaultName = `${safeName}-${stamp}.zip`;
                           let targetZipPath: string | undefined;
                           if (isTauriRuntime()) {
-                            const safeName = (config?.name ?? 'Sedge')
-                              .replace(/[\\/:*?"<>|]/g, '_')
-                              .trim() || 'Sedge';
-                            const stamp = new Date().toISOString().slice(0, 10);
-                            const picked = await pickSaveZipDialog(`${safeName}-${stamp}.zip`);
+                            const picked = await pickSaveZipDialog(defaultName);
                             if (!picked) return;
                             targetZipPath = picked;
                           }
-                          await flushAllDirtyDocuments();
-                          const res = await adapter.exportVaultZip!(rootPath, targetZipPath);
-                          toast.success(`已导出压缩包（${res.fileCount} 个文件）：${res.outputPath}`);
-                        })().catch((e) => toast.error(`导出失败：${String(e)}`));
+                          const exportToast = createExportToast(defaultName);
+                          exportToast.start();
+                          try {
+                            await flushAllDirtyDocuments();
+                            const res = await adapter.exportVaultZip!(rootPath, targetZipPath);
+                            exportToast.success({ savedPath: res.outputPath });
+                          } catch (e) {
+                            exportToast.error(e, () => {
+                              void runZipExport();
+                            });
+                          }
+                        };
+                        void runZipExport();
                       }}
                     >
                       <Archive className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
@@ -1272,7 +1310,7 @@ export function App() {
                       type="button"
                       title={`排序方式：${formatSortPolicyLabel(globalSortPolicy)}`}
                       aria-label="排序方式"
-                      className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--sidebar-icon)] outline-none transition-colors hover:bg-[var(--bg-elevated)] active:bg-[var(--bg-elevated)] data-[state=open]:bg-[var(--bg-elevated)] focus-visible:ring-1 focus-visible:ring-[var(--accent)] cursor-pointer"
+                      className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--sidebar-icon)] outline-none transition-colors hover:bg-[var(--bg-hover)] active:bg-[var(--bg-active)] data-[state=open]:bg-[var(--bg-hover)] focus-visible:ring-1 focus-visible:ring-[var(--accent)] cursor-pointer"
                     >
                       <ArrowUpDown className="h-3.5 w-3.5" strokeWidth={1.75} />
                     </button>
@@ -1341,7 +1379,7 @@ export function App() {
                       type="button"
                       title="新建内容"
                       aria-label="新建内容"
-                      className="mr-2 flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--sidebar-icon)] outline-none transition-colors hover:bg-[var(--bg-elevated)] active:bg-[var(--bg-elevated)] data-[state=open]:bg-[var(--bg-elevated)] focus-visible:ring-1 focus-visible:ring-[var(--accent)] cursor-pointer"
+                      className="mr-2 flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--sidebar-icon)] outline-none transition-colors hover:bg-[var(--bg-hover)] active:bg-[var(--bg-active)] data-[state=open]:bg-[var(--bg-hover)] focus-visible:ring-1 focus-visible:ring-[var(--accent)] cursor-pointer"
                     >
                       <Plus className="h-4 w-4" strokeWidth={1.75} />
                     </button>
@@ -1732,6 +1770,18 @@ export function App() {
                   tabs={tabs}
                   activePath={activeTabPath}
                   documentIcons={documentIcons}
+                  isSplitMode={isViewingSplit}
+                  splitPath={splitTabPath}
+                  splitAnchorPath={splitAnchorPath}
+                  activePane={activePane}
+                  onSelectPane={(pane) => {
+                    if (!isViewingSplit && splitAnchorPath) {
+                      void selectTab(splitAnchorPath);
+                    }
+                    setActivePane(pane);
+                  }}
+                  onSwapSplit={swapSplitPanes}
+                  onCloseSplit={closeSplitPane}
                   className="h-10 border-b-0 bg-transparent"
                   onSelectTab={(p) => {
                     void selectTab(p);
@@ -1762,18 +1812,47 @@ export function App() {
               />
             </div>
 
-            {/* 主内容画布容器：侧栏展开时左上角呈平滑圆角，使用外侧 1px 描边 + clip-path 避免高 DPI 圆角渗色缝隙 */}
+            {/* 主内容画布容器：单栏保持原有圆角画布；分屏时切换为 Edge 风格双圆角卡片并排 + 可拖拽分割缝 */}
             <div
               className={
-                sidebarOpen
+                isViewingSplit
+                  ? `relative flex min-h-0 flex-1 flex-col overflow-hidden bg-transparent pb-1.5 pr-1.5 pt-0.5 ${
+                      sidebarOpen ? '' : 'pl-1.5'
+                    }`
+                  : sidebarOpen
                   ? 'sedge-stage-canvas sedge-stage-canvas-rounded relative flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--bg-surface)]'
                   : 'sedge-stage-canvas relative flex min-h-0 flex-1 flex-col overflow-hidden border-t border-[var(--border-subtle)] bg-[var(--bg-surface)]'
               }
             >
             {activeTabPath ? (
-              <div className="flex min-h-0 flex-1 divide-x divide-[var(--border-subtle)] overflow-hidden">
-                {/* 主窗格：文件夹浏览视图与常驻挂载的文档标签页（隐藏非活跃文档以保留独立 Undo/Redo 历史栈） */}
-                <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
+              <div
+                ref={splitContainerRef}
+                className={
+                  isViewingSplit
+                    ? `flex min-h-0 flex-1 items-stretch overflow-hidden ${isDraggingSplit ? 'select-none' : ''}`
+                    : 'flex min-h-0 flex-1 overflow-hidden'
+                }
+              >
+                {/* 左侧主窗格 */}
+                <div
+                  onPointerDownCapture={() => {
+                    if (isViewingSplit && activePane !== 'left') setActivePane('left');
+                  }}
+                  style={
+                    isViewingSplit
+                      ? { flex: `0 0 calc(${(splitRatio * 100).toFixed(2)}% - 4px)` }
+                      : undefined
+                  }
+                  className={
+                    isViewingSplit
+                      ? `relative flex min-h-0 min-w-[260px] flex-col overflow-hidden rounded-xl border bg-[var(--bg-surface)] transition-colors ${
+                          activePane === 'left'
+                            ? 'border-[var(--border-strong)] shadow-[var(--shadow-xs)]'
+                            : 'border-[var(--border-subtle)] opacity-95'
+                        }`
+                      : 'relative flex min-h-0 min-w-0 flex-1 overflow-hidden'
+                  }
+                >
                   {activeFolderPath !== null && (
                     <FolderBrowserView
                       rootPath={rootPath}
@@ -1823,6 +1902,13 @@ export function App() {
                       >
                         <StageViewer
                           relativePath={tab.relativePath}
+                          isSplitActive={isViewingSplit}
+                          onSwapSplit={
+                            isViewingSplit && splitTabPath !== activeTabPath
+                              ? swapSplitPanes
+                              : undefined
+                          }
+                          onCloseSplit={isViewingSplit ? closeSplitPane : undefined}
                           onOpenAssetPicker={handleOpenAssetPicker}
                           onSelectFolder={(folder) => openFolder(folder, { preview: true })}
                         />
@@ -1831,16 +1917,72 @@ export function App() {
                   })}
                 </div>
 
+                {/* 可拖拽分割缝（双击重置 50/50） */}
+                {isViewingSplit && (
+                  <div
+                    role="separator"
+                    aria-orientation="vertical"
+                    aria-label="调整分屏宽度"
+                    title="拖拽调整分屏比例，双击恢复 50/50"
+                    onDoubleClick={() => setSplitRatio(0.5)}
+                    onPointerDown={(e) => {
+                      e.preventDefault();
+                      const container = splitContainerRef.current;
+                      if (!container) return;
+                      setIsDraggingSplit(true);
+                      const rect = container.getBoundingClientRect();
+                      const onMove = (ev: PointerEvent) => {
+                        if (rect.width <= 0) return;
+                        const nextRatio = (ev.clientX - rect.left) / rect.width;
+                        setSplitRatio(nextRatio);
+                      };
+                      const onUp = () => {
+                        setIsDraggingSplit(false);
+                        window.removeEventListener('pointermove', onMove);
+                        window.removeEventListener('pointerup', onUp);
+                      };
+                      window.addEventListener('pointermove', onMove);
+                      window.addEventListener('pointerup', onUp);
+                    }}
+                    className="group relative flex w-2 shrink-0 cursor-col-resize items-center justify-center"
+                  >
+                    <span
+                      className={`h-12 w-[3px] rounded-full transition-colors ${
+                        isDraggingSplit
+                          ? 'bg-[var(--accent)]/65'
+                          : 'bg-transparent group-hover:bg-[var(--border-strong)]'
+                      }`}
+                    />
+                  </div>
+                )}
+
                 {/* 右侧对照分屏窗格 */}
-                {splitTabPath && (
-                  <StageViewer
-                    key={`split::${splitTabPath}`}
-                    relativePath={splitTabPath}
-                    isSplitPane
-                    onCloseSplit={closeSplitPane}
-                    onOpenAssetPicker={handleOpenAssetPicker}
-                    onSelectFolder={(folder) => openFolder(folder, { preview: true })}
-                  />
+                {isViewingSplit && splitTabPath && (
+                  <div
+                    onPointerDownCapture={() => {
+                      if (activePane !== 'right') setActivePane('right');
+                    }}
+                    style={{ flex: '1 1 0%' }}
+                    className={`relative flex min-h-0 min-w-[260px] flex-col overflow-hidden rounded-xl border bg-[var(--bg-surface)] transition-colors ${
+                      activePane === 'right'
+                        ? 'border-[var(--border-strong)] shadow-[var(--shadow-xs)]'
+                        : 'border-[var(--border-subtle)] opacity-95'
+                    }`}
+                  >
+                    <StageViewer
+                      key={`split::${splitTabPath}`}
+                      relativePath={splitTabPath}
+                      isSplitPane
+                      isSplitActive={isViewingSplit}
+                      isReadOnlyMirror={splitTabPath === activeTabPath}
+                      onSwapSplit={
+                        splitTabPath !== activeTabPath ? swapSplitPanes : undefined
+                      }
+                      onCloseSplit={closeSplitPane}
+                      onOpenAssetPicker={handleOpenAssetPicker}
+                      onSelectFolder={(folder) => openFolder(folder, { preview: true })}
+                    />
+                  </div>
                 )}
               </div>
             ) : (
@@ -2077,6 +2219,20 @@ export function App() {
         <Toaster
           position="bottom-right"
           theme={resolvedAppColorScheme}
+          duration={3000}
+          visibleToasts={3}
+          toastOptions={{
+            className: 'text-xs',
+            style: { fontFamily: 'var(--font-ui)' },
+          }}
+        />
+        <Toaster
+          id="sedge-countdown"
+          position="top-right"
+          theme={resolvedAppColorScheme}
+          visibleToasts={5}
+          expand
+          closeButton
           toastOptions={{
             className: 'text-xs',
             style: { fontFamily: 'var(--font-ui)' },
