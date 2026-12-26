@@ -17,6 +17,7 @@ import Highlight from '@tiptap/extension-highlight';
 import TextStyle from '@tiptap/extension-text-style';
 import Color from '@tiptap/extension-color';
 import {
+  AlarmClock,
   AlertTriangle,
   AlignCenter,
   AlignJustify,
@@ -121,6 +122,7 @@ import {
   createColumnsContent,
   type EmbeddedDocumentRenderParams,
 } from './extensions/custom-nodes';
+import { DateReminderNode, getTomorrowIsoDate } from './extensions/date-reminder-node';
 import { DocEmojiView, EmojiPickerPopover } from './EmojiPickerPopover';
 import { TableOverlayControls } from './TableOverlayControls';
 import {
@@ -265,7 +267,7 @@ export interface RichDocumentEditorProps {
 
 interface SlashCommandItem {
   readonly id: string;
-  readonly group: 'basic' | 'common';
+  readonly group: 'basic' | 'common' | 'collab';
   readonly title: string;
   readonly keywords: string[];
   readonly icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
@@ -1387,6 +1389,7 @@ export function RichDocumentEditor({
         HighlightBlockNode,
         DetailsBlockNode,
         MathBlockNode,
+        DateReminderNode,
         CountdownNode,
         ActionButtonNode.configure({
           onDuplicateDocument: onDuplicateDocument
@@ -2119,26 +2122,6 @@ export function RichDocumentEditor({
         },
       },
       {
-        id: 'bullet',
-        group: 'basic',
-        title: '无序列表',
-        keywords: ['ul', 'bullet', 'list', '列表', '无序'],
-        icon: List,
-        run: () => {
-          if (triggerPopup) {
-            editor
-              .chain()
-              .focus()
-              .deleteRange({ from: triggerPopup.from, to: triggerPopup.to })
-              .toggleBulletList()
-              .run();
-            setTriggerPopup(null);
-            return;
-          }
-          editor.chain().focus().toggleBulletList().run();
-        },
-      },
-      {
         id: 'ordered',
         group: 'basic',
         title: '有序列表',
@@ -2159,6 +2142,26 @@ export function RichDocumentEditor({
         },
       },
       {
+        id: 'bullet',
+        group: 'basic',
+        title: '无序列表',
+        keywords: ['ul', 'bullet', 'list', '列表', '无序'],
+        icon: List,
+        run: () => {
+          if (triggerPopup) {
+            editor
+              .chain()
+              .focus()
+              .deleteRange({ from: triggerPopup.from, to: triggerPopup.to })
+              .toggleBulletList()
+              .run();
+            setTriggerPopup(null);
+            return;
+          }
+          editor.chain().focus().toggleBulletList().run();
+        },
+      },
+      {
         id: 'task',
         group: 'basic',
         title: '任务',
@@ -2170,6 +2173,17 @@ export function RichDocumentEditor({
         },
       },
       {
+        id: 'code',
+        group: 'basic',
+        title: '代码块',
+        keywords: ['code', 'codeblock', '代码'],
+        icon: CodeBlockMenuIcon,
+        run: () => {
+          clearTrigger();
+          editor.chain().focus().toggleCodeBlock().run();
+        },
+      },
+      {
         id: 'quote',
         group: 'basic',
         title: '引用块',
@@ -2178,17 +2192,6 @@ export function RichDocumentEditor({
         run: () => {
           clearTrigger();
           editor.chain().focus().toggleBlockquote().run();
-        },
-      },
-      {
-        id: 'hr',
-        group: 'basic',
-        title: '分割线',
-        keywords: ['hr', 'divider', '分割线'],
-        icon: DividerMenuIcon,
-        run: () => {
-          clearTrigger();
-          editor.chain().focus().setHorizontalRule().run();
         },
       },
       {
@@ -2208,6 +2211,17 @@ export function RichDocumentEditor({
               content: [{ type: 'paragraph' }],
             })
             .run();
+        },
+      },
+      {
+        id: 'hr',
+        group: 'basic',
+        title: '分割线',
+        keywords: ['hr', 'divider', '分割线'],
+        icon: DividerMenuIcon,
+        run: () => {
+          clearTrigger();
+          editor.chain().focus().setHorizontalRule().run();
         },
       },
       {
@@ -2237,17 +2251,6 @@ export function RichDocumentEditor({
             left: Math.round(Math.min(Math.max(0, left), maxLeft)),
             placement,
           });
-        },
-      },
-      {
-        id: 'code',
-        group: 'basic',
-        title: '代码块',
-        keywords: ['code', 'codeblock', '代码'],
-        icon: CodeBlockMenuIcon,
-        run: () => {
-          clearTrigger();
-          editor.chain().focus().toggleCodeBlock().run();
         },
       },
       // 常用（图标 + 文字）
@@ -2405,6 +2408,33 @@ export function RichDocumentEditor({
                 color: 'blue',
                 notifyOnEnd: true,
                 systemNotifyOnEnd: false,
+              },
+            })
+            .run();
+        },
+      },
+      // 团队协作
+      {
+        id: 'dateReminder',
+        group: 'collab',
+        title: '日期提醒',
+        keywords: ['date', 'reminder', 'alarm', 'clock', 'schedule', 'tx', 'rq', '日期', '提醒', '日期提醒', '闹钟', '日程'],
+        icon: AlarmClock,
+        run: () => {
+          clearTrigger();
+          editor
+            .chain()
+            .focus()
+            .insertContent({
+              type: 'dateReminder',
+              attrs: {
+                date: getTomorrowIsoDate(),
+                hasTime: true,
+                time: '09:00',
+                remind: true,
+                remindOffsetMinutes: 0,
+                notified: false,
+                autoOpen: true,
               },
             })
             .run();
@@ -5574,6 +5604,9 @@ function navigateSlashMenuIndex(
                 const commonItems = filteredSlashItems
                   .map((cmd, flatIdx) => ({ cmd, flatIdx }))
                   .filter((entry) => entry.cmd.group === 'common');
+                const collabItems = filteredSlashItems
+                  .map((cmd, flatIdx) => ({ cmd, flatIdx }))
+                  .filter((entry) => entry.cmd.group === 'collab');
 
                 return (
                   <div
@@ -5688,6 +5721,47 @@ function navigateSlashMenuIndex(
                                     {(isColumns || isButton) && (
                                       <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--fg-muted)]" />
                                     )}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
+
+                        {(basicItems.length > 0 || commonItems.length > 0) && collabItems.length > 0 && (
+                          <div className="my-1.5 h-px bg-[var(--border-subtle)]" />
+                        )}
+
+                        {collabItems.length > 0 && (
+                          <div>
+                            <div className="px-1.5 pb-1 pt-0.5 text-xs font-medium text-[var(--fg-muted)]">
+                              团队协作
+                            </div>
+                            <div className="space-y-0.5">
+                              {collabItems.map(({ cmd, flatIdx }) => {
+                                const Icon = cmd.icon;
+                                return (
+                                  <button
+                                    key={cmd.id}
+                                    type="button"
+                                    data-slash-active={flatIdx === selectedIndex ? 'true' : undefined}
+                                    onMouseEnter={() => {
+                                      setSelectedIndex(flatIdx);
+                                      setSlashColumnPicker(null);
+                                      setSlashButtonMenu(null);
+                                    }}
+                                    onMouseDown={(e) => {
+                                      e.preventDefault();
+                                      cmd.run();
+                                    }}
+                                    className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors cursor-pointer ${
+                                      flatIdx === selectedIndex
+                                        ? 'bg-[var(--accent-soft)] text-[var(--fg-primary)]'
+                                        : 'text-[var(--fg-primary)] hover:bg-[var(--bg-hover)]'
+                                    }`}
+                                  >
+                                    <Icon className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" strokeWidth={2.2} />
+                                    <span className="flex-1 truncate">{cmd.title}</span>
                                   </button>
                                 );
                               })}
