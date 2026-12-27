@@ -7,3 +7,4 @@ export * from './migration/runner';
 export * from './data-api/guard';
 export * from './data-api/service';
 export * from './sync';
+export * from './platform';

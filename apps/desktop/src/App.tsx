@@ -15,6 +15,8 @@ import {
   FilePlus,
   FileSpreadsheet,
   FileText,
+  Folder,
+  FolderInput,
   FolderOpen,
   FolderPlus,
   GripVertical,
@@ -33,6 +35,7 @@ import {
 import {
   formatAutoUntitledDisplayName,
   formatSortPolicyLabel,
+  getRevealInFileManagerLabel,
   normalizeTreeSortConfig,
   resolveFolderSortPolicy,
 } from '@sedge/core';
@@ -47,6 +50,7 @@ import {
 import {
   AssetManagerDialog,
   Button,
+  ConfirmDialog,
   ContentKindIcon,
   ContextMenu,
   ContextMenuContent,
@@ -66,6 +70,7 @@ import {
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
+  EmojiPicker,
   GlobalSearchDialog,
   Input,
   TooltipProvider,
@@ -74,7 +79,6 @@ import {
   WorkspaceTabBar,
 } from '@sedge/ui';
 import {
-  DatabaseEmojiPicker,
   createEmptyDatabaseBundle,
   importCsvIntoDatabase,
   serializeDatabaseBundle,
@@ -179,6 +183,7 @@ export function App() {
   const config = useWorkspaceStore((s) => s.config);
   const canRenameWorkspace = useWorkspaceStore((s) => s.canRenameWorkspace);
   const renameWorkspaceBlockReason = useWorkspaceStore((s) => s.renameWorkspaceBlockReason);
+  const indexStatus = useWorkspaceStore((s) => s.indexStatus);
   const workspaceStorageKey = config?.workspaceId?.trim() || rootPath || 'default';
 
   // 按工作空间 UUID 加载并实时同步文档自定义图标（改名或移动文件夹时天然保留）
@@ -204,7 +209,9 @@ export function App() {
       setDocumentIcons({});
     }
     const onDocIconChanged = (e: Event) => {
-      const detail = (e as CustomEvent<{ relativePath?: string; icon?: string }>).detail;
+      const detail = (
+        e as CustomEvent<{ relativePath?: string; icon?: string; source?: string }>
+      ).detail;
       if (!detail?.relativePath) return;
       const rel = detail.relativePath;
       const nextIcon = detail.icon?.trim() ?? '';
@@ -222,6 +229,64 @@ export function App() {
         }
         return next;
       });
+
+      // 从侧边栏修改未在当前编辑面板挂载的文档图标时，直接无损写回磁盘文件（覆盖全部 5 种格式）
+      if (detail.source === 'sidebar' && rootPath) {
+        const lower = rel.toLowerCase();
+        const isMd = lower.endsWith('.md');
+        const isTopLevelJson =
+          lower.endsWith('.doc.json') ||
+          lower.endsWith('.canvas.json') ||
+          lower.endsWith('.mindmap.json');
+        const isTable = lower.endsWith('.table');
+        if (isMd || isTopLevelJson || isTable) {
+          const storeState = useWorkspaceStore.getState();
+          const isMountedInEditor =
+            storeState.activeTabPath === rel || storeState.splitTabPath === rel;
+          if (!isMountedInEditor) {
+            const adapter = getPlatformAdapter();
+            void (async () => {
+              const rawDoc = await adapter.readDocument(rootPath, rel);
+              let nextContent: string | null = null;
+              if (isMd) {
+                const { applyIconToMarkdownFrontmatter } = await import('@sedge/module-document');
+                const updated = applyIconToMarkdownFrontmatter(rawDoc, nextIcon);
+                if (updated !== rawDoc) nextContent = updated;
+              } else if (isTopLevelJson) {
+                const parsed = JSON.parse(rawDoc) as Record<string, unknown>;
+                if (parsed && typeof parsed === 'object') {
+                  if (nextIcon) {
+                    parsed.icon = nextIcon;
+                  } else {
+                    delete parsed.icon;
+                  }
+                  parsed.updatedAt = new Date().toISOString();
+                  nextContent = JSON.stringify(parsed, null, 2);
+                }
+              } else if (isTable) {
+                const parsed = JSON.parse(rawDoc) as {
+                  schema?: Record<string, unknown>;
+                  records?: unknown[];
+                };
+                if (parsed && typeof parsed === 'object' && parsed.schema && typeof parsed.schema === 'object') {
+                  if (nextIcon) {
+                    parsed.schema.icon = nextIcon;
+                  } else {
+                    delete parsed.schema.icon;
+                  }
+                  parsed.schema.updatedAt = new Date().toISOString();
+                  nextContent = JSON.stringify(parsed, null, 2);
+                }
+              }
+              if (nextContent !== null) {
+                await adapter.writeDocument(rootPath, rel, nextContent);
+              }
+            })().catch(() => {
+              // ignore background icon persist failure
+            });
+          }
+        }
+      }
     };
     const onDocIconsMigrated = (e: Event) => {
       const detail = (e as CustomEvent<{ workspaceKey?: string; icons?: Record<string, string> }>).detail;
@@ -235,6 +300,71 @@ export function App() {
       window.removeEventListener('sedge:doc-icons-migrated', onDocIconsMigrated);
     };
   }, [workspaceStorageKey, rootPath]);
+
+  // 冷启动及 SQLite 索引更新后，一次性同步全部 5 种已索引文档的图标（< 1ms，不扫描磁盘）
+  useEffect(() => {
+    if (!initialized || !rootPath) return;
+    const adapter = getPlatformAdapter();
+    if (!adapter.listDocumentIcons) return;
+    let cancelled = false;
+    const storageKey = `sedge_doc_icons_v1:${workspaceStorageKey}`;
+    const isIndexedDocPath = (p: string): boolean => {
+      const lower = p.toLowerCase();
+      return (
+        lower.endsWith('.md') ||
+        lower.endsWith('.doc.json') ||
+        lower.endsWith('.canvas.json') ||
+        lower.endsWith('.mindmap.json') ||
+        lower.endsWith('.table')
+      );
+    };
+    void adapter
+      .listDocumentIcons(rootPath)
+      .then((indexedIcons) => {
+        if (cancelled || !indexedIcons) return;
+        setDocumentIcons((prev) => {
+          let changed = false;
+          const next: Record<string, string> = {};
+          // 保留非文档节点（如文件夹）的本地图标
+          for (const [k, v] of Object.entries(prev)) {
+            if (!isIndexedDocPath(k)) {
+              next[k] = v;
+            }
+          }
+          // 若 SQLite 已有索引记录，以文件真值为准合并全部 5 种文档图标
+          if ((indexStatus?.indexedDocumentCount ?? 0) > 0 || Object.keys(indexedIcons).length > 0) {
+            for (const [k, v] of Object.entries(indexedIcons)) {
+              const clean = v.trim();
+              if (clean) next[k] = clean;
+            }
+          } else {
+            // 索引尚未完成时暂保留本地缓存，避免冷启动瞬间闪烁
+            Object.assign(next, prev);
+          }
+          const prevKeys = Object.keys(prev);
+          const nextKeys = Object.keys(next);
+          if (
+            prevKeys.length !== nextKeys.length ||
+            nextKeys.some((k) => prev[k] !== next[k])
+          ) {
+            changed = true;
+          }
+          if (!changed) return prev;
+          try {
+            window.localStorage.setItem(storageKey, JSON.stringify(next));
+          } catch {
+            // ignore
+          }
+          return next;
+        });
+      })
+      .catch(() => {
+        // ignore
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [initialized, rootPath, workspaceStorageKey, indexStatus?.lastIndexedAtMs, indexStatus?.indexedDocumentCount]);
   const tree = useWorkspaceStore((s) => s.tree);
   const expandedFolders = useWorkspaceStore((s) => s.expandedFolders);
 
@@ -525,6 +655,108 @@ export function App() {
     [setDefaultTreeSort, setFolderTreeSortOverride]
   );
   const trashNode = useWorkspaceStore((s) => s.trashNode);
+
+  const allTreePaths = useMemo(() => {
+    const paths: string[] = [];
+    const collect = (list: readonly WorkspaceNode[]) => {
+      for (const n of list) {
+        paths.push(n.relativePath);
+        if (n.children?.length) collect(n.children);
+      }
+    };
+    collect(tree);
+    return paths;
+  }, [tree]);
+
+  const pruneNestedPaths = useCallback((paths: readonly string[]) => {
+    const unique = Array.from(new Set(paths)).sort((a, b) => a.length - b.length);
+    const kept: string[] = [];
+    for (const p of unique) {
+      if (kept.some((ancestor) => p.startsWith(`${ancestor}/`))) continue;
+      kept.push(p);
+    }
+    return kept;
+  }, []);
+
+  const batchTargetFolders = useMemo(() => {
+    const selectedList = Array.from(selectedPaths);
+    const folders: Array<{ path: string; name: string; depth: number }> = [];
+    const collect = (list: readonly WorkspaceNode[], depth: number) => {
+      for (const n of list) {
+        if (n.nodeType === 'folder') {
+          const blocked = selectedList.some(
+            (sel) => n.relativePath === sel || n.relativePath.startsWith(`${sel}/`)
+          );
+          if (!blocked) {
+            folders.push({ path: n.relativePath, name: n.name, depth });
+          }
+          if (n.children?.length) collect(n.children, depth + 1);
+        }
+      }
+    };
+    collect(tree, 0);
+    return folders;
+  }, [tree, selectedPaths]);
+
+  const handleBatchMovePaths = useCallback(
+    (paths: readonly string[], targetFolderPath: string) => {
+      const topLevelPaths = pruneNestedPaths(paths);
+      void (async () => {
+        let count = 0;
+        for (const p of topLevelPaths) {
+          const parent = p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '';
+          if (parent === targetFolderPath) continue;
+          if (targetFolderPath === p || targetFolderPath.startsWith(`${p}/`)) continue;
+          await moveNode(p, targetFolderPath);
+          count += 1;
+        }
+        setSelectedPaths(new Set());
+        setBatchMode(false);
+        if (count > 0) {
+          toast.success(`已移动 ${count} 项至「${targetFolderPath || '根目录'}」`);
+        }
+      })().catch((e) => toast.error(String(e)));
+    },
+    [moveNode, pruneNestedPaths]
+  );
+
+  const handleBatchTrashPaths = useCallback(
+    (paths: readonly string[]) => {
+      const findNode = (
+        list: readonly WorkspaceNode[],
+        target: string
+      ): WorkspaceNode | null => {
+        for (const n of list) {
+          if (n.relativePath === target) return n;
+          if (n.children?.length) {
+            const found = findNode(n.children, target);
+            if (found) return found;
+          }
+        }
+        return null;
+      };
+      const targets = pruneNestedPaths(paths)
+        .map((p) => findNode(tree, p))
+        .filter((n): n is WorkspaceNode => Boolean(n));
+      void (async () => {
+        let count = 0;
+        for (const node of targets) {
+          await trashNode(node);
+          count += 1;
+        }
+        setSelectedPaths(new Set());
+        setBatchMode(false);
+        if (count > 0) {
+          toast.success(`已批量删除 ${count} 项`);
+        }
+      })().catch((e) => toast.error(String(e)));
+    },
+    [pruneNestedPaths, trashNode, tree]
+  );
+
+  const handleSelectAllPaths = useCallback(() => {
+    setSelectedPaths(new Set(allTreePaths));
+  }, [allTreePaths]);
   const restoreTrashItem = useWorkspaceStore((s) => s.restoreTrashItem);
   const permanentlyDeleteTrashItem = useWorkspaceStore((s) => s.permanentlyDeleteTrashItem);
   const refreshAssets = useWorkspaceStore((s) => s.refreshAssets);
@@ -782,6 +1014,9 @@ export function App() {
   }, []);
 
   // 窗口关闭前立即刷盘未保存修改（Tauri 运行时拦截关闭等待异步落盘完成）
+  const [forceCloseConfirmOpen, setForceCloseConfirmOpen] = useState(false);
+  const forceCloseActionRef = useRef<(() => void) | null>(null);
+
   useEffect(() => {
     const onBeforeUnload = () => {
       void flushAllDirtyDocuments();
@@ -806,13 +1041,11 @@ export function App() {
                 allowNextClose = true;
                 void win.close();
               } else {
-                const forceClose = window.confirm(
-                  '仍有未保存的文档落盘失败，强行关闭可能导致最近编辑丢失。\n\n确定要放弃这些未保存修改并关闭窗口吗？'
-                );
-                if (forceClose) {
+                forceCloseActionRef.current = () => {
                   allowNextClose = true;
                   void win.close();
-                }
+                };
+                setForceCloseConfirmOpen(true);
               }
             });
           })
@@ -914,6 +1147,45 @@ export function App() {
     selectTab,
     tabs,
     toggleSidebar,
+  ]);
+
+  // 批量管理模式下支持 Ctrl/Cmd + A 全选侧边栏目录树项目
+  useEffect(() => {
+    if (!batchMode) return;
+    const onBatchKeyDown = (e: KeyboardEvent) => {
+      if ((window as unknown as { __sedgeRecordingShortcut?: boolean }).__sedgeRecordingShortcut) {
+        return;
+      }
+      if (searchOpen || settingsOpen || trashOpen || renameWorkspaceOpen || assetDialogState.open) {
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'a') {
+        const target = e.target as HTMLElement | null;
+        const active = document.activeElement as HTMLElement | null;
+        const isEditable = (el: HTMLElement | null): boolean => {
+          if (!el) return false;
+          const tag = el.tagName;
+          if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+          if (el.isContentEditable) return true;
+          return Boolean(el.closest('[contenteditable="true"], .ProseMirror, .cm-content'));
+        };
+        if (isEditable(target) || isEditable(active)) {
+          return;
+        }
+        e.preventDefault();
+        handleSelectAllPaths();
+      }
+    };
+    window.addEventListener('keydown', onBatchKeyDown);
+    return () => window.removeEventListener('keydown', onBatchKeyDown);
+  }, [
+    assetDialogState.open,
+    batchMode,
+    handleSelectAllPaths,
+    renameWorkspaceOpen,
+    searchOpen,
+    settingsOpen,
+    trashOpen,
   ]);
 
 
@@ -1351,7 +1623,7 @@ export function App() {
                         }}
                       >
                         <FolderOpen className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                        在文件资源管理器中打开
+                        {getRevealInFileManagerLabel()}
                       </ContextMenuItem>
                     )}
 
@@ -1620,6 +1892,30 @@ export function App() {
                     onCloseAutoFocus={(e) => e.preventDefault()}
                   >
                     <DropdownMenuItem
+                      onSelect={() => {
+                        setBatchMode((prev) => {
+                          if (prev) setSelectedPaths(new Set());
+                          return !prev;
+                        });
+                      }}
+                    >
+                      <CheckSquare className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                      <span>{batchMode ? '退出批量管理' : '批量管理'}</span>
+                    </DropdownMenuItem>
+
+                    <DropdownMenuItem
+                      onSelect={() => {
+                        collapseAllFolders();
+                        toast.success('已折叠全部文件夹');
+                      }}
+                    >
+                      <ChevronsDownUp className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                      <span>全部折叠</span>
+                    </DropdownMenuItem>
+
+                    <DropdownMenuSeparator />
+
+                    <DropdownMenuItem
                       disabled={!canRenameWorkspace}
                       title={renameWorkspaceBlockReason ?? '重命名本地空间文件夹'}
                       onSelect={() => {
@@ -1704,7 +2000,7 @@ export function App() {
                         }}
                       >
                         <FolderOpen className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
-                        <span>在资源管理器中显示</span>
+                        <span>{getRevealInFileManagerLabel()}</span>
                       </DropdownMenuItem>
                     )}
 
@@ -1837,61 +2133,111 @@ export function App() {
                 </DropdownMenu>
               </div>
 
-              {batchMode && (
-                <div className="flex items-center justify-between gap-1 border-b border-[var(--border-subtle)] bg-[var(--accent-soft)]/50 px-2.5 py-1.5 text-xs">
-                  <span className="truncate font-medium text-[var(--fg-primary)]">
-                    已选 {selectedPaths.size} 项
-                  </span>
-                  <div className="flex shrink-0 items-center gap-1">
-                    <Button
-                      variant="ghost"
-                      size="xs"
-                      disabled={selectedPaths.size === 0}
-                      onClick={() => {
-                        const findNode = (
-                          list: readonly WorkspaceNode[],
-                          target: string
-                        ): WorkspaceNode | null => {
-                          for (const n of list) {
-                            if (n.relativePath === target) return n;
-                            if (n.children?.length) {
-                              const found = findNode(n.children, target);
-                              if (found) return found;
+              {batchMode && (() => {
+                const allSelected =
+                  allTreePaths.length > 0 && selectedPaths.size >= allTreePaths.length;
+                const someSelected = selectedPaths.size > 0 && !allSelected;
+                return (
+                  <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-hover)]/50 px-3 py-1.5 text-[length:var(--text-xs)]">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={allTreePaths.length === 0}
+                        title={allSelected ? '取消全选' : '全选 (Ctrl/Cmd+A)'}
+                        aria-label={allSelected ? '取消全选' : '全选'}
+                        onClick={() => {
+                          if (allSelected) {
+                            setSelectedPaths(new Set());
+                          } else {
+                            handleSelectAllPaths();
+                          }
+                        }}
+                        className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-hover)] active:bg-[var(--bg-active)] disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
+                      >
+                        <span
+                          className={`flex h-3.5 w-3.5 items-center justify-center rounded-[4px] border transition-colors ${
+                            allSelected || someSelected
+                              ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-fg)]'
+                              : 'border-[var(--border-strong)] bg-transparent'
+                          }`}
+                        >
+                          {allSelected ? (
+                            <Check className="h-2.5 w-2.5" strokeWidth={2.25} />
+                          ) : someSelected ? (
+                            <span className="h-[1.5px] w-2 rounded-full bg-current" />
+                          ) : null}
+                        </span>
+                      </button>
+                      <span className="truncate font-medium tabular-nums text-[var(--fg-secondary)]">
+                        已选 {selectedPaths.size} 项
+                      </span>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-0.5">
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <button
+                            type="button"
+                            disabled={selectedPaths.size === 0}
+                            title="移动到"
+                            aria-label="移动到"
+                            className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--sidebar-icon)] outline-none transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] active:bg-[var(--bg-active)] focus-visible:ring-1 focus-visible:ring-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
+                          >
+                            <FolderInput className="h-4 w-4" strokeWidth={1.75} />
+                          </button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent
+                          align="end"
+                          className="sedge-scroll max-h-64 w-48 overflow-y-auto"
+                        >
+                          <DropdownMenuItem
+                            onSelect={() =>
+                              handleBatchMovePaths(Array.from(selectedPaths), '')
                             }
-                          }
-                          return null;
-                        };
-                        const targets = Array.from(selectedPaths)
-                          .map((p) => findNode(tree, p))
-                          .filter((n): n is WorkspaceNode => Boolean(n));
-                        void (async () => {
-                          let count = 0;
-                          for (const node of targets) {
-                            await trashNode(node);
-                            count += 1;
-                          }
-                          setSelectedPaths(new Set());
+                          >
+                            <Folder className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" strokeWidth={1.75} />
+                            <span>根目录</span>
+                          </DropdownMenuItem>
+                          {batchTargetFolders.length > 0 && <DropdownMenuSeparator />}
+                          {batchTargetFolders.map((folder) => (
+                            <DropdownMenuItem
+                              key={folder.path}
+                              onSelect={() =>
+                                handleBatchMovePaths(Array.from(selectedPaths), folder.path)
+                              }
+                              style={{ paddingLeft: `${8 + folder.depth * 12}px` }}
+                            >
+                              <Folder className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" strokeWidth={1.75} />
+                              <span className="truncate">{folder.name}</span>
+                            </DropdownMenuItem>
+                          ))}
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                      <button
+                        type="button"
+                        disabled={selectedPaths.size === 0}
+                        title="删除"
+                        aria-label="删除"
+                        onClick={() => handleBatchTrashPaths(Array.from(selectedPaths))}
+                        className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--sidebar-icon)] outline-none transition-colors hover:bg-[var(--danger-soft)] hover:text-[var(--danger)] active:bg-[var(--bg-active)] focus-visible:ring-1 focus-visible:ring-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
+                      >
+                        <Trash2 className="h-4 w-4" strokeWidth={1.75} />
+                      </button>
+                      <button
+                        type="button"
+                        title="退出批量管理"
+                        aria-label="退出批量管理"
+                        onClick={() => {
                           setBatchMode(false);
-                          toast.success(`已批量删除 ${count} 项`);
-                        })().catch((e) => toast.error(String(e)));
-                      }}
-                      className="text-[var(--danger)] hover:bg-[var(--danger-soft)]"
-                    >
-                      删除
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="xs"
-                      onClick={() => {
-                        setBatchMode(false);
-                        setSelectedPaths(new Set());
-                      }}
-                    >
-                      完成
-                    </Button>
+                          setSelectedPaths(new Set());
+                        }}
+                        className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--sidebar-icon)] outline-none transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] active:bg-[var(--bg-active)] focus-visible:ring-1 focus-visible:ring-[var(--accent)] cursor-pointer"
+                      >
+                        <X className="h-4 w-4" strokeWidth={1.75} />
+                      </button>
+                    </div>
                   </div>
-                </div>
-              )}
+                );
+              })()}
 
               {!initialized ? (
                 <div className="p-4 text-xs text-[var(--fg-muted)]">正在加载知识库目录…</div>
@@ -1903,7 +2249,7 @@ export function App() {
                   documentIcons={documentIcons}
                   onImportIntoFolder={triggerImport}
                   renderIconPicker={({ selectedIcon, onSelect, onRemove }) => (
-                    <DatabaseEmojiPicker
+                    <EmojiPicker
                       selectedEmoji={selectedIcon}
                       onSelect={onSelect}
                       onRemove={onRemove}
@@ -1921,65 +2267,9 @@ export function App() {
                       return next;
                     });
                   }}
-                  onBatchMovePaths={(paths, targetFolderPath) => {
-                    void (async () => {
-                      let count = 0;
-                      for (const p of paths) {
-                        const parent = p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '';
-                        if (parent === targetFolderPath) continue;
-                        await moveNode(p, targetFolderPath);
-                        count += 1;
-                      }
-                      setSelectedPaths(new Set());
-                      setBatchMode(false);
-                      if (count > 0) {
-                        toast.success(
-                          `已移动 ${count} 项至「${targetFolderPath || '根目录'}」`
-                        );
-                      }
-                    })().catch((e) => toast.error(String(e)));
-                  }}
-                  onBatchTrashPaths={(paths) => {
-                    const findNode = (
-                      list: readonly WorkspaceNode[],
-                      target: string
-                    ): WorkspaceNode | null => {
-                      for (const n of list) {
-                        if (n.relativePath === target) return n;
-                        if (n.children?.length) {
-                          const found = findNode(n.children, target);
-                          if (found) return found;
-                        }
-                      }
-                      return null;
-                    };
-                    const targets = paths
-                      .map((p) => findNode(tree, p))
-                      .filter((n): n is WorkspaceNode => Boolean(n));
-                    void (async () => {
-                      let count = 0;
-                      for (const node of targets) {
-                        await trashNode(node);
-                        count += 1;
-                      }
-                      setSelectedPaths(new Set());
-                      setBatchMode(false);
-                      if (count > 0) {
-                        toast.success(`已批量删除 ${count} 项`);
-                      }
-                    })().catch((e) => toast.error(String(e)));
-                  }}
-                  onSelectAllPaths={() => {
-                    const all = new Set<string>();
-                    const collect = (list: readonly WorkspaceNode[]) => {
-                      for (const n of list) {
-                        all.add(n.relativePath);
-                        if (n.children?.length) collect(n.children);
-                      }
-                    };
-                    collect(tree);
-                    setSelectedPaths(all);
-                  }}
+                  onBatchMovePaths={handleBatchMovePaths}
+                  onBatchTrashPaths={handleBatchTrashPaths}
+                  onSelectAllPaths={handleSelectAllPaths}
                   onClearSelectedPaths={() => setSelectedPaths(new Set())}
                   onExitBatchMode={() => {
                     setBatchMode(false);
@@ -2124,7 +2414,7 @@ export function App() {
           >
             <div
               data-tauri-drag-region
-              className="relative z-30 flex h-10 shrink-0 items-center bg-transparent"
+              className="relative z-30 flex h-10 min-w-0 shrink-0 items-center bg-transparent"
             >
               {!sidebarOpen && (
                 <div
@@ -2156,7 +2446,7 @@ export function App() {
 
               <div
                 data-tauri-drag-region
-                className="flex h-full min-w-0 flex-1 items-end overflow-visible"
+                className="flex h-full min-w-0 flex-1 items-end overflow-x-clip overflow-y-visible"
               >
                 <WorkspaceTabBar
                   tabs={tabs}
@@ -2285,7 +2575,7 @@ export function App() {
                     if (skipBecauseOnlyInSplit) return null;
                     return (
                       <div
-                        key={tab.relativePath}
+                        key={tab.tabId ?? tab.relativePath}
                         className={
                           isActive
                             ? 'flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden'
@@ -2362,7 +2652,7 @@ export function App() {
                     }`}
                   >
                     <StageViewer
-                      key={`split::${splitTabPath}`}
+                      key={`split::${tabs.find((t) => t.relativePath === splitTabPath)?.tabId ?? splitTabPath}`}
                       relativePath={splitTabPath}
                       isSplitPane
                       isSplitActive={isViewingSplit}
@@ -2608,6 +2898,19 @@ export function App() {
           }}
         />
 
+        <ConfirmDialog
+          open={forceCloseConfirmOpen}
+          onOpenChange={setForceCloseConfirmOpen}
+          tone="danger"
+          title="未保存文档写入磁盘失败"
+          description={'仍有未保存的文档落盘失败，强行关闭可能导致最近编辑丢失。\n确定要放弃这些未保存修改并关闭窗口吗？'}
+          confirmLabel="放弃修改并关闭"
+          cancelLabel="返回继续处理"
+          onConfirm={() => {
+            forceCloseActionRef.current?.();
+          }}
+        />
+
         <Toaster
           position="bottom-right"
           theme={resolvedAppColorScheme}
@@ -2618,6 +2921,19 @@ export function App() {
             style: { fontFamily: 'var(--font-ui)' },
           }}
         />
+        <ConfirmDialog
+          open={forceCloseConfirmOpen}
+          onOpenChange={setForceCloseConfirmOpen}
+          tone="danger"
+          title="未保存文档写入磁盘失败"
+          description={'仍有未保存的文档落盘失败，强行关闭可能导致最近编辑丢失。\n确定要放弃这些未保存修改并关闭窗口吗？'}
+          confirmLabel="放弃修改并关闭"
+          cancelLabel="返回继续处理"
+          onConfirm={() => {
+            forceCloseActionRef.current?.();
+          }}
+        />
+
         <Toaster
           id="sedge-countdown"
           position="top-right"

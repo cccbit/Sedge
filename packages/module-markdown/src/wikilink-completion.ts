@@ -4,7 +4,7 @@ import type { LinkSuggestionItem } from '@sedge/shared-types';
 
 const KIND_BADGE: Record<LinkSuggestionItem['contentKind'], string> = {
   markdown: 'Markdown',
-  document: '富文本',
+  document: 'Sedge文档',
   database: '数据库',
   canvas: '画板',
   mindmap: '导图',

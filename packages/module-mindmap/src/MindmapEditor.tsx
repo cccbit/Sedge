@@ -32,6 +32,14 @@ import {
   Workflow,
   X,
 } from 'lucide-react';
+import {
+  Button,
+  Dialog,
+  DialogContent,
+  SegmentedControl,
+  Select,
+  Textarea,
+} from '@sedge/ui';
 import { MindmapHistoryStack } from './history';
 import {
   markdownOutlineToMindmap,
@@ -348,6 +356,45 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
     },
     [onChange]
   );
+
+  // 打开或加载思维导图文件时，将文件内保存的 icon 同步至侧边栏与标签页
+  useEffect(() => {
+    if (!relativePath || typeof window === 'undefined') return;
+    window.dispatchEvent(
+      new CustomEvent('sedge:doc-icon-changed', {
+        detail: { relativePath, icon: doc.icon ?? '', source: 'editor' },
+      })
+    );
+  }, [relativePath, doc.icon]);
+
+  // 监听来自左侧栏的图标修改，实时写入当前打开的 .mindmap.json
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onSidebarIconChanged = (e: Event) => {
+      const detail = (
+        e as CustomEvent<{ relativePath?: string; icon?: string; source?: string }>
+      ).detail;
+      if (detail?.source !== 'sidebar') return;
+      if (!detail.relativePath || detail.relativePath !== relativePath) return;
+      if (readOnlyReason) return;
+      const nextIcon = detail.icon?.trim() || undefined;
+      const prev = docRef.current;
+      if ((prev.icon || undefined) === nextIcon) return;
+      const next: MindmapDocumentV1 = { ...prev };
+      if (nextIcon) {
+        next.icon = nextIcon;
+      } else {
+        delete next.icon;
+      }
+      docRef.current = next;
+      setDoc(next);
+      emitChange(next);
+    };
+    window.addEventListener('sedge:doc-icon-changed', onSidebarIconChanged);
+    return () => {
+      window.removeEventListener('sedge:doc-icon-changed', onSidebarIconChanged);
+    };
+  }, [relativePath, readOnlyReason, emitChange]);
 
   const applyMutation = useCallback(
     (mutator: (prev: MindmapDocumentV1) => MindmapDocumentV1) => {
@@ -811,7 +858,7 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
               onClick={() => handleDeleteNode(selectedId)}
               title="删除选中分支 (Delete)"
               aria-label="删除选中分支"
-              className="shrink-0 rounded-lg p-1.5 text-red-500 hover:bg-red-500/10"
+              className="shrink-0 rounded-lg p-1.5 text-[var(--danger)] hover:bg-[var(--danger-soft)]"
             >
               <Trash2 className="h-3.5 w-3.5" />
             </button>
@@ -841,8 +888,8 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
       </div>
 
       {readOnlyReason && (
-        <div className="flex items-center justify-center gap-2 border-b border-amber-500/30 bg-amber-500/10 px-4 py-1.5 text-xs text-[var(--fg-primary)]">
-          <Lock className="h-3.5 w-3.5 text-amber-500" />
+        <div className="flex items-center justify-center gap-2 border-b border-[var(--warning-border)] bg-[var(--warning-soft)] px-4 py-1.5 text-[length:var(--text-xs)] text-[var(--fg-primary)]">
+          <Lock className="h-3.5 w-3.5 text-[var(--warning)]" />
           <span>{readOnlyReason}</span>
         </div>
       )}
@@ -946,25 +993,28 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
               onBlur={flushPendingNote}
               className="selectable-text mt-1 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-app)] p-2 text-xs text-[var(--fg-primary)] outline-none focus:border-[var(--accent)]"
             />
-            <label className="mt-2.5 block text-[11px] font-medium text-[var(--fg-muted)]">
+            <label className="mt-2.5 block text-[length:var(--text-2xs)] font-medium text-[var(--fg-muted)]">
               关联工作空间文档
             </label>
-            <select
+            <Select
+              size="sm"
+              className="mt-1 w-full"
+              ariaLabel="关联工作空间文档"
               value={selectedNode.docLink ?? ''}
-              onChange={(e) =>
+              onChange={(val) =>
                 applyMutation((prev) =>
-                  updateNode(prev, selectedNode.id, { docLink: e.target.value || undefined })
+                  updateNode(prev, selectedNode.id, { docLink: val || undefined })
                 )
               }
-              className="mt-1 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-app)] px-2 py-1.5 text-xs text-[var(--fg-primary)] outline-none focus:border-[var(--accent)]"
-            >
-              <option value="">无关联文档</option>
-              {linkSuggestions.map((s) => (
-                <option key={s.relativePath} value={s.relativePath}>
-                  {s.title} ({s.relativePath})
-                </option>
-              ))}
-            </select>
+              options={[
+                { value: '', label: '无关联文档' },
+                ...linkSuggestions.map((s) => ({
+                  value: s.relativePath,
+                  label: s.title,
+                  description: s.relativePath,
+                })),
+              ]}
+            />
           </div>
         )}
 
@@ -983,69 +1033,44 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
         </div>
       </div>
 
-      {/* OPML 2.0 / Markdown 大纲导入导出弹窗 */}
-      {ioModal.open && (
-        <div
-          tabIndex={-1}
-          onKeyDown={(e) => {
-            if (e.key === 'Escape') {
-              e.stopPropagation();
-              setIoModal((s) => ({ ...s, open: false }));
-            }
-          }}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+      {/* OPML 2.0 / Markdown 大纲导入导出弹窗（统一复用 @sedge/ui Dialog） */}
+      <Dialog
+        open={ioModal.open}
+        onOpenChange={(next) => {
+          if (!next) setConfirmOverwrite(false);
+          setIoModal((s) => ({ ...s, open: next }));
+        }}
+      >
+        <DialogContent
+          title={
+            ioModal.mode === 'import'
+              ? '导入 Markdown 大纲或 OPML 2.0'
+              : '导出思维导图（OPML 2.0 / Markdown 大纲）'
+          }
+          description="OPML 与 Markdown 大纲保留层级文本与备注，跨分支关联虚线与局部配色将被忽略。"
+          className="max-w-2xl"
         >
-          <div className="flex w-full max-w-2xl flex-col rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-5 shadow-2xl">
-            <div className="mb-3 flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <FileText className="h-4 w-4 text-[var(--accent)]" />
-                <h3 className="text-sm font-semibold text-[var(--fg-primary)]">
-                  {ioModal.mode === 'import'
-                    ? '导入 Markdown 大纲或 OPML 2.0'
-                    : '导出思维导图（OPML 2.0 / Markdown 大纲）'}
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setIoModal((s) => ({ ...s, open: false }))}
-                className="rounded-lg p-1 text-[var(--fg-muted)] hover:bg-[var(--bg-muted)]"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
+          <div className="space-y-3">
             {ioModal.mode !== 'import' && (
-              <div className="mb-2 flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() =>
-                    setIoModal({ open: true, mode: 'export-opml', text: mindmapToOpml(doc) })
-                  }
-                  className={`rounded-lg px-2.5 py-1 text-xs ${
-                    ioModal.mode === 'export-opml'
-                      ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
-                      : 'bg-[var(--bg-muted)] text-[var(--fg-secondary)]'
-                  }`}
-                >
-                  OPML 2.0 (.opml)
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
+              <div>
+                <SegmentedControl
+                  size="sm"
+                  value={ioModal.mode}
+                  onChange={(mode) =>
                     setIoModal({
                       open: true,
-                      mode: 'export-md',
-                      text: mindmapToMarkdownOutline(doc),
+                      mode,
+                      text:
+                        mode === 'export-opml'
+                          ? mindmapToOpml(doc)
+                          : mindmapToMarkdownOutline(doc),
                     })
                   }
-                  className={`rounded-lg px-2.5 py-1 text-xs ${
-                    ioModal.mode === 'export-md'
-                      ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
-                      : 'bg-[var(--bg-muted)] text-[var(--fg-secondary)]'
-                  }`}
-                >
-                  Markdown 大纲 (.md)
-                </button>
+                  options={[
+                    { value: 'export-opml', label: 'OPML 2.0 (.opml)' },
+                    { value: 'export-md', label: 'Markdown 大纲 (.md)' },
+                  ]}
+                />
               </div>
             )}
 
@@ -1066,21 +1091,21 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
             />
 
             {ioModal.mode === 'import' && (
-              <div className="mb-2 flex items-center justify-between gap-2">
-                <span className="text-xs text-[var(--fg-muted)]">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[length:var(--text-xs)] text-[var(--fg-muted)]">
                   可粘贴大纲文本，或选择本地 .opml / .md 文件导入
                 </span>
-                <button
-                  type="button"
+                <Button
+                  variant="secondary"
+                  size="xs"
                   onClick={() => ioFileInputRef.current?.click()}
-                  className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-app)] px-2.5 py-1 text-xs text-[var(--fg-secondary)] hover:bg-[var(--bg-muted)]"
                 >
                   选择本地文件…
-                </button>
+                </Button>
               </div>
             )}
 
-            <textarea
+            <Textarea
               rows={12}
               value={ioModal.text}
               readOnly={ioModal.mode !== 'import'}
@@ -1089,79 +1114,74 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
                 setConfirmOverwrite(false);
                 setIoModal((s) => ({ ...s, text: e.target.value }));
               }}
-              className="sedge-scroll selectable-text w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-app)] p-3 font-[var(--font-mono)] text-xs text-[var(--fg-primary)] outline-none focus:border-[var(--accent)]"
+              className="sedge-scroll selectable-text bg-[var(--bg-app)] font-[var(--font-mono)] text-[length:var(--text-xs)]"
             />
 
-            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--fg-muted)]">
-              <span>提示：OPML 与 Markdown 大纲保留层级文本与备注，跨分支关联虚线与局部配色将被忽略。</span>
-              <div className="flex items-center gap-2">
-                {ioModal.mode === 'import' ? (
-                  confirmOverwrite ? (
-                    <>
-                      <span className="text-[var(--danger)]">将覆盖当前整张导图？</span>
-                      <button
-                        type="button"
-                        onClick={() => handleImportSubmit('replace')}
-                        className="rounded-lg bg-[var(--danger)] px-3 py-1.5 font-medium text-white hover:opacity-90"
-                      >
-                        确认覆盖
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setConfirmOverwrite(false)}
-                        className="rounded-lg border border-[var(--border-subtle)] px-2.5 py-1.5 text-[var(--fg-secondary)] hover:bg-[var(--bg-muted)]"
-                      >
-                        取消
-                      </button>
-                    </>
-                  ) : (
-                    <>
-                      <button
-                        type="button"
-                        disabled={!ioModal.text.trim()}
-                        onClick={() => handleImportSubmit('append')}
-                        className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-app)] px-3 py-1.5 font-medium text-[var(--fg-primary)] hover:bg-[var(--bg-muted)] disabled:opacity-40"
-                      >
-                        作为新分支追加
-                      </button>
-                      <button
-                        type="button"
-                        disabled={!ioModal.text.trim()}
-                        onClick={() => setConfirmOverwrite(true)}
-                        className="rounded-lg bg-[var(--accent)] px-3.5 py-1.5 font-medium text-[var(--accent-fg)] hover:opacity-90 disabled:opacity-40"
-                      >
-                        导入覆盖…
-                      </button>
-                    </>
-                  )
+            <div className="flex items-center justify-end gap-2 pt-1">
+              {ioModal.mode === 'import' ? (
+                confirmOverwrite ? (
+                  <>
+                    <span className="text-[length:var(--text-xs)] text-[var(--danger)]">
+                      将覆盖当前整张导图？
+                    </span>
+                    <Button
+                      variant="danger"
+                      size="sm"
+                      onClick={() => handleImportSubmit('replace')}
+                    >
+                      确认覆盖
+                    </Button>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => setConfirmOverwrite(false)}
+                    >
+                      取消
+                    </Button>
+                  </>
                 ) : (
                   <>
-                    <button
-                      type="button"
-                      onClick={handleDownloadIoExport}
-                      className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-app)] px-3 py-1.5 font-medium text-[var(--fg-primary)] hover:bg-[var(--bg-muted)]"
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      disabled={!ioModal.text.trim()}
+                      onClick={() => handleImportSubmit('append')}
                     >
-                      下载文件
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        void navigator.clipboard?.writeText(ioModal.text).then(() => {
-                          setCopiedIo(true);
-                          window.setTimeout(() => setCopiedIo(false), 2000);
-                        });
-                      }}
-                      className="rounded-lg bg-[var(--accent)] px-3.5 py-1.5 font-medium text-[var(--accent-fg)] hover:opacity-90"
+                      作为新分支追加
+                    </Button>
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      disabled={!ioModal.text.trim()}
+                      onClick={() => setConfirmOverwrite(true)}
                     >
-                      {copiedIo ? '已复制' : '复制全部内容'}
-                    </button>
+                      导入覆盖…
+                    </Button>
                   </>
-                )}
-              </div>
+                )
+              ) : (
+                <>
+                  <Button variant="secondary" size="sm" onClick={handleDownloadIoExport}>
+                    下载文件
+                  </Button>
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    onClick={() => {
+                      void navigator.clipboard?.writeText(ioModal.text).then(() => {
+                        setCopiedIo(true);
+                        window.setTimeout(() => setCopiedIo(false), 2000);
+                      });
+                    }}
+                  >
+                    {copiedIo ? '已复制' : '复制全部内容'}
+                  </Button>
+                </>
+              )}
             </div>
           </div>
-        </div>
-      )}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 };

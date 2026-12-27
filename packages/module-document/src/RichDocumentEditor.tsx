@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Extension, type JSONContent } from '@tiptap/core';
+import { createPortal } from 'react-dom';
+import { Extension, type Editor, type JSONContent } from '@tiptap/core';
 import { Plugin, PluginKey, TextSelection } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import { EditorContent, useEditor } from '@tiptap/react';
@@ -88,6 +89,14 @@ import {
   X,
 } from 'lucide-react';
 import {
+  EditorFindReplaceBar,
+  EditorUploadBanner,
+  fileToBase64,
+  formatRelativeDocTimestamp as formatDocTimestamp,
+  navigateSlashMenuIndex,
+  validateUploadFiles,
+} from '@sedge/editor-shared';
+import {
   AUTO_UNTITLED_CHANGED_EVENT,
   computeAssetRelativePath,
   formatAutoUntitledDisplayName,
@@ -108,6 +117,7 @@ import {
   CountdownNode,
   DatabaseEmbedNode,
   DetailsBlockNode,
+  DisplayMathBlockNode,
   DocRefNode,
   DocumentEmbedNode,
   EmbedKindIcon,
@@ -123,6 +133,16 @@ import {
   createColumnsContent,
   type EmbeddedDocumentRenderParams,
 } from './extensions/custom-nodes';
+import {
+  FrontmatterBlockNode,
+  RawMarkdownBlockNode,
+  RawMarkdownInlineNode,
+} from './extensions/markdown-passthrough-nodes';
+import {
+  RICH_DOC_CAPABILITIES,
+  createCapabilitiesGuardExtension,
+  type DocumentCapabilities,
+} from './capabilities';
 import { HtmlPreviewNode, MAX_HTML_PREVIEW_FILE_BYTES } from './extensions/html-preview-node';
 import { DateReminderNode, getTomorrowIsoDate } from './extensions/date-reminder-node';
 import { DocEmojiView, EmojiPickerPopover } from './EmojiPickerPopover';
@@ -135,6 +155,7 @@ import {
   normalizeLinkHref,
   openExternalUrl,
 } from './LinkHoverToolbar';
+import { DocumentPropertiesPanel } from './DocumentPropertiesPanel';
 import {
   parseAndMigrateRichDocument,
   serializeRichDocument,
@@ -251,6 +272,8 @@ export interface RichDocumentEditorProps {
   readonly titleStyleOverride?: 'standard' | 'small' | 'hidden';
   /** 外部请求打开页内查找/替换栏 */
   readonly findReplaceRequest?: { mode: 'find' | 'replace'; token: number } | null;
+  /** 可选将页内查找替换浮层 Portal 到宿主容器（供 Markdown 预览模式钉在视口右上角） */
+  readonly findBarContainerRef?: React.RefObject<HTMLElement | null>;
   /** 外部请求执行全文格式化操作 */
   readonly formatActionRequest?: {
     type: 'first-line-indent' | 'capitalize-first-letter';
@@ -275,6 +298,22 @@ export interface RichDocumentEditorProps {
   }) => React.ReactNode;
   /** 点击文档内「创建副本」按钮时的回调 */
   readonly onDuplicateDocument?: () => void;
+  /** 文档能力约束策略（默认 RICH_DOC_CAPABILITIES；Markdown 预览态传入 MARKDOWN_CAPABILITIES） */
+  readonly capabilities?: DocumentCapabilities;
+  /** Markdown 模式下透传块触发切回源码模式的回调 */
+  readonly onSwitchToSource?: () => void;
+  /** 无页头/无独立滚动容器模式（供 MarkdownEditor 复用同一套富文档编辑内核时嵌入使用） */
+  readonly headless?: boolean;
+  /** 可选直接传入初始 ProseMirror JSON 文档（跳过 .doc.json 解析） */
+  readonly initialDocJson?: JSONContent;
+  /** 可选直接监听 ProseMirror JSON 变更（用于 Markdown 无损序列化管线） */
+  readonly onDocJsonChange?: (doc: JSONContent) => void;
+  /** 暴露底层 TipTap Editor 实例供宿主会话协调光标、选区与同步 */
+  readonly onEditorReady?: (editor: Editor | null) => void;
+  /** 可选覆盖 Mod+Z 撤销（供 Markdown 双模式统一历史栈接管） */
+  readonly onUndoOverride?: () => boolean;
+  /** 可选覆盖 Mod+Shift+Z / Mod+Y 重做（供 Markdown 双模式统一历史栈接管） */
+  readonly onRedoOverride?: () => boolean;
 }
 
 interface SlashCommandItem {
@@ -356,19 +395,6 @@ interface HoveredBlockState {
   readonly pos: number;
   readonly top: number;
   readonly left: number;
-}
-
-async function fileToBase64(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const raw = String(reader.result ?? '');
-      const idx = raw.indexOf(',');
-      resolve(idx >= 0 ? raw.slice(idx + 1) : raw);
-    };
-    reader.onerror = () => reject(reader.error);
-    reader.readAsDataURL(file);
-  });
 }
 
 /** 将旧文档中合并在一起的顶层多条待办列表规范化为逐条独立的待办块 */
@@ -483,24 +509,6 @@ interface RichContextMenuState {
 type RichSubmenuKey = 'insert' | 'convert' | 'align' | 'table' | null;
 
 type DocPageWidthOverride = 'inherit' | 'standard' | 'wide' | 'full';
-
-function formatDocTimestamp(raw?: string | number): string {
-  if (raw === undefined || raw === null || raw === '') return '—';
-  const normalized =
-    typeof raw === 'string' && /^\d+$/.test(raw.trim()) ? Number(raw.trim()) : raw;
-  const d = new Date(normalized);
-  if (Number.isNaN(d.getTime())) return '—';
-  const now = new Date();
-  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  const startOfTarget = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
-  const diffDays = Math.round((startOfToday - startOfTarget) / 86400000);
-  if (diffDays === 0) return '今天';
-  if (diffDays === 1) return '昨天';
-  if (d.getFullYear() === now.getFullYear()) {
-    return `${d.getMonth() + 1}月${d.getDate()}日`;
-  }
-  return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`;
-}
 
 /** 轻量块级对齐扩展（支持段落与标题左/中/右对齐，无需额外依赖） */
 interface FindHighlightMeta {
@@ -667,6 +675,29 @@ const BlockTextAlign = Extension.create({
 
     return {
       Backspace: () => outdentCurrentBlock(true),
+      Tab: () => {
+        if (
+          this.editor.isActive('listItem') ||
+          this.editor.isActive('taskItem') ||
+          this.editor.isActive('table') ||
+          this.editor.isActive('codeBlock')
+        ) {
+          return false;
+        }
+        const { selection } = this.editor.state;
+        const { $from } = selection;
+        const nodeTypeName = $from.parent.type.name;
+        if (nodeTypeName === 'paragraph' || nodeTypeName === 'heading') {
+          const currentIndent = Number($from.parent.attrs.indent ?? 0) || 0;
+          if (currentIndent < 8) {
+            return this.editor.commands.updateAttributes(nodeTypeName, {
+              indent: currentIndent + 1,
+            });
+          }
+          return true;
+        }
+        return true;
+      },
       'Shift-Tab': () => {
         if (this.editor.isActive('listItem') || this.editor.isActive('taskItem') || this.editor.isActive('table')) {
           return false;
@@ -714,6 +745,7 @@ export function RichDocumentEditor({
   pageWidthOverride,
   titleStyleOverride,
   findReplaceRequest,
+  findBarContainerRef,
   formatActionRequest,
   onFormatActionResult,
   insertMediaRequest,
@@ -721,9 +753,27 @@ export function RichDocumentEditor({
   renderEmbeddedDocument,
   renderEmbeddedDatabase,
   onDuplicateDocument,
+  capabilities = RICH_DOC_CAPABILITIES,
+  onSwitchToSource,
+  headless = false,
+  initialDocJson,
+  onDocJsonChange,
+  onEditorReady,
+  onUndoOverride,
+  onRedoOverride,
 }: RichDocumentEditorProps) {
   const onDuplicateDocumentRef = useRef(onDuplicateDocument);
   onDuplicateDocumentRef.current = onDuplicateDocument;
+  const onSwitchToSourceRef = useRef(onSwitchToSource);
+  onSwitchToSourceRef.current = onSwitchToSource;
+  const onDocJsonChangeRef = useRef(onDocJsonChange);
+  onDocJsonChangeRef.current = onDocJsonChange;
+  const onEditorReadyRef = useRef(onEditorReady);
+  onEditorReadyRef.current = onEditorReady;
+  const onUndoOverrideRef = useRef(onUndoOverride);
+  onUndoOverrideRef.current = onUndoOverride;
+  const onRedoOverrideRef = useRef(onRedoOverride);
+  onRedoOverrideRef.current = onRedoOverride;
   const title = useMemo(
     () => documentTitle ?? stripContentExtension(relativePath.split('/').pop() ?? relativePath),
     [documentTitle, relativePath]
@@ -738,7 +788,10 @@ export function RichDocumentEditor({
   const [titleDraft, setTitleDraft] = useState(() =>
     isAutoUntitledPath(relativePath) ? '' : formatAutoUntitledDisplayName(title, relativePath)
   );
+  const lastCommittedTitleRef = useRef<string | null>(null);
+  const pendingBodyFocusRef = useRef(false);
   useEffect(() => {
+    lastCommittedTitleRef.current = null;
     setTitleDraft(
       isAutoUntitledPath(relativePath) ? '' : formatAutoUntitledDisplayName(title, relativePath)
     );
@@ -746,7 +799,10 @@ export function RichDocumentEditor({
 
   const commitTitleRename = () => {
     const trimmed = titleDraft.trim();
-    if (trimmed && (trimmed !== title || isAutoUntitledPath(relativePath))) {
+    if (!trimmed) return;
+    if (lastCommittedTitleRef.current === trimmed) return;
+    if (trimmed !== title || isAutoUntitledPath(relativePath)) {
+      lastCommittedTitleRef.current = trimmed;
       onRenameTitle?.(trimmed);
     }
   };
@@ -1377,23 +1433,8 @@ export function RichDocumentEditor({
   ) => {
     const ed = editorRef.current;
     if (!ed || ed.isDestroyed || readOnlyRef.current) return;
-    const MAX_UPLOAD_BYTES = 200 * 1024 * 1024;
-    const rejected: string[] = [];
-    const validFiles: File[] = [];
-    for (const file of files) {
-      if (file.size <= 0) {
-        rejected.push(`「${file.name || '未命名文件'}」为空文件（0 字节）`);
-      } else if (file.size > MAX_UPLOAD_BYTES) {
-        rejected.push(`「${file.name || '未命名文件'}」超过 200MB 上限`);
-      } else {
-        validFiles.push(file);
-      }
-    }
-    if (rejected.length > 0) {
-      setUploadError(rejected.join('；'));
-    } else {
-      setUploadError(null);
-    }
+    const { validFiles, errorMessage } = validateUploadFiles(files);
+    setUploadError(errorMessage);
     if (validFiles.length === 0) return;
 
     const originPath = callbacksRef.current.relativePath;
@@ -1445,11 +1486,15 @@ export function RichDocumentEditor({
   const editor = useEditor(
     {
       editable: !effectiveReadOnly,
-      content: normalizeStandaloneTaskListsDoc(parsedInitial.payload.doc),
+      content:
+        initialDocJson ??
+        (capabilities.kind === 'markdown'
+          ? parsedInitial.payload.doc
+          : normalizeStandaloneTaskListsDoc(parsedInitial.payload.doc)),
       extensions: [
         StarterKit.configure({
           codeBlock: false,
-          heading: { levels: [1, 2, 3, 4, 5] },
+          heading: { levels: [1, 2, 3, 4, 5, 6] },
           history: { depth: 120, newGroupDelay: 350 },
         }),
         Placeholder.configure({
@@ -1484,8 +1529,16 @@ export function RichDocumentEditor({
         TextStyle,
         Color,
         Highlight.configure({ multicolor: true }),
-        Link.configure({ openOnClick: false, autolink: true }),
-        StandaloneTaskList,
+        Link.extend({
+          addAttributes() {
+            return {
+              ...this.parent?.(),
+              refId: { default: null },
+              refType: { default: null },
+            };
+          },
+        }).configure({ openOnClick: false, autolink: true }),
+        capabilities.kind === 'markdown' ? TaskList : StandaloneTaskList,
         TaskItem.configure({ nested: true }),
         Table.configure({ resizable: true }),
         TableRow,
@@ -1496,6 +1549,16 @@ export function RichDocumentEditor({
         HighlightBlockNode,
         DetailsBlockNode,
         MathBlockNode,
+        DisplayMathBlockNode,
+        FrontmatterBlockNode.configure({
+          onSwitchToSource: () => onSwitchToSourceRef.current?.(),
+          hiddenInPreview: headless && capabilities.kind === 'markdown',
+        }),
+        RawMarkdownBlockNode.configure({
+          onSwitchToSource: () => onSwitchToSourceRef.current?.(),
+        }),
+        RawMarkdownInlineNode,
+        createCapabilitiesGuardExtension(capabilities),
         DateReminderNode,
         CountdownNode,
         HtmlPreviewNode.configure({
@@ -1558,6 +1621,22 @@ export function RichDocumentEditor({
         FindHighlightExtension,
       ],
       editorProps: {
+        handleKeyDown(_view, event) {
+          const isMod = event.metaKey || event.ctrlKey;
+          if (!isMod || event.altKey) return false;
+          const key = event.key.toLowerCase();
+          if (key === 'z' && !event.shiftKey && onUndoOverrideRef.current) {
+            event.preventDefault();
+            onUndoOverrideRef.current();
+            return true;
+          }
+          if (((key === 'z' && event.shiftKey) || key === 'y') && onRedoOverrideRef.current) {
+            event.preventDefault();
+            onRedoOverrideRef.current();
+            return true;
+          }
+          return false;
+        },
         transformPastedHTML(html) {
           return normalizePastedHtml(html);
         },
@@ -1693,6 +1772,10 @@ export function RichDocumentEditor({
           serializeTimerRef.current = null;
           if (!pendingSerializeRef.current || ed.isDestroyed || readOnlyRef.current) return;
           pendingSerializeRef.current = false;
+          if (onDocJsonChangeRef.current) {
+            onDocJsonChangeRef.current(ed.getJSON());
+            return;
+          }
           const now = new Date().toISOString();
           setDocUpdatedAt(now);
           const json = serializeRichDocument(ed.getJSON(), {
@@ -1707,17 +1790,42 @@ export function RichDocumentEditor({
           callbacksRef.current.onChange(json);
         };
         flushSerializeRef.current = runSerialize;
-        serializeTimerRef.current = window.setTimeout(runSerialize, 350);
+        serializeTimerRef.current = window.setTimeout(runSerialize, onDocJsonChangeRef.current ? 180 : 350);
       },
     },
     [relativePath, contentRevision]
   );
   editorRef.current = editor;
 
+  useEffect(() => {
+    onEditorReadyRef.current?.(editor ?? null);
+    return () => {
+      onEditorReadyRef.current?.(null);
+    };
+  }, [editor]);
+
   // 处理外部切换、页面锁定或高版本只读锁（第二个参数 false 防止挂载/切只读时假触发 onUpdate）
   useEffect(() => {
     if (!editor) return;
     editor.setEditable(!effectiveReadOnly, false);
+  }, [editor, effectiveReadOnly]);
+
+  // 标题重命名导致编辑器实例重建时，自动保持正文编辑焦点不丢失
+  useEffect(() => {
+    if (!editor) return;
+    if (pendingBodyFocusRef.current && !effectiveReadOnly) {
+      pendingBodyFocusRef.current = false;
+      requestAnimationFrame(() => {
+        if (!editor.isDestroyed) {
+          editor.commands.focus('start');
+        }
+      });
+    }
+    return () => {
+      if (editor.isFocused) {
+        pendingBodyFocusRef.current = true;
+      }
+    };
   }, [editor, effectiveReadOnly]);
 
   // 外部触发打开查找/替换栏
@@ -2097,7 +2205,7 @@ export function RichDocumentEditor({
 
   // 响应外部异步加载 rawContent（例如首次切入文档时首帧为空随后异步读取完成），避免未递增 revision 时内容空白
   useEffect(() => {
-    if (!editor || editor.isDestroyed) return;
+    if (!editor || editor.isDestroyed || initialDocJson !== undefined) return;
     if (rawContent === lastSerializedRef.current) return;
     const nextParsed = parseAndMigrateRichDocument(rawContent, title);
     lastSerializedRef.current = rawContent;
@@ -2709,8 +2817,8 @@ export function RichDocumentEditor({
       {
         id: 'math',
         group: 'common',
-        title: '公式',
-        keywords: ['math', 'formula', 'fx', 'latex', 'katex', '公式', '数学公式'],
+        title: '行内公式',
+        keywords: ['math', 'formula', 'fx', 'latex', 'katex', 'inline', '公式', '行内公式', '数学公式'],
         icon: FormulaFxIcon,
         run: () => {
           clearTrigger();
@@ -2718,6 +2826,21 @@ export function RichDocumentEditor({
             .chain()
             .focus()
             .insertContent({ type: 'mathBlock', attrs: { latex: '' } })
+            .run();
+        },
+      },
+      {
+        id: 'displayMath',
+        group: 'common',
+        title: '块级公式',
+        keywords: ['math', 'display', 'block', 'formula', 'latex', 'katex', '块级公式', '公式块'],
+        icon: FormulaFxIcon,
+        run: () => {
+          clearTrigger();
+          editor
+            .chain()
+            .focus()
+            .insertContent({ type: 'displayMathBlock', attrs: { latex: '' } })
             .run();
         },
       },
@@ -2815,16 +2938,21 @@ export function RichDocumentEditor({
     ];
   }, [editor, triggerPopup]);
 
+  const allowedSlashCommands = useMemo(() => {
+    if (!capabilities.allowedSlashIds) return slashCommands;
+    return slashCommands.filter((cmd) => capabilities.allowedSlashIds!.has(cmd.id));
+  }, [slashCommands, capabilities]);
+
   const filteredSlashItems = useMemo(() => {
     if (!triggerPopup || triggerPopup.kind !== 'slash') return [];
     const q = triggerPopup.query;
-    if (!q) return slashCommands;
-    return slashCommands.filter(
+    if (!q) return allowedSlashCommands;
+    return allowedSlashCommands.filter(
       (cmd) =>
         cmd.title.toLowerCase().includes(q) ||
         cmd.keywords.some((k) => k.includes(q))
     );
-  }, [slashCommands, triggerPopup]);
+  }, [allowedSlashCommands, triggerPopup]);
 
   const filteredWikiItems = useMemo(() => {
     if (!triggerPopup || triggerPopup.kind !== 'wikilink') return [];
@@ -2861,67 +2989,6 @@ export function RichDocumentEditor({
       .run();
     setTriggerPopup(null);
   };
-
-const SLASH_GRID_COLS = 6;
-
-/**
- * `/` 快速插入面板二维方向导航：
- * - 上半区「基础」为 4 列图标网格，支持上下按行跳转、左右在行内循环切换
- * - 下半区「常用」为单列列表，上下逐项切换，并在边界与网格首尾自然衔接
- */
-function navigateSlashMenuIndex(
-  currentIndex: number,
-  key: 'ArrowUp' | 'ArrowDown' | 'ArrowLeft' | 'ArrowRight',
-  basicCount: number,
-  commonCount: number,
-  cols = SLASH_GRID_COLS
-): number {
-  const total = basicCount + commonCount;
-  if (total <= 0) return 0;
-  const idx = ((currentIndex % total) + total) % total;
-  const basicRows = basicCount > 0 ? Math.ceil(basicCount / cols) : 0;
-
-  if (key === 'ArrowRight') {
-    if (idx < basicCount) {
-      const rowStart = Math.floor(idx / cols) * cols;
-      const rowEnd = Math.min(rowStart + cols - 1, basicCount - 1);
-      return idx < rowEnd ? idx + 1 : rowStart;
-    }
-    return idx;
-  }
-
-  if (key === 'ArrowLeft') {
-    if (idx < basicCount) {
-      const rowStart = Math.floor(idx / cols) * cols;
-      const rowEnd = Math.min(rowStart + cols - 1, basicCount - 1);
-      return idx > rowStart ? idx - 1 : rowEnd;
-    }
-    return idx;
-  }
-
-  if (key === 'ArrowDown') {
-    if (idx < basicCount) {
-      const row = Math.floor(idx / cols);
-      if (idx + cols < basicCount) return idx + cols;
-      if (row + 1 < basicRows) return basicCount - 1;
-      if (commonCount > 0) return basicCount;
-      const col = idx % cols;
-      return col < basicCount ? col : 0;
-    }
-    return idx + 1 < total ? idx + 1 : basicCount > 0 ? 0 : basicCount;
-  }
-
-  // ArrowUp
-  if (idx < basicCount) {
-    if (idx - cols >= 0) return idx - cols;
-    if (commonCount > 0) return total - 1;
-    const col = idx % cols;
-    const target = (basicRows - 1) * cols + col;
-    return target < basicCount ? target : basicCount - 1;
-  }
-  if (idx > basicCount) return idx - 1;
-  return basicCount > 0 ? (basicRows - 1) * cols : total - 1;
-}
 
   // 处理浮层键盘上下左右/回车/Esc导航
   useEffect(() => {
@@ -3073,7 +3140,12 @@ function navigateSlashMenuIndex(
       case 'detailsBlock':
         return { id: 'detailsBlock', badge: <ToggleListIcon className={iconCls} strokeWidth={2} />, label: '折叠列表' };
       case 'mathBlock':
+      case 'displayMathBlock':
         return { id: 'mathBlock', badge: <FormulaFxIcon className={iconCls} strokeWidth={2} />, label: '公式' };
+      case 'frontmatterBlock':
+        return { id: 'frontmatterBlock', badge: 'Y', label: 'YAML 元信息' };
+      case 'rawMarkdownBlock':
+        return { id: 'rawMarkdownBlock', badge: '<>', label: '扩展块' };
       case 'actionButton':
         return { id: 'actionButton', badge: <MousePointerClick className={iconCls} strokeWidth={2} />, label: '按钮' };
       case 'countdownBlock':
@@ -3503,7 +3575,17 @@ function navigateSlashMenuIndex(
   const handleEditorContextMenu = (e: React.MouseEvent<HTMLDivElement>) => {
     if (!editor || editor.isDestroyed) return;
     e.preventDefault();
+    e.stopPropagation();
     const targetEl = e.target as HTMLElement | null;
+    // 在左侧块操作手柄或已展开的块操作面板内右键时，不叠加弹出编辑器右键菜单
+    if (targetEl?.closest('[data-block-menu-root="true"]')) {
+      e.stopPropagation();
+      return;
+    }
+    // 打开右键菜单前先关闭左侧块操作面板与斜杠弹层，避免两个面板重叠
+    setBlockMenuOpen(false);
+    setBlockSubmenu(null);
+    setTriggerPopup(null);
     const clickedCell = targetEl?.closest('td, th');
     const sel = editor.state.selection as typeof editor.state.selection & {
       $anchorCell?: { pos: number };
@@ -4250,6 +4332,9 @@ function navigateSlashMenuIndex(
         window.removeEventListener('mousedown', preventMouseDownSelection, true);
         if (openMenuOnClick) {
           focusTopLevelBlock(blockIndex);
+          setCtxMenu(null);
+          setActiveSubmenu(null);
+          setTriggerPopup(null);
           setBlockSubmenu(null);
           setBlockMenuOpen((v) => !v);
         }
@@ -4370,34 +4455,19 @@ function navigateSlashMenuIndex(
 
   return (
     <RichDocColorSchemeContext.Provider value={colorScheme}>
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-      {(uploading || uploadError) && (
-        <div
-          className={`flex shrink-0 items-center justify-between gap-2 border-b px-4 py-1.5 text-[12px] ${
-            uploadError
-              ? 'border-[var(--danger)]/30 bg-[var(--danger)]/10 text-[var(--danger)]'
-              : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--fg-secondary)]'
-          }`}
-          role={uploadError ? 'alert' : 'status'}
-        >
-          <span className="truncate">
-            {uploadError
-              ? uploadError
-              : uploadProgress
-              ? `正在上传附件 (${uploadProgress.current}/${uploadProgress.total})：${uploadProgress.fileName}`
-              : '正在上传附件…'}
-          </span>
-          {uploadError && (
-            <button
-              type="button"
-              onClick={() => setUploadError(null)}
-              className="shrink-0 rounded px-1.5 py-0.5 text-[11px] hover:bg-black/5 dark:hover:bg-white/10"
-            >
-              关闭
-            </button>
-          )}
-        </div>
-      )}
+    <div
+      className={
+        headless
+          ? 'relative flex min-h-0 flex-1 flex-col overflow-visible'
+          : 'relative flex min-h-0 flex-1 flex-col overflow-hidden'
+      }
+    >
+      <EditorUploadBanner
+        uploading={uploading}
+        progress={uploadProgress}
+        error={uploadError}
+        onDismissError={() => setUploadError(null)}
+      />
       {/* 高版本或损坏文件只读保护警告横幅 */}
       {parsedInitial.readOnly && (
         <div className="flex items-center gap-2 border-b border-amber-500/30 bg-amber-500/12 px-4 py-2 text-xs text-[var(--fg-primary)]">
@@ -4405,7 +4475,7 @@ function navigateSlashMenuIndex(
           <span>
             {parsedInitial.status === 'corrupted' ? (
               <>
-                该富文本文档格式受损（{parsedInitial.errorMessage}）。已锁定为
+                该 Sedge文档格式受损（{parsedInitial.errorMessage}）。已锁定为
                 <strong>只读保护模式</strong>，请先备份或在本地文件目录检查原文件，防止自动覆盖原始数据。
               </>
             ) : (
@@ -4432,159 +4502,39 @@ function navigateSlashMenuIndex(
         }}
       />
 
-      {/* 页内查找与替换浮层 */}
-      {findBarOpen && (
-        <div
-          role="dialog"
-          aria-label="查找与替换"
-          onKeyDown={(e) => {
-            if (e.key === 'Escape') {
-              e.stopPropagation();
-              setFindBarOpen(false);
-            }
-          }}
-          className={`absolute right-6 z-40 w-[372px] rounded-[10px] border border-[var(--border-default)] bg-[var(--bg-elevated)]/95 p-2 font-[family-name:var(--font-ui)] shadow-[var(--shadow-lg)] backdrop-blur-md ${
-            embedded ? 'top-3' : 'top-[52px]'
-          }`}
-        >
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              aria-label={showReplaceRow ? '收起替换' : '展开替换'}
-              title={showReplaceRow ? '收起替换' : '展开替换'}
-              onClick={() => setShowReplaceRow((v) => !v)}
-              className="flex h-[30px] w-6 shrink-0 items-center justify-center rounded-md text-[var(--fg-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
-            >
-              {showReplaceRow ? (
-                <ChevronDown className="h-3.5 w-3.5" />
-              ) : (
-                <ChevronRight className="h-3.5 w-3.5" />
-              )}
-            </button>
-            <div className="relative flex min-w-0 flex-1 items-center">
-              <Search className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-              <input
-                ref={findInputRef}
-                type="text"
-                value={findQuery}
-                onChange={(e) => setFindQuery(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    selectRichMatch(
-                      findMatches,
-                      e.shiftKey ? findMatchIndex - 1 : findMatchIndex + 1
-                    );
-                  }
-                }}
-                placeholder="查找"
-                className="h-[30px] w-full rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] pl-8 pr-[72px] text-[13px] leading-none text-[var(--fg-primary)] placeholder:text-[var(--fg-muted)]/75 outline-none transition-all focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/15"
-              />
-              <div className="absolute right-1 flex items-center gap-1">
-                {findQuery && (
-                  <span
-                    className={`pointer-events-none select-none px-1 text-[11px] font-medium tabular-nums leading-none ${
-                      findMatches.length === 0
-                        ? 'text-[var(--danger)]'
-                        : 'text-[var(--fg-muted)]'
-                    }`}
-                  >
-                    {findMatches.length > 0
-                      ? `${findMatchIndex + 1}/${findMatches.length}`
-                      : '0/0'}
-                  </span>
-                )}
-                <button
-                  type="button"
-                  aria-label="区分大小写"
-                  aria-pressed={findCaseSensitive}
-                  title="区分大小写"
-                  onClick={() => setFindCaseSensitive((v) => !v)}
-                  className={`flex h-5 w-5 shrink-0 items-center justify-center rounded transition-colors cursor-pointer ${
-                    findCaseSensitive
-                      ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-                      : 'text-[var(--fg-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
-                  }`}
-                >
-                  <CaseSensitive className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            </div>
-            <div className="flex shrink-0 items-center gap-0.5 border-l border-[var(--border-subtle)] pl-1">
-              <button
-                type="button"
-                aria-label="上一处"
-                title="上一处 (Shift+Enter)"
-                disabled={findMatches.length === 0}
-                onClick={() => selectRichMatch(findMatches, findMatchIndex - 1)}
-                className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--fg-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:bg-transparent cursor-pointer"
-              >
-                <ChevronUp className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                aria-label="下一处"
-                title="下一处 (Enter)"
-                disabled={findMatches.length === 0}
-                onClick={() => selectRichMatch(findMatches, findMatchIndex + 1)}
-                className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--fg-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:bg-transparent cursor-pointer"
-              >
-                <ChevronDown className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                aria-label="关闭查找"
-                title="关闭 (Esc)"
-                onClick={() => setFindBarOpen(false)}
-                className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--fg-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          </div>
-          {showReplaceRow && (
-            <div className="mt-1.5 flex items-center gap-1.5 pl-[30px]">
-              <input
-                type="text"
-                value={replaceQuery}
-                disabled={effectiveReadOnly}
-                onChange={(e) => setReplaceQuery(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    handleReplaceCurrent();
-                  }
-                }}
-                placeholder={effectiveReadOnly ? '页面已锁定，无法替换' : '替换为'}
-                className="h-[30px] min-w-0 flex-1 rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 text-[13px] leading-none text-[var(--fg-primary)] placeholder:text-[var(--fg-muted)]/75 outline-none transition-all focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/15 disabled:cursor-not-allowed disabled:opacity-50"
-              />
-              <button
-                type="button"
-                disabled={effectiveReadOnly || findMatches.length === 0}
-                onClick={handleReplaceCurrent}
-                className="h-[30px] shrink-0 rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 text-[12px] font-medium text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-[var(--bg-surface)] cursor-pointer"
-              >
-                替换
-              </button>
-              <button
-                type="button"
-                disabled={effectiveReadOnly || findMatches.length === 0}
-                onClick={handleReplaceAll}
-                className="h-[30px] shrink-0 rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 text-[12px] font-medium text-[var(--fg-primary)] transition-colors hover:border-[var(--accent)]/40 hover:bg-[var(--accent-soft)] hover:text-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-[var(--border-default)] disabled:hover:bg-[var(--bg-surface)] disabled:hover:text-[var(--fg-primary)] cursor-pointer"
-              >
-                全部
-              </button>
-            </div>
-          )}
-        </div>
-      )}
+      {/* 页内查找与替换浮层（传入 findBarContainerRef 时挂载到宿主视口右上角） */}
+      {(() => {
+        const findBarEl = (
+          <EditorFindReplaceBar
+            open={findBarOpen}
+            embedded={embedded}
+            readOnly={effectiveReadOnly}
+            showReplaceRow={showReplaceRow}
+            onToggleReplaceRow={() => setShowReplaceRow((v) => !v)}
+            findQuery={findQuery}
+            onFindQueryChange={setFindQuery}
+            replaceQuery={replaceQuery}
+            onReplaceQueryChange={setReplaceQuery}
+            caseSensitive={findCaseSensitive}
+            onToggleCaseSensitive={() => setFindCaseSensitive((v) => !v)}
+            matchCount={findMatches.length}
+            activeMatchIndex={findMatchIndex}
+            onPrevMatch={() => selectRichMatch(findMatches, findMatchIndex - 1)}
+            onNextMatch={() => selectRichMatch(findMatches, findMatchIndex + 1)}
+            onReplaceCurrent={handleReplaceCurrent}
+            onReplaceAll={handleReplaceAll}
+            onClose={() => setFindBarOpen(false)}
+            inputRef={findInputRef}
+          />
+        );
+        const hostEl = findBarContainerRef?.current;
+        return hostEl ? createPortal(findBarEl, hostEl) : findBarEl;
+      })()}
 
       {/* 富文本版心滚动视口 */}
       <div
         ref={scrollViewportRef}
-        className="sedge-scroll relative flex min-h-0 flex-1 flex-col overflow-y-auto"
+        className={headless ? 'relative flex min-h-0 flex-1 flex-col overflow-visible' : 'sedge-scroll relative flex min-h-0 flex-1 flex-col overflow-y-auto'}
         onMouseLeave={() => {
           if (
             !blockMenuOpen &&
@@ -4598,7 +4548,7 @@ function navigateSlashMenuIndex(
         }}
       >
         {/* 文档封面横幅：紧接页面顶部工具栏下方完整展示，滚动时自然穿过顶部模糊淡出区 */}
-        {docCover && (
+        {!headless && docCover && (
           <div className="group/cover relative mt-11 h-52 w-full shrink-0 overflow-hidden">
             {docCover.startsWith('asset:') ? (
               resolvedCoverUrl ? (
@@ -4755,6 +4705,7 @@ function navigateSlashMenuIndex(
               : undefined
           }
           data-embedded={embedded ? 'true' : undefined}
+          data-headless={headless ? 'true' : undefined}
           data-has-cover={docCover ? 'true' : undefined}
           className={`doc-theme-article sedge-rt-editor relative w-full${
             !embedded && focusParagraphMode ? ' is-focus-paragraph-mode' : ''
@@ -4852,13 +4803,19 @@ function navigateSlashMenuIndex(
               { id: 'taskList', title: '任务', icon: CheckSquare },
               { id: 'codeBlock', title: '代码块', icon: CodeBlockMenuIcon },
               { id: 'blockquote', title: '引用', icon: QuoteMenuIcon },
-              { id: 'highlightBlock', title: '高亮块', icon: HighlightBlockIcon },
+              ...(capabilities.allowHighlightBlock
+                ? [{ id: 'highlightBlock' as const, title: '高亮块', icon: HighlightBlockIcon }]
+                : []),
             ];
 
             return (
               <div
                 ref={blockMenuRef}
                 data-block-menu-root="true"
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                }}
                 style={{ top: `${hoveredBlock.top}px`, left: 0 }}
                 className={`pointer-events-none absolute flex flex-col items-start select-none ${
                   blockMenuOpen ? 'z-50' : 'z-20'
@@ -4920,20 +4877,22 @@ function navigateSlashMenuIndex(
                     'blockquote',
                     'highlightBlock',
                   ].includes(currentMeta.id);
-                  const showTextColorMenu = [
-                    'paragraph',
-                    'h1',
-                    'h2',
-                    'h3',
-                    'h4',
-                    'h5',
-                    'orderedList',
-                    'bulletList',
-                    'taskList',
-                    'blockquote',
-                    'highlightBlock',
-                    'callout',
-                  ].includes(currentMeta.id);
+                  const showTextColorMenu =
+                    capabilities.allowTextColorAndHighlight &&
+                    [
+                      'paragraph',
+                      'h1',
+                      'h2',
+                      'h3',
+                      'h4',
+                      'h5',
+                      'orderedList',
+                      'bulletList',
+                      'taskList',
+                      'blockquote',
+                      'highlightBlock',
+                      'callout',
+                    ].includes(currentMeta.id);
                   return (
                   <div
                     className={`pointer-events-auto ml-1.5 mt-1.5 w-[236px] rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] px-1.5 pb-1.5 ${
@@ -5221,14 +5180,16 @@ function navigateSlashMenuIndex(
                             <TableIcon className="h-4 w-4 text-[var(--sidebar-icon)]" />
                             表格
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => insertBlockBelow(hoveredBlock.index, 'highlightBlock')}
-                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
-                          >
-                            <HighlightBlockIcon className="h-4 w-4 text-[var(--sidebar-icon)]" />
-                            高亮块
-                          </button>
+                          {capabilities.allowHighlightBlock && (
+                            <button
+                              type="button"
+                              onClick={() => insertBlockBelow(hoveredBlock.index, 'highlightBlock')}
+                              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                            >
+                              <HighlightBlockIcon className="h-4 w-4 text-[var(--sidebar-icon)]" />
+                              高亮块
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => insertBlockBelow(hoveredBlock.index, 'hr')}
@@ -5292,7 +5253,9 @@ function navigateSlashMenuIndex(
                   { id: 'taskList', label: '任务', icon: <CheckSquare className="h-4 w-4" strokeWidth={2} /> },
                   { id: 'codeBlock', label: '代码块', icon: <CodeBlockMenuIcon className="h-4 w-4" /> },
                   { id: 'blockquote', label: '引用', icon: <QuoteMenuIcon className="h-4 w-4" />, dividerBefore: true },
-                  { id: 'highlightBlock', label: '高亮块', icon: <HighlightBlockIcon className="h-4 w-4" /> },
+                  ...(capabilities.allowHighlightBlock
+                    ? [{ id: 'highlightBlock' as const, label: '高亮块', icon: <HighlightBlockIcon className="h-4 w-4" /> }]
+                    : []),
                 ];
                 return (
                   <>
@@ -5384,16 +5347,18 @@ function navigateSlashMenuIndex(
               >
                 <Italic className="h-[18px] w-[18px]" />
               </button>
-              <button
-                type="button"
-                onClick={() => editor.chain().focus().toggleUnderline().run()}
-                className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors cursor-pointer ${
-                  editor.isActive('underline') ? 'bg-[var(--accent-soft)] text-[var(--accent)]' : 'hover:bg-[var(--bg-hover)]'
-                }`}
-                title="下划线"
-              >
-                <UnderlineIcon className="h-[18px] w-[18px]" />
-              </button>
+              {capabilities.allowUnderline && (
+                <button
+                  type="button"
+                  onClick={() => editor.chain().focus().toggleUnderline().run()}
+                  className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors cursor-pointer ${
+                    editor.isActive('underline') ? 'bg-[var(--accent-soft)] text-[var(--accent)]' : 'hover:bg-[var(--bg-hover)]'
+                  }`}
+                  title="下划线"
+                >
+                  <UnderlineIcon className="h-[18px] w-[18px]" />
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => editor.chain().focus().toggleStrike().run()}
@@ -5414,7 +5379,7 @@ function navigateSlashMenuIndex(
               >
                 <Code className="h-[18px] w-[18px]" />
               </button>
-              {(() => {
+              {capabilities.allowTextColorAndHighlight && (() => {
                 const activeTextColor = String(editor.getAttributes('textStyle').color ?? '');
                 const activeBgColor = String(editor.getAttributes('highlight').color ?? '');
                 return (
@@ -5710,7 +5675,7 @@ function navigateSlashMenuIndex(
 
 
           {/* 添加图标 / 添加封面操作栏与标题输入区 */}
-          {!embedded && (
+          {!embedded && !headless && (
           <div ref={headerPickerRef} className="group/doc-header relative mb-3">
 
             {/* 标题上方快捷操作栏：添加图标 / 添加封面 / 文档属性（悬停标题区淡入，保持阅读画面纯净） */}
@@ -5765,7 +5730,7 @@ function navigateSlashMenuIndex(
                     <button
                       type="button"
                       onClick={() => {
-                        updateDocProperties([{ key: '属性', value: '' }]);
+                        updateDocProperties([{ key: '属性', type: 'text', value: '' }]);
                       }}
                       className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
                     >
@@ -5883,8 +5848,12 @@ function navigateSlashMenuIndex(
                   onBlur={commitTitleRename}
                   onKeyDown={(e) => {
                     if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-                    if (e.key === 'Enter') {
+                    if (
+                      e.key === 'Enter' ||
+                      (e.key === 'Tab' && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey)
+                    ) {
                       e.preventDefault();
+                      pendingBodyFocusRef.current = true;
                       commitTitleRename();
                       editor.commands.focus('start');
                     }
@@ -5991,104 +5960,13 @@ function navigateSlashMenuIndex(
               </div>
             )}
 
-            {/* 文档属性（关闭显示后属性仍完整保留在文件内，支持右键删除单条属性） */}
-            {showDocProperties && (
-              <div className="mt-2.5 space-y-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)]/35 px-3 py-2 text-[12.5px]">
-                {docProperties.length === 0 && (
-                  <div className="text-[12px] text-[var(--fg-muted)]">暂无文档属性</div>
-                )}
-                {docProperties.map((prop, idx) => (
-                  <div
-                    key={idx}
-                    onContextMenu={(e) => {
-                      if (!editor.isEditable) return;
-                      e.preventDefault();
-                      e.stopPropagation();
-                      setCtxMenu(null);
-                      setPropCtxMenu({
-                        x: Math.min(e.clientX, Math.max(8, window.innerWidth - 156)),
-                        y: Math.min(e.clientY, Math.max(8, window.innerHeight - 60)),
-                        index: idx,
-                      });
-                    }}
-                    className={`group/prop flex items-center gap-2 rounded-md transition-colors ${
-                      propCtxMenu?.index === idx ? 'bg-[var(--bg-hover)]' : ''
-                    }`}
-                  >
-                    <input
-                      type="text"
-                      value={prop.key}
-                      disabled={!editor.isEditable}
-                      onChange={(e) => {
-                        const next = docProperties.map((p, i) =>
-                          i === idx ? { ...p, key: e.target.value } : p
-                        );
-                        updateDocProperties(next);
-                      }}
-                      placeholder="属性名"
-                      className="w-28 shrink-0 rounded bg-transparent px-1.5 py-0.5 text-[var(--fg-muted)] hover:bg-[var(--bg-hover)] focus:bg-[var(--bg-surface)] focus:text-[var(--fg-primary)] outline-none"
-                    />
-                    <input
-                      type="text"
-                      value={prop.value}
-                      disabled={!editor.isEditable}
-                      onChange={(e) => {
-                        const next = docProperties.map((p, i) =>
-                          i === idx ? { ...p, value: e.target.value } : p
-                        );
-                        updateDocProperties(next);
-                      }}
-                      placeholder="输入属性值"
-                      className="min-w-0 flex-1 rounded bg-transparent px-1.5 py-0.5 text-[var(--fg-primary)] hover:bg-[var(--bg-hover)] focus:bg-[var(--bg-surface)] outline-none"
-                    />
-                    {editor.isEditable && (
-                      <button
-                        type="button"
-                        title="删除此属性"
-                        onClick={() => {
-                          const next = docProperties.filter((_, i) => i !== idx);
-                          updateDocProperties(next);
-                        }}
-                        className="flex h-5 w-5 items-center justify-center rounded text-[var(--fg-muted)] opacity-0 transition-opacity hover:bg-[var(--bg-hover)] hover:text-[var(--danger)] group-hover/prop:opacity-100 cursor-pointer"
-                      >
-                        <X className="h-3 w-3" />
-                      </button>
-                    )}
-                  </div>
-                ))}
-                {propCtxMenu && editor.isEditable && (
-                  <div
-                    style={{ top: `${propCtxMenu.y}px`, left: `${propCtxMenu.x}px` }}
-                    onMouseDown={(e) => e.stopPropagation()}
-                    onContextMenu={(e) => e.preventDefault()}
-                    className="fixed z-50 w-36 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 font-[family-name:var(--font-ui)] text-sm leading-normal text-[var(--fg-primary)] shadow-xl select-none"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const targetIdx = propCtxMenu.index;
-                        setPropCtxMenu(null);
-                        const next = docProperties.filter((_, i) => i !== targetIdx);
-                        updateDocProperties(next);
-                      }}
-                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-red-500 hover:bg-red-500/10 cursor-pointer"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                      <span>删除</span>
-                    </button>
-                  </div>
-                )}
-                {editor.isEditable && (
-                  <button
-                    type="button"
-                    onClick={() => updateDocProperties([...docProperties, { key: '新属性', value: '' }])}
-                    className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[12px] text-[var(--fg-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
-                  >
-                    <Plus className="h-3 w-3" />
-                    添加属性
-                  </button>
-                )}
-              </div>
+            {/* 文档属性（仅在存在属性时展示；无属性时通过标题上方「添加属性」创建） */}
+            {showDocProperties && docProperties.length > 0 && (
+              <DocumentPropertiesPanel
+                properties={docProperties}
+                editable={editor.isEditable}
+                onChange={updateDocProperties}
+              />
             )}
           </div>
           )}
@@ -6894,39 +6772,41 @@ function navigateSlashMenuIndex(
                           <TableIcon className="h-4 w-4 text-[var(--sidebar-icon)]" />
                           表格
                         </button>
-                        <div
-                          className="relative"
-                          onMouseEnter={() => setCtxColumnPickerOpen(true)}
-                          onMouseLeave={() => setCtxColumnPickerOpen(false)}
-                        >
-                          <button
-                            type="button"
-                            onClick={() => {
-                              closeCtxMenu();
-                              setCtxColumnPickerOpen(false);
-                              editor.chain().focus().insertContent(createColumnsContent(2)).run();
-                            }}
-                            className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                        {capabilities.allowColumns && (
+                          <div
+                            className="relative"
+                            onMouseEnter={() => setCtxColumnPickerOpen(true)}
+                            onMouseLeave={() => setCtxColumnPickerOpen(false)}
                           >
-                            <Columns2 className="h-4 w-4 text-[var(--sidebar-icon)]" />
-                            <span className="flex-1">分栏</span>
-                            <ChevronRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
-                          </button>
-                          {ctxColumnPickerOpen && (
-                            <ColumnPickerPopover
-                              className={`absolute z-50 ${
-                                ctxMenu.x + 620 > window.innerWidth ? 'right-full mr-1' : 'left-full ml-1'
-                              } ${
-                                ctxMenu.y + 380 > window.innerHeight ? 'bottom-0' : 'top-0'
-                              }`}
-                              onSelect={(cols) => {
+                            <button
+                              type="button"
+                              onClick={() => {
                                 closeCtxMenu();
                                 setCtxColumnPickerOpen(false);
-                                editor.chain().focus().insertContent(createColumnsContent(cols)).run();
+                                editor.chain().focus().insertContent(createColumnsContent(2)).run();
                               }}
-                            />
-                          )}
-                        </div>
+                              className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                            >
+                              <Columns2 className="h-4 w-4 text-[var(--sidebar-icon)]" />
+                              <span className="flex-1">分栏</span>
+                              <ChevronRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                            </button>
+                            {ctxColumnPickerOpen && (
+                              <ColumnPickerPopover
+                                className={`absolute z-50 ${
+                                  ctxMenu.x + 620 > window.innerWidth ? 'right-full mr-1' : 'left-full ml-1'
+                                } ${
+                                  ctxMenu.y + 380 > window.innerHeight ? 'bottom-0' : 'top-0'
+                                }`}
+                                onSelect={(cols) => {
+                                  closeCtxMenu();
+                                  setCtxColumnPickerOpen(false);
+                                  editor.chain().focus().insertContent(createColumnsContent(cols)).run();
+                                }}
+                              />
+                            )}
+                          </div>
+                        )}
                         <button
                           type="button"
                           onClick={() => {
@@ -7594,7 +7474,7 @@ function navigateSlashMenuIndex(
         </div>
 
         {/* 文档底部空白区域：点击即可快速在末尾新起一行并定位光标 */}
-        {editor.isEditable && !embedded && (
+        {editor.isEditable && !embedded && !headless && (
           <div
             onMouseDown={(e) => {
               if (e.button !== 0) return;

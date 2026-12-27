@@ -1,6 +1,6 @@
 use crate::fs_vault::{
     cache_root, infer_content_kind, notes_root, now_ms, read_document_text,
-    resolve_relative_doc_href, strip_extension,
+    read_markdown_icon_from_str, resolve_relative_doc_href, strip_extension,
 };
 use crate::models::{BacklinkItem, IndexStatus, SearchQuery, SearchResultItem};
 use jieba_rs::Jieba;
@@ -12,7 +12,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use walkdir::WalkDir;
 
-const INDEX_SCHEMA_VERSION: &str = "1";
+const INDEX_SCHEMA_VERSION: &str = "3";
 const TOKENIZER_LABEL: &str = "sedge-hybrid-jieba-cjk-bigram-fts5";
 
 static JIEBA: Lazy<Jieba> = Lazy::new(Jieba::new);
@@ -280,7 +280,8 @@ fn ensure_schema(conn: &Connection) -> Result<(), String> {
             content_hash TEXT NOT NULL,
             updated_at_ms INTEGER NOT NULL,
             size_bytes INTEGER NOT NULL,
-            raw_preview TEXT NOT NULL
+            raw_preview TEXT NOT NULL,
+            icon TEXT NOT NULL DEFAULT ''
         );
 
         CREATE TABLE IF NOT EXISTS doc_tags (
@@ -308,6 +309,24 @@ fn ensure_schema(conn: &Connection) -> Result<(), String> {
     )
     .map_err(|e| format!("初始化 SQLite Schema 失败: {}", e))?;
 
+    // 兼容旧版 v1 索引库：补齐 icon 列，并在版本升级时触发一次轻量重算回填图标
+    let prev_version: Option<String> = conn
+        .query_row(
+            "SELECT value FROM index_meta WHERE key = 'schema_version'",
+            [],
+            |r| r.get::<_, String>(0),
+        )
+        .ok();
+    let _ = conn.execute(
+        "ALTER TABLE documents ADD COLUMN icon TEXT NOT NULL DEFAULT ''",
+        [],
+    );
+    if prev_version.as_deref() != Some(INDEX_SCHEMA_VERSION) {
+        let _ = conn.execute_batch(
+            "DELETE FROM documents; DELETE FROM doc_tags; DELETE FROM doc_links; DELETE FROM fts_documents;",
+        );
+    }
+
     conn.execute(
         "INSERT OR REPLACE INTO index_meta (key, value) VALUES ('schema_version', ?1)",
         params![INDEX_SCHEMA_VERSION],
@@ -318,6 +337,7 @@ fn ensure_schema(conn: &Connection) -> Result<(), String> {
 
 struct ExtractedDoc {
     title: String,
+    icon: String,
     plain_text: String,
     tags: Vec<String>,
     links: Vec<(String, String)>,
@@ -428,16 +448,19 @@ fn extract_doc_index_payload(relative_path: &str, content_kind: &str, raw: &str)
             }
         }
 
+        let icon = read_markdown_icon_from_str(raw).unwrap_or_default();
         return ExtractedDoc {
             title,
+            icon,
             plain_text: raw.to_string(),
             tags: tags.into_iter().collect(),
             links,
         };
     }
 
-    // JSON 类文档（富文本 / 画板 / 思维导图 / 数据库）统一递归提取可读文本、标签与内部文档引用
+    // JSON 类文档（Sedge文档 / 画板 / 思维导图 / 数据库）统一递归提取可读文本、图标、标签与内部文档引用
     let mut title = fallback_title;
+    let mut icon = String::new();
     let mut texts = Vec::new();
     let mut tags = HashSet::new();
     let mut links = Vec::new();
@@ -451,6 +474,16 @@ fn extract_doc_index_payload(relative_path: &str, content_kind: &str, raw: &str)
                 title = t.trim().to_string();
             }
         }
+        if let Some(ic) = val
+            .get("icon")
+            .or_else(|| val.get("schema").and_then(|s| s.get("icon")))
+            .and_then(|v| v.as_str())
+        {
+            let clean = ic.trim();
+            if !clean.is_empty() {
+                icon = clean.to_string();
+            }
+        }
         collect_json_payload(&val, &mut texts, &mut tags, &mut links);
     } else {
         texts.push(raw.to_string());
@@ -458,6 +491,7 @@ fn extract_doc_index_payload(relative_path: &str, content_kind: &str, raw: &str)
 
     ExtractedDoc {
         title,
+        icon,
         plain_text: texts.join("\n"),
         tags: tags.into_iter().collect(),
         links,
@@ -482,7 +516,7 @@ fn collect_json_payload(
                         if !target.trim().is_empty() {
                             links.push((
                                 target.trim().to_string(),
-                                format!("富文本引用：{}", label),
+                                format!("Sedge文档引用：{}", label),
                             ));
                         }
                     }
@@ -658,7 +692,7 @@ fn upsert_document_row(
     let body_tokens = tokenize_for_index(&extracted.plain_text);
     let kind_keywords = match content_kind {
         "markdown" => "markdown 笔记 md",
-        "document" => "富文本 文档 doc",
+        "document" => "sedge文档 富文本 文档 doc",
         "canvas" => "无限画板 画板 canvas 白板",
         "mindmap" => "思维导图 导图 mindmap",
         "database" => "数据库 表格 table",
@@ -671,8 +705,8 @@ fn upsert_document_row(
     delete_document_row(conn, relative_path)?;
 
     conn.execute(
-        "INSERT INTO documents (relative_path, title, content_kind, content_hash, updated_at_ms, size_bytes, raw_preview)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        "INSERT INTO documents (relative_path, title, content_kind, content_hash, updated_at_ms, size_bytes, raw_preview, icon)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
         params![
             relative_path,
             extracted.title,
@@ -680,7 +714,8 @@ fn upsert_document_row(
             hash,
             updated_at_ms,
             raw.len() as i64,
-            preview
+            preview,
+            extracted.icon
         ],
     )
     .map_err(|e| e.to_string())?;
@@ -800,6 +835,24 @@ pub fn rebuild_search_index(vault_root: &Path) -> Result<IndexStatus, String> {
         }
     }
     sync_workspace_index(vault_root)
+}
+
+/// 从本地 SQLite 派生索引一次性查询所有已索引文档的图标映射（< 1ms，不扫描磁盘文件）
+pub fn list_document_icons(vault_root: &Path) -> Result<HashMap<String, String>, String> {
+    let conn = open_or_init_db(vault_root)?;
+    let mut stmt = conn
+        .prepare("SELECT relative_path, icon FROM documents WHERE icon != ''")
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+        .map_err(|e| e.to_string())?;
+    let mut map = HashMap::new();
+    for row in rows.flatten() {
+        if !row.1.trim().is_empty() {
+            map.insert(row.0, row.1);
+        }
+    }
+    Ok(map)
 }
 
 pub fn get_index_status(vault_root: &Path) -> Result<IndexStatus, String> {

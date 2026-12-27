@@ -81,6 +81,7 @@ export interface PlatformAdapter {
   getBacklinks(rootPath: string, targetRelativePath: string): Promise<BacklinkItem[]>;
   getIndexStatus(rootPath: string): Promise<IndexStatus>;
   rebuildSearchIndex(rootPath: string): Promise<IndexStatus>;
+  listDocumentIcons?(rootPath: string): Promise<Record<string, string>>;
 
   // 统一附件管理（所有图片/附件统一存入 Vault assets/，正文仅存相对路径）
   saveAsset(rootPath: string, request: SaveAssetRequest): Promise<SaveAssetResult>;

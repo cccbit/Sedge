@@ -1,0 +1,281 @@
+/* ============================================================================
+   Sedge Design Tokens (tokens.css)
+   全局单一设计变量真源：颜色、字体、可缩放字号、间距、控件高度、圆角、阴影、层级、动效。
+   注意：仅控制应用外壳与公共组件视觉基线，与文档排版主题 (.doc-theme-scope) 严格隔离。
+   ============================================================================ */
+
+:root {
+  color-scheme: light;
+
+  /* ---- 1. 字体族与基础界面字号（支持「设置 -> 外观 -> 界面字号」15/16/18px 动态缩放） ---- */
+  --font-ui: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei UI", "PingFang SC", sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Code", "SF Mono", Consolas, monospace;
+  --font-size-ui: 16px;
+
+  /* 相对界面字号阶梯（rem 随 --font-size-ui 等比缩放，严禁在常规 UI 控件中随意硬编码 px 字号） */
+  --text-2xs: 0.6875rem; /* 11px @16px：徽章 Badge、快捷键 Kbd、状态角标 */
+  --text-xs: 0.75rem;    /* 12px @16px：辅助说明、次级元数据、表头、时间戳 */
+  --text-sm: 0.8125rem;  /* 13px @16px：桌面端主力控件、按钮、输入框、紧凑菜单项 */
+  --text-base: 0.875rem; /* 14px @16px：常规菜单项、列表主标题、设置项标题 */
+  --text-md: 0.9375rem;  /* 15px @16px：模态弹窗标题、侧边抽屉标题 */
+  --text-lg: 1.0625rem;  /* 17px @16px：统计卡片主数值、分节大标题 */
+
+  /* ---- 2. 控件高度、图标尺寸与核心间距阶梯 ---- */
+  --control-xs: 1.5rem;  /* 24px：超紧凑行内按钮、小标签触发器 */
+  --control-sm: 1.75rem; /* 28px：工具栏图标按钮、小号按钮与紧凑下拉框 */
+  --control-md: 2rem;    /* 32px：标准输入框、表单按钮、标准下拉框 */
+  --control-lg: 2.25rem; /* 36px：大型搜索输入框、主引导按钮 */
+
+  --icon-xs: 0.75rem;    /* 12px：角标/迷你状态图标 */
+  --icon-sm: 0.875rem;   /* 14px：工具栏紧凑按钮、菜单项图标 */
+  --icon-md: 1rem;       /* 16px：顶栏、侧栏导航、标准图标按钮 */
+  --icon-lg: 1.25rem;    /* 20px：空状态徽标、大卡片图标 */
+  --icon-stroke: 1.75;   /* Lucide 线性图标统一描边粗细 */
+
+  --space-1: 0.25rem;    /* 4px */
+  --space-1-5: 0.375rem; /* 6px */
+  --space-2: 0.5rem;     /* 8px */
+  --space-2-5: 0.625rem; /* 10px */
+  --space-3: 0.75rem;    /* 12px */
+  --space-4: 1rem;       /* 16px */
+  --space-5: 1.25rem;    /* 20px */
+  --space-6: 1.5rem;     /* 24px */
+
+  /* ---- 3. 圆角阶梯 ---- */
+  --radius-xs: 4px;      /* 行内代码、Badge 徽章、Kbd 按键 */
+  --radius-sm: 6px;      /* 小号按钮、菜单项悬停高亮块 */
+  --radius-md: 8px;      /* 标准按钮、输入框、常规内嵌小卡片 */
+  --radius-lg: 12px;     /* 下拉菜单、右键菜单、Popover 浮层、Toast 提示卡 */
+  --radius-xl: 14px;     /* 模态弹窗 Dialog、右侧抽屉 Drawer */
+  --radius-2xl: 16px;    /* 设置页分组卡片、画布胶囊工具坞、主画布左上内嵌圆角 */
+  --radius-full: 9999px; /* 开关轨道、圆形状态点 */
+
+  /* ---- 4. 全局命名层级栈（确保弹窗内的 Select / Popover / Tooltip 绝不被遮挡） ---- */
+  --z-base: 0;
+  --z-sticky: 20;        /* 粘性表头、画布悬浮属性条 */
+  --z-toolbar: 30;       /* 顶栏与舞台常驻工具栏 */
+  --z-floating: 40;      /* 页内查找替换栏、链接悬浮条、斜杠菜单 */
+  --z-drawer: 50;        /* 右侧悬浮抽屉（文档信息、版本历史） */
+  --z-modal: 60;         /* 模态弹窗 Dialog / ConfirmDialog / 全局搜索 */
+  --z-popover: 70;       /* Portal 下拉框 Select / AnchoredPopover / EmojiPicker */
+  --z-context-menu: 80;  /* 右键上下文菜单与顶层下拉菜单 */
+  --z-toast: 90;         /* 全局轻提示 Toaster */
+  --z-tooltip: 9999;     /* 全局悬停提示 Tooltip */
+
+  /* ---- 5. 动效时长与缓动曲线 ---- */
+  --duration-fast: 100ms;
+  --duration-normal: 150ms;
+  --duration-smooth: 200ms;
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-standard: cubic-bezier(0.4, 0, 0.2, 1);
+
+  /* ---- 6. 浅色应用外壳色彩：低噪微暖云母灰分层 ---- */
+  --bg-app: #f5f5f7;
+  --bg-sidebar: #f3f4f6;
+  --bg-sidebar-glass: rgba(248, 249, 250, 0.58);
+  --sidebar-glass-highlight: rgba(255, 255, 255, 0.35);
+  --sidebar-backdrop: none;
+  --sidebar-icon: #111111;
+  --bg-surface: #ffffff;
+  --bg-elevated: #ffffff;
+  --bg-muted: #eceef1;
+  --bg-hover: rgba(15, 23, 42, 0.045);
+  --bg-active: rgba(15, 23, 42, 0.08);
+  --backdrop-overlay: rgba(15, 23, 42, 0.32);
+
+  --fg-primary: #181a1f;
+  --fg-secondary: #4e5562;
+  --fg-muted: #848c9a;
+  --fg-disabled: #b4bac5;
+
+  --border-subtle: rgba(15, 23, 42, 0.07);
+  --border-default: rgba(15, 23, 42, 0.12);
+  --border-strong: rgba(15, 23, 42, 0.2);
+  --tree-guide-color: rgba(15, 23, 42, 0.11);
+  --tree-guide-active-color: rgba(15, 23, 42, 0.24);
+
+  /* 默认界面高亮色（墨黑） */
+  --accent: #181a1f;
+  --accent-hover: #2d3139;
+  --accent-soft: rgba(24, 26, 31, 0.08);
+  --accent-fg: #ffffff;
+
+  /* 图形/画布/媒体框选与高辨识度焦点辅色（解决默认墨黑强调色下选框不易辨认的问题） */
+  --selection-accent: #2563eb;
+  --selection-accent-soft: rgba(37, 99, 235, 0.12);
+
+  /* 语义状态色（前景 + 柔和底色 + 语义边框色） */
+  --danger: #d94343;
+  --danger-soft: rgba(217, 67, 67, 0.1);
+  --danger-border: rgba(217, 67, 67, 0.28);
+  --success: #2a9464;
+  --success-soft: rgba(42, 148, 100, 0.1);
+  --success-border: rgba(42, 148, 100, 0.28);
+  --warning: #c88224;
+  --warning-soft: rgba(200, 130, 36, 0.1);
+  --warning-border: rgba(200, 130, 36, 0.3);
+  --info: #3b66f5;
+  --info-soft: rgba(59, 102, 245, 0.08);
+  --info-border: rgba(59, 102, 245, 0.26);
+
+  /* 五类内容模块低饱和度识别色 */
+  --kind-markdown: #4b6584;
+  --kind-document: #3b66f5;
+  --kind-database: #c47d20;
+  --kind-canvas: #7c52c9;
+  --kind-mindmap: #258a66;
+
+  /* Tooltip 专用深色高对比气泡变量 */
+  --tooltip-bg: #1a1b1e;
+  --tooltip-fg: #f4f4f5;
+  --tooltip-muted: #a1a1aa;
+  --tooltip-border: rgba(255, 255, 255, 0.1);
+
+  /* 五级阴影阶梯（完整覆盖 xs / sm / md / lg / xl） */
+  --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.05);
+  --shadow-sm: 0 2px 6px -1px rgba(15, 23, 42, 0.07), 0 1px 2px -1px rgba(15, 23, 42, 0.04);
+  --shadow-md: 0 6px 20px -4px rgba(15, 23, 42, 0.1), 0 2px 6px -2px rgba(15, 23, 42, 0.05);
+  --shadow-lg: 0 12px 28px -6px rgba(15, 23, 42, 0.14), 0 4px 10px -3px rgba(15, 23, 42, 0.06);
+  --shadow-xl: 0 18px 44px -10px rgba(15, 23, 42, 0.18), 0 6px 16px -6px rgba(15, 23, 42, 0.08);
+
+  --scrollbar-thumb: rgba(15, 23, 42, 0.24);
+  --scrollbar-track: transparent;
+  accent-color: var(--accent);
+}
+
+/* ---- 7. 深色应用外壳色彩：深邃石墨灰阶，杜绝刺眼纯黑 ---- */
+:root[data-app-theme="dark"] {
+  color-scheme: dark;
+
+  --bg-app: #111215;
+  --bg-sidebar: #14161a;
+  --bg-sidebar-glass: rgba(18, 19, 22, 0.45);
+  --sidebar-glass-highlight: transparent;
+  --sidebar-backdrop: none;
+  --sidebar-icon: #eceef2;
+  --bg-surface: #181a1f;
+  --bg-elevated: #20232a;
+  --bg-muted: #22262f;
+  --bg-hover: rgba(255, 255, 255, 0.055);
+  --bg-active: rgba(255, 255, 255, 0.095);
+  --backdrop-overlay: rgba(0, 0, 0, 0.52);
+
+  --fg-primary: #eceef2;
+  --fg-secondary: #b5bbc7;
+  --fg-muted: #767f90;
+  --fg-disabled: #49505e;
+
+  --border-subtle: rgba(255, 255, 255, 0.075);
+  --border-default: rgba(255, 255, 255, 0.13);
+  --border-strong: rgba(255, 255, 255, 0.22);
+  --tree-guide-color: rgba(255, 255, 255, 0.11);
+  --tree-guide-active-color: rgba(255, 255, 255, 0.26);
+
+  --accent: #eceef2;
+  --accent-hover: #d5d9e2;
+  --accent-soft: rgba(236, 238, 242, 0.14);
+  --accent-fg: #111215;
+
+  --selection-accent: #60a5fa;
+  --selection-accent-soft: rgba(96, 165, 250, 0.18);
+
+  --danger: #f06565;
+  --danger-soft: rgba(240, 101, 101, 0.14);
+  --danger-border: rgba(240, 101, 101, 0.34);
+  --success: #4bc18b;
+  --success-soft: rgba(75, 193, 139, 0.14);
+  --success-border: rgba(75, 193, 139, 0.34);
+  --warning: #e5a54b;
+  --warning-soft: rgba(229, 165, 75, 0.14);
+  --warning-border: rgba(229, 165, 75, 0.34);
+  --info: #6d93ff;
+  --info-soft: rgba(109, 147, 255, 0.14);
+  --info-border: rgba(109, 147, 255, 0.34);
+
+  --kind-markdown: #8da5c4;
+  --kind-document: #7498ff;
+  --kind-database: #e2a44c;
+  --kind-canvas: #b18ef0;
+  --kind-mindmap: #52bd95;
+
+  --tooltip-bg: #18191d;
+  --tooltip-fg: #f4f4f5;
+  --tooltip-muted: #a1a1aa;
+  --tooltip-border: rgba(255, 255, 255, 0.14);
+
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-sm: 0 3px 8px -2px rgba(0, 0, 0, 0.4), 0 1px 3px rgba(0, 0, 0, 0.28);
+  --shadow-md: 0 8px 24px -4px rgba(0, 0, 0, 0.45), 0 2px 8px rgba(0, 0, 0, 0.3);
+  --shadow-lg: 0 14px 34px -6px rgba(0, 0, 0, 0.55), 0 4px 12px rgba(0, 0, 0, 0.35);
+  --shadow-xl: 0 22px 54px -10px rgba(0, 0, 0, 0.65), 0 8px 20px rgba(0, 0, 0, 0.4);
+
+  --scrollbar-thumb: rgba(255, 255, 255, 0.26);
+  --scrollbar-track: transparent;
+  accent-color: var(--accent);
+}
+
+/* ---- 8. 界面高亮色预设（默认 black 已由 :root / [data-app-theme="dark"] 提供） ---- */
+:root[data-accent="blue"] {
+  --accent: #3b66f5;
+  --accent-hover: #2d56e2;
+  --accent-soft: rgba(59, 102, 245, 0.1);
+  --accent-fg: #ffffff;
+}
+:root[data-app-theme="dark"][data-accent="blue"] {
+  --accent: #6d93ff;
+  --accent-hover: #83a4ff;
+  --accent-soft: rgba(109, 147, 255, 0.15);
+  --accent-fg: #0f1320;
+}
+
+:root[data-accent="purple"] {
+  --accent: #7c52c9;
+  --accent-hover: #6840b3;
+  --accent-soft: rgba(124, 82, 201, 0.1);
+  --accent-fg: #ffffff;
+}
+:root[data-app-theme="dark"][data-accent="purple"] {
+  --accent: #b18ef0;
+  --accent-hover: #c3a5f5;
+  --accent-soft: rgba(177, 142, 240, 0.16);
+  --accent-fg: #140f1f;
+}
+
+:root[data-accent="green"] {
+  --accent: #258a66;
+  --accent-hover: #1d7354;
+  --accent-soft: rgba(37, 138, 102, 0.1);
+  --accent-fg: #ffffff;
+}
+:root[data-app-theme="dark"][data-accent="green"] {
+  --accent: #52bd95;
+  --accent-hover: #6bcba7;
+  --accent-soft: rgba(82, 189, 149, 0.16);
+  --accent-fg: #0d1b15;
+}
+
+:root[data-accent="orange"] {
+  --accent: #c47d20;
+  --accent-hover: #a96917;
+  --accent-soft: rgba(196, 125, 32, 0.1);
+  --accent-fg: #ffffff;
+}
+:root[data-app-theme="dark"][data-accent="orange"] {
+  --accent: #e2a44c;
+  --accent-hover: #eab568;
+  --accent-soft: rgba(226, 164, 76, 0.16);
+  --accent-fg: #1f170b;
+}
+
+:root[data-accent="rose"] {
+  --accent: #d1476b;
+  --accent-hover: #b83759;
+  --accent-soft: rgba(209, 71, 107, 0.1);
+  --accent-fg: #ffffff;
+}
+:root[data-app-theme="dark"][data-accent="rose"] {
+  --accent: #f07a98;
+  --accent-hover: #f593ac;
+  --accent-soft: rgba(240, 122, 152, 0.16);
+  --accent-fg: #1f0e13;
+}

@@ -32,8 +32,16 @@ const LANG_ALIAS: Record<string, string> = {
   py: 'python',
   sh: 'bash',
   shell: 'bash',
+  zsh: 'bash',
+  ps1: 'powershell',
+  ps: 'powershell',
   md: 'markdown',
   yml: 'yaml',
+  htm: 'html',
+  cc: 'cpp',
+  cxx: 'cpp',
+  'c++': 'cpp',
+  golang: 'go',
 };
 
 let highlighterPromise: Promise<HighlighterCore> | null = null;
@@ -82,6 +90,9 @@ async function ensureLanguageLoaded(highlighter: HighlighterCore, lang: string):
   await inflight;
 }
 
+/**
+ * 全仓唯一 Shiki 代码高亮单例服务（按需动态加载语言包，供富文档、Markdown 预览与导出复用）
+ */
 export async function highlightCodeWithShiki(
   code: string,
   rawLang: string,

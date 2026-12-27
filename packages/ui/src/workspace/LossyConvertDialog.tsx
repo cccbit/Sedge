@@ -1,7 +1,7 @@
 import React from 'react';
 import { AlertTriangle, FileOutput, ShieldCheck } from 'lucide-react';
 import { Button } from '../primitives/Button';
-import { Badge } from '../primitives/Input';
+import { Badge, InlineAlert } from '../primitives/Input';
 import { Dialog, DialogContent } from '../primitives/Overlay';
 
 export interface LossyWarningItem {
@@ -31,26 +31,26 @@ export function LossyConvertDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
-        title="富文本转换为 Markdown（有损降级确认）"
+        title="Sedge文档转换为 Markdown（有损降级确认）"
         description={`将 notes/${sourcePath} 转换为标准 .md 笔记。为确保数据安全，系统将另存为新的 .md 文件并完整保留原 .doc.json 文档。`}
         className="max-w-2xl"
       >
         <div className="space-y-3">
           {warnings.length > 0 ? (
-            <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs">
+            <div className="rounded-[var(--radius-md)] border border-[var(--warning-border)] bg-[var(--warning-soft)] p-3 text-[length:var(--text-xs)]">
               <div className="mb-2 flex items-center gap-1.5 font-medium text-[var(--fg-primary)]">
                 <AlertTriangle className="h-4 w-4 text-[var(--warning)]" />
-                <span>以下富文本专属特性将在转换为 Markdown 时按规则降级：</span>
+                <span>以下 Sedge文档专属特性将在转换为 Markdown 时按规则降级：</span>
               </div>
               <ul className="space-y-1.5">
                 {warnings.map((w) => (
                   <li
                     key={w.code}
-                    className="flex items-start justify-between gap-2 rounded bg-[var(--bg-surface)]/80 px-2.5 py-1.5"
+                    className="flex items-start justify-between gap-2 rounded-[var(--radius-xs)] bg-[var(--bg-surface)]/80 px-2.5 py-1.5"
                   >
                     <div>
                       <div className="font-medium text-[var(--fg-primary)]">{w.label}</div>
-                      <div className="text-[11px] text-[var(--fg-muted)]">{w.detail}</div>
+                      <div className="text-[length:var(--text-2xs)] text-[var(--fg-muted)]">{w.detail}</div>
                     </div>
                     <Badge tone="accent">{w.count} 处</Badge>
                   </li>
@@ -58,10 +58,9 @@ export function LossyConvertDialog({
               </ul>
             </div>
           ) : (
-            <div className="flex items-center gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-[var(--fg-primary)]">
-              <ShieldCheck className="h-4 w-4 text-[var(--success)]" />
-              <span>当前文档内容全部为标准通用块与行内格式，本次转换无样式降级。</span>
-            </div>
+            <InlineAlert tone="success" icon={<ShieldCheck className="h-4 w-4" />}>
+              当前文档内容全部为标准通用块与行内格式，本次转换无样式降级。
+            </InlineAlert>
           )}
 
           <div>

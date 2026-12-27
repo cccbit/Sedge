@@ -1,195 +1,15 @@
 @import "tailwindcss";
+@import "./tokens.css";
 
 @theme inline {
   --font-sans: var(--font-ui);
+  --font-mono: var(--font-mono);
 }
 
 /* ============================================================================
-   Sedge Design System Tokens (应用主题层 - App Theme)
-   仅控制软件外壳界面，与文档排版主题 (.doc-theme-scope) 严格分离。
+   Sedge Global Shell & Document Theme Styles (sedge-theme.css)
+   设计变量已统一抽离至 ./tokens.css；本文件承载全局外壳样式、Toast 规范与独立文档排版作用域。
    ============================================================================ */
-
-:root {
-  color-scheme: light;
-  --font-ui: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei UI", "PingFang SC", sans-serif;
-  --font-mono: "JetBrains Mono", "Cascadia Code", "SF Mono", Consolas, monospace;
-  --font-size-ui: 16px;
-
-  /* 浅色应用外壳：低噪微暖云母灰分层 */
-  --bg-app: #f5f5f7;
-  --bg-sidebar: #f3f4f6;
-  --bg-sidebar-glass: rgba(248, 249, 250, 0.58);
-  --sidebar-glass-highlight: rgba(255, 255, 255, 0.35);
-  --sidebar-backdrop: none;
-  --sidebar-icon: #111111;
-  --bg-surface: #ffffff;
-  --bg-elevated: #ffffff;
-  --bg-muted: #eceef1;
-  --bg-hover: rgba(15, 23, 42, 0.045);
-  --bg-active: rgba(15, 23, 42, 0.08);
-
-  --fg-primary: #181a1f;
-  --fg-secondary: #4e5562;
-  --fg-muted: #848c9a;
-  --fg-disabled: #b4bac5;
-
-  --border-subtle: rgba(15, 23, 42, 0.07);
-  --border-default: rgba(15, 23, 42, 0.12);
-  --border-strong: rgba(15, 23, 42, 0.2);
-  --tree-guide-color: rgba(15, 23, 42, 0.11);
-  --tree-guide-active-color: rgba(15, 23, 42, 0.24);
-
-  --accent: #181a1f;
-  --accent-hover: #2d3139;
-  --accent-soft: rgba(24, 26, 31, 0.08);
-  --accent-fg: #ffffff;
-
-  --danger: #d94343;
-  --danger-soft: rgba(217, 67, 67, 0.1);
-  --success: #2a9464;
-  --success-soft: rgba(42, 148, 100, 0.1);
-  --warning: #c88224;
-  --warning-soft: rgba(200, 130, 36, 0.1);
-  --info: #3b66f5;
-  --info-soft: rgba(59, 102, 245, 0.08);
-
-  /* 五类内容模块低饱和度识别色 */
-  --kind-markdown: #4b6584;
-  --kind-document: #3b66f5;
-  --kind-database: #c47d20;
-  --kind-canvas: #7c52c9;
-  --kind-mindmap: #258a66;
-
-  --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.05);
-  --shadow-md: 0 6px 20px -4px rgba(15, 23, 42, 0.1), 0 2px 6px -2px rgba(15, 23, 42, 0.05);
-  --shadow-xl: 0 18px 44px -10px rgba(15, 23, 42, 0.18), 0 6px 16px -6px rgba(15, 23, 42, 0.08);
-
-  --scrollbar-thumb: rgba(15, 23, 42, 0.24);
-  --scrollbar-track: transparent;
-  accent-color: var(--accent);
-}
-
-:root[data-app-theme="dark"] {
-  color-scheme: dark;
-
-  /* 深色应用外壳：深邃石墨灰阶，杜绝刺眼纯黑 */
-  --bg-app: #111215;
-  --bg-sidebar: #14161a;
-  --bg-sidebar-glass: rgba(18, 19, 22, 0.45);
-  --sidebar-glass-highlight: transparent;
-  --sidebar-backdrop: none;
-  --sidebar-icon: #eceef2;
-  --bg-surface: #181a1f;
-  --bg-elevated: #20232a;
-  --bg-muted: #22262f;
-  --bg-hover: rgba(255, 255, 255, 0.055);
-  --bg-active: rgba(255, 255, 255, 0.095);
-
-  --fg-primary: #eceef2;
-  --fg-secondary: #b5bbc7;
-  --fg-muted: #767f90;
-  --fg-disabled: #49505e;
-
-  --border-subtle: rgba(255, 255, 255, 0.075);
-  --border-default: rgba(255, 255, 255, 0.13);
-  --border-strong: rgba(255, 255, 255, 0.22);
-  --tree-guide-color: rgba(255, 255, 255, 0.11);
-  --tree-guide-active-color: rgba(255, 255, 255, 0.26);
-
-  --accent: #eceef2;
-  --accent-hover: #d5d9e2;
-  --accent-soft: rgba(236, 238, 242, 0.14);
-  --accent-fg: #111215;
-
-  --danger: #f06565;
-  --danger-soft: rgba(240, 101, 101, 0.14);
-  --success: #4bc18b;
-  --success-soft: rgba(75, 193, 139, 0.14);
-  --warning: #e5a54b;
-  --warning-soft: rgba(229, 165, 75, 0.14);
-  --info: #6d93ff;
-  --info-soft: rgba(109, 147, 255, 0.14);
-
-  --kind-markdown: #8da5c4;
-  --kind-document: #7498ff;
-  --kind-database: #e2a44c;
-  --kind-canvas: #b18ef0;
-  --kind-mindmap: #52bd95;
-
-  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.35);
-  --shadow-md: 0 8px 24px -4px rgba(0, 0, 0, 0.45), 0 2px 8px rgba(0, 0, 0, 0.3);
-  --shadow-xl: 0 22px 54px -10px rgba(0, 0, 0, 0.65), 0 8px 20px rgba(0, 0, 0, 0.4);
-
-  --scrollbar-thumb: rgba(255, 255, 255, 0.26);
-  --scrollbar-track: transparent;
-  accent-color: var(--accent);
-}
-
-/* 界面高亮色预设（默认 black 已由 :root / [data-app-theme="dark"] 提供） */
-:root[data-accent="blue"] {
-  --accent: #3b66f5;
-  --accent-hover: #2d56e2;
-  --accent-soft: rgba(59, 102, 245, 0.1);
-  --accent-fg: #ffffff;
-}
-:root[data-app-theme="dark"][data-accent="blue"] {
-  --accent: #6d93ff;
-  --accent-hover: #83a4ff;
-  --accent-soft: rgba(109, 147, 255, 0.15);
-  --accent-fg: #0f1320;
-}
-
-:root[data-accent="purple"] {
-  --accent: #7c52c9;
-  --accent-hover: #6840b3;
-  --accent-soft: rgba(124, 82, 201, 0.1);
-  --accent-fg: #ffffff;
-}
-:root[data-app-theme="dark"][data-accent="purple"] {
-  --accent: #b18ef0;
-  --accent-hover: #c3a5f5;
-  --accent-soft: rgba(177, 142, 240, 0.16);
-  --accent-fg: #140f1f;
-}
-
-:root[data-accent="green"] {
-  --accent: #258a66;
-  --accent-hover: #1d7354;
-  --accent-soft: rgba(37, 138, 102, 0.1);
-  --accent-fg: #ffffff;
-}
-:root[data-app-theme="dark"][data-accent="green"] {
-  --accent: #52bd95;
-  --accent-hover: #6bcba7;
-  --accent-soft: rgba(82, 189, 149, 0.16);
-  --accent-fg: #0d1b15;
-}
-
-:root[data-accent="orange"] {
-  --accent: #c47d20;
-  --accent-hover: #a96917;
-  --accent-soft: rgba(196, 125, 32, 0.1);
-  --accent-fg: #ffffff;
-}
-:root[data-app-theme="dark"][data-accent="orange"] {
-  --accent: #e2a44c;
-  --accent-hover: #eab568;
-  --accent-soft: rgba(226, 164, 76, 0.16);
-  --accent-fg: #1f170b;
-}
-
-:root[data-accent="rose"] {
-  --accent: #d1476b;
-  --accent-hover: #b83759;
-  --accent-soft: rgba(209, 71, 107, 0.1);
-  --accent-fg: #ffffff;
-}
-:root[data-app-theme="dark"][data-accent="rose"] {
-  --accent: #f07a98;
-  --accent-hover: #f593ac;
-  --accent-soft: rgba(240, 122, 152, 0.16);
-  --accent-fg: #1f0e13;
-}
 
 html,
 body,
@@ -443,7 +263,10 @@ textarea,
 
 :root[data-code-font-override="true"] .doc-theme-article pre,
 :root[data-code-font-override="true"] .doc-theme-article code,
-:root[data-code-font-override="true"] .sedge-cm-host .cm-monospace {
+:root[data-code-font-override="true"] .sedge-cm-host .cm-live-inline-code,
+:root[data-code-font-override="true"] .sedge-cm-host .cm-live-code-line,
+:root[data-code-font-override="true"] .sedge-cm-host .cm-live-code-fence,
+:root[data-code-font-override="true"] .sedge-cm-host.is-source-mode .cm-content {
   font-family: var(--sedge-code-font-override) !important;
 }
 
@@ -498,7 +321,12 @@ textarea,
   margin-bottom: var(--sedge-doc-list-spacing, 4px) !important;
 }
 
-:root[data-doc-page-width] .doc-theme-article {
+:root[data-doc-paragraph-spacing] .sedge-cm-host.is-live-mode .cm-line:not(.cm-live-code-line):not(.cm-live-code-fence) {
+  padding-bottom: var(--sedge-doc-paragraph-spacing);
+}
+
+:root[data-doc-page-width] .doc-theme-article,
+:root[data-doc-page-width] .sedge-cm-host.is-live-mode .cm-content {
   max-width: var(--sedge-doc-max-width, 760px);
 }
 
@@ -806,7 +634,8 @@ textarea,
   font-weight: 600;
 }
 
-html[data-table-striped-rows="true"] .doc-theme-article tbody tr:nth-child(even) {
+html[data-table-striped-rows="true"] .doc-theme-article tbody tr:nth-child(even),
+html[data-table-striped-rows="true"] .sedge-cm-host .cm-live-table tbody tr:nth-child(even) {
   background: var(--doc-table-stripe-bg);
 }
 
@@ -814,4 +643,16 @@ html[data-table-striped-rows="true"] .doc-theme-article tbody tr:nth-child(even)
   border: none;
   border-top: 1px solid var(--doc-divider);
   margin: 1.2em 0;
+}
+
+/* 尊重操作系统「减弱动态效果」无障碍偏好 */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

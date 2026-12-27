@@ -12,7 +12,9 @@
   },
   "dependencies": {
     "@sedge/core": "workspace:*",
+    "@sedge/editor-shared": "workspace:*",
     "@sedge/shared-types": "workspace:*",
+    "@sedge/ui": "workspace:*",
     "@tiptap/core": "^2.11.7",
     "@tiptap/extension-code-block": "^2.11.7",
     "@tiptap/extension-color": "^2.11.7",
@@ -33,8 +35,12 @@
     "dompurify": "^3.2.5",
     "katex": "^0.16.22",
     "lucide-react": "^0.511.0",
-    "pdfjs-dist": "^6.5.438",
-    "shiki": "^3.4.2"
+    "remark-frontmatter": "^5.0.0",
+    "remark-gfm": "^4.0.1",
+    "remark-math": "^6.0.0",
+    "remark-parse": "^11.0.0",
+    "unified": "^11.0.5",
+    "yaml": "^2.7.0"
   },
   "peerDependencies": {
     "react": "^19.0.0",

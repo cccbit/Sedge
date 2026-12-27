@@ -4,9 +4,144 @@ import type { MigrationStep, VersionedPayload } from '@sedge/shared-types';
 
 export const RICH_DOCUMENT_LATEST_VERSION = 1;
 
+export type DocumentPropertyType =
+  | 'text'
+  | 'list'
+  | 'number'
+  | 'checkbox'
+  | 'date'
+  | 'datetime';
+
+export type DocumentPropertyValue = string | number | boolean | readonly string[];
+
 export interface RichDocumentProperty {
   readonly key: string;
-  readonly value: string;
+  /** 缺省时兼容旧 .doc.json，自动视为 'text' */
+  readonly type?: DocumentPropertyType;
+  readonly value: DocumentPropertyValue;
+}
+
+const VALID_PROPERTY_TYPES = new Set<DocumentPropertyType>([
+  'text',
+  'list',
+  'number',
+  'checkbox',
+  'date',
+  'datetime',
+]);
+
+export function getDefaultPropertyValue(type: DocumentPropertyType): DocumentPropertyValue {
+  switch (type) {
+    case 'list':
+      return [];
+    case 'checkbox':
+      return false;
+    case 'number':
+    case 'date':
+    case 'datetime':
+    case 'text':
+    default:
+      return '';
+  }
+}
+
+export function inferPropertyTypeFromValue(value: unknown): DocumentPropertyType {
+  if (Array.isArray(value)) return 'list';
+  if (typeof value === 'boolean') return 'checkbox';
+  if (typeof value === 'number' && Number.isFinite(value)) return 'number';
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return 'date';
+    if (/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2})?$/.test(trimmed)) return 'datetime';
+  }
+  return 'text';
+}
+
+export function normalizeDocumentProperty(raw: unknown): RichDocumentProperty | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const record = raw as Record<string, unknown>;
+  if (typeof record.key !== 'string') return null;
+
+  const explicitType = VALID_PROPERTY_TYPES.has(record.type as DocumentPropertyType)
+    ? (record.type as DocumentPropertyType)
+    : undefined;
+  const rawVal = record.value;
+  const resolvedType: DocumentPropertyType =
+    explicitType ?? (typeof rawVal === 'string' ? 'text' : inferPropertyTypeFromValue(rawVal));
+
+  switch (resolvedType) {
+    case 'list': {
+      if (Array.isArray(rawVal)) {
+        const items = rawVal
+          .map((v) => String(v ?? '').trim())
+          .filter((v) => v.length > 0);
+        return { key: record.key, type: 'list', value: items };
+      }
+      if (typeof rawVal === 'string' && rawVal.trim()) {
+        const items = rawVal
+          .split(/[,，\n]+/)
+          .map((s) => s.trim())
+          .filter(Boolean);
+        return { key: record.key, type: 'list', value: items };
+      }
+      return { key: record.key, type: 'list', value: [] };
+    }
+    case 'checkbox': {
+      if (typeof rawVal === 'boolean') {
+        return { key: record.key, type: 'checkbox', value: rawVal };
+      }
+      const s = String(rawVal ?? '').trim().toLowerCase();
+      return { key: record.key, type: 'checkbox', value: s === 'true' || s === '1' || s === 'yes' };
+    }
+    case 'number': {
+      if (typeof rawVal === 'number' && Number.isFinite(rawVal)) {
+        return { key: record.key, type: 'number', value: rawVal };
+      }
+      const s = String(rawVal ?? '').trim();
+      if (!s) return { key: record.key, type: 'number', value: '' };
+      const parsed = Number(s);
+      return { key: record.key, type: 'number', value: Number.isFinite(parsed) ? parsed : '' };
+    }
+    case 'date': {
+      const s = String(rawVal ?? '').trim();
+      const m = /^(\d{4}-\d{2}-\d{2})/.exec(s);
+      return { key: record.key, type: 'date', value: m ? m[1]! : '' };
+    }
+    case 'datetime': {
+      const s = String(rawVal ?? '').trim();
+      const m = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})/.exec(s);
+      if (m) return { key: record.key, type: 'datetime', value: `${m[1]}T${m[2]}` };
+      const d = /^(\d{4}-\d{2}-\d{2})$/.exec(s);
+      return { key: record.key, type: 'datetime', value: d ? `${d[1]}T00:00` : '' };
+    }
+    case 'text':
+    default: {
+      if (Array.isArray(rawVal)) {
+        return { key: record.key, type: 'text', value: rawVal.map((v) => String(v ?? '')).join(', ') };
+      }
+      if (rawVal === null || rawVal === undefined) {
+        return { key: record.key, type: 'text', value: '' };
+      }
+      return { key: record.key, type: 'text', value: String(rawVal) };
+    }
+  }
+}
+
+export function convertDocumentPropertyType(
+  prop: RichDocumentProperty,
+  nextType: DocumentPropertyType
+): RichDocumentProperty {
+  return (
+    normalizeDocumentProperty({
+      key: prop.key,
+      type: nextType,
+      value: prop.value,
+    }) ?? {
+      key: prop.key,
+      type: nextType,
+      value: getDefaultPropertyValue(nextType),
+    }
+  );
 }
 
 export interface RichDocumentPayloadV1 extends VersionedPayload {
@@ -156,14 +291,8 @@ export function parseAndMigrateRichDocument(
 
     const rawProps = Array.isArray(outcome.payload.properties)
       ? outcome.payload.properties
-          .filter(
-            (item): item is RichDocumentProperty =>
-              Boolean(item) &&
-              typeof item === 'object' &&
-              typeof (item as RichDocumentProperty).key === 'string' &&
-              typeof (item as RichDocumentProperty).value === 'string'
-          )
-          .map((item) => ({ key: item.key, value: item.value }))
+          .map((item) => normalizeDocumentProperty(item))
+          .filter((item): item is RichDocumentProperty => item !== null)
       : undefined;
 
     const updatedAt =
@@ -241,7 +370,15 @@ export function serializeRichDocument(
   } = {}
 ): string {
   const now = new Date().toISOString();
-  const cleanProps = meta.properties?.filter((p) => p.key.trim() || p.value.trim());
+  const hasPropertyValue = (val: DocumentPropertyValue): boolean => {
+    if (typeof val === 'string') return val.trim().length > 0;
+    if (typeof val === 'number') return Number.isFinite(val);
+    if (typeof val === 'boolean') return true;
+    return Array.isArray(val) && val.length > 0;
+  };
+  const cleanProps = meta.properties?.filter(
+    (p) => p.key.trim().length > 0 || hasPropertyValue(p.value)
+  );
   const payload: RichDocumentPayloadV1 = {
     format: meta.format ?? 'sedge-richtext',
     schemaVersion: 1,

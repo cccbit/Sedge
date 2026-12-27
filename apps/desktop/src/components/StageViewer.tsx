@@ -47,6 +47,7 @@ import {
   formatAutoUntitledDisplayName,
   getAllDocumentThemes,
   getParentFolder,
+  getRevealInFileManagerLabel,
   inferContentKindFromPath,
   resolveDocumentTheme,
   stripContentExtension,
@@ -542,6 +543,7 @@ const EmbeddedDocumentFrame: React.FC<EmbeddedDocumentFrameProps> = ({
               onOpenLink={onOpenLink}
               onUploadAsset={onUploadAsset}
               resolveAssetUrl={resolveAssetUrl}
+              onOpenAsset={handleOpenAsset}
               onOpenAssetPicker={onOpenAssetPicker}
               embedded
               titleStyleOverride="hidden"
@@ -644,6 +646,7 @@ export function StageViewer({
   const [diffDialogOpen, setDiffDialogOpen] = useState(false);
   const [docInfoOpen, setDocInfoOpen] = useState(false);
   const [versionHistoryOpen, setVersionHistoryOpen] = useState(false);
+  const [markdownMode, setMarkdownMode] = useState<'live' | 'source'>('live');
   const [outlineCollapsed, setOutlineCollapsed] = useState(true);
   const [outlineAnchorTop, setOutlineAnchorTop] = useState<number>(42);
   const [outlinePosition, setOutlinePosition] = useState<'left' | 'right' | 'off'>(() => {
@@ -906,12 +909,33 @@ export function StageViewer({
 
   const handleRequestConvertDocToMd = async (currentJson: string) => {
     try {
-      const { richDocumentToMarkdownWithReport } = await import('@sedge/module-document');
+      const { detectRichDocToMarkdownLoss, richDocumentToMarkdownWithReport } = await import(
+        '@sedge/module-document'
+      );
+      const lostItems = detectRichDocToMarkdownLoss(currentJson);
       const result = richDocumentToMarkdownWithReport(currentJson);
+
+      if (lostItems.length === 0) {
+        const parent = getParentFolder(relativePath);
+        const created = await createDocument(
+          parent,
+          'markdown',
+          `${title} (Markdown)`,
+          result.markdown
+        );
+        toast.success(`已另存为 Markdown「${created.name}」（原文档已完整保留）`);
+        return;
+      }
+
       setConvertDialogState({
         open: true,
         markdown: result.markdown,
-        warnings: result.warnings,
+        warnings: lostItems.map((label, index) => ({
+          code: `loss-${index}`,
+          label,
+          count: 1,
+          detail: 'Markdown 不支持该特性，转换后可能会丢失或降级为普通文本。',
+        })),
       });
     } catch (err) {
       toast.error(`转换预览失败：${String(err)}`);
@@ -942,12 +966,12 @@ export function StageViewer({
       const created = await createDocument(
         parent,
         'document',
-        `${title} (富文本)`,
+        `${title} (Sedge文档)`,
         JSON.stringify(payload, null, 2)
       );
-      toast.success(`已另存为文档「${created.name}」（原 Markdown 已完整保留）`);
+      toast.success(`已另存为 Sedge文档「${created.name}」（原 Markdown 已完整保留）`);
     } catch (err) {
-      toast.error(`另存为富文本失败：${String(err)}`);
+      toast.error(`另存为 Sedge文档失败：${String(err)}`);
     }
   };
 
@@ -1750,7 +1774,7 @@ export function StageViewer({
                       <span>
                         {contentKind === 'document'
                           ? '另存为 Markdown 副本'
-                          : '另存为富文本副本'}
+                          : '另存为 Sedge文档副本'}
                       </span>
                     </button>
                   </>
@@ -1797,7 +1821,7 @@ export function StageViewer({
                     className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
                   >
                     <FolderOpen className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                    <span>在文件管理器中显示</span>
+                    <span>{getRevealInFileManagerLabel()}</span>
                   </button>
                 )}
 
@@ -2025,6 +2049,29 @@ export function StageViewer({
               </>
             )}
 
+            {contentKind === 'markdown' && (
+              <button
+                type="button"
+                title={
+                  markdownMode === 'live'
+                    ? '切换到源码模式 (Ctrl+Shift+M)'
+                    : '切换到预览模式 (Ctrl+Shift+M)'
+                }
+                aria-label={markdownMode === 'live' ? '切换到源码模式' : '切换到预览模式'}
+                onClick={() =>
+                  setMarkdownMode((prev) => (prev === 'live' ? 'source' : 'live'))
+                }
+                className={`flex h-7 items-center gap-1 rounded-md px-2 text-[12px] font-medium transition-colors cursor-pointer ${
+                  markdownMode === 'source'
+                    ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                    : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
+                }`}
+              >
+                <FileCode2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+                <span>{markdownMode === 'source' ? '源码' : '预览'}</span>
+              </button>
+            )}
+
             {isTextDocument && (
               <button
                 type="button"
@@ -2187,8 +2234,16 @@ export function StageViewer({
                   onOpenLink={handleOpenLink}
                   onUploadAsset={uploadAsset}
                   resolveAssetUrl={resolveAssetUrl}
+                  onOpenAsset={
+                    isTauriRuntime() && rootPath
+                      ? (subPath) => {
+                          void openAssetWithDefaultApp(rootPath, `.assets/${subPath}`).catch((err) =>
+                            toast.error(`使用系统程序打开失败：${String(err)}`)
+                          );
+                        }
+                      : undefined
+                  }
                   onOpenAssetPicker={onOpenAssetPicker}
-                  onConvertToRichDoc={() => void handleConvertMarkdownToRichDoc()}
                   onOutlineAnchorChange={setOutlineAnchorTop}
                   createdAtMs={currentNode?.createdAtMs}
                   updatedAtMs={currentNode?.updatedAtMs}
@@ -2199,6 +2254,8 @@ export function StageViewer({
                   formatActionRequest={formatActionRequest}
                   onFormatActionResult={handleFormatActionResult}
                   insertMediaRequest={insertMediaRequest}
+                  editorMode={markdownMode}
+                  onEditorModeChange={setMarkdownMode}
                 />
               </Suspense>
             ) : (

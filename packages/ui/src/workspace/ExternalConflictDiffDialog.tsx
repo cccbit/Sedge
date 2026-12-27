@@ -3,6 +3,7 @@ import { AlertTriangle, Check, CopyPlus, RotateCcw } from 'lucide-react';
 import { computeLineDiff } from '@sedge/core';
 import { Button } from '../primitives/Button';
 import { Dialog, DialogContent } from '../primitives/Overlay';
+import { SegmentedControl } from '../primitives/SegmentedControl';
 
 export interface ExternalConflictDiffDialogProps {
   readonly open: boolean;
@@ -67,6 +68,7 @@ function extractTipTapBlocks(nodes: TipTapLikeNode[] | undefined, lines: string[
         lines.push(`${indent}${collectInlineText(node)}`);
         break;
       case 'mathBlock':
+      case 'displayMathBlock':
         lines.push(`${indent}[公式] ${String(node.attrs?.latex ?? '').trim()}`);
         break;
       case 'sedgeImage':
@@ -193,7 +195,7 @@ export function ExternalConflictDiffDialog({
         className="max-w-3xl"
       >
         <div className="space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--radius-md)] border border-[var(--warning-border)] bg-[var(--warning-soft)] px-3 py-2 text-[length:var(--text-xs)]">
             <div className="flex flex-wrap items-center gap-2 text-[var(--fg-primary)]">
               <AlertTriangle className="h-4 w-4 shrink-0 text-[var(--warning)]" />
               <span>
@@ -203,34 +205,19 @@ export function ExternalConflictDiffDialog({
               </span>
             </div>
             <div className="flex items-center gap-2">
-              <span className="text-[11px] text-[var(--fg-muted)]">
+              <span className="text-[length:var(--text-2xs)] tabular-nums text-[var(--fg-muted)]">
                 +{stats.added} / -{stats.removed} 处
               </span>
               {isJsonDoc && (
-                <div className="inline-flex rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] p-0.5 text-[11px]">
-                  <button
-                    type="button"
-                    onClick={() => setViewMode('readable')}
-                    className={`rounded px-2 py-0.5 transition-colors cursor-pointer ${
-                      viewMode === 'readable'
-                        ? 'bg-[var(--bg-active)] font-medium text-[var(--fg-primary)]'
-                        : 'text-[var(--fg-muted)] hover:text-[var(--fg-primary)]'
-                    }`}
-                  >
-                    正文对比
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setViewMode('source')}
-                    className={`rounded px-2 py-0.5 transition-colors cursor-pointer ${
-                      viewMode === 'source'
-                        ? 'bg-[var(--bg-active)] font-medium text-[var(--fg-primary)]'
-                        : 'text-[var(--fg-muted)] hover:text-[var(--fg-primary)]'
-                    }`}
-                  >
-                    原始源码
-                  </button>
-                </div>
+                <SegmentedControl
+                  size="xs"
+                  value={viewMode}
+                  onChange={setViewMode}
+                  options={[
+                    { value: 'readable', label: '正文对比' },
+                    { value: 'source', label: '原始源码' },
+                  ]}
+                />
               )}
             </div>
           </div>
@@ -254,9 +241,9 @@ export function ExternalConflictDiffDialog({
                   key={idx}
                   className={`flex px-3 py-1 whitespace-pre-wrap break-words ${
                     item.type === 'added'
-                      ? 'bg-emerald-500/14 text-[var(--fg-primary)]'
+                      ? 'bg-[var(--success-soft)] text-[var(--fg-primary)]'
                       : item.type === 'removed'
-                        ? 'bg-rose-500/14 text-[var(--fg-primary)]'
+                        ? 'bg-[var(--danger-soft)] text-[var(--fg-primary)]'
                         : 'text-[var(--fg-secondary)]'
                   }`}
                 >

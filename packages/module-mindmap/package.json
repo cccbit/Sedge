@@ -13,6 +13,7 @@
   "dependencies": {
     "@sedge/core": "workspace:*",
     "@sedge/shared-types": "workspace:*",
+    "@sedge/ui": "workspace:*",
     "@xyflow/react": "^12.6.0",
     "d3-flextree": "^2.1.2",
     "lucide-react": "^0.511.0"

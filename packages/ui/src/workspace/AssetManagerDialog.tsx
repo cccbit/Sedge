@@ -15,8 +15,9 @@ import {
 } from 'lucide-react';
 import type { AssetEntry } from '@sedge/shared-types';
 import { Button } from '../primitives/Button';
-import { EmptyState, Input } from '../primitives/Input';
+import { EmptyState, Input, Spinner } from '../primitives/Input';
 import { Dialog, DialogContent } from '../primitives/Overlay';
+import { SegmentedControl } from '../primitives/SegmentedControl';
 
 export interface AssetManagerDialogProps {
   readonly open: boolean;
@@ -276,29 +277,15 @@ export function AssetManagerDialog({
         <div className="space-y-3.5">
           {/* 顶部：分类分段标签 + 搜索 + 导入 */}
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="inline-flex items-center gap-0.5 rounded-lg bg-[var(--bg-muted)]/70 p-0.5">
-              {tabs.map((tab) => {
-                const active = activeTab === tab.id;
-                return (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    onClick={() => {
-                      setActiveTab(tab.id);
-                      setSelectedOrphans(new Set());
-                    }}
-                    className={`inline-flex h-7 items-center gap-1 rounded-md px-2.5 text-xs transition-colors cursor-pointer ${
-                      active
-                        ? 'bg-[var(--bg-surface)] font-medium text-[var(--fg-primary)] shadow-[var(--shadow-xs)]'
-                        : 'text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]'
-                    }`}
-                  >
-                    <span>{tab.label}</span>
-                    <span className="text-[11px] text-[var(--fg-muted)]">{tab.count}</span>
-                  </button>
-                );
-              })}
-            </div>
+            <SegmentedControl
+              size="sm"
+              value={activeTab}
+              options={tabs.map((t) => ({ value: t.id, label: t.label, count: t.count }))}
+              onChange={(next) => {
+                setActiveTab(next);
+                setSelectedOrphans(new Set());
+              }}
+            />
 
             <div className="flex items-center gap-2">
               <div className="relative w-48 sm:w-56">
@@ -313,10 +300,10 @@ export function AssetManagerDialog({
               <Button
                 variant="secondary"
                 size="sm"
-                disabled={importing}
+                loading={importing}
                 onClick={() => void handleImport()}
               >
-                <Upload className="h-3.5 w-3.5" />
+                {!importing && <Upload className="h-3.5 w-3.5" />}
                 {importing ? '导入中…' : '导入文件'}
               </Button>
             </div>
@@ -360,7 +347,9 @@ export function AssetManagerDialog({
           {/* 资源网格 */}
           <div className="sedge-scroll max-h-[400px] overflow-y-auto pr-1">
             {loading ? (
-              <div className="py-14 text-center text-xs text-[var(--fg-muted)]">正在加载资源…</div>
+              <div className="flex justify-center py-14">
+                <Spinner label="正在加载资源…" />
+              </div>
             ) : filteredAssets.length === 0 ? (
               <EmptyState
                 className="py-12"

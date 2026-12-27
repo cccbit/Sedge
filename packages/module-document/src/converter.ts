@@ -1,10 +1,26 @@
 import type { JSONContent } from '@tiptap/core';
+import { unified } from 'unified';
+import remarkParse from 'remark-parse';
+import remarkFrontmatter from 'remark-frontmatter';
+import remarkGfm from 'remark-gfm';
+import remarkMath from 'remark-math';
 import { extractSemanticDocumentView, stripContentExtension } from '@sedge/core';
+import {
+  formatVideoTag,
+  parseAlignBlock,
+  parseImageMeta,
+  parseVideoTag,
+} from '@sedge/editor-shared';
 import type { SemanticDocumentView } from '@sedge/shared-types';
 import {
   parseAndMigrateRichDocument,
   type RichDocumentPayloadV1,
+  type RichDocumentProperty,
 } from './schema';
+import {
+  parseFrontmatterYaml,
+  serializePropertiesToYamlBlock,
+} from './markdown-codec/frontmatter-codec';
 
 export interface LossyConversionWarning {
   readonly code:
@@ -13,6 +29,9 @@ export interface LossyConversionWarning {
     | 'underline'
     | 'details-state'
     | 'image-width'
+    | 'image-crop'
+    | 'columns'
+    | 'interactive-block'
     | 'doc-ref-card'
     | 'block-ids';
   readonly label: string;
@@ -26,349 +45,533 @@ export interface RichDocToMarkdownResult {
   readonly isLossy: boolean;
 }
 
+interface MdastNode {
+  type: string;
+  value?: string;
+  depth?: number;
+  ordered?: boolean;
+  checked?: boolean | null;
+  lang?: string | null;
+  url?: string;
+  alt?: string | null;
+  align?: Array<'left' | 'center' | 'right' | null>;
+  children?: MdastNode[];
+}
+
+const mdastParser = unified()
+  .use(remarkParse)
+  .use(remarkFrontmatter, ['yaml'])
+  .use(remarkGfm)
+  .use(remarkMath);
+
 let blockCounter = 0;
 function nextBlockId(): string {
   blockCounter += 1;
   return `blk_${Date.now().toString(36)}_${blockCounter.toString(36)}`;
 }
 
-/**
- * 解析 Markdown 行内元素（粗体、斜体、删除线、行内代码、链接、双链）为 Tiptap JSONContent[]
- */
-function parseMarkdownInline(text: string): JSONContent[] {
-  if (!text) return [];
-  const nodes: JSONContent[] = [];
-  const tokenRegex =
-    /(\*\*[^*]+\*\*|~~[^~]+~~|`[^`]+`|\*[^*]+\*|\[\[[^\]]+\]\]|\[[^\]]+\]\([^)]+\))/g;
+type TiptapMark = NonNullable<JSONContent['marks']>[number];
 
+function pushTextWithWikiLinks(
+  text: string,
+  marks: TiptapMark[],
+  out: JSONContent[]
+): void {
+  if (!text) return;
+  if (!text.includes('[[')) {
+    out.push(marks.length > 0 ? { type: 'text', text, marks: [...marks] } : { type: 'text', text });
+    return;
+  }
+  const regex = /\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g;
   let lastIdx = 0;
   let match: RegExpExecArray | null;
-  while ((match = tokenRegex.exec(text)) !== null) {
+  while ((match = regex.exec(text)) !== null) {
     if (match.index > lastIdx) {
-      nodes.push({ type: 'text', text: text.slice(lastIdx, match.index) });
+      const seg = text.slice(lastIdx, match.index);
+      out.push(
+        marks.length > 0 ? { type: 'text', text: seg, marks: [...marks] } : { type: 'text', text: seg }
+      );
     }
-    const raw = match[0];
-    if (raw.startsWith('**') && raw.endsWith('**')) {
-      nodes.push({
-        type: 'text',
-        text: raw.slice(2, -2),
-        marks: [{ type: 'bold' }],
-      });
-    } else if (raw.startsWith('~~') && raw.endsWith('~~')) {
-      nodes.push({
-        type: 'text',
-        text: raw.slice(2, -2),
-        marks: [{ type: 'strike' }],
-      });
-    } else if (raw.startsWith('`') && raw.endsWith('`')) {
-      nodes.push({
-        type: 'text',
-        text: raw.slice(1, -1),
-        marks: [{ type: 'code' }],
-      });
-    } else if (raw.startsWith('*') && raw.endsWith('*')) {
-      nodes.push({
-        type: 'text',
-        text: raw.slice(1, -1),
-        marks: [{ type: 'italic' }],
-      });
-    } else if (raw.startsWith('[[') && raw.endsWith(']]')) {
-      const inner = raw.slice(2, -2);
-      const [target, alias] = inner.split('|');
-      const cleanTarget = target!.trim();
-      nodes.push({
-        type: 'docRef',
-        attrs: {
-          targetPath: cleanTarget,
-          label: alias?.trim() || stripContentExtension(cleanTarget.split('/').pop() ?? cleanTarget),
-          contentKind: 'markdown',
-        },
-      });
-    } else if (raw.startsWith('[')) {
-      const linkMatch = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(raw);
-      if (linkMatch) {
-        nodes.push({
+    const cleanTarget = match[1]!.trim();
+    const alias = match[2]?.trim();
+    out.push({
+      type: 'docRef',
+      attrs: {
+        targetPath: cleanTarget,
+        label: alias || stripContentExtension(cleanTarget.split('/').pop() ?? cleanTarget),
+        contentKind: 'markdown',
+      },
+    });
+    lastIdx = match.index + match[0].length;
+  }
+  if (lastIdx < text.length) {
+    const tail = text.slice(lastIdx);
+    out.push(
+      marks.length > 0 ? { type: 'text', text: tail, marks: [...marks] } : { type: 'text', text: tail }
+    );
+  }
+}
+
+function convertMdastInline(nodes: readonly MdastNode[] | undefined, inheritedMarks: TiptapMark[] = []): JSONContent[] {
+  if (!nodes || nodes.length === 0) return [];
+  const out: JSONContent[] = [];
+
+  for (const node of nodes) {
+    switch (node.type) {
+      case 'text': {
+        if (node.value) {
+          pushTextWithWikiLinks(node.value, inheritedMarks, out);
+        }
+        break;
+      }
+      case 'strong': {
+        out.push(...convertMdastInline(node.children, [...inheritedMarks, { type: 'bold' }]));
+        break;
+      }
+      case 'emphasis': {
+        out.push(...convertMdastInline(node.children, [...inheritedMarks, { type: 'italic' }]));
+        break;
+      }
+      case 'delete': {
+        out.push(...convertMdastInline(node.children, [...inheritedMarks, { type: 'strike' }]));
+        break;
+      }
+      case 'inlineCode': {
+        if (node.value) {
+          out.push({
+            type: 'text',
+            text: node.value,
+            marks: [...inheritedMarks, { type: 'code' }],
+          });
+        }
+        break;
+      }
+      case 'inlineMath': {
+        const latex = (node.value ?? '').trim();
+        if (latex) {
+          out.push({
+            type: 'mathBlock',
+            attrs: { latex },
+          });
+        }
+        break;
+      }
+      case 'link': {
+        const href = node.url ?? '';
+        const linkMarks: TiptapMark[] = [...inheritedMarks, { type: 'link', attrs: { href } }];
+        const children = convertMdastInline(node.children, linkMarks);
+        if (children.length > 0) {
+          out.push(...children);
+        } else if (href) {
+          out.push({ type: 'text', text: href, marks: linkMarks });
+        }
+        break;
+      }
+      case 'image': {
+        // 段落内混排图片降级保留可读文本链接或描述
+        const meta = parseImageMeta(node.alt ?? '');
+        const label = meta.cleanAlt || node.url || '图片';
+        out.push({
           type: 'text',
-          text: linkMatch[1]!,
-          marks: [{ type: 'link', attrs: { href: linkMatch[2]! } }],
+          text: label,
+          marks: node.url ? [...inheritedMarks, { type: 'link', attrs: { href: node.url } }] : inheritedMarks.length > 0 ? [...inheritedMarks] : undefined,
         });
+        break;
+      }
+      case 'break': {
+        out.push({ type: 'hardBreak' });
+        break;
+      }
+      default: {
+        if (node.children) {
+          out.push(...convertMdastInline(node.children, inheritedMarks));
+        } else if (node.value) {
+          pushTextWithWikiLinks(node.value, inheritedMarks, out);
+        }
       }
     }
-    lastIdx = match.index + raw.length;
   }
 
-  if (lastIdx < text.length) {
-    nodes.push({ type: 'text', text: text.slice(lastIdx) });
+  return out;
+}
+
+function parseFrontmatterProperties(yamlText: string): RichDocumentProperty[] {
+  const parsed = parseFrontmatterYaml(yamlText);
+  return parsed.properties;
+}
+
+function convertMdastParagraph(node: MdastNode, isTopLevel: boolean): JSONContent {
+  const children = node.children ?? [];
+
+  // 1. 独立图片段落 ![alt|width%|align](src) -> sedgeImage
+  if (isTopLevel && children.length === 1 && children[0]?.type === 'image') {
+    const img = children[0];
+    const meta = parseImageMeta(img.alt ?? '');
+    return {
+      type: 'sedgeImage',
+      attrs: {
+        assetPath: img.url ?? '',
+        caption: meta.cleanAlt,
+        widthPercent: meta.widthPercent,
+        align: meta.align,
+        blockId: nextBlockId(),
+      },
+    };
   }
-  return nodes;
+
+  // 2. 独立 <video ...></video> 行（CommonMark 拆为连续 inline html 节点）-> sedgeVideo
+  if (
+    isTopLevel &&
+    children.length > 0 &&
+    children.every((c) => c.type === 'html' && typeof c.value === 'string')
+  ) {
+    const joined = children.map((c) => c.value ?? '').join('');
+    const video = parseVideoTag(joined);
+    if (video) {
+      return {
+        type: 'sedgeVideo',
+        attrs: {
+          assetPath: video.src,
+          fileName: video.title || video.src.split('/').pop() || '视频',
+          blockId: nextBlockId(),
+        },
+      };
+    }
+  }
+
+  // 3. 独立嵌入文档语法 ![[target|alias]] -> documentEmbed
+  if (isTopLevel && children.length === 1 && children[0]?.type === 'text' && children[0].value) {
+    const embedMatch = /^!\[\[([^\]|]+)(?:\|([^\]]+))?\]\]$/.exec(children[0].value.trim());
+    if (embedMatch?.[1]) {
+      const targetPath = embedMatch[1].trim();
+      const label =
+        embedMatch[2]?.trim() ||
+        stripContentExtension(targetPath.split('/').pop() ?? targetPath);
+      return {
+        type: 'documentEmbed',
+        attrs: {
+          targetPath,
+          label,
+          blockId: nextBlockId(),
+        },
+      };
+    }
+  }
+
+  const inline = convertMdastInline(children);
+  return {
+    type: 'paragraph',
+    ...(isTopLevel ? { attrs: { blockId: nextBlockId() } } : {}),
+    ...(inline.length > 0 ? { content: inline } : {}),
+  };
+}
+
+function convertMdastBlockquote(node: MdastNode, isTopLevel: boolean): JSONContent {
+  const children = node.children ?? [];
+  const firstPara = children[0];
+
+  if (firstPara?.type === 'paragraph' && Array.isArray(firstPara.children) && firstPara.children[0]?.type === 'text') {
+    const firstText = firstPara.children[0].value ?? '';
+
+    // 1. GitHub / Obsidian Callout: > [!NOTE|TIP|IMPORTANT|WARNING|CAUTION]
+    const calloutHeader = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](?:[ \t]+([^\n]*))?(?:\r?\n)?([\s\S]*)$/i.exec(
+      firstText
+    );
+    if (calloutHeader) {
+      const calloutType = calloutHeader[1]!.toLowerCase();
+      const remainder = calloutHeader[3] ?? '';
+      const clonedFirst: MdastNode = {
+        ...firstPara,
+        children: [
+          ...(remainder ? [{ type: 'text', value: remainder }] : []),
+          ...firstPara.children.slice(1),
+        ],
+      };
+      const restBlocks = children.slice(1);
+      const bodyNodes: JSONContent[] = [];
+      if ((clonedFirst.children ?? []).length > 0) {
+        bodyNodes.push(convertMdastParagraph(clonedFirst, false));
+      }
+      bodyNodes.push(...convertMdastBlocks(restBlocks, false));
+      return {
+        type: 'callout',
+        attrs: {
+          calloutType,
+          ...(isTopLevel ? { blockId: nextBlockId() } : {}),
+        },
+        content: bodyNodes.length > 0 ? bodyNodes : [{ type: 'paragraph' }],
+      };
+    }
+
+    // 2. 飞书风格 Emoji 高亮块: > 💡 内容
+    const highlightHeader =
+      /^(\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic})*)(?:[ \t]+([\s\S]*))?$/u.exec(
+        firstText
+      );
+    if (highlightHeader) {
+      const emoji = highlightHeader[1]!;
+      const remainder = highlightHeader[2] ?? '';
+      const clonedFirst: MdastNode = {
+        ...firstPara,
+        children: [
+          ...(remainder ? [{ type: 'text', value: remainder }] : []),
+          ...firstPara.children.slice(1),
+        ],
+      };
+      const restBlocks = children.slice(1);
+      const bodyNodes: JSONContent[] = [];
+      if ((clonedFirst.children ?? []).length > 0) {
+        bodyNodes.push(convertMdastParagraph(clonedFirst, false));
+      }
+      bodyNodes.push(...convertMdastBlocks(restBlocks, false));
+      return {
+        type: 'highlightBlock',
+        attrs: {
+          emoji,
+          color: 'amber',
+          ...(isTopLevel ? { blockId: nextBlockId() } : {}),
+        },
+        content: bodyNodes.length > 0 ? bodyNodes : [{ type: 'paragraph' }],
+      };
+    }
+  }
+
+  const inner = convertMdastBlocks(children, false);
+  return {
+    type: 'blockquote',
+    ...(isTopLevel ? { attrs: { blockId: nextBlockId() } } : {}),
+    content: inner.length > 0 ? inner : [{ type: 'paragraph' }],
+  };
+}
+
+function convertMdastList(node: MdastNode, isTopLevel: boolean): JSONContent {
+  const items = node.children ?? [];
+  const isTaskList = items.some((item) => typeof item.checked === 'boolean');
+
+  if (isTaskList) {
+    return {
+      type: 'taskList',
+      ...(isTopLevel ? { attrs: { blockId: nextBlockId() } } : {}),
+      content: items.map((item) => {
+        const inner = convertMdastBlocks(item.children, false);
+        return {
+          type: 'taskItem',
+          attrs: { checked: item.checked === true },
+          content: inner.length > 0 ? inner : [{ type: 'paragraph' }],
+        };
+      }),
+    };
+  }
+
+  return {
+    type: node.ordered ? 'orderedList' : 'bulletList',
+    ...(isTopLevel ? { attrs: { blockId: nextBlockId() } } : {}),
+    content: items.map((item) => {
+      const inner = convertMdastBlocks(item.children, false);
+      return {
+        type: 'listItem',
+        content: inner.length > 0 ? inner : [{ type: 'paragraph' }],
+      };
+    }),
+  };
+}
+
+function convertMdastTable(node: MdastNode, isTopLevel: boolean): JSONContent {
+  const rows = node.children ?? [];
+  return {
+    type: 'table',
+    ...(isTopLevel ? { attrs: { blockId: nextBlockId() } } : {}),
+    content: rows.map((row, rowIdx) => ({
+      type: 'tableRow',
+      content: (row.children ?? []).map((cell) => {
+        const inline = convertMdastInline(cell.children);
+        return {
+          type: rowIdx === 0 ? 'tableHeader' : 'tableCell',
+          content: [{ type: 'paragraph', ...(inline.length > 0 ? { content: inline } : {}) }],
+        };
+      }),
+    })),
+  };
+}
+
+function convertMdastBlocks(nodes: readonly MdastNode[] | undefined, isTopLevel: boolean): JSONContent[] {
+  if (!nodes || nodes.length === 0) return [];
+  const out: JSONContent[] = [];
+
+  for (let i = 0; i < nodes.length; i += 1) {
+    const node = nodes[i]!;
+    switch (node.type) {
+      case 'yaml':
+      case 'toml':
+        break;
+      case 'thematicBreak': {
+        out.push({
+          type: 'horizontalRule',
+          ...(isTopLevel ? { attrs: { blockId: nextBlockId() } } : {}),
+        });
+        break;
+      }
+      case 'heading': {
+        const level = Math.min(5, Math.max(1, Number(node.depth ?? 1)));
+        const inline = convertMdastInline(node.children);
+        out.push({
+          type: 'heading',
+          attrs: { level, ...(isTopLevel ? { blockId: nextBlockId() } : {}) },
+          ...(inline.length > 0 ? { content: inline } : {}),
+        });
+        break;
+      }
+      case 'paragraph': {
+        out.push(convertMdastParagraph(node, isTopLevel));
+        break;
+      }
+      case 'code': {
+        const language = (node.lang ?? '').trim() || 'plaintext';
+        const codeText = node.value ?? '';
+        out.push({
+          type: 'codeBlock',
+          attrs: { language, ...(isTopLevel ? { blockId: nextBlockId() } : {}) },
+          ...(codeText ? { content: [{ type: 'text', text: codeText }] } : {}),
+        });
+        break;
+      }
+      case 'math': {
+        out.push({
+          type: 'displayMathBlock',
+          attrs: {
+            latex: (node.value ?? '').trim(),
+            ...(isTopLevel ? { blockId: nextBlockId() } : {}),
+          },
+        });
+        break;
+      }
+      case 'blockquote': {
+        out.push(convertMdastBlockquote(node, isTopLevel));
+        break;
+      }
+      case 'list': {
+        out.push(convertMdastList(node, isTopLevel));
+        break;
+      }
+      case 'table': {
+        out.push(convertMdastTable(node, isTopLevel));
+        break;
+      }
+      case 'html': {
+        const raw = (node.value ?? '').trim();
+        if (!raw) break;
+
+        // 1. 单行对齐块 <div align="...">内容</div>
+        const aligned = parseAlignBlock(raw);
+        if (aligned) {
+          const parsedInner = mdastParser.parse(aligned.inner) as MdastNode;
+          const firstChild = parsedInner.children?.[0];
+          const inline =
+            firstChild?.type === 'paragraph'
+              ? convertMdastInline(firstChild.children)
+              : aligned.inner
+                ? [{ type: 'text', text: aligned.inner }]
+                : [];
+          out.push({
+            type: 'paragraph',
+            attrs: {
+              textAlign: aligned.align,
+              ...(isTopLevel ? { blockId: nextBlockId() } : {}),
+            },
+            ...(inline.length > 0 ? { content: inline } : {}),
+          });
+          break;
+        }
+
+        // 2. <video ...></video>
+        const video = parseVideoTag(raw);
+        if (video) {
+          out.push({
+            type: 'sedgeVideo',
+            attrs: {
+              assetPath: video.src,
+              fileName: video.title || video.src.split('/').pop() || '视频',
+              ...(isTopLevel ? { blockId: nextBlockId() } : {}),
+            },
+          });
+          break;
+        }
+
+        // 3. <details><summary>...</summary>...</details> 折叠块
+        const detailsOpen = /^<details\b[^>]*>\s*<summary>([\s\S]*?)<\/summary>/i.exec(raw);
+        if (detailsOpen) {
+          const summary = (detailsOpen[1] ?? '').trim() || '折叠列表';
+          const collectedInner: MdastNode[] = [];
+          const tailAfterSummary = raw
+            .slice(detailsOpen[0].length)
+            .replace(/<\/details>\s*$/i, '')
+            .trim();
+          if (tailAfterSummary) {
+            const parsedTail = mdastParser.parse(tailAfterSummary) as MdastNode;
+            collectedInner.push(...(parsedTail.children ?? []));
+          }
+          if (!/<\/details>\s*$/i.test(raw)) {
+            while (i + 1 < nodes.length) {
+              i += 1;
+              const nextNode = nodes[i]!;
+              if (nextNode.type === 'html' && /^\s*<\/details>\s*$/i.test(nextNode.value ?? '')) {
+                break;
+              }
+              collectedInner.push(nextNode);
+            }
+          }
+          const bodyNodes = convertMdastBlocks(collectedInner, false);
+          out.push({
+            type: 'detailsBlock',
+            attrs: {
+              summary,
+              open: true,
+              ...(isTopLevel ? { blockId: nextBlockId() } : {}),
+            },
+            content: bodyNodes.length > 0 ? bodyNodes : [{ type: 'paragraph' }],
+          });
+          break;
+        }
+        break;
+      }
+      default: {
+        if (node.children) {
+          out.push(...convertMdastBlocks(node.children, isTopLevel));
+        }
+      }
+    }
+  }
+
+  return out;
 }
 
 /**
- * 将标准 CommonMark + GFM Markdown 导入转换为版本化富文本 (.doc.json)
+ * 将标准 CommonMark + GFM + Math Markdown 基于 Unified `mdast` 无损解析转换为版本化富文本 (.doc.json)
  */
 export function markdownToRichDocument(
   markdown: string,
   title: string
 ): RichDocumentPayloadV1 {
-  const lines = markdown.split(/\r?\n/);
-  const content: JSONContent[] = [];
-  let i = 0;
+  const tree = mdastParser.parse(markdown) as MdastNode;
+  const rootChildren = tree.children ?? [];
 
-  // 跳过顶部 YAML Frontmatter
-  if (lines[0]?.trim() === '---') {
-    const endIdx = lines.slice(1).findIndex((l) => l.trim() === '---');
-    if (endIdx >= 0) {
-      i = endIdx + 2;
+  let properties: RichDocumentProperty[] | undefined;
+  const yamlNode = rootChildren.find((n) => n.type === 'yaml');
+  if (yamlNode?.value) {
+    const parsedProps = parseFrontmatterProperties(yamlNode.value);
+    if (parsedProps.length > 0) {
+      properties = parsedProps;
     }
   }
 
-  while (i < lines.length) {
-    const line = lines[i]!;
-    const trimmed = line.trim();
-    if (!trimmed) {
-      i += 1;
-      continue;
-    }
-
-    // 分割线
-    if (/^([-*_])\1{2,}$/.test(trimmed)) {
-      content.push({ type: 'horizontalRule', attrs: { blockId: nextBlockId() } });
-      i += 1;
-      continue;
-    }
-
-    // 代码块
-    const fenceMatch = /^```([a-zA-Z0-9_-]*)/.exec(trimmed);
-    if (fenceMatch) {
-      const language = fenceMatch[1] || 'plaintext';
-      const codeLines: string[] = [];
-      i += 1;
-      while (i < lines.length && !lines[i]!.trim().startsWith('```')) {
-        codeLines.push(lines[i]!);
-        i += 1;
-      }
-      i += 1;
-      content.push({
-        type: 'codeBlock',
-        attrs: { language, blockId: nextBlockId() },
-        content: codeLines.length > 0 ? [{ type: 'text', text: codeLines.join('\n') }] : undefined,
-      });
-      continue;
-    }
-
-    // 块级公式 $$ ... $$
-    if (trimmed.startsWith('$$')) {
-      const mathLines: string[] = [];
-      if (trimmed.length > 4 && trimmed.endsWith('$$')) {
-        mathLines.push(trimmed.slice(2, -2).trim());
-        i += 1;
-      } else {
-        i += 1;
-        while (i < lines.length && !lines[i]!.trim().startsWith('$$')) {
-          mathLines.push(lines[i]!);
-          i += 1;
-        }
-        i += 1;
-      }
-      content.push({
-        type: 'mathBlock',
-        attrs: { latex: mathLines.join('\n').trim(), blockId: nextBlockId() },
-      });
-      continue;
-    }
-
-    // 独立图片行 ![alt](src)
-    const imgMatch = /^!\[([^\]]*)\]\(([^)\s]+)\)$/.exec(trimmed);
-    if (imgMatch) {
-      content.push({
-        type: 'sedgeImage',
-        attrs: {
-          assetPath: imgMatch[2]!,
-          caption: imgMatch[1] || '',
-          widthPercent: 100,
-          blockId: nextBlockId(),
-        },
-      });
-      i += 1;
-      continue;
-    }
-
-    // 标题
-    const hMatch = /^(#{1,4})\s+(.+)$/.exec(trimmed);
-    if (hMatch) {
-      content.push({
-        type: 'heading',
-        attrs: { level: hMatch[1]!.length, blockId: nextBlockId() },
-        content: parseMarkdownInline(hMatch[2]!),
-      });
-      i += 1;
-      continue;
-    }
-
-    // GFM 表格
-    if (
-      trimmed.startsWith('|') &&
-      i + 1 < lines.length &&
-      /^\|?[\s:|-]+\|?$/.test(lines[i + 1]!.trim()) &&
-      lines[i + 1]!.includes('-')
-    ) {
-      const splitRow = (r: string) =>
-        r
-          .trim()
-          .replace(/^\|/, '')
-          .replace(/\|$/, '')
-          .split('|')
-          .map((c) => c.trim());
-      const headerCells = splitRow(trimmed);
-      i += 2;
-      const rows: JSONContent[] = [
-        {
-          type: 'tableRow',
-          content: headerCells.map((cell) => ({
-            type: 'tableHeader',
-            content: [{ type: 'paragraph', content: parseMarkdownInline(cell) }],
-          })),
-        },
-      ];
-      while (i < lines.length && lines[i]!.trim().startsWith('|')) {
-        const bodyCells = splitRow(lines[i]!);
-        rows.push({
-          type: 'tableRow',
-          content: bodyCells.map((cell) => ({
-            type: 'tableCell',
-            content: [{ type: 'paragraph', content: parseMarkdownInline(cell) }],
-          })),
-        });
-        i += 1;
-      }
-      content.push({
-        type: 'table',
-        attrs: { blockId: nextBlockId() },
-        content: rows,
-      });
-      continue;
-    }
-
-    // Callout / 引用块
-    if (trimmed.startsWith('>')) {
-      const quoteLines: string[] = [];
-      while (i < lines.length && lines[i]!.trim().startsWith('>')) {
-        quoteLines.push(lines[i]!.trim().replace(/^>\s?/, ''));
-        i += 1;
-      }
-      const calloutHeader = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](?:\s+(.*))?$/i.exec(
-        quoteLines[0] ?? ''
-      );
-      const highlightHeader = !calloutHeader
-        ? /^(\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic})*)(?:\s+(.*))?$/u.exec(
-            quoteLines[0] ?? ''
-          )
-        : null;
-      if (calloutHeader) {
-        const calloutType = calloutHeader[1]!.toLowerCase();
-        const bodyLines = quoteLines.slice(1).filter((l) => l.length > 0);
-        content.push({
-          type: 'callout',
-          attrs: { calloutType, blockId: nextBlockId() },
-          content:
-            bodyLines.length > 0
-              ? bodyLines.map((l) => ({
-                  type: 'paragraph',
-                  content: parseMarkdownInline(l),
-                }))
-              : [{ type: 'paragraph' }],
-        });
-      } else if (highlightHeader) {
-        const emoji = highlightHeader[1]!;
-        const firstLine = (highlightHeader[2] ?? '').trim();
-        const bodyLines = [
-          ...(firstLine ? [firstLine] : []),
-          ...quoteLines.slice(1).filter((l) => l.length > 0),
-        ];
-        content.push({
-          type: 'highlightBlock',
-          attrs: { emoji, color: 'amber', blockId: nextBlockId() },
-          content:
-            bodyLines.length > 0
-              ? bodyLines.map((l) => ({
-                  type: 'paragraph',
-                  content: parseMarkdownInline(l),
-                }))
-              : [{ type: 'paragraph' }],
-        });
-      } else {
-        content.push({
-          type: 'blockquote',
-          attrs: { blockId: nextBlockId() },
-          content: quoteLines.map((l) => ({
-            type: 'paragraph',
-            content: parseMarkdownInline(l),
-          })),
-        });
-      }
-      continue;
-    }
-
-    // 任务列表
-    if (/^[-*+]\s+\[[ xX]\]\s+/.test(trimmed)) {
-      const items: JSONContent[] = [];
-      while (i < lines.length && /^[-*+]\s+\[[ xX]\]\s+/.test(lines[i]!.trim())) {
-        const m = /^[-*+]\s+\[([ xX])\]\s+(.*)$/.exec(lines[i]!.trim())!;
-        items.push({
-          type: 'taskItem',
-          attrs: { checked: m[1]!.toLowerCase() === 'x' },
-          content: [{ type: 'paragraph', content: parseMarkdownInline(m[2]!) }],
-        });
-        i += 1;
-      }
-      content.push({ type: 'taskList', attrs: { blockId: nextBlockId() }, content: items });
-      continue;
-    }
-
-    // 无序列表
-    if (/^[-*+]\s+/.test(trimmed)) {
-      const items: JSONContent[] = [];
-      while (i < lines.length && /^[-*+]\s+/.test(lines[i]!.trim())) {
-        const itemText = lines[i]!.trim().replace(/^[-*+]\s+/, '');
-        items.push({
-          type: 'listItem',
-          content: [{ type: 'paragraph', content: parseMarkdownInline(itemText) }],
-        });
-        i += 1;
-      }
-      content.push({ type: 'bulletList', attrs: { blockId: nextBlockId() }, content: items });
-      continue;
-    }
-
-    // 有序列表
-    if (/^\d+\.\s+/.test(trimmed)) {
-      const items: JSONContent[] = [];
-      while (i < lines.length && /^\d+\.\s+/.test(lines[i]!.trim())) {
-        const itemText = lines[i]!.trim().replace(/^\d+\.\s+/, '');
-        items.push({
-          type: 'listItem',
-          content: [{ type: 'paragraph', content: parseMarkdownInline(itemText) }],
-        });
-        i += 1;
-      }
-      content.push({ type: 'orderedList', attrs: { blockId: nextBlockId() }, content: items });
-      continue;
-    }
-
-    // 普通段落
-    content.push({
-      type: 'paragraph',
-      attrs: { blockId: nextBlockId() },
-      content: parseMarkdownInline(trimmed),
-    });
-    i += 1;
-  }
+  const content = convertMdastBlocks(rootChildren, true);
 
   return {
     format: 'sedge-richtext',
     schemaVersion: 1,
     title,
     updatedAt: new Date().toISOString(),
+    ...(properties ? { properties } : {}),
     doc: {
       type: 'doc',
       content:
@@ -396,6 +599,9 @@ export function richDocumentToMarkdownWithReport(
     underline: 0,
     detailsState: 0,
     imageWidth: 0,
+    imageCrop: 0,
+    columns: 0,
+    interactiveBlock: 0,
     docRefCard: 0,
     blockIds: 0,
   };
@@ -405,6 +611,16 @@ export function richDocumentToMarkdownWithReport(
     return nodes
       .map((node) => {
         if (node.type === 'hardBreak') return '  \n';
+        if (node.type === 'mathBlock') {
+          const latex = String(node.attrs?.latex ?? '').trim();
+          return latex ? `$${latex}$` : '';
+        }
+        if (node.type === 'dateReminder') {
+          counts.interactiveBlock += 1;
+          const date = String(node.attrs?.date ?? '');
+          const time = node.attrs?.hasTime ? String(node.attrs?.time ?? '') : '';
+          return `⏰ ${[date, time].filter(Boolean).join(' ')}`.trim();
+        }
         if (node.type === 'docRef') {
           counts.docRefCard += 1;
           const targetPath = String(node.attrs?.targetPath ?? '');
@@ -510,6 +726,7 @@ export function richDocumentToMarkdownWithReport(
           break;
         }
         case 'columns': {
+          counts.columns += 1;
           const cols = (node.content ?? []).map((col) => renderBlocks(col.content)).filter(Boolean);
           if (cols.length > 0) {
             blocks.push(cols.join('\n\n---\n\n'));
@@ -533,12 +750,21 @@ export function richDocumentToMarkdownWithReport(
           blocks.push(`\`\`\`${lang === 'plaintext' ? '' : lang}\n${code}\n\`\`\``);
           break;
         }
-        case 'mathBlock': {
+        case 'mathBlock':
+        case 'displayMathBlock': {
           const latex = String(node.attrs?.latex ?? '');
           blocks.push(`$$\n${latex}\n$$`);
           break;
         }
+        case 'actionButton': {
+          counts.interactiveBlock += 1;
+          const label = String(node.attrs?.label ?? '按钮');
+          const url = String(node.attrs?.url ?? '').trim();
+          blocks.push(url ? `[${label}](${url})` : `> 🔘 ${label}`);
+          break;
+        }
         case 'countdownBlock': {
+          counts.interactiveBlock += 1;
           const targetAt =
             typeof node.attrs?.targetAt === 'number' && Number.isFinite(node.attrs.targetAt)
               ? new Date(node.attrs.targetAt)
@@ -553,6 +779,7 @@ export function richDocumentToMarkdownWithReport(
           break;
         }
         case 'htmlPreviewBlock': {
+          counts.interactiveBlock += 1;
           const assetPath = String(node.attrs?.assetPath ?? '').trim();
           const title = String(node.attrs?.title ?? '').trim() || 'HTML 预览';
           const html = String(node.attrs?.html ?? '').trim();
@@ -570,13 +797,16 @@ export function richDocumentToMarkdownWithReport(
           if (widthPercent !== 100) {
             counts.imageWidth += 1;
           }
+          if (node.attrs?.crop) {
+            counts.imageCrop += 1;
+          }
           blocks.push(`![${caption}](${assetPath})`);
           break;
         }
         case 'sedgeVideo': {
           const assetPath = String(node.attrs?.assetPath ?? '');
-          const fileName = String(node.attrs?.fileName ?? '') || assetPath.split('/').pop() || '附件';
-          blocks.push(`[📎 ${fileName}](${assetPath})`);
+          const fileName = String(node.attrs?.fileName ?? '') || assetPath.split('/').pop() || '视频';
+          blocks.push(formatVideoTag(assetPath, fileName));
           break;
         }
         case 'sedgeFile': {
@@ -622,7 +852,16 @@ export function richDocumentToMarkdownWithReport(
     return blocks.filter((b) => b !== '').join('\n\n');
   };
 
-  const markdown = `${renderBlocks(payload.doc.content)}\n`;
+  const frontmatterBlock =
+    payload.properties && payload.properties.length > 0
+      ? serializePropertiesToYamlBlock(payload.properties)
+      : '';
+  const bodyMarkdown = renderBlocks(payload.doc.content);
+  const markdown = frontmatterBlock
+    ? bodyMarkdown
+      ? `${frontmatterBlock}\n${bodyMarkdown}\n`
+      : `${frontmatterBlock}\n`
+    : `${bodyMarkdown}\n`;
   const warnings: LossyConversionWarning[] = [];
 
   if (counts.textColor > 0) {
@@ -665,6 +904,30 @@ export function richDocumentToMarkdownWithReport(
       detail: '将降级为标准相对路径图片语法 ![图注](路径)，自定义缩放百分比不保留。',
     });
   }
+  if (counts.imageCrop > 0) {
+    warnings.push({
+      code: 'image-crop',
+      label: '图片非破坏性裁剪区域',
+      count: counts.imageCrop,
+      detail: 'Markdown 不支持记录图片裁剪框坐标，将恢复展示原图。',
+    });
+  }
+  if (counts.columns > 0) {
+    warnings.push({
+      code: 'columns',
+      label: '多栏排版布局',
+      count: counts.columns,
+      detail: '标准 Markdown 不支持多栏布局，将按栏顺序展开并以分割线分隔。',
+    });
+  }
+  if (counts.interactiveBlock > 0) {
+    warnings.push({
+      code: 'interactive-block',
+      label: 'Sedge文档互动组件（按钮/倒计时/日期提醒/HTML 沙箱）',
+      count: counts.interactiveBlock,
+      detail: '将降级为可读的文本/链接摘要，不保留交互状态。',
+    });
+  }
   if (counts.docRefCard > 0) {
     warnings.push({
       code: 'doc-ref-card',
@@ -678,7 +941,7 @@ export function richDocumentToMarkdownWithReport(
       code: 'block-ids',
       label: '块级稳定锚点 ID (blockId)',
       count: counts.blockIds,
-      detail: 'Markdown 纯文本不包含富文本块的唯一 blockId 锚点标识。',
+      detail: 'Markdown 纯文本不包含 Sedge文档块的唯一 blockId 锚点标识。',
     });
   }
 

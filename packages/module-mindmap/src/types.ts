@@ -26,6 +26,7 @@ export interface MindmapDocumentV1 {
   format: 'sedge-mindmap';
   schemaVersion: number;
   title: string;
+  icon?: string;
   updatedAt: string;
   layout: MindmapLayoutType;
   colorPresetId: string;

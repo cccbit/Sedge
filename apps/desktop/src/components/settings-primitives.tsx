@@ -1,7 +1,14 @@
 ﻿import React, { memo, useEffect, useState } from 'react';
 import { RotateCcw } from 'lucide-react';
 import type { TrashItem } from '@sedge/shared-types';
-import { ContentKindIcon, FolderNodeIcon, Select } from '@sedge/ui';
+import {
+  Button,
+  ContentKindIcon,
+  FolderNodeIcon,
+  SegmentedControl as UiSegmentedControl,
+  Select,
+  Switch,
+} from '@sedge/ui';
 
 export const TRASH_DATE_FORMATTER = new Intl.DateTimeFormat(undefined, {
   month: '2-digit',
@@ -18,9 +25,10 @@ export interface FormattedTrashItem {
   readonly folder: string;
   readonly remainingLabel: string;
 }
+
 export function SettingsCard({ children }: { children: React.ReactNode }) {
   return (
-    <div className="divide-y divide-[var(--border-subtle)] rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
+    <div className="divide-y divide-[var(--border-subtle)] rounded-[var(--radius-2xl)] border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
       {children}
     </div>
   );
@@ -38,9 +46,11 @@ export function SettingsRow({
   return (
     <div className="flex items-center justify-between gap-6 px-5 py-4">
       <div className="min-w-0 flex-1">
-        <div className="text-sm font-medium text-[var(--fg-primary)]">{title}</div>
+        <div className="text-[length:var(--text-base)] font-medium text-[var(--fg-primary)]">
+          {title}
+        </div>
         {description && (
-          <div className="mt-1 text-[0.8125rem] leading-relaxed text-[var(--fg-muted)]">
+          <div className="mt-1 text-[length:var(--text-sm)] leading-relaxed text-[var(--fg-muted)]">
             {description}
           </div>
         )}
@@ -59,27 +69,7 @@ export function SegmentedControl<T extends string | number>({
   options: Array<{ value: T; label: string }>;
   onChange: (next: T) => void;
 }) {
-  return (
-    <div className="inline-flex items-center rounded-lg bg-[var(--bg-muted)]/80 p-0.5 text-[0.8125rem]">
-      {options.map((opt) => {
-        const active = opt.value === value;
-        return (
-          <button
-            key={String(opt.value)}
-            type="button"
-            onClick={() => onChange(opt.value)}
-            className={`rounded-md px-3 py-1 transition-all cursor-pointer ${
-              active
-                ? 'bg-[var(--bg-elevated)] font-medium text-[var(--fg-primary)] shadow-[0_1px_2px_rgba(0,0,0,0.08)]'
-                : 'text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]'
-            }`}
-          >
-            {opt.label}
-          </button>
-        );
-      })}
-    </div>
-  );
+  return <UiSegmentedControl value={value} options={options} onChange={onChange} size="md" />;
 }
 
 export function SettingsSelect<T extends string>({
@@ -103,24 +93,7 @@ export function SettingsSwitch({
   onChange: (next: boolean) => void;
   ariaLabel: string;
 }) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      aria-label={ariaLabel}
-      onClick={() => onChange(!checked)}
-      className={`relative inline-flex h-[22px] w-[38px] shrink-0 items-center rounded-full transition-colors cursor-pointer ${
-        checked ? 'bg-[var(--accent)]' : 'bg-[var(--border-strong)]'
-      }`}
-    >
-      <span
-        className={`inline-block h-[18px] w-[18px] rounded-full shadow-xs transition-transform ${
-          checked ? 'translate-x-[18px] bg-[var(--accent-fg)]' : 'translate-x-[2px] bg-white'
-        }`}
-      />
-    </button>
-  );
+  return <Switch checked={checked} onCheckedChange={onChange} ariaLabel={ariaLabel} size="md" />;
 }
 
 export function SettingsActionButton({
@@ -128,32 +101,27 @@ export function SettingsActionButton({
   children,
   danger = false,
   disabled = false,
+  loading = false,
 }: {
   onClick: () => void;
   children: React.ReactNode;
   danger?: boolean;
   disabled?: boolean;
+  loading?: boolean;
 }) {
   return (
-    <button
-      type="button"
+    <Button
+      variant={danger ? 'danger-outline' : 'secondary'}
+      size="md"
       disabled={disabled}
+      loading={loading}
       onClick={onClick}
-      className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-3 text-[0.78125rem] font-medium transition-colors ${
-        disabled
-          ? 'cursor-not-allowed opacity-50'
-          : 'cursor-pointer'
-      } ${
-        danger
-          ? 'border-[var(--danger)]/30 bg-[var(--bg-surface)] text-[var(--danger)] hover:bg-[var(--danger-soft)]'
-          : 'border-[var(--border-default)] bg-[var(--bg-surface)] text-[var(--fg-primary)] hover:bg-[var(--bg-hover)]'
-      }`}
+      className="px-3 text-[length:var(--text-xs)]"
     >
       {children}
-    </button>
+    </Button>
   );
 }
-
 
 export const TrashItemRow = memo(function TrashItemRow({
   entry,
@@ -174,12 +142,12 @@ export const TrashItemRow = memo(function TrashItemRow({
   }, [confirming]);
 
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)_120px_72px_156px] items-center gap-3 px-4 py-3 text-sm">
+    <div className="grid grid-cols-[minmax(0,1fr)_120px_72px_156px] items-center gap-3 px-4 py-3 text-[length:var(--text-base)]">
       <div className="flex min-w-0 items-center gap-2">
         {item.nodeType === 'folder' ? (
           <FolderNodeIcon expanded={false} className="shrink-0 text-[var(--sidebar-icon)]" />
         ) : item.icon ? (
-          <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center text-[13px] leading-none">
+          <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center text-[length:var(--text-sm)] leading-none">
             {item.icon}
           </span>
         ) : item.contentKind ? (
@@ -189,10 +157,10 @@ export const TrashItemRow = memo(function TrashItemRow({
           {item.fileName}
         </span>
       </div>
-      <div className="truncate text-[0.8125rem] text-[var(--fg-muted)]" title={folder}>
+      <div className="truncate text-[length:var(--text-sm)] text-[var(--fg-muted)]" title={folder}>
         {folder}
       </div>
-      <div className="truncate text-[0.8125rem] tabular-nums text-[var(--fg-muted)]">
+      <div className="truncate text-[length:var(--text-sm)] tabular-nums text-[var(--fg-muted)]">
         {remainingLabel}
       </div>
       <div className="flex items-center justify-end gap-1.5">

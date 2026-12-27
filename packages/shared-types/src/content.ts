@@ -27,12 +27,12 @@ export const CONTENT_KIND_META: Record<ContentKind, ContentKindMeta> = {
   },
   document: {
     kind: 'document',
-    label: '文档',
-    shortLabel: '文档',
+    label: 'Sedge文档',
+    shortLabel: 'Sedge文档',
     extension: '.doc.json',
     isDirectoryContainer: false,
     supportsDocumentTheme: true,
-    description: '结构化块级排版文档（版本化 JSON）',
+    description: 'Sedge 专属结构化块级排版文档（版本化 JSON）',
   },
   database: {
     kind: 'database',

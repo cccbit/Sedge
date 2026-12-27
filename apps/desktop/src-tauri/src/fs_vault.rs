@@ -362,7 +362,7 @@ fn seed_welcome_notes(root_path: &Path) -> Result<(), String> {
                         {
                             "type": "tableRow",
                             "content": [
-                                { "type": "tableCell", "content": [{ "type": "paragraph", "content": [{ "type": "text", "marks": [{ "type": "bold" }], "text": "富文本文档" }] }] },
+                                { "type": "tableCell", "content": [{ "type": "paragraph", "content": [{ "type": "text", "marks": [{ "type": "bold" }], "text": "Sedge文档" }] }] },
                                 { "type": "tableCell", "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "图文混排、方案撰写、会议纪要" }] }] },
                                 { "type": "tableCell", "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "输入 / 插入任意内容块" }] }] }
                             ]
@@ -1699,10 +1699,11 @@ pub fn move_to_trash(root_path: &Path, relative_path: &str) -> Result<TrashItem,
     fs::create_dir_all(trash_root(root_path)).map_err(|e| e.to_string())?;
     fs::rename(&source, &dest).map_err(|e| format!("删除失败: {}", e))?;
 
-    let icon = if content_kind.as_deref() == Some("document") {
-        read_doc_icon_from_file(&dest)
-    } else {
-        None
+    let icon = match content_kind.as_deref() {
+        Some("document" | "canvas" | "mindmap") => read_doc_icon_from_file(&dest),
+        Some("markdown") => read_markdown_icon_from_file(&dest),
+        Some("database") => read_database_icon_from_dir(&dest),
+        _ => None,
     };
 
     let item = TrashItem {
@@ -1733,6 +1734,61 @@ fn read_doc_icon_from_file(path: &Path) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
+pub fn read_markdown_icon_from_str(raw: &str) -> Option<String> {
+    let stripped = raw.strip_prefix('\u{feff}').unwrap_or(raw);
+    let mut lines = stripped.lines();
+    if lines.next()?.trim() != "---" {
+        return None;
+    }
+    for line in lines {
+        if line.trim() == "---" {
+            break;
+        }
+        // 仅匹配顶层无缩进的 icon: 键
+        if line.starts_with(' ') || line.starts_with('\t') {
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("icon:") {
+            let val = rest.trim();
+            if val.is_empty() {
+                return None;
+            }
+            let unquoted = if (val.starts_with('"') && val.ends_with('"') && val.len() >= 2)
+                || (val.starts_with('\'') && val.ends_with('\'') && val.len() >= 2)
+            {
+                &val[1..val.len() - 1]
+            } else {
+                val
+            };
+            let clean = unquoted.trim();
+            if !clean.is_empty() && !clean.eq_ignore_ascii_case("null") && clean != "~" {
+                return Some(clean.to_string());
+            }
+            return None;
+        }
+    }
+    None
+}
+
+pub fn read_markdown_icon_from_file(path: &Path) -> Option<String> {
+    use std::io::Read;
+    if !path.is_file() {
+        return None;
+    }
+    let file = fs::File::open(path).ok()?;
+    let mut buf = Vec::new();
+    file.take(16 * 1024).read_to_end(&mut buf).ok()?;
+    let head = String::from_utf8_lossy(&buf);
+    read_markdown_icon_from_str(&head)
+}
+
+fn read_database_icon_from_dir(dir_path: &Path) -> Option<String> {
+    if !dir_path.is_dir() {
+        return None;
+    }
+    read_doc_icon_from_file(&dir_path.join("schema.json"))
+}
+
 pub fn list_trash(root_path: &Path) -> Result<Vec<TrashItem>, String> {
     let idx_path = trash_root(root_path).join("trash-index.json");
     if !idx_path.exists() {
@@ -1743,9 +1799,20 @@ pub fn list_trash(root_path: &Path) -> Result<Vec<TrashItem>, String> {
         serde_json::from_str(&raw).map_err(|e| format!("读取回收站索引失败: {}", e))?;
     let root = trash_root(root_path);
     for item in &mut items {
-        if item.icon.is_none() && item.content_kind.as_deref() == Some("document") {
+        if item.icon.is_none() {
             if let Ok(safe_id) = validate_single_segment_id(&item.trash_id) {
-                item.icon = read_doc_icon_from_file(&root.join(safe_id));
+                match item.content_kind.as_deref() {
+                    Some("document" | "canvas" | "mindmap") => {
+                        item.icon = read_doc_icon_from_file(&root.join(safe_id));
+                    }
+                    Some("markdown") => {
+                        item.icon = read_markdown_icon_from_file(&root.join(safe_id));
+                    }
+                    Some("database") => {
+                        item.icon = read_database_icon_from_dir(&root.join(safe_id));
+                    }
+                    _ => {}
+                }
             }
         }
     }

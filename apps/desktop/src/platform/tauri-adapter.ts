@@ -348,6 +348,9 @@ export function createTauriPlatformAdapter(): PlatformAdapter {
     rebuildSearchIndex: (rootPath) =>
       invoke<IndexStatus>('rebuild_search_index', { rootPath }),
 
+    listDocumentIcons: (rootPath) =>
+      invoke<Record<string, string>>('list_document_icons', { rootPath }),
+
     saveAsset: (rootPath, request: SaveAssetRequest) =>
       invoke<SaveAssetResult>('save_asset', { rootPath, request }),
 

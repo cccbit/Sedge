@@ -45,7 +45,7 @@ export class EditorErrorBoundary extends React.Component<
     if (this.state.hasError) {
       return (
         <div className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center">
-          <div className="flex h-10 w-10 items-center justify-center rounded-full bg-amber-500/15 text-[var(--warning)]">
+          <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[var(--warning-soft)] text-[var(--warning)]">
             <AlertTriangle className="h-5 w-5" />
           </div>
           <div className="space-y-1">

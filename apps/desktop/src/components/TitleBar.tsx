@@ -11,7 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import {
-  Button,
+  IconButton,
   Tooltip,
 } from '@sedge/ui';
 import { getPlatformAdapter } from '../platform';
@@ -125,17 +125,14 @@ export function TitleBar({
       {/* 仅在非嵌入模式或侧栏收起时显示左侧展开按钮 */}
       {!embedded && (
         <div className="flex items-center gap-1.5">
-          <Tooltip content={sidebarOpen ? '收起侧边栏 (Ctrl+\\)' : '展开侧边栏 (Ctrl+\\)'}>
-            <Button
-              variant="ghost"
-              size="icon"
-              aria-label={sidebarOpen ? '收起侧边栏' : '展开侧边栏'}
-              onClick={toggleSidebar}
-              className={sidebarOpen ? 'text-[var(--fg-primary)]' : ''}
-            >
-              <PanelLeft className="h-4 w-4" strokeWidth={1.75} />
-            </Button>
-          </Tooltip>
+          <IconButton
+            label={sidebarOpen ? '收起侧边栏' : '展开侧边栏'}
+            shortcut="mod+\"
+            onClick={toggleSidebar}
+            className={sidebarOpen ? 'text-[var(--fg-primary)]' : ''}
+          >
+            <PanelLeft className="h-4 w-4" strokeWidth={1.75} />
+          </IconButton>
         </div>
       )}
 
@@ -147,16 +144,13 @@ export function TitleBar({
       {/* 右侧搜索（仅在侧栏收起时显示）与窗口控件 */}
       <div className="flex shrink-0 items-center gap-1">
         {showSearch && (
-          <Tooltip content="快速搜索与跳转 (Ctrl+K / Ctrl+P)">
-            <Button
-              variant="ghost"
-              size="icon"
-              onClick={onOpenSearch}
-              aria-label="搜索知识库"
-            >
-              <Search className="h-4 w-4" strokeWidth={1.75} />
-            </Button>
-          </Tooltip>
+          <IconButton
+            label="快速搜索与跳转"
+            shortcut="mod+k / mod+p"
+            onClick={onOpenSearch}
+          >
+            <Search className="h-4 w-4" strokeWidth={1.75} />
+          </IconButton>
         )}
 
         {/* 页面更多设置（...）插槽：保留兼容 */}

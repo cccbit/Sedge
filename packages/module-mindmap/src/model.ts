@@ -167,6 +167,9 @@ export function parseMindmapDocument(
           typeof parsed.title === 'string' && parsed.title.trim()
             ? parsed.title
             : nodes[rootId]!.text || fallbackTitle,
+        ...(typeof parsed.icon === 'string' && parsed.icon.trim()
+          ? { icon: parsed.icon.trim() }
+          : {}),
         updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : new Date().toISOString(),
         layout,
         colorPresetId:

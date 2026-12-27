@@ -1,6 +1,23 @@
-﻿import type { EditorView } from '@codemirror/view';
+﻿import { syntaxTree } from '@codemirror/language';
+import type { EditorState } from '@codemirror/state';
+import type { EditorView } from '@codemirror/view';
+import {
+  SLASH_GRID_COLS,
+  formatRelativeDocTimestamp as formatMdTimestamp,
+  navigateSlashMenuIndex,
+  parseAlignBlock,
+  readEditorCodeBlockPrefs as readMarkdownCodeBlockPrefs,
+  type EditorCodeBlockPrefs as MarkdownCodeBlockPrefs,
+  type MarkdownAlign,
+} from '@sedge/editor-shared';
 
-export const SLASH_GRID_COLS = 6;
+export {
+  SLASH_GRID_COLS,
+  formatMdTimestamp,
+  navigateSlashMenuIndex,
+  readMarkdownCodeBlockPrefs,
+};
+export type { MarkdownCodeBlockPrefs };
 
 /**
  * 清理从 AI 回复复制进 Markdown 编辑器的多余空行：
@@ -42,7 +59,6 @@ export function normalizeMarkdownPastedText(rawText: string): string {
       continue;
     }
     if (trimmed.length === 0) {
-      // 跳过连续空行、首部空行，以及相邻列表项之间的空行
       if (prevWasBlank) continue;
       const prevLine = out[out.length - 1] ?? '';
       let nextIdx = i + 1;
@@ -70,79 +86,93 @@ export function normalizeMarkdownPastedText(rawText: string): string {
 }
 
 /**
- * `/` 快速插入面板二维方向导航：
- * - 上半区「基础」为 4 列图标网格，支持上下按行跳转、左右在行内循环切换
- * - 下半区「常用」为单列列表，上下逐项切换，并在边界与网格首尾自然衔接
+ * 智能包裹/反包裹选区：
+ * 若选区本身已被 `before`/`after` 包裹（或在选区两侧紧邻），再次触发则自动剥离标记实现反切换。
  */
-export function navigateSlashMenuIndex(
-  currentIndex: number,
-  key: 'ArrowUp' | 'ArrowDown' | 'ArrowLeft' | 'ArrowRight',
-  basicCount: number,
-  commonCount: number,
-  cols = SLASH_GRID_COLS
-): number {
-  const total = basicCount + commonCount;
-  if (total <= 0) return 0;
-  const idx = ((currentIndex % total) + total) % total;
-  const basicRows = basicCount > 0 ? Math.ceil(basicCount / cols) : 0;
-
-  if (key === 'ArrowRight') {
-    if (idx < basicCount) {
-      const rowStart = Math.floor(idx / cols) * cols;
-      const rowEnd = Math.min(rowStart + cols - 1, basicCount - 1);
-      return idx < rowEnd ? idx + 1 : rowStart;
-    }
-    return idx;
-  }
-
-  if (key === 'ArrowLeft') {
-    if (idx < basicCount) {
-      const rowStart = Math.floor(idx / cols) * cols;
-      const rowEnd = Math.min(rowStart + cols - 1, basicCount - 1);
-      return idx > rowStart ? idx - 1 : rowEnd;
-    }
-    return idx;
-  }
-
-  if (key === 'ArrowDown') {
-    if (idx < basicCount) {
-      const row = Math.floor(idx / cols);
-      if (idx + cols < basicCount) return idx + cols;
-      if (row + 1 < basicRows) return basicCount - 1;
-      if (commonCount > 0) return basicCount;
-      const col = idx % cols;
-      return col < basicCount ? col : 0;
-    }
-    return idx + 1 < total ? idx + 1 : basicCount > 0 ? 0 : basicCount;
-  }
-
-  // ArrowUp
-  if (idx < basicCount) {
-    if (idx - cols >= 0) return idx - cols;
-    if (commonCount > 0) return total - 1;
-    const col = idx % cols;
-    const target = (basicRows - 1) * cols + col;
-    return target < basicCount ? target : basicCount - 1;
-  }
-  if (idx > basicCount) return idx - 1;
-  return basicCount > 0 ? (basicRows - 1) * cols : total - 1;
-}
-
-
-export function wrapSelection(view: EditorView, before: string, after = before, fallback = '文本') {
+export function toggleWrapSelection(
+  view: EditorView,
+  before: string,
+  after = before,
+  fallback = '文本'
+): void {
+  if (view.state.readOnly) return;
+  const doc = view.state.doc;
   const { from, to } = view.state.selection.main;
-  const selected = view.state.doc.sliceString(from, to) || fallback;
-  const insert = `${before}${selected}${after}`;
+  const selected = doc.sliceString(from, to);
+
+  // 1. 选区外侧紧邻包裹标记（如选中 **文本** 中的「文本」）
+  const outerFrom = from - before.length;
+  const outerTo = to + after.length;
+  if (
+    outerFrom >= 0 &&
+    outerTo <= doc.length &&
+    doc.sliceString(outerFrom, from) === before &&
+    doc.sliceString(to, outerTo) === after
+  ) {
+    view.dispatch({
+      changes: { from: outerFrom, to: outerTo, insert: selected },
+      selection: { anchor: outerFrom, head: outerFrom + selected.length },
+    });
+    view.focus();
+    return;
+  }
+
+  // 2. 选区自身首尾包含包裹标记（如选中了完整的 **文本**）
+  if (
+    selected.length >= before.length + after.length &&
+    selected.startsWith(before) &&
+    selected.endsWith(after)
+  ) {
+    const inner = selected.slice(before.length, selected.length - after.length);
+    view.dispatch({
+      changes: { from, to, insert: inner },
+      selection: { anchor: from, head: from + inner.length },
+    });
+    view.focus();
+    return;
+  }
+
+  const content = selected || fallback;
+  const insert = `${before}${content}${after}`;
   view.dispatch({
     changes: { from, to, insert },
-    selection: { anchor: from + before.length, head: from + before.length + selected.length },
+    selection: { anchor: from + before.length, head: from + before.length + content.length },
   });
   view.focus();
 }
 
+export const wrapSelection = toggleWrapSelection;
+
+/** 检测当前选区是否已被指定行内标记包裹（供精简选区工具栏高亮激活态） */
+export function isSelectionWrappedWith(
+  state: EditorState,
+  before: string,
+  after = before
+): boolean {
+  const { from, to } = state.selection.main;
+  if (from === to) return false;
+  const doc = state.doc;
+  const selected = doc.sliceString(from, to);
+  if (
+    selected.length >= before.length + after.length &&
+    selected.startsWith(before) &&
+    selected.endsWith(after)
+  ) {
+    return true;
+  }
+  const outerFrom = from - before.length;
+  const outerTo = to + after.length;
+  return (
+    outerFrom >= 0 &&
+    outerTo <= doc.length &&
+    doc.sliceString(outerFrom, from) === before &&
+    doc.sliceString(to, outerTo) === after
+  );
+}
+
 /** 列表回车自动续行，空列表项按回车自动退出列表 */
 export function handleSmartListEnter(view: EditorView): boolean {
-  if (view.composing) return false;
+  if (view.composing || view.state.readOnly) return false;
   const sel = view.state.selection.main;
   if (!sel.empty) return false;
   const line = view.state.doc.lineAt(sel.from);
@@ -206,14 +236,14 @@ export function handleSmartListEnter(view: EditorView): boolean {
 /** 剥离行首块级前缀（标题、列表、任务、引用）及对齐标签，返回纯正文 */
 export function stripLineBlockWrapper(raw: string): {
   text: string;
-  align: 'left' | 'center' | 'right' | null;
+  align: MarkdownAlign | null;
 } {
   let text = raw;
-  let align: 'left' | 'center' | 'right' | null = null;
-  const alignMatch = /^<(div|p)\s+align="(left|center|right)">(.*)<\/\1>$/i.exec(text);
-  if (alignMatch) {
-    align = alignMatch[2]!.toLowerCase() as 'left' | 'center' | 'right';
-    text = alignMatch[3]!;
+  let align: MarkdownAlign | null = null;
+  const parsedAlign = parseAlignBlock(text);
+  if (parsedAlign) {
+    align = parsedAlign.align;
+    text = parsedAlign.inner;
   }
   text = text
     .replace(/^\s*#{1,6}\s+/, '')
@@ -224,34 +254,178 @@ export function stripLineBlockWrapper(raw: string): {
   return { text, align };
 }
 
-export function formatMdTimestamp(ms?: number | string): string {
-  if (ms === undefined || ms === null || ms === '' || ms === 0) return '—';
-  const normalized =
-    typeof ms === 'string' && /^\d+$/.test(ms.trim()) ? Number(ms.trim()) : ms;
-  const d = new Date(normalized);
-  if (Number.isNaN(d.getTime())) return '—';
-  const now = new Date();
-  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  const startOfTarget = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
-  const diffDays = Math.round((startOfToday - startOfTarget) / 86400000);
-  if (diffDays === 0) return '今天';
-  if (diffDays === 1) return '昨天';
-  if (d.getFullYear() === now.getFullYear()) {
-    return `${d.getMonth() + 1}月${d.getDate()}日`;
+/** 快捷键切换当前行标题级别（1~5 级，重复按则还原为普通段落） */
+export function toggleHeadingLevel(view: EditorView, level: 1 | 2 | 3 | 4 | 5): boolean {
+  if (view.state.readOnly) return false;
+  const sel = view.state.selection.main;
+  const line = view.state.doc.lineAt(sel.from);
+  const currentMatch = /^(#{1,6})\s+/.exec(line.text);
+  const prefix = `${'#'.repeat(level)} `;
+  if (currentMatch && currentMatch[1]!.length === level) {
+    view.dispatch({
+      changes: { from: line.from, to: line.from + currentMatch[0].length, insert: '' },
+    });
+    return true;
   }
-  return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`;
+  const replaceEnd = currentMatch ? line.from + currentMatch[0].length : line.from;
+  view.dispatch({
+    changes: { from: line.from, to: replaceEnd, insert: prefix },
+  });
+  return true;
 }
 
-/** 轻量解析 Markdown 顶部 YAML Frontmatter 键值对供「文档属性」区展示 */
-export function parseMarkdownFrontmatter(raw: string): Array<{ key: string; value: string }> {
-  const m = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(raw);
-  if (!m || !m[1]) return [];
-  const items: Array<{ key: string; value: string }> = [];
-  for (const line of m[1].split(/\r?\n/)) {
-    const kv = /^([A-Za-z0-9_\-\u4e00-\u9fff]+)\s*:\s*(.*)$/.exec(line.trim());
-    if (kv && kv[1]) {
-      items.push({ key: kv[1], value: (kv[2] ?? '').trim().replace(/^["']|["']$/g, '') });
+export interface SemanticBlockLineRange {
+  readonly startLine: number;
+  readonly endLine: number;
+}
+
+/**
+ * 基于文档结构识别光标所在的完整语义块起止行号：
+ * - 完整覆盖多行围栏代码块（``` / ~~~）、多行块级公式（$$ ... $$）、GFM 表格、引用块、列表与段落
+ * - 避免右键「上移块 / 下移块」把多行块拆碎
+ */
+export function getSemanticBlockLineRange(
+  state: EditorState,
+  pos: number
+): SemanticBlockLineRange {
+  const doc = state.doc;
+  const line = doc.lineAt(Math.max(0, Math.min(pos, doc.length)));
+
+  let fenceChar: string | null = null;
+  let fenceLen = 0;
+  let fenceStartLine = 0;
+  let mathStartLine = 0;
+
+  for (let n = 1; n <= doc.lines; n += 1) {
+    const t = doc.line(n).text.trim();
+    const fenceMatch = /^(`{3,}|~{3,})/.exec(t);
+    if (fenceMatch) {
+      const marker = fenceMatch[1]!;
+      if (!fenceChar) {
+        fenceChar = marker[0]!;
+        fenceLen = marker.length;
+        fenceStartLine = n;
+        mathStartLine = 0;
+      } else if (
+        marker[0] === fenceChar &&
+        marker.length >= fenceLen &&
+        t.length === marker.length
+      ) {
+        if (line.number >= fenceStartLine && line.number <= n) {
+          return { startLine: fenceStartLine, endLine: n };
+        }
+        fenceChar = null;
+        fenceLen = 0;
+        fenceStartLine = 0;
+      }
+      continue;
+    }
+    if (fenceChar) continue;
+
+    if (t === '$$') {
+      if (!mathStartLine) {
+        mathStartLine = n;
+      } else {
+        if (line.number >= mathStartLine && line.number <= n) {
+          return { startLine: mathStartLine, endLine: n };
+        }
+        mathStartLine = 0;
+      }
     }
   }
-  return items;
+  if (fenceChar && line.number >= fenceStartLine) {
+    return { startLine: fenceStartLine, endLine: doc.lines };
+  }
+
+  const tree = syntaxTree(state);
+  let node = tree.resolveInner(line.from, 1);
+  let topBlock: typeof node | null = null;
+  while (node.parent) {
+    if (node.parent.name === 'Document') {
+      topBlock = node;
+      break;
+    }
+    node = node.parent;
+  }
+
+  if (topBlock && topBlock.name !== 'Document') {
+    const startLine = doc.lineAt(topBlock.from).number;
+    const endPos = Math.max(topBlock.from, topBlock.to - 1);
+    const endLine = doc.lineAt(endPos).number;
+    if (line.number >= startLine && line.number <= endLine) {
+      return { startLine, endLine };
+    }
+  }
+
+  return { startLine: line.number, endLine: line.number };
+}
+
+/**
+ * 整体上移或下移当前语义块（支持多行代码块、表格、引用块、列表与多行公式），并保持光标相对偏移。
+ */
+export function moveSemanticBlock(view: EditorView, direction: -1 | 1): boolean {
+  if (view.state.readOnly) return false;
+  const doc = view.state.doc;
+  const sel = view.state.selection.main;
+  const current = getSemanticBlockLineRange(view.state, sel.from);
+
+  if (direction === -1) {
+    if (current.startLine <= 1) return false;
+    let probe = current.startLine - 1;
+    while (probe > 1 && doc.line(probe).text.trim() === '') {
+      probe -= 1;
+    }
+    const target =
+      doc.line(probe).text.trim() === ''
+        ? { startLine: current.startLine - 1, endLine: current.startLine - 1 }
+        : getSemanticBlockLineRange(view.state, doc.line(probe).from);
+
+    const targetFrom = doc.line(target.startLine).from;
+    const targetTo = doc.line(target.endLine).to;
+    const currentFrom = doc.line(current.startLine).from;
+    const currentTo = doc.line(current.endLine).to;
+    const gap = doc.sliceString(targetTo, currentFrom);
+    const targetText = doc.sliceString(targetFrom, targetTo);
+    const currentText = doc.sliceString(currentFrom, currentTo);
+    const cursorOffset = sel.from - currentFrom;
+
+    view.dispatch({
+      changes: {
+        from: targetFrom,
+        to: currentTo,
+        insert: `${currentText}${gap}${targetText}`,
+      },
+      selection: { anchor: targetFrom + cursorOffset },
+    });
+    return true;
+  }
+
+  if (current.endLine >= doc.lines) return false;
+  let probe = current.endLine + 1;
+  while (probe < doc.lines && doc.line(probe).text.trim() === '') {
+    probe += 1;
+  }
+  const target =
+    doc.line(probe).text.trim() === ''
+      ? { startLine: current.endLine + 1, endLine: current.endLine + 1 }
+      : getSemanticBlockLineRange(view.state, doc.line(probe).from);
+
+  const currentFrom = doc.line(current.startLine).from;
+  const currentTo = doc.line(current.endLine).to;
+  const targetFrom = doc.line(target.startLine).from;
+  const targetTo = doc.line(target.endLine).to;
+  const gap = doc.sliceString(currentTo, targetFrom);
+  const currentText = doc.sliceString(currentFrom, currentTo);
+  const targetText = doc.sliceString(targetFrom, targetTo);
+  const cursorOffset = sel.from - currentFrom;
+
+  view.dispatch({
+    changes: {
+      from: currentFrom,
+      to: targetTo,
+      insert: `${targetText}${gap}${currentText}`,
+    },
+    selection: { anchor: currentFrom + targetText.length + gap.length + cursorOffset },
+  });
+  return true;
 }

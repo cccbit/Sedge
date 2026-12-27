@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
+  MARKDOWN_CAPABILITIES,
   extractRichDocumentSemanticView,
   markdownToRichDocument,
   parseAndMigrateRichDocument,
   richDocumentToMarkdownWithReport,
+  sanitizeDocForCapabilities,
+  sanitizeRawMarkdownHtml,
 } from '../index';
 import { splitTextWithLatexDelimiters } from '../paste-normalize';
 import {
@@ -56,8 +59,58 @@ describe('@sedge/module-document 序列化、向前只读保护与转换器', ()
     expect(nodeTypes).toContain('heading');
     expect(nodeTypes).toContain('callout');
     expect(nodeTypes).toContain('taskList');
-    expect(nodeTypes).toContain('mathBlock');
+    expect(nodeTypes).toContain('displayMathBlock');
     expect(nodeTypes).toContain('sedgeImage');
+  });
+
+  it('基于 mdast 的 Markdown 转富文本应支持 H5、嵌套列表、行内公式、~~~ 代码块、图片尺寸对齐、视频与折叠块', () => {
+    const md = [
+      '##### 五级标题',
+      '',
+      '- 一级列表',
+      '  - 二级嵌套列表',
+      '',
+      '行内公式 $E = mc^2$ 与 **粗体**',
+      '',
+      '~~~ts',
+      'const x = 1;',
+      '~~~',
+      '',
+      '![架构图|60%|left](.assets/2026-12/a.png)',
+      '',
+      '<video src=".assets/2026-12/demo.mp4" controls width="100%" title="演示视频"></video>',
+      '',
+      '<div align="justify">两端对齐段落</div>',
+      '',
+      '<details>',
+      '<summary>展开细节</summary>',
+      '',
+      '折叠内部正文',
+      '',
+      '</details>',
+    ].join('\n');
+
+    const rich = markdownToRichDocument(md, '完整转换');
+    const blocks = rich.doc.content ?? [];
+    expect(blocks.some((n) => n.type === 'heading' && n.attrs?.level === 5)).toBe(true);
+    const listBlock = blocks.find((n) => n.type === 'bulletList');
+    const firstLiContent = listBlock?.content?.[0]?.content ?? [];
+    expect(firstLiContent.some((n) => n.type === 'bulletList')).toBe(true);
+
+    const inlineMathPara = blocks.find(
+      (n) => n.type === 'paragraph' && n.content?.some((c) => c.type === 'mathBlock')
+    );
+    expect(inlineMathPara).toBeDefined();
+
+    expect(blocks.some((n) => n.type === 'codeBlock' && n.attrs?.language === 'ts')).toBe(true);
+    const imgNode = blocks.find((n) => n.type === 'sedgeImage');
+    expect(imgNode?.attrs?.widthPercent).toBe(60);
+    expect(imgNode?.attrs?.align).toBe('left');
+    expect(imgNode?.attrs?.caption).toBe('架构图');
+
+    expect(blocks.some((n) => n.type === 'sedgeVideo' && n.attrs?.fileName === '演示视频')).toBe(true);
+    expect(blocks.some((n) => n.type === 'paragraph' && n.attrs?.textAlign === 'justify')).toBe(true);
+    expect(blocks.some((n) => n.type === 'detailsBlock' && n.attrs?.summary === '展开细节')).toBe(true);
   });
 
   it('富文本转 Markdown 必须诚实报告有损降级样式项（颜色、高亮、下划线、折叠块、图片缩放与引用卡）', () => {
@@ -180,5 +233,107 @@ describe('@sedge/module-document 序列化、向前只读保护与转换器', ()
     expect(parseMarkdownTaskLine('- [x] 已完成任务')).toEqual({ checked: true, text: '已完成任务' });
     expect(parseMarkdownTaskLine('* [X] 大写勾选')).toEqual({ checked: true, text: '大写勾选' });
     expect(parseMarkdownTaskLine('普通文本')).toBeNull();
+  });
+
+  it('旧 .doc.json 中的行内 mathBlock、旧版顶层 mathBlock 与新块级 displayMathBlock 均应正常兼容解析、索引与导出', () => {
+    const legacyJson = JSON.stringify({
+      format: 'sedge-richtext',
+      schemaVersion: 1,
+      title: '公式兼容验证',
+      updatedAt: '2026-12-20T00:00:00Z',
+      doc: {
+        type: 'doc',
+        content: [
+          {
+            type: 'paragraph',
+            attrs: { blockId: 'blk_1' },
+            content: [
+              { type: 'text', text: '行内公式 ' },
+              { type: 'mathBlock', attrs: { latex: 'E = mc^2' } },
+            ],
+          },
+          // 旧版本可能存在的顶层裸 mathBlock
+          { type: 'mathBlock', attrs: { latex: 'a^2 + b^2 = c^2', blockId: 'blk_2' } },
+          // 新版本块级公式 displayMathBlock
+          { type: 'displayMathBlock', attrs: { latex: '\\int_0^1 x dx', blockId: 'blk_3' } },
+        ],
+      },
+    });
+
+    const parsed = parseAndMigrateRichDocument(legacyJson, '公式兼容验证');
+    expect(parsed.status).toBe('ready');
+
+    const semantic = extractRichDocumentSemanticView('formula.doc.json', legacyJson);
+    expect(semantic.plainText).toContain('E = mc^2');
+    expect(semantic.plainText).toContain('a^2 + b^2 = c^2');
+    expect(semantic.plainText).toContain('\\int_0^1 x dx');
+
+    const exported = richDocumentToMarkdownWithReport(legacyJson);
+    expect(exported.markdown).toContain('$E = mc^2$');
+    expect(exported.markdown).toContain('$$\na^2 + b^2 = c^2\n$$');
+    expect(exported.markdown).toContain('$$\n\\int_0^1 x dx\n$$');
+  });
+
+  it('DocumentCapabilities(MARKDOWN_CAPABILITIES) 应剥离受限样式、提取多栏与高亮块文字并移除纯富文档交互块', () => {
+    const richDoc = {
+      type: 'doc',
+      content: [
+        {
+          type: 'paragraph',
+          content: [
+            {
+              type: 'text',
+              text: '保留文字',
+              marks: [
+                { type: 'bold' },
+                { type: 'underline' },
+                { type: 'textStyle', attrs: { color: '#ff0000' } },
+                { type: 'highlight', attrs: { color: '#ffeeaa' } },
+              ],
+            },
+            {
+              type: 'dateReminder',
+              attrs: { date: '2026-12-30', time: '10:00' },
+            },
+          ],
+        },
+        {
+          type: 'columns',
+          content: [
+            { type: 'column', content: [{ type: 'paragraph', content: [{ type: 'text', text: '左栏内容' }] }] },
+            { type: 'column', content: [{ type: 'paragraph', content: [{ type: 'text', text: '右栏内容' }] }] },
+          ],
+        },
+        {
+          type: 'highlightBlock',
+          attrs: { emoji: '💡', color: 'amber' },
+          content: [{ type: 'paragraph', content: [{ type: 'text', text: '高亮提示正文' }] }],
+        },
+        {
+          type: 'actionButton',
+          attrs: { label: '点我', url: 'https://example.com' },
+        },
+        {
+          type: 'countdownBlock',
+          attrs: { mode: 'duration', durationMs: 60000 },
+        },
+      ],
+    };
+
+    const sanitized = sanitizeDocForCapabilities(richDoc, MARKDOWN_CAPABILITIES);
+    const blocks = sanitized.content ?? [];
+    expect(blocks.map((b) => b.type)).toEqual(['paragraph', 'paragraph', 'paragraph', 'callout']);
+    expect(blocks[0]?.content?.[0]?.marks).toEqual([{ type: 'bold' }]);
+    expect(blocks[0]?.content?.[1]).toEqual({ type: 'text', text: '2026-12-30 10:00' });
+    expect(blocks[1]?.content?.[0]?.text).toBe('左栏内容');
+    expect(blocks[2]?.content?.[0]?.text).toBe('右栏内容');
+    expect(blocks[3]?.content?.[0]?.content?.[0]?.text).toBe('高亮提示正文');
+  });
+
+  it('sanitizeRawMarkdownHtml 应过滤纯 HTML 注释且不返回危险脚本', () => {
+    expect(sanitizeRawMarkdownHtml('<!-- internal note -->')).toBe('');
+    const res = sanitizeRawMarkdownHtml('<script>alert(1)</script><img src=x onerror=alert(1)>');
+    expect(res).not.toContain('<script');
+    expect(res).not.toContain('onerror');
   });
 });

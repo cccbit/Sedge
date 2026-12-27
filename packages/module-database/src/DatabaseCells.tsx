@@ -22,7 +22,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { computeAssetRelativePath, extractAssetSubPathFromRef } from '@sedge/core';
+import { computeAssetRelativePath, extractAssetSubPathFromRef, getRevealInFileManagerLabel } from '@sedge/core';
 import { PILL_COLORS } from './DatabaseCards';
 import { AnchoredPopover } from './DatabasePopover';
 import {
@@ -1226,7 +1226,7 @@ const AttachmentPickerCell: React.FC<{
                       {subPath && meta.onRevealAsset && (
                         <button
                           type="button"
-                          title="在文件管理器中显示"
+                          title={getRevealInFileManagerLabel()}
                           onClick={() => meta.onRevealAsset?.(subPath)}
                           className="rounded-lg p-1.5 text-[var(--fg-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]"
                         >

@@ -6,6 +6,7 @@ import {
   type SearchResultItem,
 } from '@sedge/shared-types';
 import { cn } from '../primitives/cn';
+import { Kbd } from '../primitives/Kbd';
 import { Dialog, DialogContent } from '../primitives/Overlay';
 import { ContentKindIcon } from './ContentKindIcon';
 
@@ -177,9 +178,7 @@ export function GlobalSearchDialog({
                 <X className="h-3.5 w-3.5" />
               </button>
             )}
-            <kbd className="inline-flex h-5 items-center rounded border border-[var(--border-default)]/80 bg-[var(--bg-muted)]/70 px-1.5 font-sans text-[10px] font-medium tracking-wide text-[var(--fg-muted)]">
-              ESC
-            </kbd>
+            <Kbd>ESC</Kbd>
           </div>
         </div>
 
@@ -333,18 +332,12 @@ export function GlobalSearchDialog({
           </div>
           <div className="hidden shrink-0 items-center gap-2 sm:flex">
             <span className="inline-flex items-center gap-1">
-              <kbd className="inline-flex h-[18px] min-w-[18px] items-center justify-center rounded border border-[var(--border-default)]/80 bg-[var(--bg-muted)]/60 px-1 font-sans text-[10px]">
-                ↑
-              </kbd>
-              <kbd className="inline-flex h-[18px] min-w-[18px] items-center justify-center rounded border border-[var(--border-default)]/80 bg-[var(--bg-muted)]/60 px-1 font-sans text-[10px]">
-                ↓
-              </kbd>
+              <Kbd>↑</Kbd>
+              <Kbd>↓</Kbd>
               <span>选择</span>
             </span>
             <span className="inline-flex items-center gap-1">
-              <kbd className="inline-flex h-[18px] min-w-[18px] items-center justify-center rounded border border-[var(--border-default)]/80 bg-[var(--bg-muted)]/60 px-1 font-sans text-[10px]">
-                ↵
-              </kbd>
+              <Kbd>↵</Kbd>
               <span>打开</span>
             </span>
           </div>

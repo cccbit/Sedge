@@ -134,6 +134,113 @@ export class DataAccessGuard {
 }
 
 /**
+ * 将 Markdown 原文剥离 Frontmatter、语法标记、资产路径与 HTML 包装标签，产出干净可读的纯文本。
+ * 统一用于字数/字符数/阅读时长统计及 AI 语义读取，避免路径与语法噪声污染统计口径。
+ */
+export function stripMarkdownToPlainText(rawContent: string): string {
+  const lines = rawContent.split(/\r?\n/);
+  let startLine = 0;
+  if (lines[0]?.trim() === '---') {
+    for (let i = 1; i < lines.length; i += 1) {
+      if (lines[i]?.trim() === '---') {
+        startLine = i + 1;
+        break;
+      }
+    }
+  }
+
+  const out: string[] = [];
+  let fenceChar: string | null = null;
+  let fenceLen = 0;
+
+  for (let i = startLine; i < lines.length; i += 1) {
+    const line = lines[i]!;
+    const trimmed = line.trim();
+    const fenceMatch = /^(`{3,}|~{3,})/.exec(trimmed);
+    if (fenceMatch) {
+      const marker = fenceMatch[1]!;
+      if (!fenceChar) {
+        fenceChar = marker[0]!;
+        fenceLen = marker.length;
+      } else if (
+        marker[0] === fenceChar &&
+        marker.length >= fenceLen &&
+        trimmed.length === marker.length
+      ) {
+        fenceChar = null;
+        fenceLen = 0;
+      }
+      continue;
+    }
+
+    if (fenceChar) {
+      if (trimmed) out.push(line);
+      continue;
+    }
+
+    if (!trimmed) continue;
+    // 跳过纯分割线、表格分隔行、块级公式定界符
+    if (/^(?:---+|\*\*\*+|___+)$/.test(trimmed)) continue;
+    if (/^\|?[\s:|-]+\|?$/.test(trimmed) && trimmed.includes('-')) continue;
+    if (trimmed === '$$') continue;
+
+    let clean = line;
+    // 剥离单行对齐标签，保留正文
+    clean = clean.replace(
+      /^<(div|p)\s+align="(?:left|center|right|justify)">(.*)<\/\1>$/i,
+      '$2'
+    );
+    // 剥离 <video> / <img> 标签（保留视频标题）
+    clean = clean.replace(/<video\b[^>]*title="([^"]*)"[^>]*>\s*<\/video>/gi, '$1');
+    clean = clean.replace(/<video\b[^>]*>\s*<\/video>/gi, '');
+    clean = clean.replace(/<img\b[^>]*>/gi, '');
+    // 剥离 Callout 头标记
+    clean = clean.replace(/^>\s*\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*/i, '');
+    // 剥离块级行首标记
+    clean = clean
+      .replace(/^\s*#{1,6}\s+/, '')
+      .replace(/^\s*>\s?/, '')
+      .replace(/^\s*[-*+]\s+\[[ xX]\]\s+/, '')
+      .replace(/^\s*[-*+]\s+/, '')
+      .replace(/^\s*\d+\.\s+/, '');
+    // 图片 ![alt|50%|left](url) -> 仅保留可读描述
+    clean = clean.replace(/!\[([^\]]*)\]\([^)\s]+\)/g, (_full, rawAlt: string) => {
+      const kept = rawAlt
+        .split('|')
+        .map((s) => s.trim())
+        .filter((s) => s && !/^\d{1,3}%$/.test(s) && s !== 'left' && s !== 'center' && s !== 'right');
+      return kept.join(' ');
+    });
+    // 双链与嵌入 ![[target|alias]] / [[target|alias]] -> alias 或 target
+    clean = clean.replace(/!?\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_f, target: string, alias?: string) =>
+      (alias ?? target).trim()
+    );
+    // 普通链接 [label](url) -> label
+    clean = clean.replace(/\[([^\]]+)\]\([^)\s]+\)/g, '$1');
+    // 表格单元格分隔符 -> 空格
+    if (/^\s*\|.*\|\s*$/.test(clean)) {
+      clean = clean.replace(/^\s*\||\|\s*$/g, '').replace(/\|/g, ' ');
+    }
+    // 行内强调/代码/公式定界符
+    clean = clean
+      .replace(/`([^`]+)`/g, '$1')
+      .replace(/\*\*([^*]+)\*\*/g, '$1')
+      .replace(/~~([^~]+)~~/g, '$1')
+      .replace(/(?<!\*)\*(?!\*)([^*\n]+?)(?<!\*)\*(?!\*)/g, '$1')
+      .replace(/\$\$(.+?)\$\$/g, '$1')
+      .replace(/(?<!\$)\$(?!\$)([^$\n]+?)\$(?!\$)/g, '$1')
+      .replace(/<\/?[a-zA-Z][^>]*>/g, '')
+      .trim();
+
+    if (clean) {
+      out.push(clean);
+    }
+  }
+
+  return out.join('\n');
+}
+
+/**
  * 标准化五类内容语义提取器（脱离编辑器 UI，为全文检索索引与未来 AI/MCP 上下文组装提供统一视图）
  */
 export function extractSemanticDocumentView(
@@ -251,7 +358,7 @@ export function extractSemanticDocumentView(
       relativePath,
       title: outline[0]?.level === 1 ? outline[0].text : fallbackTitle,
       contentKind,
-      plainText: rawContent,
+      plainText: stripMarkdownToPlainText(rawContent),
       outline,
       tags: Array.from(tags),
       links: Array.from(links),
@@ -500,7 +607,12 @@ export function extractSemanticDocumentView(
         if (targetPath) links.add(targetPath);
         if (label) collectedTexts.push(label);
       }
-      if (record.type === 'mathBlock' && attrs && typeof attrs.latex === 'string' && attrs.latex.trim()) {
+      if (
+        (record.type === 'mathBlock' || record.type === 'displayMathBlock') &&
+        attrs &&
+        typeof attrs.latex === 'string' &&
+        attrs.latex.trim()
+      ) {
         collectedTexts.push(attrs.latex.trim());
       }
       if (record.type === 'sedgeImage' && attrs && typeof attrs.caption === 'string' && attrs.caption.trim()) {

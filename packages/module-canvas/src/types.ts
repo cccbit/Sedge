@@ -128,6 +128,7 @@ export interface CanvasDocumentV1 {
   format: 'sedge-canvas';
   schemaVersion: number;
   title: string;
+  icon?: string;
   updatedAt: string;
   viewport: CanvasViewport;
   elements: Record<string, CanvasElement>;

@@ -1,4 +1,4 @@
-﻿import React, { useEffect, useRef, useState } from 'react';
+﻿import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Compartment, EditorState, Prec, StateEffect, StateField } from '@codemirror/state';
 import {
   Decoration,
@@ -8,12 +8,19 @@ import {
   type ViewUpdate,
   keymap,
   drawSelection,
+  lineNumbers,
   placeholder as cmPlaceholder,
 } from '@codemirror/view';
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import { languages } from '@codemirror/language-data';
-import { syntaxHighlighting, defaultHighlightStyle, bracketMatching } from '@codemirror/language';
+import {
+  HighlightStyle,
+  bracketMatching,
+  indentUnit,
+  syntaxHighlighting,
+} from '@codemirror/language';
+import { tags } from '@lezer/highlight';
 import { autocompletion } from '@codemirror/autocomplete';
 import { searchKeymap } from '@codemirror/search';
 import {
@@ -23,29 +30,21 @@ import {
   AlignRight,
   ArrowDown,
   ArrowUp,
-  Bold,
-  CaseSensitive,
   Check,
   CheckSquare,
-  ChevronDown,
   ChevronRight,
-  ChevronUp,
   ClipboardPaste,
   Clock,
-  Code,
   Code2,
   Copy,
-  FileOutput,
   FileVideo,
   Heading1,
   Heading2,
   Heading3,
   Heading4,
   Heading5,
-  Highlighter,
   ImagePlus,
   Info,
-  Italic,
   Link2,
   List,
   ListOrdered,
@@ -56,12 +55,25 @@ import {
   Quote,
   Repeat2,
   Scissors,
-  Search,
   Sigma,
+  SlidersHorizontal,
+  SmilePlus,
   Table as TableIcon,
   TextSelect,
   X,
 } from 'lucide-react';
+import {
+  AttachmentFullscreenModal,
+  EditorFindReplaceBar,
+  EditorUploadBanner,
+  LinkEditPanel,
+  fileToBase64,
+  formatAlignBlock,
+  formatVideoTag,
+  normalizeLinkHref,
+  parseAlignBlock,
+  validateUploadFiles,
+} from '@sedge/editor-shared';
 import {
   AUTO_UNTITLED_CHANGED_EVENT,
   computeAssetRelativePath,
@@ -71,13 +83,30 @@ import {
 } from '@sedge/core';
 import type { LinkSuggestionItem } from '@sedge/shared-types';
 import {
-  createMarkdownBlockPreviewField,
-  createMarkdownLivePreviewPlugin,
-} from './live-preview-plugin';
+  DocEmojiView,
+  DocumentPropertiesPanel,
+  EmojiPickerPopover,
+  applyIconToMarkdownFrontmatter,
+  applyPropertiesToMarkdownFrontmatter,
+  applyRawYamlToMarkdownFrontmatter,
+  extractFrontmatterSection,
+  parseFrontmatterYaml,
+  type RichDocumentProperty,
+} from '@sedge/module-document';
 import { createWikiLinkCompletionSource } from './wikilink-completion';
+import {
+  MarkdownBubbleToolbar,
+  type MarkdownBubbleState,
+} from './MarkdownBubbleToolbar';
+import {
+  UnifiedMarkdownPreviewEditor,
+  type MarkdownWysiwygHandle,
+  type UnifiedMarkdownPreviewHandle,
+} from './preview/UnifiedMarkdownPreviewEditor';
+import { MarkdownDocumentSession } from './session/MarkdownDocumentSession';
 import './markdown-editor.css';
 
-export type MarkdownEditorMode = 'live';
+export type MarkdownEditorMode = 'live' | 'source';
 
 export interface MarkdownEditorProps {
   /** 文档相对路径（相对于 notes/），用作独立 Undo/Redo 历史栈缓存键 */
@@ -99,8 +128,8 @@ export interface MarkdownEditorProps {
     bytesBase64: string;
   }) => Promise<string>;
   readonly resolveAssetUrl: (assetSubPath: string) => Promise<string | null>;
+  readonly onOpenAsset?: (assetSubPath: string) => void;
   readonly onOpenAssetPicker?: (onSelectAsset: (assetSubPath: string, fileName: string) => void) => void;
-  readonly onConvertToRichDoc?: () => void;
   /** 上报标题行中心相对编辑区顶部的垂直位置，用于对齐大纲展开/收起按钮 */
   readonly onOutlineAnchorChange?: (topPx: number) => void;
   readonly createdAtMs?: number;
@@ -127,6 +156,9 @@ export interface MarkdownEditorProps {
   readonly insertMediaRequest?: { kind: 'video' | 'file'; token: number } | null;
   /** 是否作为内嵌文档渲染（隐藏标题/日期/属性并收紧间距） */
   readonly embedded?: boolean;
+  /** 可选受控编辑模式：live（实时预览）或 source（纯源码） */
+  readonly editorMode?: MarkdownEditorMode;
+  readonly onEditorModeChange?: (mode: MarkdownEditorMode) => void;
 }
 
 interface ContextMenuState {
@@ -154,12 +186,52 @@ interface SlashPopupState {
 import {
   normalizeMarkdownPastedText,
   navigateSlashMenuIndex,
-  wrapSelection,
+  toggleWrapSelection,
+  isSelectionWrappedWith,
+  toggleHeadingLevel,
   handleSmartListEnter,
   stripLineBlockWrapper,
   formatMdTimestamp,
-  parseMarkdownFrontmatter,
+  readMarkdownCodeBlockPrefs,
+  getSemanticBlockLineRange,
+  moveSemanticBlock,
 } from './markdown-editor-helpers';
+
+const lightMarkdownHighlightStyle = HighlightStyle.define([
+  { tag: tags.keyword, color: '#cf222e' },
+  { tag: [tags.name, tags.deleted, tags.character, tags.macroName], color: '#24292f' },
+  { tag: [tags.propertyName], color: '#0550ae' },
+  { tag: [tags.function(tags.variableName), tags.labelName], color: '#8250df' },
+  { tag: [tags.color, tags.constant(tags.name), tags.standard(tags.name)], color: '#0550ae' },
+  { tag: [tags.definition(tags.name), tags.separator], color: '#24292f' },
+  { tag: [tags.typeName, tags.className, tags.number, tags.changed, tags.annotation, tags.modifier, tags.self, tags.namespace], color: '#953800' },
+  { tag: [tags.operator, tags.operatorKeyword, tags.url, tags.escape, tags.regexp, tags.link, tags.special(tags.string)], color: '#0550ae' },
+  { tag: [tags.meta, tags.comment], color: '#6e7781', fontStyle: 'italic' },
+  { tag: tags.strong, fontWeight: '650' },
+  { tag: tags.emphasis, fontStyle: 'italic' },
+  { tag: tags.strikethrough, textDecoration: 'line-through' },
+  { tag: [tags.atom, tags.bool, tags.special(tags.variableName)], color: '#0550ae' },
+  { tag: [tags.processingInstruction, tags.string, tags.inserted], color: '#0a3069' },
+  { tag: tags.invalid, color: '#cf222e' },
+]);
+
+const darkMarkdownHighlightStyle = HighlightStyle.define([
+  { tag: tags.keyword, color: '#ff7b72' },
+  { tag: [tags.name, tags.deleted, tags.character, tags.macroName], color: '#e6edf3' },
+  { tag: [tags.propertyName], color: '#79c0ff' },
+  { tag: [tags.function(tags.variableName), tags.labelName], color: '#d2a8ff' },
+  { tag: [tags.color, tags.constant(tags.name), tags.standard(tags.name)], color: '#79c0ff' },
+  { tag: [tags.definition(tags.name), tags.separator], color: '#e6edf3' },
+  { tag: [tags.typeName, tags.className, tags.number, tags.changed, tags.annotation, tags.modifier, tags.self, tags.namespace], color: '#ffa657' },
+  { tag: [tags.operator, tags.operatorKeyword, tags.url, tags.escape, tags.regexp, tags.link, tags.special(tags.string)], color: '#79c0ff' },
+  { tag: [tags.meta, tags.comment], color: '#8b949e', fontStyle: 'italic' },
+  { tag: tags.strong, fontWeight: '650' },
+  { tag: tags.emphasis, fontStyle: 'italic' },
+  { tag: tags.strikethrough, textDecoration: 'line-through' },
+  { tag: [tags.atom, tags.bool, tags.special(tags.variableName)], color: '#79c0ff' },
+  { tag: [tags.processingInstruction, tags.string, tags.inserted], color: '#a5d6ff' },
+  { tag: tags.invalid, color: '#ffa198' },
+]);
 
 interface MarkdownSlashCommand {
   readonly id: string;
@@ -195,27 +267,24 @@ function setMarkdownStateCache(
   markdownEditorStateCache.set(key, entry);
 }
 
-export function clearMarkdownStateCache(relativePath?: string): void {
-  if (relativePath) {
-    markdownEditorStateCache.delete(relativePath);
-  } else {
+export function clearMarkdownStateCache(
+  relativePath?: string,
+  includeChildren = false
+): void {
+  if (!relativePath) {
     markdownEditorStateCache.clear();
+    return;
+  }
+  markdownEditorStateCache.delete(relativePath);
+  if (includeChildren) {
+    const prefix = `${relativePath}/`;
+    for (const key of Array.from(markdownEditorStateCache.keys())) {
+      if (key.startsWith(prefix)) {
+        markdownEditorStateCache.delete(key);
+      }
+    }
   }
 }
-
-async function fileToBase64(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const raw = String(reader.result ?? '');
-      const idx = raw.indexOf(',');
-      resolve(idx >= 0 ? raw.slice(idx + 1) : raw);
-    };
-    reader.onerror = () => reject(reader.error);
-    reader.readAsDataURL(file);
-  });
-}
-
 
 interface MdFindHighlightPayload {
   readonly matches: ReadonlyArray<{ readonly from: number; readonly to: number }>;
@@ -263,6 +332,7 @@ export function MarkdownEditor({
   onRenameTitle,
   content,
   contentRevision = 0,
+  colorScheme,
   preferredLinkFormat,
   linkSuggestions,
   scrollToLine,
@@ -270,8 +340,8 @@ export function MarkdownEditor({
   onOpenLink,
   onUploadAsset,
   resolveAssetUrl,
+  onOpenAsset,
   onOpenAssetPicker,
-  onConvertToRichDoc,
   onOutlineAnchorChange,
   createdAtMs,
   updatedAtMs,
@@ -283,7 +353,21 @@ export function MarkdownEditor({
   onFormatActionResult,
   insertMediaRequest,
   embedded = false,
+  editorMode: controlledMode,
+  onEditorModeChange,
 }: MarkdownEditorProps) {
+  const [internalMode, setInternalMode] = useState<MarkdownEditorMode>('live');
+  const activeMode: MarkdownEditorMode = controlledMode ?? internalMode;
+  const activeModeRef = useRef<MarkdownEditorMode>(activeMode);
+  activeModeRef.current = activeMode;
+  const toggleEditorModeRef = useRef<() => void>(() => {});
+  toggleEditorModeRef.current = () => {
+    const next: MarkdownEditorMode = activeModeRef.current === 'live' ? 'source' : 'live';
+    if (controlledMode === undefined) {
+      setInternalMode(next);
+    }
+    onEditorModeChange?.(next);
+  };
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<{ current: number; total: number; fileName: string } | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
@@ -295,6 +379,26 @@ export function MarkdownEditor({
   const lockedRef = useRef(locked);
   lockedRef.current = locked;
   const readOnlyCompartmentRef = useRef(new Compartment());
+  const highlightCompartmentRef = useRef(new Compartment());
+  const indentCompartmentRef = useRef(new Compartment());
+  const modeCompartmentRef = useRef(new Compartment());
+  const [bubbleState, setBubbleState] = useState<MarkdownBubbleState | null>(null);
+  const [linkDialog, setLinkDialog] = useState<{
+    from: number;
+    to: number;
+    initialText: string;
+    top: number;
+    left: number;
+    placement: 'top' | 'bottom';
+    onCustomConfirm?: (href: string, text: string) => void;
+  } | null>(null);
+  const linkDialogRef = useRef<HTMLDivElement | null>(null);
+  const [lightboxImage, setLightboxImage] = useState<{ src: string; title: string } | null>(null);
+  const ideographicCommaSlashEnabledRef = useRef<boolean>(
+    typeof document !== 'undefined'
+      ? document.documentElement.dataset.ideographicCommaSlash !== 'false'
+      : true
+  );
   const videoInputRef = useRef<HTMLInputElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [findBarOpen, setFindBarOpen] = useState(false);
@@ -316,9 +420,6 @@ export function MarkdownEditor({
   );
   const [docInfoMenuOpen, setDocInfoMenuOpen] = useState(false);
   const docInfoMenuRef = useRef<HTMLDivElement | null>(null);
-  const [showDocProperties, setShowDocProperties] = useState<boolean>(
-    () => document.documentElement.dataset.showDocProperties === 'true'
-  );
 
   const persistDocInfoSettings = (patch: {
     showDocInfo?: boolean;
@@ -348,25 +449,45 @@ export function MarkdownEditor({
     window.dispatchEvent(new CustomEvent('sedge:doc-appearance-changed', { detail: patch }));
   };
 
+  const [showDocProperties, setShowDocProperties] = useState<boolean>(
+    () => document.documentElement.dataset.showDocProperties === 'true'
+  );
+
   useEffect(() => {
     const onAppearanceChanged = (e: Event) => {
       const detail = (
         e as CustomEvent<{
           docTitleStyle?: 'standard' | 'small' | 'hidden';
           showDocInfo?: boolean;
+          showDocProperties?: boolean;
           docInfoShowCreated?: boolean;
           docInfoShowUpdated?: boolean;
-          showDocProperties?: boolean;
         }>
       ).detail;
       if (detail?.docTitleStyle) setDocTitleStyle(detail.docTitleStyle);
       if (typeof detail?.showDocInfo === 'boolean') setShowDocInfo(detail.showDocInfo);
+      if (typeof detail?.showDocProperties === 'boolean') setShowDocProperties(detail.showDocProperties);
       if (typeof detail?.docInfoShowCreated === 'boolean') setDocInfoShowCreated(detail.docInfoShowCreated);
       if (typeof detail?.docInfoShowUpdated === 'boolean') setDocInfoShowUpdated(detail.docInfoShowUpdated);
-      if (typeof detail?.showDocProperties === 'boolean') setShowDocProperties(detail.showDocProperties);
+      // 同步全局代码缩进偏好（4spaces / 2spaces / tab）
+      const view = viewRef.current;
+      if (view) {
+        const prefs = readMarkdownCodeBlockPrefs();
+        view.dispatch({
+          effects: indentCompartmentRef.current.reconfigure(indentUnit.of(prefs.indentUnit)),
+        });
+      }
+    };
+    const onIdeographicCommaSlashChanged = (e: Event) => {
+      const detail = (e as CustomEvent<boolean>).detail;
+      ideographicCommaSlashEnabledRef.current = detail !== false;
     };
     window.addEventListener('sedge:doc-appearance-changed', onAppearanceChanged);
-    return () => window.removeEventListener('sedge:doc-appearance-changed', onAppearanceChanged);
+    window.addEventListener('sedge:ideographic-comma-slash-changed', onIdeographicCommaSlashChanged);
+    return () => {
+      window.removeEventListener('sedge:doc-appearance-changed', onAppearanceChanged);
+      window.removeEventListener('sedge:ideographic-comma-slash-changed', onIdeographicCommaSlashChanged);
+    };
   }, []);
 
   useEffect(() => {
@@ -380,7 +501,6 @@ export function MarkdownEditor({
     return () => document.removeEventListener('mousedown', onMouseDown);
   }, [docInfoMenuOpen]);
 
-  const frontmatterProps = showDocProperties ? parseMarkdownFrontmatter(content) : [];
   const scrollViewportRef = useRef<HTMLDivElement | null>(null);
   const titleRowRef = useRef<HTMLDivElement | null>(null);
   const lastReportedOutlineAnchorRef = useRef<number | null>(null);
@@ -411,7 +531,7 @@ export function MarkdownEditor({
       vp?.removeEventListener('scroll', update);
       ro.disconnect();
     };
-  }, [onOutlineAnchorChange, relativePath]);
+  }, [onOutlineAnchorChange, relativePath, effectiveTitleStyle, showDocInfo]);
   const [autoUntitledTick, setAutoUntitledTick] = useState(0);
   useEffect(() => {
     const onAutoUntitledChange = () => setAutoUntitledTick((v) => v + 1);
@@ -433,12 +553,212 @@ export function MarkdownEditor({
   const editorAreaRef = useRef<HTMLDivElement | null>(null);
   const editorHostRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
+  const wysiwygRef = useRef<MarkdownWysiwygHandle | null>(null);
+  const unifiedPreviewRef = useRef<UnifiedMarkdownPreviewHandle | null>(null);
+  const prevModeRef = useRef<MarkdownEditorMode>(activeMode);
+  const applyingSessionHistoryRef = useRef(false);
+  const session = useMemo(
+    () => new MarkdownDocumentSession(content, { initialMode: activeModeRef.current }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [relativePath, contentRevision]
+  );
+  const sessionRef = useRef(session);
+  sessionRef.current = session;
+
+  const getViewportScrollRatio = () => {
+    const vp = scrollViewportRef.current;
+    if (!vp) return 0;
+    const maxScroll = vp.scrollHeight - vp.clientHeight;
+    return maxScroll > 0 ? Math.max(0, Math.min(1, vp.scrollTop / maxScroll)) : 0;
+  };
+  const restoreViewportScrollRatio = (ratio: number) => {
+    const vp = scrollViewportRef.current;
+    if (!vp || !Number.isFinite(ratio)) return;
+    const maxScroll = vp.scrollHeight - vp.clientHeight;
+    if (maxScroll > 0) {
+      vp.scrollTop = Math.round(Math.max(0, Math.min(1, ratio)) * maxScroll);
+    }
+  };
+
+  const applySessionRestore = (direction: 'undo' | 'redo'): boolean => {
+    if (lockedRef.current) return false;
+    const restored = direction === 'undo' ? sessionRef.current.undo() : sessionRef.current.redo();
+    if (!restored) return true;
+    const nextMd = restored.entry.markdown;
+    applyingSessionHistoryRef.current = true;
+    try {
+      const entry = markdownEditorStateCache.get(callbacksRef.current.relativePath);
+      if (entry) entry.lastSyncedText = nextMd;
+
+      const view = viewRef.current;
+      if (view) {
+        const curCm = view.state.doc.toString();
+        if (curCm !== nextMd) {
+          view.dispatch({
+            changes: { from: 0, to: curCm.length, insert: nextMd },
+          });
+        }
+        if (activeModeRef.current === 'source') {
+          const safePos = Math.max(0, Math.min(restored.entry.cursorOffset, view.state.doc.length));
+          view.dispatch({
+            selection: { anchor: safePos },
+            effects: EditorView.scrollIntoView(safePos, { y: 'center' }),
+          });
+        }
+      }
+
+      if (activeModeRef.current === 'live') {
+        unifiedPreviewRef.current?.applyDocJson(restored.doc, {
+          focusAnchor: restored.cursorAnchor,
+          scrollIntoView: true,
+        });
+      } else {
+        unifiedPreviewRef.current?.applyDocJson(restored.doc, { scrollIntoView: false });
+      }
+
+      requestAnimationFrame(() => restoreViewportScrollRatio(restored.entry.scrollRatio));
+      callbacksRef.current.onChange(nextMd);
+    } finally {
+      applyingSessionHistoryRef.current = false;
+    }
+    return true;
+  };
+  const handleSessionUndoRef = useRef<() => boolean>(() => false);
+  handleSessionUndoRef.current = () => applySessionRestore('undo');
+  const handleSessionRedoRef = useRef<() => boolean>(() => false);
+  handleSessionRedoRef.current = () => applySessionRestore('redo');
+
+  const [iconPickerOpen, setIconPickerOpen] = useState(false);
+  const headerPickerRef = useRef<HTMLDivElement | null>(null);
+
+  const frontmatterState = useMemo(() => {
+    const extracted = extractFrontmatterSection(content);
+    const parsed = extracted.hasFrontmatter
+      ? parseFrontmatterYaml(extracted.yamlBody)
+      : { icon: undefined, properties: [] as RichDocumentProperty[], advancedKeys: [] as string[] };
+    return {
+      hasFrontmatter: extracted.hasFrontmatter,
+      yamlBody: extracted.yamlBody,
+      icon: parsed.icon ?? '',
+      properties: parsed.properties,
+      advancedKeys: parsed.advancedKeys,
+    };
+  }, [content]);
+
+  const applyFrontmatterMarkdown = (nextMd: string) => {
+    const updated = sessionRef.current.updateFrontmatterMarkdown(nextMd);
+    applyingSessionHistoryRef.current = true;
+    try {
+      const entry = markdownEditorStateCache.get(callbacksRef.current.relativePath);
+      if (entry) entry.lastSyncedText = updated.markdown;
+      const view = viewRef.current;
+      if (view) {
+        const curCm = view.state.doc.toString();
+        if (curCm !== updated.markdown) {
+          view.dispatch({
+            changes: { from: 0, to: curCm.length, insert: updated.markdown },
+          });
+        }
+      }
+      unifiedPreviewRef.current?.applyDocJson(updated.doc, { scrollIntoView: false });
+      callbacksRef.current.onChange(updated.markdown);
+    } finally {
+      applyingSessionHistoryRef.current = false;
+    }
+  };
+
+  const handleFrontmatterPropertiesChange = (nextProps: RichDocumentProperty[]) => {
+    const currentMd = sessionRef.current.getMarkdown();
+    const nextMd = applyPropertiesToMarkdownFrontmatter(currentMd, nextProps);
+    applyFrontmatterMarkdown(nextMd);
+  };
+
+  const handleFrontmatterIconChange = (nextIcon: string) => {
+    const trimmed = nextIcon.trim();
+    const currentMd = sessionRef.current.getMarkdown();
+    const nextMd = applyIconToMarkdownFrontmatter(currentMd, trimmed);
+    applyFrontmatterMarkdown(nextMd);
+    if (typeof window !== 'undefined' && callbacksRef.current.relativePath) {
+      window.dispatchEvent(
+        new CustomEvent('sedge:doc-icon-changed', {
+          detail: { relativePath: callbacksRef.current.relativePath, icon: trimmed, source: 'editor' },
+        })
+      );
+    }
+  };
+
+  const handleFrontmatterIconChangeRef = useRef(handleFrontmatterIconChange);
+  handleFrontmatterIconChangeRef.current = handleFrontmatterIconChange;
+
+  // 打开或修改 Markdown Front Matter icon 时同步至左侧文件树与标签页
+  useEffect(() => {
+    if (!relativePath || typeof window === 'undefined') return;
+    window.dispatchEvent(
+      new CustomEvent('sedge:doc-icon-changed', {
+        detail: { relativePath, icon: frontmatterState.icon, source: 'editor' },
+      })
+    );
+  }, [relativePath, frontmatterState.icon]);
+
+  // 监听来自左侧栏的图标修改，实时写回当前打开的 Markdown Front Matter
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onSidebarIconChanged = (e: Event) => {
+      const detail = (
+        e as CustomEvent<{ relativePath?: string; icon?: string; source?: string }>
+      ).detail;
+      if (detail?.source !== 'sidebar') return;
+      if (!detail.relativePath || detail.relativePath !== callbacksRef.current.relativePath) {
+        return;
+      }
+      const nextIcon = detail.icon?.trim() ?? '';
+      const currentMd = sessionRef.current.getMarkdown();
+      const nextMd = applyIconToMarkdownFrontmatter(currentMd, nextIcon);
+      if (nextMd !== currentMd) {
+        applyFrontmatterMarkdown(nextMd);
+      }
+    };
+    window.addEventListener('sedge:doc-icon-changed', onSidebarIconChanged);
+    return () => {
+      window.removeEventListener('sedge:doc-icon-changed', onSidebarIconChanged);
+    };
+  }, []);
+
+  // 点击外部关闭标题区图标选择器
+  useEffect(() => {
+    if (!iconPickerOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (headerPickerRef.current && !headerPickerRef.current.contains(e.target as Node)) {
+        setIconPickerOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', onPointerDown);
+    return () => window.removeEventListener('mousedown', onPointerDown);
+  }, [iconPickerOpen]);
+
+  useEffect(() => {
+    setIconPickerOpen(false);
+  }, [relativePath]);
+
+  const handleApplyFrontmatterYamlSource = (nextYaml: string): string | null => {
+    const currentMd = sessionRef.current.getMarkdown();
+    const result = applyRawYamlToMarkdownFrontmatter(currentMd, nextYaml);
+    if (result.error) return result.error;
+    if (typeof result.markdown === 'string') {
+      applyFrontmatterMarkdown(result.markdown);
+    }
+    return null;
+  };
+  const pendingBodyFocusRef = useRef(false);
+  const restoreSelectionPosRef = useRef<number | null>(null);
+  const lastCommittedTitleRef = useRef<string | null>(null);
   const slashPopupRef = useRef<SlashPopupState | null>(null);
   slashPopupRef.current = slashPopup;
   const slashIndexRef = useRef(0);
   slashIndexRef.current = slashIndex;
 
   useEffect(() => {
+    lastCommittedTitleRef.current = null;
     setTitleDraft(
       isAutoUntitledPath(relativePath)
         ? ''
@@ -457,8 +777,25 @@ export function MarkdownEditor({
 
   const commitTitleRename = () => {
     const trimmed = titleDraft.trim();
-    if (trimmed && (trimmed !== documentTitle || isAutoUntitledPath(relativePath))) {
+    if (!trimmed) return;
+    if (lastCommittedTitleRef.current === trimmed) return;
+    if (trimmed !== documentTitle || isAutoUntitledPath(relativePath)) {
+      lastCommittedTitleRef.current = trimmed;
       onRenameTitle?.(trimmed);
+    }
+  };
+
+  const focusBodyFromTitle = () => {
+    pendingBodyFocusRef.current = true;
+    restoreSelectionPosRef.current = 0;
+    if (activeModeRef.current === 'live') {
+      wysiwygRef.current?.focus('start');
+      return;
+    }
+    const view = viewRef.current;
+    if (view) {
+      view.dispatch({ selection: { anchor: 0 } });
+      view.focus();
     }
   };
 
@@ -471,6 +808,7 @@ export function MarkdownEditor({
     onOpenLink,
     onUploadAsset,
     resolveAssetUrl,
+    onOpenAsset,
     onOpenAssetPicker,
   });
   callbacksRef.current = {
@@ -481,6 +819,7 @@ export function MarkdownEditor({
     onOpenLink,
     onUploadAsset,
     resolveAssetUrl,
+    onOpenAsset,
     onOpenAssetPicker,
   };
 
@@ -577,20 +916,16 @@ export function MarkdownEditor({
       run: (v, f, t) => applySlashSnippet(v, f, t, '---\n'),
     },
     {
-      id: 'highlightBlock',
-      group: 'basic',
-      title: '高亮块',
-      keywords: ['highlight', 'callout', 'note', '高亮', '高亮块', '卡片'],
-      icon: Highlighter,
-      run: (v, f, t) => applySlashSnippet(v, f, t, '> [!NOTE]\n> '),
-    },
-    {
       id: 'link',
       group: 'basic',
       title: '超链接',
       keywords: ['link', 'url', 'href', '链接', '超链接'],
       icon: Link2,
-      run: (v, f, t) => applySlashSnippet(v, f, t, '[链接](https://)', 1),
+      run: (v, f, t) => {
+        v.dispatch({ changes: { from: f, to: t, insert: '' }, selection: { anchor: f } });
+        setSlashPopup(null);
+        openLinkDialogForRange(v, f, f);
+      },
     },
     // 常用（图标 + 文字）
     {
@@ -701,10 +1036,14 @@ export function MarkdownEditor({
     return callbacksRef.current.resolveAssetUrl(subPath);
   };
 
-  const insertImageMarkdownAtCursor = (assetSubPath: string, _altName: string) => {
+  const insertImageMarkdownAtCursor = (assetSubPath: string, altName: string) => {
+    const relImgPath = computeAssetRelativePath(callbacksRef.current.relativePath, assetSubPath);
+    if (activeModeRef.current === 'live') {
+      wysiwygRef.current?.insertImage(relImgPath, altName || '');
+      return;
+    }
     const view = viewRef.current;
     if (!view) return;
-    const relImgPath = computeAssetRelativePath(callbacksRef.current.relativePath, assetSubPath);
     const snippet = `![](${relImgPath})`;
     const { from, to } = view.state.selection.main;
     view.dispatch({
@@ -719,25 +1058,85 @@ export function MarkdownEditor({
     return /\.(mp4|webm|mov|mkv|m4v|ogv|avi)$/i.test(file.name);
   };
 
+  const openLinkDialogForRange = (view: EditorView, from: number, to: number) => {
+    if (lockedRef.current) return;
+    const hostEl = editorAreaRef.current;
+    if (!hostEl) return;
+    const hostRect = hostEl.getBoundingClientRect();
+    let coords = view.coordsAtPos(from);
+    if (!coords) {
+      coords = { left: hostRect.left + 32, right: hostRect.left + 32, top: hostRect.top + 80, bottom: hostRect.top + 100 };
+    }
+    const vpRect = scrollViewportRef.current?.getBoundingClientRect() ?? hostRect;
+    const spaceBelow = vpRect.bottom - coords.bottom - 12;
+    const placement: 'top' | 'bottom' = spaceBelow < 140 ? 'top' : 'bottom';
+    const top =
+      placement === 'top'
+        ? Math.max(8, coords.top - hostRect.top - 6)
+        : Math.max(8, coords.bottom - hostRect.top + 6);
+    const left = Math.max(12, Math.min(coords.left - hostRect.left, Math.max(12, hostRect.width - 392)));
+    const initialText = from !== to ? view.state.doc.sliceString(from, to) : '';
+    setBubbleState(null);
+    setLinkDialog({ from, to, initialText, top, left, placement });
+  };
+
+  useEffect(() => {
+    if (!linkDialog) return;
+    const onOutside = (e: MouseEvent) => {
+      if (linkDialogRef.current?.contains(e.target as Node)) return;
+      setLinkDialog(null);
+    };
+    window.addEventListener('mousedown', onOutside);
+    return () => window.removeEventListener('mousedown', onOutside);
+  }, [linkDialog]);
+
+  const updateBubbleToolbar = (view: EditorView) => {
+    if (lockedRef.current || activeModeRef.current !== 'live' || !view.hasFocus) {
+      setBubbleState(null);
+      return;
+    }
+    const sel = view.state.selection.main;
+    if (sel.empty || sel.from === sel.to) {
+      setBubbleState(null);
+      return;
+    }
+    const selectedText = view.state.doc.sliceString(sel.from, sel.to);
+    if (!selectedText.trim() || selectedText.includes('\n')) {
+      setBubbleState(null);
+      return;
+    }
+    const hostEl = editorAreaRef.current;
+    if (!hostEl) return;
+    try {
+      const start = view.coordsAtPos(sel.from);
+      const end = view.coordsAtPos(sel.to);
+      if (!start || !end) {
+        setBubbleState(null);
+        return;
+      }
+      const hostRect = hostEl.getBoundingClientRect();
+      const centerX = (start.left + end.right) / 2 - hostRect.left;
+      const topY = Math.min(start.top, end.top) - hostRect.top - 46;
+      const top = Math.max(8, Math.round(topY));
+      const left = Math.max(12, Math.min(Math.round(centerX - 110), Math.max(12, hostRect.width - 232)));
+      setBubbleState({
+        top,
+        left,
+        bold: isSelectionWrappedWith(view.state, '**'),
+        italic: isSelectionWrappedWith(view.state, '*') && !isSelectionWrappedWith(view.state, '**'),
+        strike: isSelectionWrappedWith(view.state, '~~'),
+        code: isSelectionWrappedWith(view.state, '`'),
+        math: isSelectionWrappedWith(view.state, '$'),
+      });
+    } catch {
+      setBubbleState(null);
+    }
+  };
+
   const handleUploadFiles = async (files: File[], preferredKind?: 'image' | 'video' | 'file') => {
     if (lockedRef.current) return;
-    const MAX_UPLOAD_BYTES = 200 * 1024 * 1024;
-    const rejected: string[] = [];
-    const validFiles: File[] = [];
-    for (const f of files) {
-      if (f.size <= 0) {
-        rejected.push(`「${f.name || '未命名文件'}」为空文件（0 字节）`);
-      } else if (f.size > MAX_UPLOAD_BYTES) {
-        rejected.push(`「${f.name || '未命名文件'}」超过 200MB 上限`);
-      } else {
-        validFiles.push(f);
-      }
-    }
-    if (rejected.length > 0) {
-      setUploadError(rejected.join('；'));
-    } else {
-      setUploadError(null);
-    }
+    const { validFiles, errorMessage } = validateUploadFiles(files);
+    setUploadError(errorMessage);
     if (validFiles.length === 0) return;
 
     const originPath = callbacksRef.current.relativePath;
@@ -769,30 +1168,37 @@ export function MarkdownEditor({
         if (kind === 'image') {
           insertImageMarkdownAtCursor(assetSubPath, file.name || '图片');
         } else if (kind === 'video') {
-          const view = viewRef.current;
-          if (view) {
-            const relPath = computeAssetRelativePath(originPath, assetSubPath);
-            const cleanTitle = (file.name || '视频').replace(/"/g, '');
-            const snippet = `\n<video src="${relPath}" controls width="100%" title="${cleanTitle}"></video>\n`;
-            const { from, to } = view.state.selection.main;
-            view.dispatch({
-              changes: { from, to, insert: snippet },
-              selection: { anchor: from + snippet.length },
-            });
-            view.focus();
+          const relPath = computeAssetRelativePath(originPath, assetSubPath);
+          if (activeModeRef.current === 'live') {
+            wysiwygRef.current?.insertVideo(relPath, file.name || '视频');
+          } else {
+            const view = viewRef.current;
+            if (view) {
+              const snippet = `\n${formatVideoTag(relPath, file.name || '视频')}\n`;
+              const { from, to } = view.state.selection.main;
+              view.dispatch({
+                changes: { from, to, insert: snippet },
+                selection: { anchor: from + snippet.length },
+              });
+              view.focus();
+            }
           }
         } else {
-          const view = viewRef.current;
-          if (view) {
-            const relPath = computeAssetRelativePath(originPath, assetSubPath);
-            const cleanName = (file.name || '附件').replace(/[\[\]]/g, '');
-            const snippet = `[📎 ${cleanName}](${relPath})`;
-            const { from, to } = view.state.selection.main;
-            view.dispatch({
-              changes: { from, to, insert: snippet },
-              selection: { anchor: from + snippet.length },
-            });
-            view.focus();
+          const relPath = computeAssetRelativePath(originPath, assetSubPath);
+          const cleanName = (file.name || '附件').replace(/[\[\]]/g, '');
+          if (activeModeRef.current === 'live') {
+            wysiwygRef.current?.insertLink(relPath, `📎 ${cleanName}`);
+          } else {
+            const view = viewRef.current;
+            if (view) {
+              const snippet = `[📎 ${cleanName}](${relPath})`;
+              const { from, to } = view.state.selection.main;
+              view.dispatch({
+                changes: { from, to, insert: snippet },
+                selection: { anchor: from + snippet.length },
+              });
+              view.focus();
+            }
           }
         }
       }
@@ -816,9 +1222,87 @@ export function MarkdownEditor({
     });
   }, [locked]);
 
-  // 外部触发打开查找/替换栏
+  // 动态响应深色 / 浅色文档主题语法高亮切换
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    view.dispatch({
+      effects: highlightCompartmentRef.current.reconfigure(
+        syntaxHighlighting(
+          colorScheme === 'dark' ? darkMarkdownHighlightStyle : lightMarkdownHighlightStyle,
+          { fallback: true }
+        )
+      ),
+    });
+  }, [colorScheme]);
+
+  // 预览模式（WYSIWYG）与源码模式（CodeMirror 6）双向同步 + 跨模式统一历史 + 光标/滚动映射
+  useEffect(() => {
+    const prevMode = prevModeRef.current;
+    if (prevMode === activeMode) return;
+    prevModeRef.current = activeMode;
+    setBubbleState(null);
+    setSlashPopup(null);
+
+    const view = viewRef.current;
+    const currentScrollRatio = getViewportScrollRatio();
+    if (activeMode === 'source') {
+      const previewHandle = unifiedPreviewRef.current;
+      const switched = sessionRef.current.switchMode('source', {
+        doc: previewHandle?.getDocJson() ?? undefined,
+        cursorAnchor: previewHandle?.getCursorAnchor(),
+        scrollRatio: currentScrollRatio,
+      });
+      if (view) {
+        const currentCm = view.state.doc.toString();
+        if (currentCm !== switched.markdown) {
+          const entry = markdownEditorStateCache.get(relativePath);
+          if (entry) entry.lastSyncedText = switched.markdown;
+          applyingSessionHistoryRef.current = true;
+          try {
+            view.dispatch({
+              changes: { from: 0, to: currentCm.length, insert: switched.markdown },
+            });
+          } finally {
+            applyingSessionHistoryRef.current = false;
+          }
+        }
+        const safeOffset = Math.max(0, Math.min(switched.cursorOffset, view.state.doc.length));
+        requestAnimationFrame(() => {
+          view.dispatch({
+            selection: { anchor: safeOffset },
+            effects: EditorView.scrollIntoView(safeOffset, { y: 'center' }),
+          });
+          restoreViewportScrollRatio(switched.scrollRatio);
+          view.focus();
+        });
+      }
+    } else {
+      const latestMd = view ? view.state.doc.toString() : content;
+      const cursorOffset = view ? view.state.selection.main.head : 0;
+      const switched = sessionRef.current.switchMode('live', {
+        markdown: latestMd,
+        cursorOffset,
+        scrollRatio: currentScrollRatio,
+      });
+      requestAnimationFrame(() => {
+        unifiedPreviewRef.current?.applyDocJson(switched.doc, {
+          focusAnchor: switched.cursorAnchor,
+          scrollIntoView: true,
+        });
+        restoreViewportScrollRatio(switched.scrollRatio);
+      });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeMode]);
+
+  // 外部触发打开查找/替换栏（预览模式由统一富文档内核接管，源码模式由 CodeMirror 接管）
   useEffect(() => {
     if (!findReplaceRequest) return;
+    if (activeModeRef.current !== 'source') {
+      setFindBarOpen(false);
+      return;
+    }
     setFindBarOpen(true);
     setShowReplaceRow(findReplaceRequest.mode === 'replace');
     window.setTimeout(() => findInputRef.current?.focus(), 20);
@@ -1040,9 +1524,10 @@ export function MarkdownEditor({
     }
   }, [insertMediaRequest, locked]);
 
-  // 快捷键 Ctrl/Cmd+F 查找、Ctrl/Cmd+H 查找替换
+  // 快捷键 Ctrl/Cmd+F 查找、Ctrl/Cmd+H 查找替换（仅源码模式；预览模式由统一富文档内核接管）
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (activeModeRef.current !== 'source') return;
       if (!(e.ctrlKey || e.metaKey)) return;
       const key = e.key.toLowerCase();
       if (key === 'f' || key === 'h') {
@@ -1243,7 +1728,15 @@ export function MarkdownEditor({
           EditorView.lineWrapping,
           cmPlaceholder('输入“/”快速插入内容'),
           markdown({ base: markdownLanguage, codeLanguages: languages }),
-          syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
+          highlightCompartmentRef.current.of(
+            syntaxHighlighting(
+              colorScheme === 'dark' ? darkMarkdownHighlightStyle : lightMarkdownHighlightStyle,
+              { fallback: true }
+            )
+          ),
+          indentCompartmentRef.current.of(
+            indentUnit.of(readMarkdownCodeBlockPrefs().indentUnit)
+          ),
           autocompletion({
             override: [
               createWikiLinkCompletionSource({
@@ -1279,11 +1772,7 @@ export function MarkdownEditor({
             }
             return false;
           }),
-          createMarkdownLivePreviewPlugin({
-            onOpenLink: (target) => callbacksRef.current.onOpenLink(target),
-            resolveAssetUrl: resolveRawImageRef,
-          }),
-          createMarkdownBlockPreviewField(),
+          modeCompartmentRef.current.of([lineNumbers()]),
           findHighlightField,
           // 最高优先级拦截快速插入菜单的回车、上下方向键与 Esc，避免被默认换行吞掉
           Prec.highest(
@@ -1383,26 +1872,57 @@ export function MarkdownEditor({
               run: handleSmartListEnter,
             },
             {
+              key: 'Mod-Shift-m',
+              run: () => {
+                toggleEditorModeRef.current();
+                return true;
+              },
+            },
+            {
               key: 'Mod-b',
               run: (v) => {
-                wrapSelection(v, '**', '**', '加粗文本');
+                toggleWrapSelection(v, '**', '**', '加粗文本');
                 return true;
               },
             },
             {
               key: 'Mod-i',
               run: (v) => {
-                wrapSelection(v, '*', '*', '斜体文本');
+                toggleWrapSelection(v, '*', '*', '斜体文本');
+                return true;
+              },
+            },
+            {
+              key: 'Mod-Shift-x',
+              run: (v) => {
+                toggleWrapSelection(v, '~~', '~~', '删除文本');
                 return true;
               },
             },
             {
               key: 'Mod-e',
               run: (v) => {
-                wrapSelection(v, '`', '`', 'code');
+                toggleWrapSelection(v, '`', '`', 'code');
                 return true;
               },
             },
+            {
+              key: 'Mod-k',
+              run: (v) => {
+                if (lockedRef.current) return false;
+                const { from, to } = v.state.selection.main;
+                openLinkDialogForRange(v, from, to);
+                return true;
+              },
+            },
+            { key: 'Mod-z', run: () => handleSessionUndoRef.current() },
+            { key: 'Mod-Shift-z', run: () => handleSessionRedoRef.current() },
+            { key: 'Mod-y', run: () => handleSessionRedoRef.current() },
+            { key: 'Mod-1', run: (v) => toggleHeadingLevel(v, 1) },
+            { key: 'Mod-2', run: (v) => toggleHeadingLevel(v, 2) },
+            { key: 'Mod-3', run: (v) => toggleHeadingLevel(v, 3) },
+            { key: 'Mod-4', run: (v) => toggleHeadingLevel(v, 4) },
+            { key: 'Mod-5', run: (v) => toggleHeadingLevel(v, 5) },
             ...defaultKeymap,
             ...historyKeymap,
             ...searchKeymap,
@@ -1410,11 +1930,14 @@ export function MarkdownEditor({
           ]),
           EditorView.domEventHandlers({
             blur() {
-              window.setTimeout(() => setSlashPopup(null), 150);
+              window.setTimeout(() => {
+                setSlashPopup(null);
+                setBubbleState(null);
+              }, 150);
               return false;
             },
             mousedown(event, view) {
-              if (event.button !== 0) return false;
+              if (event.button !== 0 || lockedRef.current) return false;
               const docLen = view.state.doc.length;
               const lastCoords = view.coordsAtPos(docLen);
               if (lastCoords && event.clientY > lastCoords.bottom + 8) {
@@ -1436,6 +1959,7 @@ export function MarkdownEditor({
               return false;
             },
             paste(event, view) {
+              if (lockedRef.current) return false;
               const items = Array.from(event.clipboardData?.files ?? []);
               const imageFiles = items.filter((f) => f.type.startsWith('image/'));
               if (imageFiles.length > 0) {
@@ -1444,6 +1968,23 @@ export function MarkdownEditor({
                 return true;
               }
               const plain = event.clipboardData?.getData('text/plain');
+              // 选中文本直接粘贴有效 URL 时，自动生成标准 Markdown 超链接 [选中文本](url)
+              if (plain && !/\s/.test(plain.trim())) {
+                const validUrl = normalizeLinkHref(plain);
+                const sel = view.state.selection.main;
+                if (validUrl && /^(?:https?:\/\/|mailto:)/i.test(validUrl) && !sel.empty) {
+                  const selectedText = view.state.doc.sliceString(sel.from, sel.to);
+                  if (selectedText && !selectedText.includes('\n')) {
+                    event.preventDefault();
+                    const inserted = `[${selectedText}](${validUrl})`;
+                    view.dispatch({
+                      changes: { from: sel.from, to: sel.to, insert: inserted },
+                      selection: { anchor: sel.from + inserted.length },
+                    });
+                    return true;
+                  }
+                }
+              }
               if (plain && /\r?\n/.test(plain)) {
                 const cleaned = normalizeMarkdownPastedText(plain);
                 if (cleaned !== plain) {
@@ -1459,6 +2000,7 @@ export function MarkdownEditor({
               return false;
             },
             drop(event) {
+              if (lockedRef.current) return false;
               const files = Array.from(event.dataTransfer?.files ?? []);
               if (files.length > 0) {
                 event.preventDefault();
@@ -1476,7 +2018,15 @@ export function MarkdownEditor({
                 entry.state = update.state;
                 entry.lastSyncedText = nextDoc;
               }
-              callbacksRef.current.onChange(nextDoc);
+              if (!applyingSessionHistoryRef.current) {
+                sessionRef.current.commitFromSource(nextDoc, {
+                  cursorOffset: update.state.selection.main.head,
+                  scrollRatio: getViewportScrollRatio(),
+                });
+              }
+              if (!applyingSessionHistoryRef.current) {
+                callbacksRef.current.onChange(nextDoc);
+              }
             } else {
               const entry = markdownEditorStateCache.get(callbacksRef.current.relativePath);
               if (entry) {
@@ -1484,16 +2034,31 @@ export function MarkdownEditor({
               }
             }
 
+            if (update.docChanged || update.selectionSet || update.focusChanged) {
+              updateBubbleToolbar(update.view);
+            }
+
             if (update.docChanged || update.selectionSet) {
+              if (lockedRef.current || activeModeRef.current === 'source') {
+                setSlashPopup(null);
+                return;
+              }
               const sel = update.state.selection.main;
               if (!sel.empty) {
                 setSlashPopup(null);
                 return;
               }
+              // 仅在文档内容变更或菜单已处于打开态时更新，防止光标移到已有 "/" 后误弹出
+              if (!update.docChanged && !slashPopupRef.current) {
+                return;
+              }
               const line = update.state.doc.lineAt(sel.from);
               const textBefore = line.text.slice(0, sel.from - line.from);
-              // 支持英文 / 和中文顿号 、 触发快速插入菜单；若仍在组合输入但刚敲出单独的 / 或 、 也允许触发
-              const slashMatch = /(?:^|\s)[/、]([^\s/、]*)$/.exec(textBefore);
+              // 根据全局设置决定是否兼容中文顿号 "、" 触发快速插入菜单
+              const slashPattern = ideographicCommaSlashEnabledRef.current
+                ? /(?:^|\s)[/、]([^\s/、]*)$/
+                : /(?:^|\s)\/([^\s/]*)$/;
+              const slashMatch = slashPattern.exec(textBefore);
               if (update.view.composing && !(slashMatch && slashMatch[1] === '')) {
                 return;
               }
@@ -1556,7 +2121,34 @@ export function MarkdownEditor({
     });
     viewRef.current = view;
 
+    if (pendingBodyFocusRef.current) {
+      pendingBodyFocusRef.current = false;
+      if (activeModeRef.current === 'live') {
+        restoreSelectionPosRef.current = null;
+        requestAnimationFrame(() => {
+          wysiwygRef.current?.focus('start');
+        });
+      } else {
+        const targetPos = Math.min(
+          Math.max(0, restoreSelectionPosRef.current ?? 0),
+          view.state.doc.length
+        );
+        restoreSelectionPosRef.current = null;
+        view.dispatch({ selection: { anchor: targetPos } });
+        view.focus();
+        requestAnimationFrame(() => {
+          if (viewRef.current === view && !view.hasFocus) {
+            view.focus();
+          }
+        });
+      }
+    }
+
     return () => {
+      if (view.hasFocus || wysiwygRef.current?.hasFocus()) {
+        pendingBodyFocusRef.current = true;
+        restoreSelectionPosRef.current = view.state.selection.main.head;
+      }
       const entry = markdownEditorStateCache.get(relativePath);
       if (entry) {
         entry.state = view.state;
@@ -1566,26 +2158,40 @@ export function MarkdownEditor({
     };
   }, [relativePath, contentRevision]);
 
-  // 响应外部异步 content 同步
+  // 响应外部异步 content 同步（同时同步源码内核与预览内核）
   useEffect(() => {
     const view = viewRef.current;
     const entry = markdownEditorStateCache.get(relativePath);
-    if (!view || !entry) return;
-    if (content === entry.lastSyncedText) return;
-    const currentText = view.state.doc.toString();
-    if (currentText === content) {
+    if (view && entry && content !== entry.lastSyncedText) {
+      const currentText = view.state.doc.toString();
       entry.lastSyncedText = content;
-      return;
+      if (currentText !== content) {
+        applyingSessionHistoryRef.current = true;
+        try {
+          view.dispatch({
+            changes: { from: 0, to: currentText.length, insert: content },
+          });
+        } finally {
+          applyingSessionHistoryRef.current = false;
+        }
+      }
     }
-    entry.lastSyncedText = content;
-    view.dispatch({
-      changes: { from: 0, to: currentText.length, insert: content },
-    });
-  }, [content, relativePath]);
+    if (content !== sessionRef.current.getMarkdown()) {
+      const reset = sessionRef.current.resetExternal(content);
+      if (activeModeRef.current === 'live') {
+        unifiedPreviewRef.current?.applyDocJson(reset.doc, { scrollIntoView: false });
+      }
+    }
+  }, [content, relativePath, contentRevision]);
 
   // 响应右侧大纲点击跳转指定行号
   useEffect(() => {
-    if (!scrollToLine || !viewRef.current) return;
+    if (!scrollToLine) return;
+    if (activeModeRef.current === 'live') {
+      wysiwygRef.current?.scrollToLine(content, scrollToLine.line);
+      return;
+    }
+    if (!viewRef.current) return;
     const view = viewRef.current;
     const safeLine = Math.min(Math.max(1, scrollToLine.line), view.state.doc.lines);
     const lineInfo = view.state.doc.line(safeLine);
@@ -1621,19 +2227,20 @@ export function MarkdownEditor({
     setActiveSubmenu(null);
   };
 
-  // 自定义编辑区右键菜单
+  // 自定义编辑区右键菜单（仅源码模式由 CodeMirror 接管；预览模式由统一富文档内核自身处理）
   const handleContextMenu = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (activeModeRef.current !== 'source') return;
     e.preventDefault();
     const view = viewRef.current;
     if (!view) return;
 
     const sel = view.state.selection.main;
     const hasSelection = !sel.empty;
-    const currentLine = view.state.doc.lineAt(sel.from).number;
+    const blockRange = getSemanticBlockLineRange(view.state, sel.from);
     const totalLines = view.state.doc.lines;
 
     const menuWidth = 200;
-    const menuHeight = 320;
+    const menuHeight = lockedRef.current ? 120 : 320;
     const x = Math.min(e.clientX, Math.max(8, window.innerWidth - menuWidth - 12));
     const y = Math.min(e.clientY, Math.max(8, window.innerHeight - menuHeight - 12));
 
@@ -1642,13 +2249,13 @@ export function MarkdownEditor({
       x,
       y,
       hasSelection,
-      canPaste: true,
-      canMoveUp: currentLine > 1,
-      canMoveDown: currentLine < totalLines,
+      canPaste: !lockedRef.current,
+      canMoveUp: !lockedRef.current && blockRange.startLine > 1,
+      canMoveDown: !lockedRef.current && blockRange.endLine < totalLines,
     });
 
     // 动态检测剪贴板是否有内容：若明确为空则隐藏粘贴项
-    if (navigator.clipboard && typeof navigator.clipboard.readText === 'function') {
+    if (!lockedRef.current && navigator.clipboard && typeof navigator.clipboard.readText === 'function') {
       void navigator.clipboard
         .readText()
         .then((clip) => {
@@ -1679,7 +2286,7 @@ export function MarkdownEditor({
 
   const handleCut = () => {
     const view = viewRef.current;
-    if (!view) return;
+    if (!view || lockedRef.current) return;
     const { from, to } = view.state.selection.main;
     const text = view.state.doc.sliceString(from, to);
     if (text) {
@@ -1698,7 +2305,7 @@ export function MarkdownEditor({
   const handlePaste = async () => {
     const view = viewRef.current;
     closeCtxMenu();
-    if (!view) return;
+    if (!view || lockedRef.current) return;
     try {
       const rawText = await navigator.clipboard.readText();
       const text = rawText ? normalizeMarkdownPastedText(rawText) : '';
@@ -1728,7 +2335,7 @@ export function MarkdownEditor({
   const insertSnippet = (snippet: string, cursorOffset?: number) => {
     const view = viewRef.current;
     closeCtxMenu();
-    if (!view) return;
+    if (!view || lockedRef.current) return;
     const { from, to } = view.state.selection.main;
     const pos = from + (cursorOffset ?? snippet.length);
     view.dispatch({
@@ -1743,7 +2350,7 @@ export function MarkdownEditor({
   ) => {
     const view = viewRef.current;
     closeCtxMenu();
-    if (!view) return;
+    if (!view || lockedRef.current) return;
     const sel = view.state.selection.main;
     const startLine = view.state.doc.lineAt(sel.from).number;
     const endLine = view.state.doc.lineAt(sel.to).number;
@@ -1801,15 +2408,16 @@ export function MarkdownEditor({
   const alignCurrentBlock = (align: 'left' | 'center' | 'right' | 'justify') => {
     const view = viewRef.current;
     closeCtxMenu();
-    if (!view) return;
+    if (!view || lockedRef.current) return;
     const sel = view.state.selection.main;
     const startLine = view.state.doc.lineAt(sel.from).number;
     const endLine = view.state.doc.lineAt(sel.to).number;
     const changes: Array<{ from: number; to: number; insert: string }> = [];
     for (let l = startLine; l <= endLine; l += 1) {
       const line = view.state.doc.line(l);
-      const raw = line.text.replace(/^<(div|p)\s+align="(?:left|center|right|justify)">(.*)<\/\1>$/i, '$2');
-      const next = align === 'left' ? raw : `<div align="${align}">${raw}</div>`;
+      const parsed = parseAlignBlock(line.text);
+      const raw = parsed ? parsed.inner : line.text;
+      const next = formatAlignBlock(raw, align);
       changes.push({ from: line.from, to: line.to, insert: next });
     }
     view.dispatch({ changes });
@@ -1819,25 +2427,29 @@ export function MarkdownEditor({
   const moveCurrentLine = (direction: -1 | 1) => {
     const view = viewRef.current;
     closeCtxMenu();
-    if (!view) return;
-    const sel = view.state.selection.main;
-    const line = view.state.doc.lineAt(sel.from);
-    const targetNo = line.number + direction;
-    if (targetNo < 1 || targetNo > view.state.doc.lines) return;
-    const targetLine = view.state.doc.line(targetNo);
-    const offsetInLine = sel.from - line.from;
+    if (!view || lockedRef.current) return;
+    moveSemanticBlock(view, direction);
+    view.focus();
+  };
 
-    if (direction === -1) {
-      const insert = `${line.text}\n${targetLine.text}`;
+  const handleBottomBlankClick = () => {
+    if (lockedRef.current) return;
+    if (activeModeRef.current === 'live') {
+      wysiwygRef.current?.focus('end');
+      return;
+    }
+    const view = viewRef.current;
+    if (!view) return;
+    const docLen = view.state.doc.length;
+    const lastLine = view.state.doc.line(view.state.doc.lines);
+    if (lastLine.text.trim().length > 0) {
       view.dispatch({
-        changes: { from: targetLine.from, to: line.to, insert },
-        selection: { anchor: targetLine.from + offsetInLine },
+        changes: { from: docLen, insert: '\n' },
+        selection: { anchor: docLen + 1 },
       });
     } else {
-      const insert = `${targetLine.text}\n${line.text}`;
       view.dispatch({
-        changes: { from: line.from, to: targetLine.to, insert },
-        selection: { anchor: line.from + targetLine.text.length + 1 + offsetInLine },
+        selection: { anchor: docLen },
       });
     }
     view.focus();
@@ -1857,33 +2469,12 @@ export function MarkdownEditor({
 
   return (
     <div style={pageMaxWidthStyle} className="flex min-h-0 flex-1 flex-col overflow-hidden">
-      {(uploading || uploadError) && (
-        <div
-          className={`flex shrink-0 items-center justify-between gap-2 border-b px-4 py-1.5 text-[12px] ${
-            uploadError
-              ? 'border-[var(--danger)]/30 bg-[var(--danger)]/10 text-[var(--danger)]'
-              : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--fg-secondary)]'
-          }`}
-          role={uploadError ? 'alert' : 'status'}
-        >
-          <span className="truncate">
-            {uploadError
-              ? uploadError
-              : uploadProgress
-              ? `正在上传附件 (${uploadProgress.current}/${uploadProgress.total})：${uploadProgress.fileName}`
-              : '正在上传附件…'}
-          </span>
-          {uploadError && (
-            <button
-              type="button"
-              onClick={() => setUploadError(null)}
-              className="shrink-0 rounded px-1.5 py-0.5 text-[11px] hover:bg-black/5 dark:hover:bg-white/10"
-            >
-              关闭
-            </button>
-          )}
-        </div>
-      )}
+      <EditorUploadBanner
+        uploading={uploading}
+        progress={uploadProgress}
+        error={uploadError}
+        onDismissError={() => setUploadError(null)}
+      />
       {/* 隐藏的视频与通用文件选择器 */}
       <input
         ref={videoInputRef}
@@ -1916,294 +2507,292 @@ export function MarkdownEditor({
         onContextMenu={handleContextMenu}
       >
         {/* 页内查找与替换浮层 */}
-        {findBarOpen && (
-          <div
-            role="dialog"
-            aria-label="查找与替换"
-            onKeyDown={(e) => {
-              if (e.key === 'Escape') {
-                e.stopPropagation();
-                setFindBarOpen(false);
-              }
-            }}
-            className={`absolute right-6 z-40 w-[372px] rounded-[10px] border border-[var(--border-default)] bg-[var(--bg-elevated)]/95 p-2 font-[family-name:var(--font-ui)] shadow-[var(--shadow-lg)] backdrop-blur-md ${
-              embedded ? 'top-3' : 'top-[52px]'
-            }`}
-          >
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                aria-label={showReplaceRow ? '收起替换' : '展开替换'}
-                title={showReplaceRow ? '收起替换' : '展开替换'}
-                onClick={() => setShowReplaceRow((v) => !v)}
-                className="flex h-[30px] w-6 shrink-0 items-center justify-center rounded-md text-[var(--fg-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
-              >
-                {showReplaceRow ? (
-                  <ChevronDown className="h-3.5 w-3.5" />
-                ) : (
-                  <ChevronRight className="h-3.5 w-3.5" />
-                )}
-              </button>
-              <div className="relative flex min-w-0 flex-1 items-center">
-                <Search className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                <input
-                  ref={findInputRef}
-                  type="text"
-                  value={findQuery}
-                  onChange={(e) => setFindQuery(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      selectMdMatch(
-                        findMatches,
-                        e.shiftKey ? findMatchIndex - 1 : findMatchIndex + 1
-                      );
-                    }
-                  }}
-                  placeholder="查找"
-                  className="h-[30px] w-full rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] pl-8 pr-[72px] text-[13px] leading-none text-[var(--fg-primary)] placeholder:text-[var(--fg-muted)]/75 outline-none transition-all focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/15"
-                />
-                <div className="absolute right-1 flex items-center gap-1">
-                  {findQuery && (
-                    <span
-                      className={`pointer-events-none select-none px-1 text-[11px] font-medium tabular-nums leading-none ${
-                        findMatches.length === 0
-                          ? 'text-[var(--danger)]'
-                          : 'text-[var(--fg-muted)]'
-                      }`}
-                    >
-                      {findMatches.length > 0
-                        ? `${findMatchIndex + 1}/${findMatches.length}`
-                        : '0/0'}
-                    </span>
-                  )}
-                  <button
-                    type="button"
-                    aria-label="区分大小写"
-                    aria-pressed={findCaseSensitive}
-                    title="区分大小写"
-                    onClick={() => setFindCaseSensitive((v) => !v)}
-                    className={`flex h-5 w-5 shrink-0 items-center justify-center rounded transition-colors cursor-pointer ${
-                      findCaseSensitive
-                        ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-                        : 'text-[var(--fg-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
-                    }`}
-                  >
-                    <CaseSensitive className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              </div>
-              <div className="flex shrink-0 items-center gap-0.5 border-l border-[var(--border-subtle)] pl-1">
-                <button
-                  type="button"
-                  aria-label="上一处"
-                  title="上一处 (Shift+Enter)"
-                  disabled={findMatches.length === 0}
-                  onClick={() => selectMdMatch(findMatches, findMatchIndex - 1)}
-                  className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--fg-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:bg-transparent cursor-pointer"
-                >
-                  <ChevronUp className="h-3.5 w-3.5" />
-                </button>
-                <button
-                  type="button"
-                  aria-label="下一处"
-                  title="下一处 (Enter)"
-                  disabled={findMatches.length === 0}
-                  onClick={() => selectMdMatch(findMatches, findMatchIndex + 1)}
-                  className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--fg-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:bg-transparent cursor-pointer"
-                >
-                  <ChevronDown className="h-3.5 w-3.5" />
-                </button>
-                <button
-                  type="button"
-                  aria-label="关闭查找"
-                  title="关闭 (Esc)"
-                  onClick={() => setFindBarOpen(false)}
-                  className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--fg-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            </div>
-            {showReplaceRow && (
-              <div className="mt-1.5 flex items-center gap-1.5 pl-[30px]">
-                <input
-                  type="text"
-                  value={replaceQuery}
-                  disabled={locked}
-                  onChange={(e) => setReplaceQuery(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      handleMdReplaceCurrent();
-                    }
-                  }}
-                  placeholder={locked ? '页面已锁定，无法替换' : '替换为'}
-                  className="h-[30px] min-w-0 flex-1 rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 text-[13px] leading-none text-[var(--fg-primary)] placeholder:text-[var(--fg-muted)]/75 outline-none transition-all focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/15 disabled:cursor-not-allowed disabled:opacity-50"
-                />
-                <button
-                  type="button"
-                  disabled={locked || findMatches.length === 0}
-                  onClick={handleMdReplaceCurrent}
-                  className="h-[30px] shrink-0 rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 text-[12px] font-medium text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-[var(--bg-surface)] cursor-pointer"
-                >
-                  替换
-                </button>
-                <button
-                  type="button"
-                  disabled={locked || findMatches.length === 0}
-                  onClick={handleMdReplaceAll}
-                  className="h-[30px] shrink-0 rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 text-[12px] font-medium text-[var(--fg-primary)] transition-colors hover:border-[var(--accent)]/40 hover:bg-[var(--accent-soft)] hover:text-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-[var(--border-default)] disabled:hover:bg-[var(--bg-surface)] disabled:hover:text-[var(--fg-primary)] cursor-pointer"
-                >
-                  全部
-                </button>
-              </div>
-            )}
-          </div>
-        )}
+        <EditorFindReplaceBar
+          open={findBarOpen}
+          embedded={embedded}
+          readOnly={locked}
+          showReplaceRow={showReplaceRow}
+          onToggleReplaceRow={() => setShowReplaceRow((v) => !v)}
+          findQuery={findQuery}
+          onFindQueryChange={setFindQuery}
+          replaceQuery={replaceQuery}
+          onReplaceQueryChange={setReplaceQuery}
+          caseSensitive={findCaseSensitive}
+          onToggleCaseSensitive={() => setFindCaseSensitive((v) => !v)}
+          matchCount={findMatches.length}
+          activeMatchIndex={findMatchIndex}
+          onPrevMatch={() => selectMdMatch(findMatches, findMatchIndex - 1)}
+          onNextMatch={() => selectMdMatch(findMatches, findMatchIndex + 1)}
+          onReplaceCurrent={handleMdReplaceCurrent}
+          onReplaceAll={handleMdReplaceAll}
+          onClose={() => setFindBarOpen(false)}
+          inputRef={findInputRef}
+        />
 
         <div
           ref={scrollViewportRef}
           className="sedge-scroll flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden"
         >
           {!embedded && (
-          <div className="shrink-0 px-[var(--doc-padding-x,2.5rem)] pt-14">
-            <div
-              ref={titleRowRef}
-              className={`mx-auto flex w-full max-w-[var(--doc-max-width,760px)] items-center ${
-                effectiveTitleStyle === 'hidden'
-                  ? 'max-h-2 overflow-hidden opacity-0 transition-all duration-150 hover:max-h-16 hover:opacity-100 focus-within:max-h-16 focus-within:opacity-100'
-                  : ''
-              }`}
-            >
-              <input
-                ref={titleInputRef}
-                type="text"
-                value={titleDraft}
-                disabled={locked}
-                onChange={(e) => setTitleDraft(e.target.value)}
-                onBlur={commitTitleRename}
-                onKeyDown={(e) => {
-                  if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    commitTitleRename();
-                    viewRef.current?.focus();
+          <div
+            className="doc-theme-article sedge-rt-editor group/doc-header relative w-full shrink-0 !pb-0"
+            style={
+              pageWidthOverride
+                ? {
+                    maxWidth:
+                      pageWidthOverride === 'full'
+                        ? '100%'
+                        : pageWidthOverride === 'wide'
+                        ? '960px'
+                        : '760px',
                   }
-                }}
-                placeholder="请输入标题"
-                data-title-style={effectiveTitleStyle === 'small' ? 'small' : 'default'}
-                className="sedge-doc-title-input min-w-0 flex-1 bg-transparent font-bold tracking-tight text-[var(--doc-heading-color,var(--fg-primary))] placeholder:text-[var(--fg-muted)]/60 outline-none"
-              />
-            </div>
-            {(showDocInfo || showDocProperties) && (
-              <div className="mx-auto w-full max-w-[var(--doc-max-width,760px)] font-[family-name:var(--font-ui)]">
-                {showDocInfo && (
-                  <div ref={docInfoMenuRef} className="relative mt-2 inline-flex flex-col items-start">
+                : undefined
+            }
+          >
+            <div ref={headerPickerRef} className="relative">
+              {activeMode === 'live' && !locked && (!frontmatterState.icon || showDocProperties) && (
+                <div
+                  className={`mb-1.5 flex items-center gap-2 font-[family-name:var(--font-ui)] text-[13px] text-[var(--fg-muted)] transition-opacity duration-150 ${
+                    iconPickerOpen
+                      ? 'opacity-100'
+                      : 'opacity-0 group-hover/doc-header:opacity-100 focus-within:opacity-100'
+                  }`}
+                >
+                  {!frontmatterState.icon && (
                     <button
                       type="button"
-                      onClick={() => setDocInfoMenuOpen((v) => !v)}
-                      title="点击设置显示的文档信息"
-                      className="inline-flex flex-wrap items-center gap-4 rounded-md px-1.5 py-0.5 -ml-1.5 text-[12px] text-[var(--fg-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-secondary)] cursor-pointer"
+                      onClick={() => setIconPickerOpen((v) => !v)}
+                      className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
                     >
-                      {docInfoShowCreated && (
-                        <span className="inline-flex items-center gap-1">
-                          <Clock className="h-3 w-3" />
-                          {formatMdTimestamp(createdAtMs || updatedAtMs)}创建
-                        </span>
-                      )}
-                      {docInfoShowUpdated && (
-                        <span>{formatMdTimestamp(updatedAtMs)}修改</span>
-                      )}
-                      {!docInfoShowCreated && !docInfoShowUpdated && (
-                        <span className="inline-flex items-center gap-1">
-                          <Clock className="h-3 w-3" />
-                          文档信息（点击选择显示项）
-                        </span>
-                      )}
+                      <SmilePlus className="h-4 w-4" />
+                      <span>添加图标</span>
                     </button>
-                    {docInfoMenuOpen && (
-                      <div className="absolute left-0 top-full z-40 mt-1.5 w-48 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 font-[family-name:var(--font-ui)] text-[12.5px] text-[var(--fg-primary)] shadow-[var(--shadow-xl)]">
-                        <div className="px-2 py-1 text-[11px] font-medium text-[var(--fg-muted)]">
-                          显示文档信息
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const next = !docInfoShowCreated;
-                            persistDocInfoSettings({
-                              docInfoShowCreated: next,
-                              showDocInfo: next || docInfoShowUpdated,
-                            });
-                          }}
-                          className="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
-                        >
-                          <span>创建时间</span>
-                          {docInfoShowCreated && <Check className="h-3.5 w-3.5 text-[var(--accent)]" />}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const next = !docInfoShowUpdated;
-                            persistDocInfoSettings({
-                              docInfoShowUpdated: next,
-                              showDocInfo: docInfoShowCreated || next,
-                            });
-                          }}
-                          className="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
-                        >
-                          <span>最近修改时间</span>
-                          {docInfoShowUpdated && <Check className="h-3.5 w-3.5 text-[var(--accent)]" />}
-                        </button>
-                        <div className="my-1 h-px bg-[var(--border-subtle)]" />
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setDocInfoMenuOpen(false);
-                            persistDocInfoSettings({
-                              showDocInfo: false,
-                              docInfoShowCreated: false,
-                              docInfoShowUpdated: false,
-                            });
-                          }}
-                          className="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-[var(--danger)] transition-colors hover:bg-[var(--danger-soft)] cursor-pointer"
-                        >
-                          <X className="h-3.5 w-3.5" />
-                          <span>关闭文档信息</span>
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                )}
-                {showDocProperties && (
-                  <div className="mt-2.5 space-y-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)]/35 px-3 py-2 text-[12.5px]">
-                    {frontmatterProps.length > 0 ? (
-                      frontmatterProps.map((prop, idx) => (
-                        <div key={idx} className="flex items-center gap-2">
-                          <span className="w-24 shrink-0 truncate font-medium text-[var(--fg-secondary)]">
-                            {prop.key}
-                          </span>
-                          <span className="min-w-0 flex-1 truncate text-[var(--fg-primary)]">
-                            {prop.value || '（空）'}
-                          </span>
-                        </div>
-                      ))
+                  )}
+                  {showDocProperties &&
+                    (frontmatterState.properties.length > 0 || frontmatterState.advancedKeys.length > 0 ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          handleFrontmatterPropertiesChange([]);
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--danger)] cursor-pointer"
+                      >
+                        <SlidersHorizontal className="h-4 w-4" />
+                        <span>移除属性</span>
+                      </button>
                     ) : (
-                      <div className="text-[12px] text-[var(--fg-muted)]">
-                        暂无文档属性（可在文档顶部使用 <code className="font-[family-name:var(--font-mono)]">---</code> YAML Frontmatter 定义）
-                      </div>
-                    )}
-                  </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          handleFrontmatterPropertiesChange([{ key: '属性', type: 'text', value: '' }]);
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
+                      >
+                        <SlidersHorizontal className="h-4 w-4" />
+                        <span>添加属性</span>
+                      </button>
+                    ))}
+                </div>
+              )}
+              {iconPickerOpen && !locked && (
+                <EmojiPickerPopover
+                  selectedEmoji={frontmatterState.icon}
+                  onSelect={(emoji) => {
+                    handleFrontmatterIconChange(emoji);
+                    setIconPickerOpen(false);
+                  }}
+                  onRemove={() => {
+                    handleFrontmatterIconChange('');
+                    setIconPickerOpen(false);
+                  }}
+                />
+              )}
+              <div
+                ref={titleRowRef}
+                className={`flex w-full items-center gap-2.5 ${
+                  effectiveTitleStyle === 'hidden'
+                    ? 'max-h-2 overflow-hidden opacity-0 transition-all duration-150 hover:max-h-16 hover:opacity-100 focus-within:max-h-16 focus-within:opacity-100'
+                    : ''
+                }`}
+              >
+                {frontmatterState.icon && (
+                  <button
+                    type="button"
+                    disabled={locked}
+                    onClick={() => {
+                      if (locked) return;
+                      setIconPickerOpen((v) => !v);
+                    }}
+                    title="点击更换或移除文档图标"
+                    style={{ border: 'none', boxShadow: 'none' }}
+                    className={`inline-flex shrink-0 appearance-none items-center justify-center rounded-lg border-none bg-transparent p-0 shadow-none ring-0 outline-none focus:outline-none focus-visible:outline-none transition-colors hover:bg-[var(--bg-hover)] cursor-pointer ${
+                      effectiveTitleStyle === 'small' ? 'h-8 w-8' : 'h-10 w-10'
+                    }`}
+                  >
+                    <DocEmojiView
+                      emoji={frontmatterState.icon}
+                      size={effectiveTitleStyle === 'small' ? 24 : 30}
+                    />
+                  </button>
                 )}
+                <input
+                  ref={titleInputRef}
+                  type="text"
+                  value={titleDraft}
+                  disabled={locked}
+                  onChange={(e) => setTitleDraft(e.target.value)}
+                  onBlur={commitTitleRename}
+                  onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                    if (
+                      e.key === 'Enter' ||
+                      (e.key === 'Tab' && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey)
+                    ) {
+                      e.preventDefault();
+                      commitTitleRename();
+                      focusBodyFromTitle();
+                    }
+                  }}
+                  placeholder="请输入标题"
+                  data-title-style={effectiveTitleStyle === 'small' ? 'small' : 'default'}
+                  className="sedge-doc-title-input min-w-0 flex-1 bg-transparent font-bold tracking-tight text-[var(--doc-heading-color,var(--fg-primary))] placeholder:text-[var(--fg-muted)]/60 outline-none"
+                />
+              </div>
+            </div>
+            {showDocInfo && (
+              <div className="w-full font-[family-name:var(--font-ui)]">
+                <div ref={docInfoMenuRef} className="relative mt-2 inline-flex flex-col items-start">
+                  <button
+                    type="button"
+                    onClick={() => setDocInfoMenuOpen((v) => !v)}
+                    title="点击设置显示的文档信息"
+                    className="inline-flex flex-wrap items-center gap-4 rounded-md px-1.5 py-0.5 -ml-1.5 text-[12px] text-[var(--fg-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-secondary)] cursor-pointer"
+                  >
+                    {docInfoShowCreated && (
+                      <span className="inline-flex items-center gap-1">
+                        <Clock className="h-3 w-3" />
+                        {formatMdTimestamp(createdAtMs || updatedAtMs)}创建
+                      </span>
+                    )}
+                    {docInfoShowUpdated && (
+                      <span>{formatMdTimestamp(updatedAtMs)}修改</span>
+                    )}
+                    {!docInfoShowCreated && !docInfoShowUpdated && (
+                      <span className="inline-flex items-center gap-1">
+                        <Clock className="h-3 w-3" />
+                        文档信息（点击选择显示项）
+                      </span>
+                    )}
+                  </button>
+                  {docInfoMenuOpen && (
+                    <div className="absolute left-0 top-full z-40 mt-1.5 w-48 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 font-[family-name:var(--font-ui)] text-[12.5px] text-[var(--fg-primary)] shadow-[var(--shadow-xl)]">
+                      <div className="px-2 py-1 text-[11px] font-medium text-[var(--fg-muted)]">
+                        显示文档信息
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const next = !docInfoShowCreated;
+                          persistDocInfoSettings({
+                            docInfoShowCreated: next,
+                            showDocInfo: next || docInfoShowUpdated,
+                          });
+                        }}
+                        className="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                      >
+                        <span>创建时间</span>
+                        {docInfoShowCreated && <Check className="h-3.5 w-3.5 text-[var(--accent)]" />}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const next = !docInfoShowUpdated;
+                          persistDocInfoSettings({
+                            docInfoShowUpdated: next,
+                            showDocInfo: docInfoShowCreated || next,
+                          });
+                        }}
+                        className="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                      >
+                        <span>最近修改时间</span>
+                        {docInfoShowUpdated && <Check className="h-3.5 w-3.5 text-[var(--accent)]" />}
+                      </button>
+                      <div className="my-1 h-px bg-[var(--border-subtle)]" />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDocInfoMenuOpen(false);
+                          persistDocInfoSettings({
+                            showDocInfo: false,
+                            docInfoShowCreated: false,
+                            docInfoShowUpdated: false,
+                          });
+                        }}
+                        className="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-[var(--danger)] transition-colors hover:bg-[var(--danger-soft)] cursor-pointer"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                        <span>关闭文档信息</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
               </div>
             )}
+            {activeMode === 'live' &&
+              showDocProperties &&
+              (frontmatterState.properties.length > 0 || frontmatterState.advancedKeys.length > 0) && (
+                <DocumentPropertiesPanel
+                  properties={frontmatterState.properties}
+                  editable={!locked}
+                  onChange={handleFrontmatterPropertiesChange}
+                  allowYamlSource={true}
+                  yamlSourceText={frontmatterState.yamlBody}
+                  onApplyYamlSource={handleApplyFrontmatterYamlSource}
+                  advancedYamlFieldCount={frontmatterState.advancedKeys.length}
+                />
+              )}
           </div>
           )}
+          {/* 预览模式（默认）：复用统一富文档编辑内核 + MARKDOWN_CAPABILITIES */}
+          <div className={activeMode === 'live' ? 'flex flex-1 min-w-0 flex-col' : 'hidden'}>
+            <UnifiedMarkdownPreviewEditor
+              ref={(handle) => {
+                unifiedPreviewRef.current = handle;
+                wysiwygRef.current = handle;
+              }}
+              relativePath={relativePath}
+              documentTitle={documentTitle}
+              colorScheme={colorScheme}
+              linkSuggestions={linkSuggestions}
+              contentRevision={contentRevision}
+              locked={locked}
+              embedded={embedded}
+              pageWidthOverride={pageWidthOverride}
+              findReplaceRequest={activeMode === 'live' ? findReplaceRequest : null}
+              findBarContainerRef={editorAreaRef}
+              session={session}
+              onChange={(nextMd) => {
+                const entry = markdownEditorStateCache.get(callbacksRef.current.relativePath);
+                if (entry) entry.lastSyncedText = nextMd;
+                callbacksRef.current.onChange(nextMd);
+              }}
+              onOpenLink={(target) => callbacksRef.current.onOpenLink(target)}
+              onUploadAsset={onUploadAsset}
+              resolveAssetUrl={resolveAssetUrl}
+              onOpenAsset={(subPath) => callbacksRef.current.onOpenAsset?.(subPath)}
+              onOpenAssetPicker={onOpenAssetPicker}
+              onSwitchToSource={() => toggleEditorModeRef.current()}
+              onSessionUndo={() => handleSessionUndoRef.current()}
+              onSessionRedo={() => handleSessionRedoRef.current()}
+            />
+          </div>
+
+          {/* 源码模式：纯净 CodeMirror 6 源码编辑器（带行号与语法高亮） */}
           <div
             ref={editorHostRef}
-            className={`sedge-cm-host is-live-mode relative flex-1 min-w-0${embedded ? ' is-embedded' : ''}${
+            className={`${
+              activeMode === 'source' ? '' : 'hidden '
+            }sedge-cm-host is-source-mode relative flex-1 min-w-0${embedded ? ' is-embedded' : ''}${
               !embedded && focusParagraphMode ? ' is-focus-paragraph-mode' : ''
             }${!embedded && typewriterMode ? ' is-typewriter-mode' : ''}${
               !embedded && smoothCaret && !locked ? ' is-smooth-caret' : ''
@@ -2213,7 +2802,105 @@ export function MarkdownEditor({
               <span ref={smoothCaretRef} aria-hidden="true" className="sedge-smooth-caret" />
             )}
           </div>
+          {!embedded && !locked && (
+            <div
+              onMouseDown={(e) => {
+                if (e.button !== 0) return;
+                e.preventDefault();
+                handleBottomBlankClick();
+              }}
+              className="min-h-[35vh] shrink-0 cursor-text"
+              aria-hidden="true"
+            />
+          )}
         </div>
+
+        {/* 源码模式选区浮动格式化工具栏（预览模式由统一富文档编辑内核内置渲染） */}
+        <MarkdownBubbleToolbar
+          state={!locked && activeMode === 'source' ? bubbleState : null}
+          onToggleBold={() => {
+            const view = viewRef.current;
+            if (view) toggleWrapSelection(view, '**', '**', '加粗文本');
+          }}
+          onToggleItalic={() => {
+            const view = viewRef.current;
+            if (view) toggleWrapSelection(view, '*', '*', '斜体文本');
+          }}
+          onToggleStrike={() => {
+            const view = viewRef.current;
+            if (view) toggleWrapSelection(view, '~~', '~~', '删除文本');
+          }}
+          onToggleCode={() => {
+            const view = viewRef.current;
+            if (view) toggleWrapSelection(view, '`', '`', 'code');
+          }}
+          onToggleMath={() => {
+            const view = viewRef.current;
+            if (view) toggleWrapSelection(view, '$', '$', 'E = mc^2');
+          }}
+          onOpenLinkDialog={() => {
+            const view = viewRef.current;
+            if (!view) return;
+            const { from, to } = view.state.selection.main;
+            openLinkDialogForRange(view, from, to);
+          }}
+        />
+
+        {/* 超链接插入/编辑浮层（"/" 超链接 / 选区链接按钮 / Ctrl+K 共用） */}
+        {linkDialog && (
+          <div
+            ref={linkDialogRef}
+            onMouseDown={(e) => e.stopPropagation()}
+            style={{
+              top: `${linkDialog.top}px`,
+              left: `${linkDialog.left}px`,
+              ...(linkDialog.placement === 'top' ? { transform: 'translateY(-100%)' } : {}),
+            }}
+            className="absolute z-40 select-none"
+          >
+            <LinkEditPanel
+              initialText={linkDialog.initialText}
+              autoFocusField={linkDialog.initialText ? 'url' : 'text'}
+              onConfirm={({ text, url }) => {
+                if (linkDialog.onCustomConfirm) {
+                  linkDialog.onCustomConfirm(url, text);
+                  setLinkDialog(null);
+                  return;
+                }
+                const view = viewRef.current;
+                if (view && !lockedRef.current) {
+                  const docLen = view.state.doc.length;
+                  const safeFrom = Math.max(0, Math.min(linkDialog.from, docLen));
+                  const safeTo = Math.max(safeFrom, Math.min(linkDialog.to, docLen));
+                  const snippet = `[${text}](${url})`;
+                  view.dispatch({
+                    changes: { from: safeFrom, to: safeTo, insert: snippet },
+                    selection: { anchor: safeFrom + snippet.length },
+                  });
+                  view.focus();
+                }
+                setLinkDialog(null);
+              }}
+              onCancel={() => {
+                setLinkDialog(null);
+                if (activeModeRef.current === 'live') {
+                  wysiwygRef.current?.focus();
+                } else {
+                  viewRef.current?.focus();
+                }
+              }}
+            />
+          </div>
+        )}
+
+        {/* 图片全屏灯箱预览（复用 @sedge/editor-shared 的 AttachmentFullscreenModal） */}
+        <AttachmentFullscreenModal
+          open={Boolean(lightboxImage)}
+          kind="image"
+          srcUrl={lightboxImage?.src ?? null}
+          fileName={lightboxImage?.title || '图片预览'}
+          onClose={() => setLightboxImage(null)}
+        />
 
         {/* "/" 或中文 "、" 快捷插入菜单浮层 */}
         {slashPopup && (() => {
@@ -2331,13 +3018,16 @@ export function MarkdownEditor({
           );
         })()}
 
-        {/* 软件自定义右键快捷菜单 */}
+        {/* 软件自定义右键快捷菜单（含视口底部/右侧防溢出修正） */}
         {ctxMenu && (
           <div
-            style={{ top: `${ctxMenu.y}px`, left: `${ctxMenu.x}px` }}
+            style={{
+              top: `${typeof window !== 'undefined' ? Math.max(8, Math.min(ctxMenu.y, window.innerHeight - 260)) : ctxMenu.y}px`,
+              left: `${typeof window !== 'undefined' ? Math.max(8, Math.min(ctxMenu.x, window.innerWidth - 204)) : ctxMenu.x}px`,
+            }}
             onMouseDown={(e) => e.stopPropagation()}
             onContextMenu={(e) => e.preventDefault()}
-            className="fixed z-50 w-48 rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1 font-[family-name:var(--font-ui)] text-sm leading-normal text-[var(--fg-primary)] shadow-[var(--shadow-xl)] select-none"
+            className="fixed z-[var(--z-context-menu)] w-48 rounded-[var(--radius-lg)] border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1 font-[family-name:var(--font-ui)] text-[length:var(--text-sm)] leading-normal text-[var(--fg-primary)] shadow-[var(--shadow-lg)] select-none"
           >
             {ctxMenu.hasSelection && (
               <>
@@ -2350,19 +3040,21 @@ export function MarkdownEditor({
                   <span className="flex-1">复制</span>
                   <span className="text-[0.8125em] text-[var(--fg-muted)]">Ctrl+C</span>
                 </button>
-                <button
-                  type="button"
-                  onClick={handleCut}
-                  className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
-                >
-                  <Scissors className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                  <span className="flex-1">剪切</span>
-                  <span className="text-[0.8125em] text-[var(--fg-muted)]">Ctrl+X</span>
-                </button>
+                {!locked && (
+                  <button
+                    type="button"
+                    onClick={handleCut}
+                    className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                  >
+                    <Scissors className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                    <span className="flex-1">剪切</span>
+                    <span className="text-[0.8125em] text-[var(--fg-muted)]">Ctrl+X</span>
+                  </button>
+                )}
               </>
             )}
 
-            {ctxMenu.canPaste && (
+            {!locked && ctxMenu.canPaste && (
               <button
                 type="button"
                 onClick={() => void handlePaste()}
@@ -2384,6 +3076,8 @@ export function MarkdownEditor({
               <span className="text-[0.8125em] text-[var(--fg-muted)]">Ctrl+A</span>
             </button>
 
+            {!locked && (
+              <>
             <div className="my-1 h-px bg-[var(--border-subtle)]" />
 
             {/* 插入子菜单 */}
@@ -2666,6 +3360,8 @@ export function MarkdownEditor({
               <ArrowDown className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
               下移块
             </button>
+              </>
+            )}
           </div>
         )}
       </div>

@@ -27,6 +27,7 @@ import {
   formatAutoUntitledDisplayName,
   formatSortPolicyLabel,
   formatSortPolicyShortLabel,
+  getRevealInFileManagerLabel,
   isAutoUntitledPath,
   mergePairedDocumentEntries,
   parseLegacyTreeSortMode,
@@ -1433,7 +1434,7 @@ export function VirtualizedFileTree({
                                     onSelect={() => onRevealInExplorer(node.relativePath)}
                                   >
                                     <FolderOpen className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
-                                    <span>在资源管理器中显示</span>
+                                    <span>{getRevealInFileManagerLabel()}</span>
                                   </DropdownMenuItem>
                                 )}
                                 <DropdownMenuSeparator />
@@ -1608,7 +1609,7 @@ export function VirtualizedFileTree({
                       {onRevealInExplorer && (
                         <ContextMenuItem onSelect={() => onRevealInExplorer(node.relativePath)}>
                           <FolderOpen className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                          在资源管理器中显示
+                          {getRevealInFileManagerLabel()}
                         </ContextMenuItem>
                       )}
                       <ContextMenuItem
@@ -1685,7 +1686,7 @@ export function VirtualizedFileTree({
             <ContextMenuSeparator />
             <ContextMenuItem onSelect={() => onRevealInExplorer('')}>
               <FolderOpen className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-              在资源管理器中显示
+              {getRevealInFileManagerLabel()}
             </ContextMenuItem>
           </>
         )}

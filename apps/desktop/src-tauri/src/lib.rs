@@ -805,6 +805,15 @@ async fn rebuild_search_index(root_path: String) -> Result<IndexStatus, String> 
 }
 
 #[tauri::command]
+async fn list_document_icons(root_path: String) -> Result<std::collections::HashMap<String, String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        index_db::list_document_icons(&PathBuf::from(root_path))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 fn save_asset(root_path: String, request: SaveAssetRequest) -> Result<SaveAssetResult, String> {
     assets::save_asset(&PathBuf::from(root_path), &request)
 }
@@ -1629,6 +1638,7 @@ pub fn run() {
             get_backlinks,
             get_index_status,
             rebuild_search_index,
+            list_document_icons,
             save_asset,
             read_asset_data_url,
             check_asset_exists,

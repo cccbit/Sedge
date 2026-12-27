@@ -134,7 +134,7 @@ function buildSeedVault(): StoredVault {
                     {
                       type: 'tableRow',
                       content: [
-                        { type: 'tableCell', content: [{ type: 'paragraph', content: [{ type: 'text', marks: [{ type: 'bold' }], text: '富文本文档' }] }] },
+                        { type: 'tableCell', content: [{ type: 'paragraph', content: [{ type: 'text', marks: [{ type: 'bold' }], text: 'Sedge文档' }] }] },
                         { type: 'tableCell', content: [{ type: 'paragraph', content: [{ type: 'text', text: '图文混排、方案撰写、会议纪要' }] }] },
                         { type: 'tableCell', content: [{ type: 'paragraph', content: [{ type: 'text', text: '输入 / 插入任意内容块' }] }] },
                       ],
@@ -620,7 +620,7 @@ export function createWebPreviewPlatformAdapter(): PlatformAdapter {
         const semantic = extractSemanticDocumentView(relPath, kind, file.content);
         const kindLabels: Record<ContentKind, string> = {
           markdown: 'markdown 笔记',
-          document: '富文本 文档',
+          document: 'sedge文档 富文本 文档',
           canvas: '无限画板 画板 白板',
           mindmap: '思维导图 导图',
           database: '数据库 表格',
@@ -679,6 +679,54 @@ export function createWebPreviewPlatformAdapter(): PlatformAdapter {
       isRebuilding: false,
       tokenizerName: '本地预览索引',
     }),
+
+    listDocumentIcons: async () => {
+      const vault = loadVault();
+      const out: Record<string, string> = {};
+      for (const [relPath, file] of Object.entries(vault.files)) {
+        const lower = relPath.toLowerCase();
+        if (
+          lower.endsWith('.doc.json') ||
+          lower.endsWith('.canvas.json') ||
+          lower.endsWith('.mindmap.json') ||
+          lower.endsWith('.table')
+        ) {
+          try {
+            const parsed = JSON.parse(file.content) as {
+              icon?: unknown;
+              schema?: { icon?: unknown };
+            };
+            const ic =
+              typeof parsed.icon === 'string'
+                ? parsed.icon
+                : typeof parsed.schema?.icon === 'string'
+                ? parsed.schema.icon
+                : '';
+            if (ic.trim()) {
+              out[relPath] = ic.trim();
+            }
+          } catch {
+            // ignore
+          }
+        } else if (lower.endsWith('.md')) {
+          const m = /^(?:\uFEFF)?---[ \t]*\r?\n([\s\S]*?)\r?\n---/.exec(file.content);
+          if (m?.[1]) {
+            for (const line of m[1].split(/\r?\n/)) {
+              if (/^[ \t]/.test(line)) continue;
+              const im = /^icon:[ \t]*(.+)$/.exec(line);
+              if (im?.[1]) {
+                const rawVal = im[1].trim().replace(/^(['"])(.*)\1$/, '$2').trim();
+                if (rawVal && rawVal !== 'null' && rawVal !== '~') {
+                  out[relPath] = rawVal;
+                }
+                break;
+              }
+            }
+          }
+        }
+      }
+      return out;
+    },
 
     saveAsset: async (_root, req: SaveAssetRequest): Promise<SaveAssetResult> => {
       const vault = loadVault();

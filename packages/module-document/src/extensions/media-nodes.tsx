@@ -27,13 +27,13 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { extractAssetSubPathFromRef } from '@sedge/core';
+import { extractAssetSubPathFromRef, getRevealInFileManagerLabel } from '@sedge/core';
 import {
   AttachmentFullscreenModal,
   ImageAttachmentPreview,
   PdfAttachmentPreview,
   TextAttachmentPreview,
-} from './AttachmentPreview';
+} from '@sedge/editor-shared';
 /* ============================================================================
    4. SedgeImageNode 图片/附件块（仅存相对路径，绝不写 Base64；支持非破坏性就地裁剪）
    ============================================================================ */
@@ -1692,7 +1692,7 @@ function SedgeFileNodeView({
             <span className="mx-1 h-5 w-px bg-[var(--border-subtle)]" />
             <button
               type="button"
-              title="在资源管理器中显示"
+              title={getRevealInFileManagerLabel()}
               onClick={handleReveal}
               className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--sidebar-icon)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
             >
@@ -1992,8 +1992,8 @@ function SedgeFileNodeView({
             ) : (
               <button
                 type="button"
-                title={canPreview ? '全屏查看' : openWithSystem ? '使用系统软件打开' : '在资源管理器中显示'}
-                aria-label={canPreview ? '全屏查看' : openWithSystem ? '使用系统软件打开' : '在资源管理器中显示'}
+                title={canPreview ? '全屏查看' : openWithSystem ? '使用系统软件打开' : getRevealInFileManagerLabel()}
+                aria-label={canPreview ? '全屏查看' : openWithSystem ? '使用系统软件打开' : getRevealInFileManagerLabel()}
                 onClick={(e) => {
                   e.stopPropagation();
                   if (canPreview) {
@@ -2330,8 +2330,8 @@ function SedgeFileInlineNodeView({
             <span className="mx-1 h-5 w-px shrink-0 bg-[var(--border-subtle)]" />
             <button
               type="button"
-              title="在资源管理器中显示"
-              aria-label="在资源管理器中显示"
+              title={getRevealInFileManagerLabel()}
+              aria-label={getRevealInFileManagerLabel()}
               onClick={(e) => {
                 e.preventDefault();
                 e.stopPropagation();

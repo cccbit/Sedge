@@ -44,7 +44,23 @@ import { saveDocVersion } from '../platform/tauri-adapter';
 import { extractReadableTextForDiff } from '../components/doc-diff';
 import { loadUiTypographySettings } from '../components/settings-typography';
 
+/** 惰性清理 Markdown CodeMirror 独立撤销栈缓存（不增加首屏打包体积） */
+function evictMarkdownStateCache(relativePath?: string, includeChildren = false): void {
+  void import('@sedge/module-markdown')
+    .then((mod) => {
+      mod.clearMarkdownStateCache(relativePath, includeChildren);
+    })
+    .catch(() => {
+      // ignore lazy chunk cleanup failure
+    });
+}
+
 const APP_THEME_KEY = 'sedge_app_theme_mode';
+let tabIdCounter = 0;
+function createStableTabId(): string {
+  tabIdCounter += 1;
+  return `tab_${Date.now().toString(36)}_${tabIdCounter}`;
+}
 const GLOBAL_DOC_THEME_KEY = 'sedge_global_doc_theme_id';
 const LAST_VAULT_KEY = 'sedge_last_vault_path';
 const KNOWN_WORKSPACES_KEY = 'sedge_known_workspaces_v1';
@@ -683,6 +699,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
       }
       assetDataUrlCache.clear();
       assetInflightRequests.clear();
+      evictMarkdownStateCache();
 
       const info = await adapter.openOrInitWorkspace(rootPath);
       try {
@@ -1400,6 +1417,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
           // 规则 1：全局最多 1 个预览标签，已存在则原位替换内容
           const previewIdx = s.tabs.findIndex((t) => t.isPreview && !t.isPinned);
           const newTab: OpenTabItem = {
+            tabId: createStableTabId(),
             relativePath,
             title,
             contentKind,
@@ -1416,7 +1434,14 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
           // 规则 3 / 5：直接打开为固定标签
           nextTabs = [
             ...s.tabs,
-            { relativePath, title, contentKind, isDirty: false, isPreview: false },
+            {
+              tabId: createStableTabId(),
+              relativePath,
+              title,
+              contentKind,
+              isDirty: false,
+              isPreview: false,
+            },
           ];
         }
 
@@ -1507,6 +1532,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
         } else if (wantPreview) {
           const previewIdx = s.tabs.findIndex((t) => t.isPreview && !t.isPinned);
           const newTab: OpenTabItem = {
+            tabId: createStableTabId(),
             relativePath: tabPath,
             title,
             isFolder: true,
@@ -1523,6 +1549,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
           nextTabs = [
             ...s.tabs,
             {
+              tabId: createStableTabId(),
               relativePath: tabPath,
               title,
               isFolder: true,
@@ -1634,6 +1661,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
           delete nextExt[relativePath];
           delete nextSnaps[relativePath];
           delete nextContents[relativePath];
+          evictMarkdownStateCache(relativePath);
           return {
             tabs: nextTabs,
             activeTabPath: nextActive,
@@ -2292,6 +2320,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
         : undefined;
 
       await adapter.renameOrMoveNode(rootPath, node.relativePath, nextRelPath);
+      evictMarkdownStateCache(node.relativePath, node.nodeType === 'folder');
       if (
         oldPairedFolderPath &&
         newPairedFolderPath &&
@@ -2299,6 +2328,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
         !siblings.some((n) => n.nodeType === 'folder' && n.relativePath === newPairedFolderPath)
       ) {
         await adapter.renameOrMoveNode(rootPath, oldPairedFolderPath, newPairedFolderPath);
+        evictMarkdownStateCache(oldPairedFolderPath, true);
       }
       const docMetaStore = await adapter.readDocumentMetadataStore(rootPath);
 
@@ -2322,10 +2352,18 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
       migrateDocLocalMetadata(getWorkspaceStorageKey(get().config?.workspaceId, rootPath), mapPath);
 
       // 重新读取已打开标签的内容以同步自动重写的反向链接与附件路径
+      // 若被重命名文档在异步重命名期间用户已切入正文继续输入（isDirty），保留内存草稿不覆盖
+      const renamedTabDirtyDuringRename = Boolean(
+        get().tabs.find((t) => t.relativePath === node.relativePath)?.isDirty
+      );
       const openPathsToRefresh = new Set<string>();
       for (const tab of get().tabs) {
         if (!tab.isFolder) {
-          openPathsToRefresh.add(mapPath(tab.relativePath));
+          const mapped = mapPath(tab.relativePath);
+          if (mapped === nextRelPath && renamedTabDirtyDuringRename) {
+            continue;
+          }
+          openPathsToRefresh.add(mapped);
         }
       }
 
@@ -2333,8 +2371,13 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
       const nextRevisions = { ...get().contentRevisions };
       for (const p of openPathsToRefresh) {
         try {
-          refreshedContents[p] = await adapter.readDocumentText(rootPath, p);
-          nextRevisions[p] = (nextRevisions[p] ?? 0) + 1;
+          const diskText = await adapter.readDocumentText(rootPath, p);
+          refreshedContents[p] = diskText;
+          // 若重命名后正文内容与内存一致，不额外递增 contentRevision，避免编辑器不必要地重建实例
+          const prevMemKey = p === nextRelPath ? node.relativePath : p;
+          if (diskText !== get().documentContents[prevMemKey]) {
+            nextRevisions[p] = (nextRevisions[p] ?? 0) + 1;
+          }
         } catch {
           // ignore
         }
@@ -2380,6 +2423,13 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
           }),
         };
       });
+      if (renamedTabDirtyDuringRename) {
+        clearSaveTimer(node.relativePath);
+        const migratedTimer = setTimeout(() => {
+          void get().saveDocumentNow(nextRelPath);
+        }, 900);
+        saveTimers.set(nextRelPath, migratedTimer);
+      }
       await get().refreshTreeAndStatus();
       const cfgAfterRename = get().config;
       if (cfgAfterRename?.treeSort) {
@@ -2439,6 +2489,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
 
       const adapter = getPlatformAdapter();
       await adapter.renameOrMoveNode(rootPath, sourcePath, nextRelPath);
+      evictMarkdownStateCache(sourcePath, isFolder);
       if (
         oldPairedFolderPath &&
         newPairedFolderPath &&
@@ -2447,6 +2498,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
         targetFolderPath !== oldPairedFolderPath
       ) {
         await adapter.renameOrMoveNode(rootPath, oldPairedFolderPath, newPairedFolderPath);
+        evictMarkdownStateCache(oldPairedFolderPath, true);
       }
       const docMetaStore = await adapter.readDocumentMetadataStore(rootPath);
 
@@ -2538,6 +2590,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
       // 移入回收站前先取消对应节点及子路径的防抖保存定时器，严禁保存回调重新复活已删除文件
       clearSaveTimersMatching(node.relativePath);
       await getPlatformAdapter().moveToTrash(rootPath, node.relativePath);
+      evictMarkdownStateCache(node.relativePath, node.nodeType === 'folder');
       unmarkAutoUntitledPath(node.relativePath, node.nodeType === 'folder');
 
       const matchesDeleted = (p: string) => {

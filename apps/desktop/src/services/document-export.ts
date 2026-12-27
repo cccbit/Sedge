@@ -28,8 +28,9 @@ export function stripMarkdownMediaAndAttachments(markdown: string): string {
   // 2. 移除指向本地 .assets/ 的链接或带 📎 / 🌐 标记的附件链接
   out = out.replace(/\[(?:📎|🌐)[^\]]*\]\([^)]+\)/g, '');
   out = out.replace(/\[[^\]]*\]\((?:\.\.?\/)*\.assets\/[^)]+\)/g, '');
-  // 3. 清理 HTML <img> 标签
+  // 3. 清理 HTML <img> 与 <video> 标签
   out = out.replace(/<img\b[^>]*>/gi, '');
+  out = out.replace(/<video\b[^>]*>\s*<\/video>/gi, '');
   // 4. 折叠因删除图片/附件行产生的多余连续空行
   out = out.replace(/\n{3,}/g, '\n\n').trim();
   return out ? `${out}\n` : '';
@@ -46,18 +47,34 @@ export function rewriteMarkdownAssetsForBundle(markdown: string): {
   const seen = new Set<string>();
   const assetSubPaths: string[] = [];
 
-  const rewritten = markdown.replace(
+  const collectAndRewrite = (rawUrl: string): string | null => {
+    const trimmed = rawUrl.trim();
+    const subPath = extractAssetSubPathFromRef(trimmed);
+    if (!subPath) return null;
+    if (!seen.has(subPath)) {
+      seen.add(subPath);
+      assetSubPaths.push(subPath);
+    }
+    const fileName = subPath.split('/').pop() || subPath;
+    return `./assets/${fileName}`;
+  };
+
+  let rewritten = markdown.replace(
     /(!?\[[^\]]*\]\()([^)]+)(\))/g,
     (full, prefix: string, rawUrl: string, suffix: string) => {
-      const trimmed = rawUrl.trim();
-      const subPath = extractAssetSubPathFromRef(trimmed);
-      if (!subPath) return full;
-      if (!seen.has(subPath)) {
-        seen.add(subPath);
-        assetSubPaths.push(subPath);
-      }
-      const fileName = subPath.split('/').pop() || subPath;
-      return `${prefix}./assets/${fileName}${suffix}`;
+      const nextUrl = collectAndRewrite(rawUrl);
+      if (!nextUrl) return full;
+      return `${prefix}${nextUrl}${suffix}`;
+    }
+  );
+
+  // 同步收集并重写 HTML <video src="..."> 本地视频路径
+  rewritten = rewritten.replace(
+    /(<video\b[^>]*?\bsrc\s*=\s*)(["'])([^"']+)(\2[^>]*>\s*<\/video>)/gi,
+    (full, prefix: string, quote: string, rawUrl: string, suffix: string) => {
+      const nextUrl = collectAndRewrite(rawUrl);
+      if (!nextUrl) return full;
+      return `${prefix}${quote}${nextUrl}${suffix}`;
     }
   );
 
@@ -264,6 +281,14 @@ async function renderBlockNodesToHtml(
         blocks.push(`<pre class="export-code-block"><code>${escapeHtml(code)}</code></pre>`);
         break;
       }
+      case 'mathBlock':
+      case 'displayMathBlock': {
+        const latex = String(node.attrs?.latex ?? '').trim();
+        if (latex) {
+          blocks.push(`<p class="export-math-block"><code class="export-math">${escapeHtml(latex)}</code></p>`);
+        }
+        break;
+      }
       case 'horizontalRule': {
         blocks.push('<hr />');
         break;
@@ -446,6 +471,90 @@ const SHARED_EXPORT_CSS = `
     padding: 1px 5px;
     border-radius: 4px;
   }
+  .export-math-block {
+    margin: 12px 0;
+    padding: 10px 14px;
+    background: #f7f8fa;
+    border: 1px solid #e5e7eb;
+    border-radius: 8px;
+    text-align: center;
+    font-family: "Cascadia Code", Consolas, Menlo, monospace;
+    font-size: 13.5px;
+  }
+  .sedge-callout {
+    margin: 12px 0;
+    padding: 10px 14px;
+    border-radius: 8px;
+    border: 1px solid #e5e7eb;
+    border-left: 3px solid #3b82f6;
+    background: #f7f8fa;
+  }
+  .sedge-callout-title {
+    font-weight: 600;
+    font-size: 13.5px;
+    margin-bottom: 4px;
+  }
+  .sedge-callout-note { border-left-color: #3b82f6; }
+  .sedge-callout-tip { border-left-color: #10b981; }
+  .sedge-callout-important { border-left-color: #8b5cf6; }
+  .sedge-callout-warning { border-left-color: #f59e0b; }
+  .sedge-callout-caution { border-left-color: #ef4444; }
+  .sedge-callout p:last-child { margin-bottom: 0; }
+  .export-page table:not(.export-print-shell):not(.export-columns) {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 14px 0;
+    font-size: 14px;
+  }
+  .export-page table:not(.export-print-shell):not(.export-columns) th,
+  .export-page table:not(.export-print-shell):not(.export-columns) td {
+    border: 1px solid #d1d5db;
+    padding: 7px 10px;
+    vertical-align: top;
+  }
+  .export-page table:not(.export-print-shell):not(.export-columns) th {
+    background: #f7f8fa;
+    font-weight: 600;
+  }
+  .export-page pre {
+    margin: 12px 0;
+    padding: 12px 14px;
+    background: #f5f6f8;
+    border: 1px solid #e6e8ec;
+    border-radius: 8px;
+    font-family: "Cascadia Code", Consolas, Menlo, monospace;
+    font-size: 13px;
+    line-height: 1.55;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  .export-page code:not(pre code) {
+    font-family: "Cascadia Code", Consolas, Menlo, monospace;
+    font-size: 0.9em;
+    background: #f3f4f6;
+    padding: 1px 5px;
+    border-radius: 4px;
+  }
+  .export-page img {
+    display: block;
+    max-width: 100%;
+    height: auto;
+    border-radius: 8px;
+    margin: 10px auto;
+  }
+  .export-page img[data-align="left"] {
+    margin-left: 0;
+    margin-right: auto;
+  }
+  .export-page img[data-align="right"] {
+    margin-left: auto;
+    margin-right: 0;
+  }
+  .doc-wikilink {
+    color: #2563eb;
+    text-decoration: none;
+    border-bottom: 1px solid rgba(37, 99, 235, 0.4);
+  }
   .export-table {
     width: 100%;
     border-collapse: collapse;
@@ -540,27 +649,29 @@ const SHARED_EXPORT_CSS = `
 
 /**
  * 将当前文档（富文本 JSON 或 Markdown）渲染为自包含的 HTML 正文片段。
+ * Markdown 文档直接走统一的 Unified/Remark/KaTeX 安全渲染管线，避免绕道富文档转换导致语法与公式丢失。
  */
 export async function buildExportBodyHtml(params: {
   readonly contentKind: 'document' | 'markdown';
   readonly content: string;
   readonly title: string;
+  readonly targetFormat?: 'print' | 'word';
   readonly resolveAssetUrl?: (assetSubPath: string) => Promise<string | null>;
 }): Promise<string> {
-  const { contentKind, content, title, resolveAssetUrl } = params;
-  const { markdownToRichDocument, parseAndMigrateRichDocument } = await import(
-    '@sedge/module-document'
-  );
+  const { contentKind, content, title, targetFormat = 'print', resolveAssetUrl } = params;
 
-  let rootDoc: RichDocJsonNode;
-  if (contentKind === 'document') {
-    const parsed = parseAndMigrateRichDocument(content, title);
-    rootDoc = (parsed.payload.doc ?? { type: 'doc', content: [] }) as RichDocJsonNode;
-  } else {
-    const converted = markdownToRichDocument(content, title);
-    rootDoc = (converted.doc ?? { type: 'doc', content: [] }) as RichDocJsonNode;
+  if (contentKind === 'markdown') {
+    const { renderMarkdownToSafeHtml } = await import('@sedge/module-markdown');
+    return renderMarkdownToSafeHtml(content, {
+      mode: targetFormat,
+      resolveAssetUrl,
+      measureImageSize: targetFormat === 'word' ? measureImageNaturalSize : undefined,
+    });
   }
 
+  const { parseAndMigrateRichDocument } = await import('@sedge/module-document');
+  const parsed = parseAndMigrateRichDocument(content, title);
+  const rootDoc = (parsed.payload.doc ?? { type: 'doc', content: [] }) as RichDocJsonNode;
   return renderBlockNodesToHtml(rootDoc.content, resolveAssetUrl);
 }
 
@@ -573,7 +684,7 @@ export async function buildWordDocumentHtml(params: {
   readonly title: string;
   readonly resolveAssetUrl?: (assetSubPath: string) => Promise<string | null>;
 }): Promise<string> {
-  const bodyHtml = await buildExportBodyHtml(params);
+  const bodyHtml = await buildExportBodyHtml({ ...params, targetFormat: 'word' });
   const safeTitle = escapeHtml(params.title || '未命名文档');
   return `<html xmlns:o="urn:schemas-microsoft-com:office:office"
 xmlns:w="urn:schemas-microsoft-com:office:word"

@@ -1,5 +1,6 @@
 @import "@sedge/ui/theme.css";
 @source "../../../packages/ui/src";
+@source "../../../packages/editor-shared/src";
 @source "../../../packages/module-markdown/src";
 @source "../../../packages/module-document/src";
 @source "../../../packages/module-canvas/src";

@@ -83,6 +83,9 @@ const BLOCK_ID_TYPES = [
   'detailsBlock',
   'codeBlock',
   'mathBlock',
+  'displayMathBlock',
+  'frontmatterBlock',
+  'rawMarkdownBlock',
   'countdownBlock',
   'htmlPreviewBlock',
   'sedgeImage',
@@ -1058,6 +1061,176 @@ export const MathBlockNode = Node.create({
 
   addNodeView() {
     return ReactNodeViewRenderer(MathBlockNodeView);
+  },
+});
+
+/* ============================================================================
+   3b. DisplayMathBlock 块级数学公式节点（独立 block NodeSpec，对应 $$...$$）
+   ============================================================================ */
+function DisplayMathBlockNodeView({ node, updateAttributes, editor, getPos }: NodeViewProps) {
+  const latex = String(node.attrs.latex ?? '');
+  const [editing, setEditing] = useState(!latex);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const selectThisNode = () => {
+    if (typeof getPos === 'function') {
+      const pos = getPos();
+      if (typeof pos === 'number') {
+        const sel = editor.state.selection as { from: number; to: number; node?: unknown };
+        const alreadySelected = Boolean(sel.node && sel.from === pos);
+        if (!alreadySelected) {
+          editor.commands.setNodeSelection(pos);
+        }
+      }
+    }
+  };
+
+  useEffect(() => {
+    if (!editing) return;
+    const focusTextarea = () => {
+      const el = textareaRef.current;
+      if (!el) return;
+      el.focus();
+      const len = el.value.length;
+      try {
+        el.setSelectionRange(len, len);
+      } catch {
+        // ignore
+      }
+    };
+    const raf = window.requestAnimationFrame(focusTextarea);
+    const timer = window.setTimeout(focusTextarea, 30);
+    const onDocDown = (e: MouseEvent) => {
+      if (rootRef.current && !rootRef.current.contains(e.target as globalThis.Node)) {
+        setEditing(false);
+      }
+    };
+    document.addEventListener('mousedown', onDocDown, true);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      window.clearTimeout(timer);
+      document.removeEventListener('mousedown', onDocDown, true);
+    };
+  }, [editing]);
+
+  const rendered = useMemo(() => {
+    try {
+      const html = katex.renderToString(latex || 'E = mc^2', {
+        throwOnError: false,
+        displayMode: true,
+        trust: false,
+      });
+      return { html, error: null as string | null };
+    } catch (err) {
+      return {
+        html: null as string | null,
+        error: err instanceof Error ? err.message : 'LaTeX 渲染失败',
+      };
+    }
+  }, [latex]);
+
+  return (
+    <NodeViewWrapper
+      as="div"
+      className="sedge-rt-display-math my-2"
+      data-block-id={node.attrs.blockId ?? undefined}
+      onContextMenu={() => {
+        selectThisNode();
+      }}
+      contentEditable={false}
+    >
+      <div ref={rootRef} className="relative">
+        {rendered.html !== null ? (
+          <div
+            onClick={() => editor.isEditable && setEditing(true)}
+            title={editor.isEditable ? '点击编辑块级公式' : undefined}
+            className={`overflow-x-auto rounded-lg px-3 py-2 text-center transition-colors ${
+              editing
+                ? 'bg-[#3b82f6]/12 dark:bg-[#60a5fa]/18'
+                : editor.isEditable
+                  ? 'cursor-pointer hover:bg-[var(--bg-hover)]'
+                  : ''
+            }`}
+            dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(rendered.html) }}
+          />
+        ) : (
+          <div
+            onClick={() => editor.isEditable && setEditing(true)}
+            className={`rounded-lg px-3 py-2 text-center font-[var(--font-mono)] text-xs text-[var(--danger)] ${
+              editing ? 'bg-[#3b82f6]/12 dark:bg-[#60a5fa]/18' : 'cursor-pointer hover:bg-[var(--bg-hover)]'
+            }`}
+          >
+            {rendered.error}: {latex}
+          </div>
+        )}
+
+        {editing && editor.isEditable && (
+          <div
+            data-no-block-drag="true"
+            onPointerDown={(e) => e.stopPropagation()}
+            onMouseDown={(e) => e.stopPropagation()}
+            onClick={(e) => e.stopPropagation()}
+            className="mx-auto mt-1.5 w-[min(480px,90%)] rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-2.5 shadow-[var(--shadow-lg)]"
+          >
+            <textarea
+              ref={textareaRef}
+              autoFocus
+              value={latex}
+              style={{ caretColor: 'var(--fg-primary)' }}
+              onChange={(e) => updateAttributes({ latex: e.target.value })}
+              onPointerDown={(e) => e.stopPropagation()}
+              onMouseDown={(e) => e.stopPropagation()}
+              onClick={(e) => e.stopPropagation()}
+              onKeyDown={(e) => {
+                e.stopPropagation();
+                if (e.key === 'Escape') {
+                  e.preventDefault();
+                  setEditing(false);
+                  editor.commands.focus();
+                }
+              }}
+              rows={3}
+              placeholder="输入块级 LaTeX 公式，例如 \int_0^\infty e^{-x^2} dx = \frac{\sqrt{\pi}}{2}"
+              className="w-full resize-y select-text rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 py-2 font-[family-name:var(--font-mono)] text-[13px] leading-relaxed text-[var(--fg-primary)] placeholder:text-[var(--fg-muted)]/70 selection:bg-blue-500/30 selection:text-[var(--fg-primary)] outline-none transition-all focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/15"
+            />
+            <span className="mt-1.5 block text-[11.5px] text-[var(--fg-muted)]">
+              按 ESC 完成输入
+            </span>
+          </div>
+        )}
+      </div>
+    </NodeViewWrapper>
+  );
+}
+
+export const DisplayMathBlockNode = Node.create({
+  name: 'displayMathBlock',
+  group: 'block',
+  inline: false,
+  atom: true,
+  selectable: true,
+
+  addAttributes() {
+    return {
+      latex: {
+        default: '',
+        parseHTML: (el) => el.getAttribute('latex') || el.getAttribute('data-latex') || '',
+        renderHTML: (attrs) => ({ 'data-latex': String(attrs.latex ?? '') }),
+      },
+    };
+  },
+
+  parseHTML() {
+    return [{ tag: 'div[data-sedge-display-math]' }];
+  },
+
+  renderHTML({ HTMLAttributes }) {
+    return ['div', mergeAttributes(HTMLAttributes, { 'data-sedge-display-math': '' })];
+  },
+
+  addNodeView() {
+    return ReactNodeViewRenderer(DisplayMathBlockNodeView);
   },
 });
 

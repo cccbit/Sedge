@@ -1773,7 +1773,7 @@ export function SettingsPage({
               <SettingsCard>
                 <SettingsRow
                   title="Sedge"
-                  description="本地优先的个人知识工作空间，支持 Markdown、富文本文档、自由画布、思维导图与多维表格。"
+                  description="本地优先的个人知识工作空间，支持 Markdown、Sedge文档、自由画布、思维导图与多维表格。"
                 >
                   <span className="rounded-md bg-[var(--bg-muted)] px-2.5 py-1 font-mono text-xs font-medium text-[var(--fg-secondary)]">
                     v0.1.0

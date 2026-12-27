@@ -232,6 +232,45 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     [onChange]
   );
 
+  // 打开或加载白板文件时，将文件内保存的 icon 同步至侧边栏与标签页
+  useEffect(() => {
+    if (!relativePath || typeof window === 'undefined') return;
+    window.dispatchEvent(
+      new CustomEvent('sedge:doc-icon-changed', {
+        detail: { relativePath, icon: doc.icon ?? '', source: 'editor' },
+      })
+    );
+  }, [relativePath, doc.icon]);
+
+  // 监听来自左侧栏的图标修改，实时写入当前打开的 .canvas.json
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onSidebarIconChanged = (e: Event) => {
+      const detail = (
+        e as CustomEvent<{ relativePath?: string; icon?: string; source?: string }>
+      ).detail;
+      if (detail?.source !== 'sidebar') return;
+      if (!detail.relativePath || detail.relativePath !== relativePath) return;
+      if (readOnlyReason) return;
+      const nextIcon = detail.icon?.trim() || undefined;
+      const prev = docRef.current;
+      if ((prev.icon || undefined) === nextIcon) return;
+      const next: CanvasDocumentV1 = { ...prev };
+      if (nextIcon) {
+        next.icon = nextIcon;
+      } else {
+        delete next.icon;
+      }
+      docRef.current = next;
+      setDoc(next);
+      emitDocChange(next);
+    };
+    window.addEventListener('sedge:doc-icon-changed', onSidebarIconChanged);
+    return () => {
+      window.removeEventListener('sedge:doc-icon-changed', onSidebarIconChanged);
+    };
+  }, [relativePath, readOnlyReason, emitDocChange]);
+
   const commitElementsChange = useCallback(
     (
       label: string,
@@ -1560,8 +1599,8 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     >
       {/* 向前兼容只读保护提示条 */}
       {readOnlyReason && (
-        <div className="absolute top-3 left-1/2 z-30 flex -translate-x-1/2 items-center gap-2 rounded-lg border border-amber-500/40 bg-amber-500/15 px-3.5 py-1.5 text-xs text-[var(--fg-primary)] backdrop-blur-md">
-          <Lock className="h-3.5 w-3.5 text-amber-500" />
+        <div className="absolute top-3 left-1/2 z-[var(--z-toolbar)] flex -translate-x-1/2 items-center gap-2 rounded-[var(--radius-md)] border border-[var(--warning-border)] bg-[var(--warning-soft)] px-3.5 py-1.5 text-[length:var(--text-xs)] text-[var(--fg-primary)] backdrop-blur-md">
+          <Lock className="h-3.5 w-3.5 text-[var(--warning)]" />
           <span>{readOnlyReason}</span>
         </div>
       )}
@@ -1630,7 +1669,8 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
             type="button"
             onClick={handleDeleteSelected}
             title="删除 (Delete)"
-            className="rounded p-1 text-red-500 hover:bg-red-500/10"
+            aria-label="删除"
+            className="rounded p-1 text-[var(--danger)] hover:bg-[var(--danger-soft)]"
           >
             <Trash2 className="h-3.5 w-3.5" />
           </button>
