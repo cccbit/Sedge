@@ -30,7 +30,7 @@ export function normalizeRelativePath(input: string): string {
 export function inferContentKindFromPath(relativePath: string): ContentKind | null {
   const lower = relativePath.toLowerCase();
   if (lower.endsWith('.doc.json')) return 'document';
-  if (lower.endsWith('.canvas.json')) return 'canvas';
+  if (lower.endsWith('.board.json')) return 'canvas';
   if (lower.endsWith('.mindmap.json')) return 'mindmap';
   if (lower.endsWith('.table')) return 'database';
   if (lower.endsWith('.md')) return 'markdown';
@@ -38,7 +38,7 @@ export function inferContentKindFromPath(relativePath: string): ContentKind | nu
 }
 
 export function stripContentExtension(fileName: string): string {
-  const suffixes = ['.doc.json', '.canvas.json', '.mindmap.json', '.table', '.md'];
+  const suffixes = ['.doc.json', '.board.json', '.mindmap.json', '.table', '.md'];
   const lower = fileName.toLowerCase();
   for (const suffix of suffixes) {
     if (lower.endsWith(suffix)) {

@@ -115,7 +115,6 @@ import {
   ColumnPickerPopover,
   ColumnsNode,
   CountdownNode,
-  DatabaseEmbedNode,
   DetailsBlockNode,
   DisplayMathBlockNode,
   DocRefNode,
@@ -290,12 +289,6 @@ export interface RichDocumentEditorProps {
   readonly embedded?: boolean;
   /** 渲染嵌入在正文中的任意类型文档（文档/Markdown/数据库/画板/导图） */
   readonly renderEmbeddedDocument?: (params: EmbeddedDocumentRenderParams) => React.ReactNode;
-  /** 兼容旧版：渲染嵌入在正文中的数据库节点 */
-  readonly renderEmbeddedDatabase?: (params: {
-    targetPath: string;
-    label: string;
-    onOpenFull: () => void;
-  }) => React.ReactNode;
   /** 点击文档内「创建副本」按钮时的回调 */
   readonly onDuplicateDocument?: () => void;
   /** 文档能力约束策略（默认 RICH_DOC_CAPABILITIES；Markdown 预览态传入 MARKDOWN_CAPABILITIES） */
@@ -420,13 +413,6 @@ function normalizeStandaloneTaskListsDoc(doc: JSONContent): JSONContent {
           ...(baseAttrs ? { attrs: baseAttrs } : {}),
           content: [item],
         });
-      });
-    } else if (node && node.type === 'mathBlock') {
-      // 兼容旧文档中作为块级节点保存的 mathBlock，加载时自动包裹进段落以支持行内混排
-      changed = true;
-      nextContent.push({
-        type: 'paragraph',
-        content: [node],
       });
     } else {
       nextContent.push(node);
@@ -751,7 +737,6 @@ export function RichDocumentEditor({
   insertMediaRequest,
   embedded = false,
   renderEmbeddedDocument,
-  renderEmbeddedDatabase,
   onDuplicateDocument,
   capabilities = RICH_DOC_CAPABILITIES,
   onSwitchToSource,
@@ -1075,7 +1060,6 @@ export function RichDocumentEditor({
     onDeleteAsset,
     onOpenAssetPicker,
     renderEmbeddedDocument,
-    renderEmbeddedDatabase,
   });
   callbacksRef.current = {
     relativePath,
@@ -1095,7 +1079,6 @@ export function RichDocumentEditor({
     onDeleteAsset,
     onOpenAssetPicker,
     renderEmbeddedDocument,
-    renderEmbeddedDatabase,
   };
 
   // 上报标题行中心相对编辑区顶部的垂直位置，使展开/收起大纲图标始终重合在同一位置
@@ -1608,15 +1591,6 @@ export function RichDocumentEditor({
           onOpenLink: (target) => callbacksRef.current.onOpenLink(target),
           renderEmbeddedDocument: (params) =>
             callbacksRef.current.renderEmbeddedDocument?.(params),
-          renderEmbeddedDatabase: (params) =>
-            callbacksRef.current.renderEmbeddedDatabase?.(params),
-        }),
-        DatabaseEmbedNode.configure({
-          onOpenLink: (target) => callbacksRef.current.onOpenLink(target),
-          renderEmbeddedDocument: (params) =>
-            callbacksRef.current.renderEmbeddedDocument?.(params),
-          renderEmbeddedDatabase: (params) =>
-            callbacksRef.current.renderEmbeddedDatabase?.(params),
         }),
         FindHighlightExtension,
       ],
@@ -3152,8 +3126,7 @@ export function RichDocumentEditor({
         return { id: 'countdownBlock', badge: <Timer className={iconCls} strokeWidth={2} />, label: '倒计时' };
       case 'htmlPreviewBlock':
         return { id: 'htmlPreviewBlock', badge: <FileCode2 className={iconCls} strokeWidth={2} />, label: 'HTML' };
-      case 'documentEmbed':
-      case 'databaseEmbed': {
+      case 'documentEmbed': {
         const rawKind = node.attrs.contentKind;
         const targetPath = String(node.attrs.targetPath ?? '');
         const kind: ContentKind =
@@ -3163,8 +3136,7 @@ export function RichDocumentEditor({
           rawKind === 'canvas' ||
           rawKind === 'mindmap'
             ? rawKind
-            : (targetPath ? inferContentKindFromPath(targetPath) : null) ??
-              (node.type.name === 'databaseEmbed' ? 'database' : 'document');
+            : (targetPath ? inferContentKindFromPath(targetPath) : null) ?? 'document';
         return {
           id: 'documentEmbed',
           badge: <EmbedKindIcon kind={kind} className={iconCls} />,

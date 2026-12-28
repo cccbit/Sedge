@@ -64,7 +64,7 @@ function sanitizeDeviceLabel(deviceName: string): string {
 /**
  * 按五类内容扩展名生成规范的显式冲突副本路径：
  * 例：notes/设计方案.md -> notes/设计方案.conflict-WinPC-20261220-1600.md
- *     notes/拓扑图.canvas.json -> notes/拓扑图.conflict-WinPC-20261220-1600.canvas.json
+ *     notes/拓扑图.board.json -> notes/拓扑图.conflict-WinPC-20261220-1600.board.json
  *     notes/需求.table -> notes/需求.conflict-WinPC-20261220-1600.table
  */
 export function buildConflictCopyPath(
@@ -79,7 +79,7 @@ export function buildConflictCopyPath(
 
   const tag = `.conflict-${sanitizeDeviceLabel(remoteDeviceName)}-${formatConflictStamp(now)}`;
 
-  const multiExts = ['.doc.json', '.canvas.json', '.mindmap.json', '.theme.json', '.table'];
+  const multiExts = ['.doc.json', '.board.json', '.mindmap.json', '.theme.json', '.table'];
   for (const ext of multiExts) {
     if (fileName.toLowerCase().endsWith(ext)) {
       const stem = fileName.slice(0, -ext.length);

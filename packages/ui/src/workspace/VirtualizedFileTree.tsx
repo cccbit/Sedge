@@ -30,7 +30,6 @@ import {
   getRevealInFileManagerLabel,
   isAutoUntitledPath,
   mergePairedDocumentEntries,
-  parseLegacyTreeSortMode,
   resolveFolderSortPolicy,
   sortPairedWorkspaceEntries,
 } from '@sedge/core';
@@ -125,8 +124,6 @@ export interface VirtualizedFileTreeProps {
   readonly activePath: string | null;
   readonly expandedFolders: Set<string>;
   readonly documentIcons?: Record<string, string>;
-  /** 兼容旧版简单排序参数；优先使用 sortConfig */
-  readonly sortMode?: FileTreeSortMode;
   readonly sortConfig?: WorkspaceTreeSortConfig;
   /** 是否显示 VS Code 风格的层级连接引导线 */
   readonly showIndentGuides?: boolean;
@@ -223,7 +220,6 @@ export function VirtualizedFileTree({
   activePath,
   expandedFolders,
   documentIcons,
-  sortMode = 'default',
   sortConfig,
   showIndentGuides = false,
   batchMode = false,
@@ -266,11 +262,10 @@ export function VirtualizedFileTree({
 
   const effectiveSortConfig = useMemo<WorkspaceTreeSortConfig>(() => {
     if (sortConfig) return sortConfig;
-    const legacy = parseLegacyTreeSortMode(sortMode);
     return {
-      defaultPolicy: legacy ?? { mode: 'name', direction: 'asc', foldersFirst: true },
+      defaultPolicy: { mode: 'name', direction: 'asc', foldersFirst: true },
     };
-  }, [sortConfig, sortMode]);
+  }, [sortConfig]);
 
   const applyNodeIcon = (relativePath: string, nextIcon: string) => {
     const trimmed = nextIcon.trim();
@@ -585,7 +580,11 @@ export function VirtualizedFileTree({
       return null;
     };
 
-    const finishSession = (shouldDrop: boolean) => {
+    const finishSession = (
+      shouldDrop: boolean,
+      dropClientX?: number,
+      dropClientY?: number
+    ) => {
       const s = pressSessionRef.current;
       if (!s) return;
       clearSessionTimers();
@@ -607,7 +606,28 @@ export function VirtualizedFileTree({
       setDraggingState(null);
       setDropTarget(null);
 
-      if (!shouldDrop || !wasActivated || !target) return;
+      if (!shouldDrop || !wasActivated) return;
+
+      // 当拖拽的是文件且未命中目录树内目标，检查是否释放在白板画布区域内
+      if (!target && s.node.nodeType !== 'folder' && typeof dropClientX === 'number' && typeof dropClientY === 'number') {
+        const hitEl = document.elementFromPoint(dropClientX, dropClientY);
+        if (hitEl?.closest('[data-sedge-canvas-dropzone="true"]')) {
+          window.dispatchEvent(
+            new CustomEvent('sedge:canvas-drop-doc', {
+              detail: {
+                relativePath: s.node.relativePath,
+                title: s.node.name,
+                contentKind: s.node.contentKind,
+                clientX: dropClientX,
+                clientY: dropClientY,
+              },
+            })
+          );
+        }
+        return;
+      }
+
+      if (!target) return;
 
       if (target.kind === 'root') {
         if (isValidDropTarget(sourcePath, '', sourcePaired)) {
@@ -690,7 +710,7 @@ export function VirtualizedFileTree({
       }
     };
 
-    const onPointerUp = () => finishSession(true);
+    const onPointerUp = (e: PointerEvent) => finishSession(true, e.clientX, e.clientY);
     const onPointerCancel = () => finishSession(false);
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && pressSessionRef.current?.activated) {

@@ -54,25 +54,7 @@ export type PillColorToken =
   | 'red_1' | 'orange_1' | 'yellow_1' | 'lime_1' | 'green_1' | 'teal_1' | 'sky_1' | 'blue_1' | 'pink_1' | 'purple_1' | 'gray_1'
   | 'red_2' | 'orange_2' | 'yellow_2' | 'lime_2' | 'green_2' | 'teal_2' | 'sky_2' | 'blue_2' | 'pink_2' | 'purple_2' | 'gray_2'
   | 'red_3' | 'orange_3' | 'yellow_3' | 'lime_3' | 'green_3' | 'teal_3' | 'sky_3' | 'blue_3' | 'pink_3' | 'purple_3' | 'gray_3'
-  | 'red_4' | 'orange_4' | 'yellow_4' | 'lime_4' | 'green_4' | 'teal_4' | 'sky_4' | 'blue_4' | 'pink_4' | 'purple_4' | 'gray_4'
-  | 'slate'
-  | 'gray'
-  | 'blue'
-  | 'sky'
-  | 'indigo'
-  | 'emerald'
-  | 'lime'
-  | 'teal'
-  | 'yellow'
-  | 'amber'
-  | 'orange'
-  | 'red'
-  | 'rose'
-  | 'pink'
-  | 'fuchsia'
-  | 'purple'
-  | 'violet'
-  | 'cyan';
+  | 'red_4' | 'orange_4' | 'yellow_4' | 'lime_4' | 'green_4' | 'teal_4' | 'sky_4' | 'blue_4' | 'pink_4' | 'purple_4' | 'gray_4';
 
 export interface SelectOption {
   id: string;

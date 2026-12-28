@@ -257,16 +257,14 @@ pub fn list_assets(vault_root: &Path) -> Result<Vec<AssetEntry>, String> {
         files.push((rel, fname, size, updated));
     }
 
-    // 2. 扫描 notes/ 下全部内容文件建立附件反向引用集合（兼容 URL %20 编码与预计算目标串）
+    // 2. 扫描空间根目录下全部内容文件建立附件反向引用集合（兼容 URL %20 编码与预计算目标串）
     let mut refs_map: HashMap<String, HashSet<String>> = HashMap::new();
-    let asset_needles: Vec<(String, String, String, String, String)> = files
+    let asset_needles: Vec<(String, String, String)> = files
         .iter()
         .map(|(asset_rel, _, _, _)| {
             let dot_needle = format!(".assets/{}", asset_rel);
             let dot_encoded = dot_needle.replace(' ', "%20");
-            let legacy_needle = format!("assets/{}", asset_rel);
-            let legacy_encoded = legacy_needle.replace(' ', "%20");
-            (asset_rel.clone(), dot_needle, dot_encoded, legacy_needle, legacy_encoded)
+            (asset_rel.clone(), dot_needle, dot_encoded)
         })
         .collect();
     let notes = notes_root(vault_root);
@@ -286,14 +284,12 @@ pub fn list_assets(vault_root: &Path) -> Result<Vec<AssetEntry>, String> {
             let Ok(raw) = fs::read_to_string(entry.path()) else {
                 continue;
             };
-            if !raw.contains("assets/") {
+            if !raw.contains(".assets/") {
                 continue;
             }
-            for (asset_rel, dot_needle, dot_encoded, legacy_needle, legacy_encoded) in &asset_needles {
+            for (asset_rel, dot_needle, dot_encoded) in &asset_needles {
                 if raw.contains(dot_needle)
                     || (dot_encoded != dot_needle && raw.contains(dot_encoded))
-                    || raw.contains(legacy_needle)
-                    || (legacy_encoded != legacy_needle && raw.contains(legacy_encoded))
                 {
                     refs_map
                         .entry(asset_rel.clone())

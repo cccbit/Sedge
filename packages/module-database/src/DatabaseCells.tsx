@@ -267,7 +267,7 @@ const OptionPickerCell: React.FC<{
                   title={label}
                   className={`group/pill inline-flex max-w-full items-center gap-0.5 rounded-full border px-2 py-0.5 text-[0.85em] leading-snug ${
                     isLastVisible && !meta.wrapCells ? 'min-w-0 shrink' : 'min-w-0 shrink-0'
-                  } ${PILL_COLOR_CLASSES[opt?.color ?? 'slate']}`}
+                  } ${PILL_COLOR_CLASSES[opt?.color ?? 'gray_1']}`}
                 >
                   <span className="truncate">{label}</span>
                   {multiple && !meta.disabled && meta.wrapCells && (

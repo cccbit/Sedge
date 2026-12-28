@@ -35,6 +35,13 @@ export function getElementBounds(
       if (px > maxX) maxX = px;
       if (py > maxY) maxY = py;
     }
+    if (el.label) {
+      const halfLabelW = Math.min(130, Math.max(44, el.label.length * 7 + 16));
+      minX = Math.min(minX, geom.labelPosition.x - halfLabelW);
+      maxX = Math.max(maxX, geom.labelPosition.x + halfLabelW);
+      minY = Math.min(minY, geom.labelPosition.y - 16);
+      maxY = Math.max(maxY, geom.labelPosition.y + 16);
+    }
     const pad = 24;
     return {
       minX: minX - pad,
@@ -45,13 +52,39 @@ export function getElementBounds(
     };
   }
 
-  return {
-    minX: el.x,
-    minY: el.y,
-    maxX: el.x + el.width,
-    maxY: el.y + el.height,
-    id: el.id,
-  };
+  const deg = el.rotation ?? 0;
+  if (!deg) {
+    return {
+      minX: el.x,
+      minY: el.y,
+      maxX: el.x + el.width,
+      maxY: el.y + el.height,
+      id: el.id,
+    };
+  }
+
+  const rad = (deg * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const corners = [
+    { x: 0, y: 0 },
+    { x: el.width, y: 0 },
+    { x: el.width, y: el.height },
+    { x: 0, y: el.height },
+  ];
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const c of corners) {
+    const wx = el.x + c.x * cos - c.y * sin;
+    const wy = el.y + c.x * sin + c.y * cos;
+    if (wx < minX) minX = wx;
+    if (wy < minY) minY = wy;
+    if (wx > maxX) maxX = wx;
+    if (wy > maxY) maxY = wy;
+  }
+  return { minX, minY, maxX, maxY, id: el.id };
 }
 
 /**

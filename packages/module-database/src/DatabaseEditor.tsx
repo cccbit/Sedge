@@ -969,7 +969,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
         newColType === 'status'
           ? [...DEFAULT_STATUS_OPTIONS]
           : newColType === 'select' || newColType === 'multi_select'
-            ? [{ id: createUlid('opt'), label: '选项 1', color: 'blue' }]
+            ? [{ id: createUlid('opt'), label: '选项 1', color: 'blue_1' }]
             : undefined,
       aggregation: newColType === 'number' ? 'sum' : 'none',
     };
@@ -1027,7 +1027,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
               ? c.options
               : nextType === 'status'
                 ? [...DEFAULT_STATUS_OPTIONS]
-                : [{ id: createUlid('opt'), label: '选项 1', color: 'blue' as const }]
+                : [{ id: createUlid('opt'), label: '选项 1', color: 'blue_1' as const }]
             : c.options;
           return {
             ...c,
@@ -6532,7 +6532,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
             <DndContext sensors={sensors} onDragEnd={handleKanbanDragEnd}>
               {[
                 ...(kanbanGroupColumn.options ?? []),
-                { id: '__unassigned__', label: '未分组', color: 'slate' as PillColorToken },
+                { id: '__unassigned__', label: '未分组', color: 'gray_1' as PillColorToken },
               ]
                 .map((opt) => {
                   const groupRecords = queryResult.records.filter((r) => {

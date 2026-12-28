@@ -344,7 +344,7 @@ export class WebOpfsPlatformAdapter implements PlatformAdapter {
 
   async openOrInitWorkspace(rootPath: string): Promise<WorkspaceInfo> {
     const store = await this.fs();
-    const cfgRaw = await store.readText('.workspace/config/workspace.json');
+    const cfgRaw = await store.readText('.sedge/config/workspace.json');
     let config: WorkspaceConfig | null = null;
     if (cfgRaw) {
       try {
@@ -365,11 +365,11 @@ export class WebOpfsPlatformAdapter implements PlatformAdapter {
         expandedFolders: [],
         updatedAt: new Date().toISOString(),
       };
-      await store.writeText('.workspace/config/workspace.json', JSON.stringify(config, null, 2));
-      const existingWelcome = await store.readText('notes/欢迎使用 Sedge Web.md');
+      await store.writeText('.sedge/config/workspace.json', JSON.stringify(config, null, 2));
+      const existingWelcome = await store.readText('欢迎使用 Sedge Web.md');
       if (existingWelcome === null) {
         await store.writeText(
-          'notes/欢迎使用 Sedge Web.md',
+          '欢迎使用 Sedge Web.md',
           '# 欢迎使用 Sedge Web\n\n本工作空间基于浏览器 **OPFS（Origin Private File System）** 本地持久化存储，支持五类内容编辑与整库 ZIP 导出恢复。'
         );
       }
@@ -381,12 +381,12 @@ export class WebOpfsPlatformAdapter implements PlatformAdapter {
 
   async saveWorkspaceConfig(_rootPath: string, config: WorkspaceConfig): Promise<void> {
     const store = await this.fs();
-    await store.writeText('.workspace/config/workspace.json', JSON.stringify(config, null, 2));
+    await store.writeText('.sedge/config/workspace.json', JSON.stringify(config, null, 2));
   }
 
   async listWorkspaceTree(_rootPath: string): Promise<WorkspaceNode[]> {
     const store = await this.fs();
-    const files = await store.listAllFiles('notes/');
+    const files = (await store.listAllFiles()).filter((f) => !f.path.startsWith('.'));
     const rootNodes: WorkspaceNode[] = [];
     const folderMap = new Map<string, WorkspaceNode & { children: WorkspaceNode[] }>();
 
@@ -417,7 +417,7 @@ export class WebOpfsPlatformAdapter implements PlatformAdapter {
     };
 
     for (const f of files) {
-      const rel = f.path.slice('notes/'.length);
+      const rel = f.path;
       if (!rel) continue;
       const kind = inferContentKindFromPath(rel);
       if (!kind) continue;
@@ -447,7 +447,7 @@ export class WebOpfsPlatformAdapter implements PlatformAdapter {
   async readDocumentText(_rootPath: string, relativePath: string): Promise<string> {
     const store = await this.fs();
     const clean = assertSafeRelPath(relativePath);
-    const content = await store.readText(`notes/${clean}`);
+    const content = await store.readText(clean);
     if (content === null) throw new Error(`文档不存在: ${clean}`);
     return content;
   }
@@ -460,7 +460,7 @@ export class WebOpfsPlatformAdapter implements PlatformAdapter {
     const store = await this.fs();
     const clean = assertSafeRelPath(relativePath);
     const updatedAtMs = Date.now();
-    await store.writeText(`notes/${clean}`, content);
+    await store.writeText(clean, content);
     this.searchIndex.upsert(clean, content, updatedAtMs);
     return { updatedAtMs };
   }
@@ -495,7 +495,7 @@ export class WebOpfsPlatformAdapter implements PlatformAdapter {
     const content =
       request.initialContent ?? createInitialContentForKind(request.contentKind, title);
     const updatedAtMs = Date.now();
-    await store.writeText(`notes/${relPath}`, content);
+    await store.writeText(relPath, content);
     this.searchIndex.upsert(relPath, content, updatedAtMs);
     return {
       name: title,
@@ -517,11 +517,11 @@ export class WebOpfsPlatformAdapter implements PlatformAdapter {
     const store = await this.fs();
     const cleanOld = assertSafeRelPath(oldRelativePath);
     const cleanNew = assertSafeRelPath(newRelativePath);
-    const content = await store.readText(`notes/${cleanOld}`);
+    const content = await store.readText(cleanOld);
     if (content === null) throw new Error(`原文件不存在: ${cleanOld}`);
-    await store.writeText(`notes/${cleanNew}`, content);
+    await store.writeText(cleanNew, content);
     if (cleanOld !== cleanNew) {
-      await store.deleteFile(`notes/${cleanOld}`);
+      await store.deleteFile(cleanOld);
     }
     this.searchIndex.remove(cleanOld);
     this.searchIndex.upsert(cleanNew, content, Date.now());
@@ -535,7 +535,7 @@ export class WebOpfsPlatformAdapter implements PlatformAdapter {
   async moveToTrash(_rootPath: string, relativePath: string): Promise<TrashItem> {
     const store = await this.fs();
     const clean = assertSafeRelPath(relativePath);
-    const content = (await store.readText(`notes/${clean}`)) ?? '';
+    const content = (await store.readText(clean)) ?? '';
     const trashId = makeUniqueId('trash');
     const fileName = clean.split('/').pop() ?? clean;
     const kind = inferContentKindFromPath(clean);
@@ -547,15 +547,15 @@ export class WebOpfsPlatformAdapter implements PlatformAdapter {
       deletedAtMs: Date.now(),
       ...(kind ? { contentKind: kind } : {}),
     };
-    await store.writeText(`.workspace/trash/${trashId}.json`, JSON.stringify({ item, content }));
-    await store.deleteFile(`notes/${clean}`);
+    await store.writeText(`.sedge/trash/${trashId}.json`, JSON.stringify({ item, content }));
+    await store.deleteFile(clean);
     this.searchIndex.remove(clean);
     return item;
   }
 
   async listTrash(_rootPath: string): Promise<TrashItem[]> {
     const store = await this.fs();
-    const files = await store.listAllFiles('.workspace/trash/');
+    const files = await store.listAllFiles('.sedge/trash/');
     const items: TrashItem[] = [];
     for (const f of files) {
       const raw = await store.readText(f.path);
@@ -573,12 +573,12 @@ export class WebOpfsPlatformAdapter implements PlatformAdapter {
   async restoreFromTrash(_rootPath: string, trashId: string): Promise<string> {
     const store = await this.fs();
     const safeId = assertSingleSegmentId(trashId, 'trashId');
-    const raw = await store.readText(`.workspace/trash/${safeId}.json`);
+    const raw = await store.readText(`.sedge/trash/${safeId}.json`);
     if (!raw) throw new Error('回收站条目不存在');
     const parsed = JSON.parse(raw) as { item: TrashItem; content: string };
     const cleanOrig = assertSafeRelPath(parsed.item.originalRelativePath);
-    await store.writeText(`notes/${cleanOrig}`, parsed.content);
-    await store.deleteFile(`.workspace/trash/${safeId}.json`);
+    await store.writeText(cleanOrig, parsed.content);
+    await store.deleteFile(`.sedge/trash/${safeId}.json`);
     this.searchIndex.upsert(cleanOrig, parsed.content, Date.now());
     return cleanOrig;
   }
@@ -586,12 +586,12 @@ export class WebOpfsPlatformAdapter implements PlatformAdapter {
   async permanentlyDeleteTrashItem(_rootPath: string, trashId: string): Promise<void> {
     const store = await this.fs();
     const safeId = assertSingleSegmentId(trashId, 'trashId');
-    await store.deleteFile(`.workspace/trash/${safeId}.json`);
+    await store.deleteFile(`.sedge/trash/${safeId}.json`);
   }
 
   async readDocumentMetadataStore(_rootPath: string): Promise<DocumentMetadataStore> {
     const store = await this.fs();
-    const raw = await store.readText('.workspace/config/doc-meta.json');
+    const raw = await store.readText('.sedge/config/doc-meta.json');
     if (!raw) return { schemaVersion: 1, entries: {} };
     try {
       return JSON.parse(raw) as DocumentMetadataStore;
@@ -602,12 +602,12 @@ export class WebOpfsPlatformAdapter implements PlatformAdapter {
 
   async saveDocumentMetadataStore(_rootPath: string, meta: DocumentMetadataStore): Promise<void> {
     const store = await this.fs();
-    await store.writeText('.workspace/config/doc-meta.json', JSON.stringify(meta, null, 2));
+    await store.writeText('.sedge/config/doc-meta.json', JSON.stringify(meta, null, 2));
   }
 
   async listCustomDocumentThemes(_rootPath: string): Promise<DocumentThemeDefinition[]> {
     const store = await this.fs();
-    const files = await store.listAllFiles('.workspace/config/themes/');
+    const files = await store.listAllFiles('.sedge/config/themes/');
     const out: DocumentThemeDefinition[] = [];
     for (const f of files) {
       const raw = await store.readText(f.path);
@@ -625,7 +625,7 @@ export class WebOpfsPlatformAdapter implements PlatformAdapter {
     const store = await this.fs();
     const safeId = assertSingleSegmentId(theme.id, 'themeId');
     await store.writeText(
-      `.workspace/config/themes/${safeId}.theme.json`,
+      `.sedge/config/themes/${safeId}.theme.json`,
       JSON.stringify(theme, null, 2)
     );
   }
@@ -633,7 +633,7 @@ export class WebOpfsPlatformAdapter implements PlatformAdapter {
   async deleteCustomDocumentTheme(_rootPath: string, themeId: string): Promise<void> {
     const store = await this.fs();
     const safeId = assertSingleSegmentId(themeId, 'themeId');
-    await store.deleteFile(`.workspace/config/themes/${safeId}.theme.json`);
+    await store.deleteFile(`.sedge/config/themes/${safeId}.theme.json`);
   }
 
   async searchWorkspace(_rootPath: string, query: SearchQuery): Promise<SearchResultItem[]> {
@@ -642,11 +642,11 @@ export class WebOpfsPlatformAdapter implements PlatformAdapter {
 
   async getBacklinks(_rootPath: string, targetRelativePath: string): Promise<BacklinkItem[]> {
     const store = await this.fs();
-    const files = await store.listAllFiles('notes/');
+    const files = (await store.listAllFiles()).filter((f) => !f.path.startsWith('.'));
     const targetName = stripContentExtension(targetRelativePath.split('/').pop() ?? targetRelativePath);
     const out: BacklinkItem[] = [];
     for (const f of files) {
-      const rel = f.path.slice('notes/'.length);
+      const rel = f.path;
       if (rel === targetRelativePath || !rel.endsWith('.md')) continue;
       const text = (await store.readText(f.path)) ?? '';
       const hasLink =
@@ -678,9 +678,9 @@ export class WebOpfsPlatformAdapter implements PlatformAdapter {
   async rebuildSearchIndex(_rootPath: string): Promise<IndexStatus> {
     const store = await this.fs();
     this.searchIndex.clear();
-    const files = await store.listAllFiles('notes/');
+    const files = (await store.listAllFiles()).filter((f) => !f.path.startsWith('.'));
     for (const f of files) {
-      const rel = f.path.slice('notes/'.length);
+      const rel = f.path;
       const raw = await store.readText(f.path);
       if (raw !== null) {
         this.searchIndex.upsert(rel, raw, f.updatedAtMs);
@@ -756,9 +756,9 @@ export class WebOpfsPlatformAdapter implements PlatformAdapter {
     const id = makeUniqueId('snap');
     const allFiles = (await store.listAllFiles()).filter(
       (f) =>
-        f.path.startsWith('notes/') ||
+        !f.path.startsWith('.') ||
         f.path.startsWith('.assets/') ||
-        f.path.startsWith('.workspace/config/')
+        f.path.startsWith('.sedge/config/')
     );
     const payload: Record<string, string> = {};
     let totalBytes = 0;
@@ -777,7 +777,7 @@ export class WebOpfsPlatformAdapter implements PlatformAdapter {
       totalBytes,
     };
     await store.writeText(
-      `.workspace/sync/snapshots/${id}.json`,
+      `.sedge/sync/snapshots/${id}.json`,
       JSON.stringify({ entry, payload })
     );
     return entry;
@@ -785,7 +785,7 @@ export class WebOpfsPlatformAdapter implements PlatformAdapter {
 
   async listSnapshots(_rootPath: string): Promise<SnapshotEntry[]> {
     const store = await this.fs();
-    const files = await store.listAllFiles('.workspace/sync/snapshots/');
+    const files = await store.listAllFiles('.sedge/sync/snapshots/');
     const out: SnapshotEntry[] = [];
     for (const f of files) {
       const raw = await store.readText(f.path);
@@ -803,7 +803,7 @@ export class WebOpfsPlatformAdapter implements PlatformAdapter {
   async restoreSnapshot(rootPath: string, snapshotId: string): Promise<{ restoredFiles: number }> {
     const store = await this.fs();
     const safeId = assertSingleSegmentId(snapshotId, 'snapshotId');
-    const raw = await store.readText(`.workspace/sync/snapshots/${safeId}.json`);
+    const raw = await store.readText(`.sedge/sync/snapshots/${safeId}.json`);
     if (!raw) throw new Error(`快照不存在: ${safeId}`);
     const parsed = JSON.parse(raw) as { payload: Record<string, string> };
     let restoredFiles = 0;
@@ -819,7 +819,7 @@ export class WebOpfsPlatformAdapter implements PlatformAdapter {
   async deleteSnapshot(_rootPath: string, snapshotId: string): Promise<void> {
     const store = await this.fs();
     const safeId = assertSingleSegmentId(snapshotId, 'snapshotId');
-    await store.deleteFile(`.workspace/sync/snapshots/${safeId}.json`);
+    await store.deleteFile(`.sedge/sync/snapshots/${safeId}.json`);
   }
 
   /** 导出整库 ZIP（返回 base64 data URI 于 outputPath，供浏览器下载或测试校验） */
@@ -827,9 +827,9 @@ export class WebOpfsPlatformAdapter implements PlatformAdapter {
     const store = await this.fs();
     const allFiles = (await store.listAllFiles()).filter(
       (f) =>
-        f.path.startsWith('notes/') ||
+        !f.path.startsWith('.') ||
         f.path.startsWith('.assets/') ||
-        f.path.startsWith('.workspace/config/')
+        f.path.startsWith('.sedge/config/')
     );
     const entries: ZipArchiveEntry[] = [];
     for (const f of allFiles) {
@@ -872,17 +872,14 @@ export class WebOpfsPlatformAdapter implements PlatformAdapter {
           errors.push(`不安全路径: ${e.path}`);
           continue;
         }
-        if (normalized.startsWith('notes/')) {
-          noteFileCount += 1;
-          normalizedEntries.push({ path: normalized, data: e.data });
-        } else if (normalized.startsWith('.assets/') || normalized.startsWith('assets/')) {
+        if (normalized.startsWith('.assets/')) {
           assetFileCount += 1;
-          const mappedPath = normalized.startsWith('assets/')
-            ? `.assets/${normalized.slice('assets/'.length)}`
-            : normalized;
-          normalizedEntries.push({ path: mappedPath, data: e.data });
-        } else if (normalized.startsWith('.workspace/config/')) {
+          normalizedEntries.push({ path: normalized, data: e.data });
+        } else if (normalized.startsWith('.sedge/config/')) {
           configFileCount += 1;
+          normalizedEntries.push({ path: normalized, data: e.data });
+        } else if (!normalized.startsWith('.')) {
+          noteFileCount += 1;
           normalizedEntries.push({ path: normalized, data: e.data });
         } else {
           warnings.push(`忽略条目: ${e.path}`);
@@ -890,7 +887,7 @@ export class WebOpfsPlatformAdapter implements PlatformAdapter {
       }
 
       if (noteFileCount === 0 && configFileCount === 0) {
-        errors.push('归档包缺少有效的 notes/ 或 .workspace/config/ 内容');
+        errors.push('归档包缺少有效的文档或 .sedge/config/ 内容');
       }
 
       const valid = errors.length === 0;

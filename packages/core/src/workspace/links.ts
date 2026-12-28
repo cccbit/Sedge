@@ -15,12 +15,12 @@ function encodeRelativeHref(relPath: string): string {
 }
 
 /**
- * 从文档正文中出现的相对附件路径（如 "../../.assets/2026-12/img.png"，兼容旧版 "assets/"）
+ * 从文档正文中出现的相对附件路径（如 "../../.assets/2026-12/img.png"）
  * 提取规范化的 .assets/ 子路径（如 "2026-12/img.png"）。若非 Vault 附件路径返回 null。
  */
 export function extractAssetSubPathFromRef(rawRef: string): string | null {
   const cleaned = rawRef.trim().split(/[?#]/)[0]?.replace(/\\/g, '/') ?? '';
-  const match = /^(?:\.\.\/)+\.?assets\/(.+)$/.exec(cleaned);
+  const match = /^(?:\.\.\/)+\.assets\/(.+)$/.exec(cleaned);
   if (match && match[1]) {
     try {
       const decoded = (() => {
@@ -35,7 +35,7 @@ export function extractAssetSubPathFromRef(rawRef: string): string | null {
       return null;
     }
   }
-  const directMatch = /^\.?assets\/(.+)$/.exec(cleaned);
+  const directMatch = /^\.assets\/(.+)$/.exec(cleaned);
   if (directMatch && directMatch[1]) {
     try {
       const decoded = (() => {

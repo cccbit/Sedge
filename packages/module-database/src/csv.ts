@@ -9,7 +9,7 @@ import type {
 } from './types';
 import { createUlid } from './ulid';
 
-const AUTO_COLORS: PillColorToken[] = ['blue', 'emerald', 'amber', 'purple', 'rose', 'cyan', 'indigo'];
+const AUTO_COLORS: PillColorToken[] = ['blue_1', 'green_1', 'yellow_1', 'purple_1', 'pink_1', 'teal_1', 'sky_1'];
 
 /**
  * 标准 RFC 4180 CSV 解析器（完整支持双引号转义、字段内逗号、字段内换行与 UTF-8 BOM）

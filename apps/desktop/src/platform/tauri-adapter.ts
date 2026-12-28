@@ -226,6 +226,24 @@ export async function exportMindmapWithDialog(
   });
 }
 
+export async function exportCanvasSvgWithDialog(
+  defaultFileName: string,
+  content: string,
+  onSaveStarted?: (selectedPath: string) => void
+): Promise<string | null> {
+  const selected = await saveDialog({
+    title: '导出白板为 SVG 矢量图',
+    defaultPath: defaultFileName,
+    filters: [{ name: 'SVG 矢量图', extensions: ['svg'] }],
+  });
+  if (typeof selected !== 'string' || !selected) return null;
+  onSaveStarted?.(selected);
+  return invoke<string>('write_exported_text_file', {
+    targetPath: selected,
+    content,
+  });
+}
+
 export async function setAppBehaviorSettings(settings: {
   closeBehavior: 'tray' | 'quit';
   startMinimizedToTray: boolean;

@@ -204,15 +204,7 @@ pub fn restore_snapshot(
         if !is_safe_relative_path(&rel_str) {
             continue;
         }
-        // 兼容旧版快照中的 .workspace/config/ 与 notes/ 路径
-        let mapped_rel = if let Some(rest) = rel_str.strip_prefix(".workspace/config/") {
-            format!(".sedge/config/{}", rest)
-        } else if let Some(rest) = rel_str.strip_prefix("notes/") {
-            rest.to_string()
-        } else {
-            rel_str
-        };
-        let target = crate::fs_vault::safe_resolve_under(vault_root, &mapped_rel)?;
+        let target = crate::fs_vault::safe_resolve_under(vault_root, &rel_str)?;
         let bytes = fs::read(entry.path()).map_err(|e| format!("读取快照文件失败: {}", e))?;
         crate::fs_vault::write_atomic(&target, &bytes)
             .map_err(|e| format!("原子恢复文件失败: {}", e))?;
@@ -460,9 +452,9 @@ pub fn validate_and_restore_vault_zip(
             errors.push(format!("检测到不安全路径穿越条目: {}", raw_name));
             continue;
         }
-        if name.starts_with(".assets/") || name.starts_with("assets/") {
+        if name.starts_with(".assets/") {
             asset_file_count += 1;
-        } else if name.starts_with(".sedge/config/") || name.starts_with(".workspace/config/") {
+        } else if name.starts_with(".sedge/config/") {
             config_file_count += 1;
         } else if !name.starts_with('.') {
             note_file_count += 1;
@@ -500,22 +492,11 @@ pub fn validate_and_restore_vault_zip(
         }
         let is_allowed = !name.starts_with('.')
             || name.starts_with(".assets/")
-            || name.starts_with(".sedge/config/")
-            || name.starts_with(".workspace/config/");
+            || name.starts_with(".sedge/config/");
         if !is_allowed {
             continue;
         }
-        // 兼容旧版 ZIP 备份包中的 .workspace/config/、assets/ 与 notes/
-        let mapped_name = if let Some(rest) = name.strip_prefix(".workspace/config/") {
-            format!(".sedge/config/{}", rest)
-        } else if let Some(rest) = name.strip_prefix("assets/") {
-            format!(".assets/{}", rest)
-        } else if let Some(rest) = name.strip_prefix("notes/") {
-            rest.to_string()
-        } else {
-            name
-        };
-        let dest = crate::fs_vault::safe_resolve_under(vault_root, &mapped_name)?;
+        let dest = crate::fs_vault::safe_resolve_under(vault_root, &name)?;
         crate::fs_vault::write_atomic(&dest, data)
             .map_err(|e| format!("原子写入恢复文件失败: {}", e))?;
         restored_files += 1;

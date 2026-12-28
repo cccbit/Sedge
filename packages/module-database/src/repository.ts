@@ -20,9 +20,9 @@ import {
 import { createUlid } from './ulid';
 
 export const DEFAULT_STATUS_OPTIONS: SelectOption[] = [
-  { id: 'st_todo', label: '待开始', color: 'slate' },
-  { id: 'st_doing', label: '进行中', color: 'blue' },
-  { id: 'st_done', label: '已完成', color: 'emerald' },
+  { id: 'st_todo', label: '待开始', color: 'gray_1' },
+  { id: 'st_doing', label: '进行中', color: 'blue_1' },
+  { id: 'st_done', label: '已完成', color: 'green_1' },
 ];
 
 export interface PillSwatchStyle {
@@ -84,28 +84,9 @@ export const PILL_PALETTE_44: readonly PillSwatchStyle[] = [
   { token: 'gray_4', bg: '#373C43', fg: '#FFFFFF', border: '#373C43' },
 ];
 
-const PILL_SWATCH_MAP: Record<string, PillSwatchStyle> = Object.fromEntries([
-  ...PILL_PALETTE_44.map((item) => [item.token, item]),
-  // 兼容旧版颜色 token，映射到对应的柔和浅色
-  ['blue', { token: 'blue', bg: '#DCE6FE', fg: '#1F2329', border: '#C0D2FD' }],
-  ['sky', { token: 'sky', bg: '#C8EEFD', fg: '#1F2329', border: '#A5E2FB' }],
-  ['indigo', { token: 'indigo', bg: '#DCE6FE', fg: '#1F2329', border: '#C0D2FD' }],
-  ['emerald', { token: 'emerald', bg: '#D4F3D5', fg: '#1F2329', border: '#B9E8BA' }],
-  ['lime', { token: 'lime', bg: '#E4F0B4', fg: '#1F2329', border: '#D4E690' }],
-  ['teal', { token: 'teal', bg: '#C6F2EA', fg: '#1F2329', border: '#A5E7DC' }],
-  ['cyan', { token: 'cyan', bg: '#C6F2EA', fg: '#1F2329', border: '#A5E7DC' }],
-  ['yellow', { token: 'yellow', bg: '#FBF0C9', fg: '#1F2329', border: '#F6E3A6' }],
-  ['amber', { token: 'amber', bg: '#FBF0C9', fg: '#1F2329', border: '#F6E3A6' }],
-  ['orange', { token: 'orange', bg: '#FDE8D3', fg: '#1F2329', border: '#F9D8B8' }],
-  ['red', { token: 'red', bg: '#FDE2E2', fg: '#1F2329', border: '#F8CECE' }],
-  ['rose', { token: 'rose', bg: '#FCE0EE', fg: '#1F2329', border: '#F8C6DF' }],
-  ['pink', { token: 'pink', bg: '#FCE0EE', fg: '#1F2329', border: '#F8C6DF' }],
-  ['fuchsia', { token: 'fuchsia', bg: '#FCE0EE', fg: '#1F2329', border: '#F8C6DF' }],
-  ['purple', { token: 'purple', bg: '#EBE1FD', fg: '#1F2329', border: '#DAC8FB' }],
-  ['violet', { token: 'violet', bg: '#EBE1FD', fg: '#1F2329', border: '#DAC8FB' }],
-  ['slate', { token: 'slate', bg: '#EEEEEF', fg: '#1F2329', border: '#DFDFE2' }],
-  ['gray', { token: 'gray', bg: '#EEEEEF', fg: '#1F2329', border: '#DFDFE2' }],
-]);
+const PILL_SWATCH_MAP: Record<string, PillSwatchStyle> = Object.fromEntries(
+  PILL_PALETTE_44.map((item) => [item.token, item])
+);
 
 export function getPillSwatchStyle(color?: string): PillSwatchStyle {
   return (color && PILL_SWATCH_MAP[color]) || PILL_SWATCH_MAP.blue_1!;
@@ -156,24 +137,6 @@ export const PILL_COLOR_CLASSES: Record<PillColorToken, string> = {
   pink_4: 'bg-[#A81E68] text-white border-[#A81E68]',
   purple_4: 'bg-[#6E22E8] text-white border-[#6E22E8]',
   gray_4: 'bg-[#373C43] text-white border-[#373C43]',
-  slate: 'bg-[#EEEEEF] text-[#1F2329] border-[#DFDFE2]',
-  gray: 'bg-[#EEEEEF] text-[#1F2329] border-[#DFDFE2]',
-  blue: 'bg-[#DCE6FE] text-[#1F2329] border-[#C0D2FD]',
-  sky: 'bg-[#C8EEFD] text-[#1F2329] border-[#A5E2FB]',
-  indigo: 'bg-[#DCE6FE] text-[#1F2329] border-[#C0D2FD]',
-  emerald: 'bg-[#D4F3D5] text-[#1F2329] border-[#B9E8BA]',
-  lime: 'bg-[#E4F0B4] text-[#1F2329] border-[#D4E690]',
-  teal: 'bg-[#C6F2EA] text-[#1F2329] border-[#A5E7DC]',
-  yellow: 'bg-[#FBF0C9] text-[#1F2329] border-[#F6E3A6]',
-  amber: 'bg-[#FBF0C9] text-[#1F2329] border-[#F6E3A6]',
-  orange: 'bg-[#FDE8D3] text-[#1F2329] border-[#F9D8B8]',
-  red: 'bg-[#FDE2E2] text-[#1F2329] border-[#F8CECE]',
-  rose: 'bg-[#FCE0EE] text-[#1F2329] border-[#F8C6DF]',
-  pink: 'bg-[#FCE0EE] text-[#1F2329] border-[#F8C6DF]',
-  fuchsia: 'bg-[#FCE0EE] text-[#1F2329] border-[#F8C6DF]',
-  purple: 'bg-[#EBE1FD] text-[#1F2329] border-[#DAC8FB]',
-  violet: 'bg-[#EBE1FD] text-[#1F2329] border-[#DAC8FB]',
-  cyan: 'bg-[#C6F2EA] text-[#1F2329] border-[#A5E7DC]',
 };
 
 export const COLUMN_TYPE_LABELS: Record<DatabaseColumnType, string> = {
@@ -228,8 +191,8 @@ export function createEmptyDatabaseBundle(title = '未命名数据库'): Databas
           type: 'multi_select',
           width: 160,
           options: [
-            { id: createUlid('opt'), label: '高优先级', color: 'rose' },
-            { id: createUlid('opt'), label: '长期', color: 'indigo' },
+            { id: createUlid('opt'), label: '高优先级', color: 'pink_1' },
+            { id: createUlid('opt'), label: '长期', color: 'blue_1' },
           ],
         },
         { id: dateColId, name: '日期', type: 'date', width: 130 },
@@ -501,23 +464,6 @@ export function parseDatabaseBundle(
           ? { ...(r.cellColors as Record<string, string>) }
           : undefined,
     }));
-
-    // 兼容 Phase 1 种子数据：若 status 列中直接存了中文标签（如 "已完成"），自动映射到对应选项 ID
-    const statusCols = columns.filter((c) => c.type === 'status' && c.options?.length);
-    for (const col of statusCols) {
-      for (const rec of records) {
-        const val = rec.values[col.id];
-        if (typeof val === 'string' && val) {
-          const byId = col.options!.find((o) => o.id === val);
-          if (!byId) {
-            const byLabel = col.options!.find((o) => o.label === val);
-            if (byLabel) {
-              rec.values[col.id] = byLabel.id;
-            }
-          }
-        }
-      }
-    }
 
     return {
       bundle: {

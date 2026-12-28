@@ -94,7 +94,7 @@ describe('Phase 4 multi-device incremental sync & conflict safety', () => {
     const devA = new MemoryLocalDeviceStore('dev-win', 'WinPC', {
       '设计方案.md': '# 架构\n初始版本',
       '双周复盘.doc.json': JSON.stringify({ format: 'sedge-richtext', schemaVersion: 1, doc: { type: 'doc', content: [{ type: 'paragraph', text: '基线' }] } }),
-      '系统拓扑.canvas.json': JSON.stringify({ format: 'sedge-canvas', schemaVersion: 1, elements: { a: { id: 'a', text: '基线节点' } } }),
+      '系统拓扑.board.json': JSON.stringify({ format: 'sedge-canvas', schemaVersion: 1, elements: { a: { id: 'a', text: '基线节点' } } }),
       '读书大纲.mindmap.json': JSON.stringify({ format: 'sedge-mindmap', schemaVersion: 1, rootId: 'r', nodes: { r: { id: 'r', text: '基线根' } } }),
       '需求池.table': baseDb,
     });
@@ -119,8 +119,8 @@ describe('Phase 4 multi-device incremental sync & conflict safety', () => {
     await devA.writeFile('双周复盘.doc.json', JSON.stringify({ format: 'sedge-richtext', schemaVersion: 1, doc: { type: 'doc', content: [{ type: 'paragraph', text: 'WinPC 复盘' }] } }));
     await devB.writeFile('双周复盘.doc.json', JSON.stringify({ format: 'sedge-richtext', schemaVersion: 1, doc: { type: 'doc', content: [{ type: 'paragraph', text: 'MacBook 复盘' }] } }));
 
-    await devA.writeFile('系统拓扑.canvas.json', JSON.stringify({ format: 'sedge-canvas', schemaVersion: 1, elements: { a: { id: 'a', text: 'WinPC 拓扑' } } }));
-    await devB.writeFile('系统拓扑.canvas.json', JSON.stringify({ format: 'sedge-canvas', schemaVersion: 1, elements: { a: { id: 'a', text: 'MacBook 拓扑' } } }));
+    await devA.writeFile('系统拓扑.board.json', JSON.stringify({ format: 'sedge-canvas', schemaVersion: 1, elements: { a: { id: 'a', text: 'WinPC 拓扑' } } }));
+    await devB.writeFile('系统拓扑.board.json', JSON.stringify({ format: 'sedge-canvas', schemaVersion: 1, elements: { a: { id: 'a', text: 'MacBook 拓扑' } } }));
 
     await devA.writeFile('读书大纲.mindmap.json', JSON.stringify({ format: 'sedge-mindmap', schemaVersion: 1, rootId: 'r', nodes: { r: { id: 'r', text: 'WinPC 导图' } } }));
     await devB.writeFile('读书大纲.mindmap.json', JSON.stringify({ format: 'sedge-mindmap', schemaVersion: 1, rootId: 'r', nodes: { r: { id: 'r', text: 'MacBook 导图' } } }));
@@ -150,12 +150,12 @@ describe('Phase 4 multi-device incremental sync & conflict safety', () => {
     const byPath = new Map(syncB.conflicts.map((c) => [c.path, c]));
     expect(byPath.get('设计方案.md')?.resolutionKind).toBe('markdown-conflict-copy');
     expect(byPath.get('双周复盘.doc.json')?.resolutionKind).toBe('document-conflict-copy');
-    expect(byPath.get('系统拓扑.canvas.json')?.resolutionKind).toBe('canvas-conflict-copy');
+    expect(byPath.get('系统拓扑.board.json')?.resolutionKind).toBe('canvas-conflict-copy');
     expect(byPath.get('读书大纲.mindmap.json')?.resolutionKind).toBe('mindmap-conflict-copy');
     expect(byPath.get('需求池.table')?.resolutionKind).toBe('database-field-conflicts');
 
     // 验证四类文档均生成独立冲突副本且双方内容完整保留
-    for (const p of ['设计方案.md', '双周复盘.doc.json', '系统拓扑.canvas.json', '读书大纲.mindmap.json']) {
+    for (const p of ['设计方案.md', '双周复盘.doc.json', '系统拓扑.board.json', '读书大纲.mindmap.json']) {
       const copyPath = byPath.get(p)!.conflictCopyPath!;
       expect(copyPath).toContain('.conflict-WinPC-');
       expect(await devB.readFile(p)).toContain('MacBook');

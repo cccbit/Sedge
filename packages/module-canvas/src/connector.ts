@@ -19,18 +19,37 @@ export function getElementAnchorPoint(
   el: CanvasElement,
   side: Exclude<AnchorSide, 'auto'>
 ): CanvasPoint {
-  const cx = el.x + el.width / 2;
-  const cy = el.y + el.height / 2;
+  let lx = el.width / 2;
+  let ly = el.height / 2;
   switch (side) {
     case 'top':
-      return { x: cx, y: el.y };
+      lx = el.width / 2;
+      ly = 0;
+      break;
     case 'right':
-      return { x: el.x + el.width, y: cy };
+      lx = el.width;
+      ly = el.height / 2;
+      break;
     case 'bottom':
-      return { x: cx, y: el.y + el.height };
+      lx = el.width / 2;
+      ly = el.height;
+      break;
     case 'left':
-      return { x: el.x, y: cy };
+      lx = 0;
+      ly = el.height / 2;
+      break;
   }
+  const deg = el.rotation ?? 0;
+  if (!deg) {
+    return { x: el.x + lx, y: el.y + ly };
+  }
+  const rad = (deg * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  return {
+    x: el.x + lx * cos - ly * sin,
+    y: el.y + lx * sin + ly * cos,
+  };
 }
 
 export function pickBestAnchorSide(
@@ -51,7 +70,17 @@ export function pickBestAnchorSide(
 }
 
 function getElementCenter(el: CanvasElement): CanvasPoint {
-  return { x: el.x + el.width / 2, y: el.y + el.height / 2 };
+  const deg = el.rotation ?? 0;
+  const lx = el.width / 2;
+  const ly = el.height / 2;
+  if (!deg) return { x: el.x + lx, y: el.y + ly };
+  const rad = (deg * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  return {
+    x: el.x + lx * cos - ly * sin,
+    y: el.y + lx * sin + ly * cos,
+  };
 }
 
 /**

@@ -45,7 +45,7 @@ export const DatabaseListView: React.FC<{
                     return (
                       <span
                         key={col.id}
-                        className={`inline-flex rounded-md border px-1.5 py-0.5 text-[11px] ${PILL_COLOR_CLASSES[opt?.color ?? 'slate']}`}
+                        className={`inline-flex rounded-md border px-1.5 py-0.5 text-[11px] ${PILL_COLOR_CLASSES[opt?.color ?? 'gray_1']}`}
                       >
                         {opt?.label ?? txt}
                       </span>

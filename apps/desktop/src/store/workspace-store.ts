@@ -208,20 +208,10 @@ function getWorkspaceStorageKey(workspaceId?: string | null, rootPath?: string):
   return rootPath || 'default';
 }
 
-function readWorkspaceSession(
-  storageKey: string,
-  legacyRootPath?: string
-): PersistedWorkspaceSession | null {
+function readWorkspaceSession(storageKey: string): PersistedWorkspaceSession | null {
   if (typeof window === 'undefined') return null;
   try {
-    let raw = window.localStorage.getItem(`${WORKSPACE_SESSION_PREFIX}${storageKey}`);
-    if (!raw && legacyRootPath && legacyRootPath !== storageKey) {
-      raw = window.localStorage.getItem(`${WORKSPACE_SESSION_PREFIX}${legacyRootPath}`);
-      if (raw) {
-        window.localStorage.setItem(`${WORKSPACE_SESSION_PREFIX}${storageKey}`, raw);
-        window.localStorage.removeItem(`${WORKSPACE_SESSION_PREFIX}${legacyRootPath}`);
-      }
-    }
+    const raw = window.localStorage.getItem(`${WORKSPACE_SESSION_PREFIX}${storageKey}`);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<PersistedWorkspaceSession>;
     if (!parsed || !Array.isArray(parsed.tabs)) return null;
@@ -805,14 +795,6 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
           }
         }
         lastOpenDocPath = window.localStorage.getItem(`sedge_last_open_doc_v1:${wsStorageKey}`);
-        if (!lastOpenDocPath && info.rootPath !== wsStorageKey) {
-          const legacyLast = window.localStorage.getItem(`sedge_last_open_doc_v1:${info.rootPath}`);
-          if (legacyLast) {
-            lastOpenDocPath = legacyLast;
-            window.localStorage.setItem(`sedge_last_open_doc_v1:${wsStorageKey}`, legacyLast);
-            window.localStorage.removeItem(`sedge_last_open_doc_v1:${info.rootPath}`);
-          }
-        }
       } catch {
         // ignore storage errors
       }
@@ -822,7 +804,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
       } else if (startupOpenMode === 'new-doc') {
         await get().createDocument('', 'document');
       } else {
-        const savedSession = readWorkspaceSession(wsStorageKey, info.rootPath);
+        const savedSession = readWorkspaceSession(wsStorageKey);
         const validSessionTabs = savedSession
           ? savedSession.tabs.filter((t) =>
               isFolderTabPath(t.relativePath)

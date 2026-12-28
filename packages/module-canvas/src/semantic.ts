@@ -21,6 +21,8 @@ function getElementReadableLabel(el: CanvasElement | undefined): string {
       return (el.caption || el.fileName || el.assetPath).trim();
     case 'connector':
       return (el.label ?? '').trim();
+    case 'path':
+      return '';
   }
 }
 

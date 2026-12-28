@@ -5,6 +5,7 @@ import {
   type CanvasDocumentV1,
   type CanvasElement,
   type CanvasImageElement,
+  type CanvasPathElement,
   type CanvasSectionElement,
   type CanvasShapeElement,
   type CanvasShapeVariant,
@@ -37,7 +38,57 @@ export const SHAPE_PRESETS = [
   { name: '浅橙', fill: '#FFF7ED', stroke: '#F97316' },
   { name: '浅灰', fill: '#F8FAFC', stroke: '#64748B' },
   { name: '纯白', fill: '#FFFFFF', stroke: '#94A3B8' },
+  { name: '透明', fill: 'transparent', stroke: '#64748B' },
 ] as const;
+
+export const SECTION_PRESETS = [
+  { name: '默认灰', fill: 'rgba(241, 245, 249, 0.55)', stroke: '#CBD5E1' },
+  { name: '淡蓝', fill: 'rgba(219, 234, 254, 0.45)', stroke: '#93C5FD' },
+  { name: '淡绿', fill: 'rgba(220, 252, 231, 0.45)', stroke: '#86EFAC' },
+  { name: '淡黄', fill: 'rgba(254, 243, 199, 0.45)', stroke: '#FCD34D' },
+  { name: '淡紫', fill: 'rgba(237, 233, 254, 0.45)', stroke: '#C4B5FD' },
+  { name: '淡粉', fill: 'rgba(252, 231, 243, 0.45)', stroke: '#F9A8D4' },
+] as const;
+
+export const TEXT_COLOR_PRESETS = [
+  { name: '墨黑', color: '#1E293B' },
+  { name: '石板灰', color: '#64748B' },
+  { name: '深蓝', color: '#2563EB' },
+  { name: '翠绿', color: '#059669' },
+  { name: '琥珀橙', color: '#D97706' },
+  { name: '朱红', color: '#DC2626' },
+  { name: '紫罗兰', color: '#7C3AED' },
+] as const;
+
+export const CONNECTOR_STROKE_PRESETS = [
+  { name: '石板灰', stroke: '#64748B' },
+  { name: '深蓝', stroke: '#2563EB' },
+  { name: '翠绿', stroke: '#10B981' },
+  { name: '琥珀橙', stroke: '#F59E0B' },
+  { name: '朱红', stroke: '#EF4444' },
+  { name: '紫罗兰', stroke: '#8B5CF6' },
+] as const;
+
+export const FONT_SIZE_PRESETS = [12, 14, 16, 20, 28] as const;
+
+export const PEN_COLOR_PRESETS = [
+  { name: '墨黑', stroke: '#1E293B' },
+  { name: '深蓝', stroke: '#2563EB' },
+  { name: '翠绿', stroke: '#059669' },
+  { name: '琥珀橙', stroke: '#D97706' },
+  { name: '朱红', stroke: '#DC2626' },
+  { name: '紫罗兰', stroke: '#7C3AED' },
+] as const;
+
+export const HIGHLIGHTER_COLOR_PRESETS = [
+  { name: '荧光黄', stroke: '#FACC15' },
+  { name: '荧光绿', stroke: '#4ADE80' },
+  { name: '荧光蓝', stroke: '#38BDF8' },
+  { name: '荧光粉', stroke: '#F472B6' },
+  { name: '荧光橙', stroke: '#FB923C' },
+] as const;
+
+export const PEN_WIDTH_PRESETS = [2, 3, 5, 8, 16] as const;
 
 export function createEmptyCanvasDocument(title = '未命名白板'): CanvasDocumentV1 {
   return {
@@ -125,14 +176,30 @@ export function createShapeElement(
   shape: CanvasShapeVariant = 'rounded-rect',
   text = '节点'
 ): CanvasShapeElement {
+  const defaultWidth =
+    shape === 'diamond' || shape === 'triangle'
+      ? 160
+      : shape === 'cylinder'
+        ? 150
+        : shape === 'pill'
+          ? 180
+          : 190;
+  const defaultHeight =
+    shape === 'diamond' || shape === 'triangle'
+      ? 110
+      : shape === 'cylinder'
+        ? 104
+        : shape === 'pill'
+          ? 56
+          : 76;
   return {
     id: createCanvasId('shp'),
     type: 'shape',
     shape,
     x,
     y,
-    width: shape === 'diamond' ? 160 : 190,
-    height: shape === 'diamond' ? 110 : 76,
+    width: defaultWidth,
+    height: defaultHeight,
     zIndex,
     text,
     fill: '#EFF6FF',
@@ -238,6 +305,35 @@ export function createConnectorElement(
     endPoint: params.endPoint,
     startBinding: params.startBinding,
     endBinding: params.endBinding,
+  };
+}
+
+export function createPathElement(params: {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  points: number[];
+  zIndex: number;
+  mode: 'pen' | 'highlighter';
+  stroke?: string;
+  strokeWidth?: number;
+  opacity?: number;
+}): CanvasPathElement {
+  const isHi = params.mode === 'highlighter';
+  return {
+    id: createCanvasId('path'),
+    type: 'path',
+    x: params.x,
+    y: params.y,
+    width: params.width,
+    height: params.height,
+    zIndex: params.zIndex,
+    points: params.points,
+    mode: params.mode,
+    stroke: params.stroke ?? (isHi ? '#FACC15' : '#1E293B'),
+    strokeWidth: params.strokeWidth ?? (isHi ? 16 : 3),
+    opacity: params.opacity ?? (isHi ? 0.42 : 1),
   };
 }
 
@@ -377,6 +473,29 @@ function normalizeElement(raw: Record<string, unknown>, fallbackZ: number): Canv
         contentKind: typeof raw.contentKind === 'string' ? raw.contentKind : undefined,
         summary: typeof raw.summary === 'string' ? raw.summary : undefined,
       };
+    case 'path': {
+      const mode = raw.mode === 'highlighter' ? 'highlighter' : 'pen';
+      const pts = Array.isArray(raw.points)
+        ? (raw.points.filter((n) => typeof n === 'number' && Number.isFinite(n)) as number[])
+        : [];
+      return {
+        id,
+        type: 'path',
+        x,
+        y,
+        width: Math.max(8, width),
+        height: Math.max(8, height),
+        zIndex,
+        rotation,
+        groupId,
+        locked,
+        points: pts,
+        mode,
+        stroke: typeof raw.stroke === 'string' ? raw.stroke : mode === 'highlighter' ? '#FACC15' : '#1E293B',
+        strokeWidth: typeof raw.strokeWidth === 'number' ? raw.strokeWidth : mode === 'highlighter' ? 16 : 3,
+        opacity: typeof raw.opacity === 'number' ? raw.opacity : mode === 'highlighter' ? 0.42 : 1,
+      };
+    }
     case 'shape':
     default: {
       const shapeVal = raw.shape;
@@ -385,7 +504,10 @@ function normalizeElement(raw: Record<string, unknown>, fallbackZ: number): Canv
         shapeVal === 'rounded-rect' ||
         shapeVal === 'ellipse' ||
         shapeVal === 'diamond' ||
-        shapeVal === 'parallelogram'
+        shapeVal === 'parallelogram' ||
+        shapeVal === 'triangle' ||
+        shapeVal === 'pill' ||
+        shapeVal === 'cylinder'
           ? shapeVal
           : 'rounded-rect';
       return {

@@ -687,7 +687,7 @@ export function createWebPreviewPlatformAdapter(): PlatformAdapter {
         const lower = relPath.toLowerCase();
         if (
           lower.endsWith('.doc.json') ||
-          lower.endsWith('.canvas.json') ||
+          lower.endsWith('.board.json') ||
           lower.endsWith('.mindmap.json') ||
           lower.endsWith('.table')
         ) {

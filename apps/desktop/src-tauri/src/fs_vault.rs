@@ -8,10 +8,8 @@ use std::path::{Component, Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
-pub const NOTES_DIR: &str = "notes";
 pub const ASSETS_DIR: &str = ".assets";
 pub const WORKSPACE_SYS_DIR: &str = ".sedge";
-const LEGACY_WORKSPACE_SYS_DIR: &str = ".workspace";
 
 pub fn now_ms() -> i64 {
     SystemTime::now()
@@ -77,7 +75,7 @@ pub fn infer_content_kind(rel_path: &str) -> Option<String> {
     let lower = rel_path.to_lowercase();
     if lower.ends_with(".doc.json") {
         Some("document".to_string())
-    } else if lower.ends_with(".canvas.json") {
+    } else if lower.ends_with(".board.json") {
         Some("canvas".to_string())
     } else if lower.ends_with(".mindmap.json") {
         Some("mindmap".to_string())
@@ -92,7 +90,7 @@ pub fn infer_content_kind(rel_path: &str) -> Option<String> {
 
 pub fn strip_extension(file_name: &str) -> String {
     let lower = file_name.to_lowercase();
-    for ext in [".doc.json", ".canvas.json", ".mindmap.json", ".table", ".md"] {
+    for ext in [".doc.json", ".board.json", ".mindmap.json", ".table", ".md"] {
         if lower.ends_with(ext) {
             return file_name[..file_name.len() - ext.len()].to_string();
         }
@@ -104,7 +102,7 @@ pub fn extension_for_kind(kind: &str) -> Result<&'static str, String> {
     match kind {
         "markdown" => Ok(".md"),
         "document" => Ok(".doc.json"),
-        "canvas" => Ok(".canvas.json"),
+        "canvas" => Ok(".board.json"),
         "mindmap" => Ok(".mindmap.json"),
         "database" => Ok(".table"),
         _ => Err(format!("不支持的内容类型: {}", kind)),
@@ -217,13 +215,6 @@ pub fn sync_root(vault_root: &Path) -> PathBuf {
 }
 
 pub fn open_or_init_vault(root_path: &Path) -> Result<WorkspaceInfo, String> {
-    // 自动平滑迁移旧版 .workspace/ 元数据目录至 .sedge/
-    let legacy_sys_dir = root_path.join(LEGACY_WORKSPACE_SYS_DIR);
-    let current_sys_dir = root_path.join(WORKSPACE_SYS_DIR);
-    if legacy_sys_dir.exists() && !current_sys_dir.exists() {
-        let _ = fs::rename(&legacy_sys_dir, &current_sys_dir);
-    }
-
     // 在创建内部目录前检测用户选择的目录本身是否为空
     let root_is_empty = is_dir_empty(root_path);
 
@@ -1343,7 +1334,7 @@ pub fn rename_or_move_node(
                 }
             }
         } else if lower.ends_with(".doc.json")
-            || lower.ends_with(".canvas.json")
+            || lower.ends_with(".board.json")
             || lower.ends_with(".mindmap.json")
         {
             if let Ok(raw) = fs::read_to_string(entry.path()) {

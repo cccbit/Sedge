@@ -76,6 +76,7 @@ import {
   type DocOutlinePositionId,
 } from './SettingsPage';
 import {
+  exportCanvasSvgWithDialog,
   exportCsvWithDialog,
   exportCurrentPageToPdf,
   exportMarkdownWithAssetsDialog,
@@ -123,6 +124,36 @@ async function saveMindmapExportWithCard(payload: {
       void saveMindmapExportWithCard(payload);
     });
   }
+}
+
+async function saveCanvasExportWithCard(payload: {
+  readonly fileName: string;
+  readonly ext: 'svg';
+  readonly content: string;
+}): Promise<void> {
+  const exportToast = createExportToast(payload.fileName);
+  try {
+    const savedPath = await exportCanvasSvgWithDialog(
+      payload.fileName,
+      payload.content,
+      () => exportToast.start()
+    );
+    if (!savedPath) {
+      exportToast.cancel();
+      return;
+    }
+    exportToast.success({ savedPath });
+  } catch (err) {
+    exportToast.error(err, () => {
+      void saveCanvasExportWithCard(payload);
+    });
+  }
+}
+
+function getParentFolderFromRelativePath(relPath: string): string {
+  const normalized = relPath.replace(/\\/g, '/');
+  const idx = normalized.lastIndexOf('/');
+  return idx >= 0 ? normalized.slice(0, idx) : '';
 }
 
 const LazyMarkdownEditor = lazy(() =>
@@ -374,10 +405,25 @@ const EmbeddedDocumentFrame: React.FC<EmbeddedDocumentFrameProps> = ({
   const openContent = useWorkspaceStore((s) => s.documentContents[targetPath]);
   const openRevision = useWorkspaceStore((s) => s.contentRevisions[targetPath] ?? 0);
   const updateDocumentDraft = useWorkspaceStore((s) => s.updateDocumentDraft);
+  const createDocument = useWorkspaceStore((s) => s.createDocument);
 
   const [diskContent, setDiskContent] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [canvasToolbarPosition, setCanvasToolbarPosition] = useState<'left' | 'bottom'>(() =>
+    document.documentElement.dataset.canvasToolbarPosition === 'left' ? 'left' : 'bottom'
+  );
   const saveTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const onAppearanceChanged = (e: Event) => {
+      const detail = (e as CustomEvent<{ canvasToolbarPosition?: 'left' | 'bottom' }>).detail;
+      if (detail?.canvasToolbarPosition) {
+        setCanvasToolbarPosition(detail.canvasToolbarPosition);
+      }
+    };
+    window.addEventListener('sedge:doc-appearance-changed', onAppearanceChanged);
+    return () => window.removeEventListener('sedge:doc-appearance-changed', onAppearanceChanged);
+  }, []);
 
   useEffect(() => {
     if (isCycle || isTooDeep || openContent !== undefined || !rootPath || !targetPath) return;
@@ -517,6 +563,23 @@ const EmbeddedDocumentFrame: React.FC<EmbeddedDocumentFrameProps> = ({
             onUploadAsset={onUploadAsset}
             resolveAssetUrl={resolveAssetUrl}
             onOpenAssetPicker={onOpenAssetPicker}
+            toolbarPosition={canvasToolbarPosition}
+            onSaveExport={isTauriRuntime() ? saveCanvasExportWithCard : undefined}
+            onCreateDocument={async ({ title, content }) => {
+              const created = await createDocument(
+                getParentFolderFromRelativePath(targetPath),
+                'markdown',
+                title,
+                content
+              );
+              return created
+                ? {
+                    relativePath: created.relativePath,
+                    title: created.name,
+                    contentKind: created.contentKind,
+                  }
+                : null;
+            }}
           />
         ) : resolvedKind === 'mindmap' ? (
           <LazyMindmapEditor
@@ -662,6 +725,9 @@ export function StageViewer({
   const [showDatabaseHeader, setShowDatabaseHeader] = useState<boolean>(
     () => document.documentElement.dataset.showDatabaseHeader === 'true'
   );
+  const [canvasToolbarPosition, setCanvasToolbarPosition] = useState<'left' | 'bottom'>(() =>
+    document.documentElement.dataset.canvasToolbarPosition === 'left' ? 'left' : 'bottom'
+  );
   const [globalDocPageWidth, setGlobalDocPageWidth] = useState<'standard' | 'wide' | 'full'>(() => {
     const raw = document.documentElement.dataset.docPageWidth;
     return raw === 'wide' || raw === 'full' ? raw : 'standard';
@@ -786,6 +852,7 @@ export function StageViewer({
           showDocInfo?: boolean;
           showDocProperties?: boolean;
           showDatabaseHeader?: boolean;
+          canvasToolbarPosition?: 'left' | 'bottom';
         }>
       ).detail;
       if (detail?.docPageWidth) {
@@ -802,6 +869,9 @@ export function StageViewer({
       }
       if (typeof detail?.showDatabaseHeader === 'boolean') {
         setShowDatabaseHeader(detail.showDatabaseHeader);
+      }
+      if (detail?.canvasToolbarPosition) {
+        setCanvasToolbarPosition(detail.canvasToolbarPosition);
       }
     };
     const onFocusModesChanged = (e: Event) => {
@@ -2394,6 +2464,23 @@ export function StageViewer({
               onUploadAsset={uploadAsset}
               resolveAssetUrl={resolveAssetUrl}
               onOpenAssetPicker={onOpenAssetPicker}
+              toolbarPosition={canvasToolbarPosition}
+              onSaveExport={isTauriRuntime() ? saveCanvasExportWithCard : undefined}
+              onCreateDocument={async ({ title, content: noteContent }) => {
+                const created = await createDocument(
+                  getParentFolderFromRelativePath(relativePath),
+                  'markdown',
+                  title,
+                  noteContent
+                );
+                return created
+                  ? {
+                      relativePath: created.relativePath,
+                      title: created.name,
+                      contentKind: created.contentKind,
+                    }
+                  : null;
+              }}
             />
           </Suspense>
         </div>

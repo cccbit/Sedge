@@ -149,29 +149,17 @@ export const SyncBackupPanel: React.FC<SyncBackupPanelProps> = ({
       const saved = localStorage.getItem(SYNC_CONFIG_KEY);
       if (saved) {
         const parsed = JSON.parse(saved) as Partial<SyncRemoteConfig>;
-        const hadLegacySecret =
-          ('password' in parsed && Boolean(parsed.password)) ||
-          ('secretAccessKey' in parsed && Boolean(parsed.secretAccessKey));
         if (parsed.provider === 'webdav') {
           setProviderType('webdav');
           setEndpointUrl(parsed.endpointUrl ?? '');
           setUsername(parsed.username ?? '');
           setRemoteBasePath(parsed.remoteBasePath ?? '/sedge-vault');
-          if (parsed.password) setPassword(parsed.password);
         } else if (parsed.provider === 's3') {
           setProviderType('s3');
           setEndpointUrl(parsed.endpointUrl ?? '');
           setS3Region(parsed.region ?? 'auto');
           setS3Bucket(parsed.bucket ?? '');
           setS3AccessKey(parsed.accessKeyId ?? '');
-          if (parsed.secretAccessKey) setS3SecretKey(parsed.secretAccessKey);
-        }
-        // 自动抹除旧版本残留的明文密码 / SecretKey
-        if (hadLegacySecret) {
-          localStorage.setItem(
-            SYNC_CONFIG_KEY,
-            JSON.stringify(stripSensitiveSyncConfig(parsed as SyncRemoteConfig))
-          );
         }
       }
     } catch {

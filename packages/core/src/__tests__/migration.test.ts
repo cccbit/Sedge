@@ -5,7 +5,7 @@ import { runSchemaMigration } from '../migration/runner';
 describe('cross-version schema migration regression suite', () => {
   const formats = [
     { format: 'sedge-richtext', label: '.doc.json' },
-    { format: 'sedge-canvas', label: '.canvas.json' },
+    { format: 'sedge-canvas', label: '.board.json' },
     { format: 'sedge-mindmap', label: '.mindmap.json' },
     { format: 'sedge-database', label: '.table/schema.json' },
     { format: 'sedge-doc-theme', label: '.theme.json' },

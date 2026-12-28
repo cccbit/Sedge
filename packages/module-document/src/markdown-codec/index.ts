@@ -65,7 +65,7 @@ export function detectRichDocToMarkdownLoss(
     if (type === 'dateReminder') lost.add('日期提醒');
     if (type === 'mention') lost.add('提及');
     if (type === 'htmlPreviewBlock') lost.add('HTML 预览');
-    if (type === 'documentEmbed' || type === 'databaseEmbed') lost.add('嵌入文档/数据库');
+    if (type === 'documentEmbed') lost.add('嵌入文档/数据库');
 
     if (type === 'tableCell' || type === 'tableHeader') {
       const colspan = Number(node.attrs?.colspan ?? 1);

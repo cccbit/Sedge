@@ -309,7 +309,7 @@ fn ensure_schema(conn: &Connection) -> Result<(), String> {
     )
     .map_err(|e| format!("初始化 SQLite Schema 失败: {}", e))?;
 
-    // 兼容旧版 v1 索引库：补齐 icon 列，并在版本升级时触发一次轻量重算回填图标
+    // 若索引 Schema 版本变化则清空重建
     let prev_version: Option<String> = conn
         .query_row(
             "SELECT value FROM index_meta WHERE key = 'schema_version'",
@@ -317,10 +317,6 @@ fn ensure_schema(conn: &Connection) -> Result<(), String> {
             |r| r.get::<_, String>(0),
         )
         .ok();
-    let _ = conn.execute(
-        "ALTER TABLE documents ADD COLUMN icon TEXT NOT NULL DEFAULT ''",
-        [],
-    );
     if prev_version.as_deref() != Some(INDEX_SCHEMA_VERSION) {
         let _ = conn.execute_batch(
             "DELETE FROM documents; DELETE FROM doc_tags; DELETE FROM doc_links; DELETE FROM fts_documents;",

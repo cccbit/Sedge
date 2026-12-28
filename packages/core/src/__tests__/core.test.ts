@@ -133,7 +133,7 @@ describe('Sedge Core - 标准化 AI 访问安全网关与语义提取', () => {
         },
       },
     });
-    const semantic = extractSemanticDocumentView('架构/订单.canvas.json', 'canvas', canvasJson);
+    const semantic = extractSemanticDocumentView('架构/订单.board.json', 'canvas', canvasJson);
     expect(semantic.relations).toEqual([
       { fromLabel: '提交订单', relationLabel: '库存不足', toLabel: '触发补货预警' },
     ]);

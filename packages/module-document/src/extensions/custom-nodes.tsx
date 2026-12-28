@@ -93,7 +93,6 @@ const BLOCK_ID_TYPES = [
   'sedgeFile',
   'columns',
   'documentEmbed',
-  'databaseEmbed',
   'actionButton',
   'table',
   'horizontalRule',
@@ -1478,16 +1477,7 @@ export interface EmbeddedDocumentRenderParams {
 export interface DocumentEmbedNodeOptions {
   onOpenLink?: (targetPath: string) => void;
   renderEmbeddedDocument?: (params: EmbeddedDocumentRenderParams) => React.ReactNode;
-  /** 兼容旧版仅支持嵌入数据库的回调 */
-  renderEmbeddedDatabase?: (params: {
-    targetPath: string;
-    label: string;
-    onOpenFull: () => void;
-  }) => React.ReactNode;
 }
-
-/** 兼容旧版类型名 */
-export type DatabaseEmbedNodeOptions = DocumentEmbedNodeOptions;
 
 export function EmbedKindIcon({ kind, className }: { kind: ContentKind; className?: string }) {
   const cls = className ?? 'h-4 w-4 shrink-0 text-[var(--sidebar-icon)]';
@@ -1861,13 +1851,7 @@ function DocumentEmbedNodeView({ node, editor, extension, getPos, deleteNode, up
         onOpenFull: handleOpenFull,
         viewMode: 'preview',
       })
-    : contentKind === 'database' && opts.renderEmbeddedDatabase
-      ? opts.renderEmbeddedDatabase({
-          targetPath,
-          label,
-          onOpenFull: handleOpenFull,
-        })
-      : null;
+    : null;
 
   return (
     <NodeViewWrapper
@@ -1952,7 +1936,6 @@ export const DocumentEmbedNode = Node.create<DocumentEmbedNodeOptions>({
     return {
       onOpenLink: undefined,
       renderEmbeddedDocument: undefined,
-      renderEmbeddedDatabase: undefined,
     };
   },
 
@@ -1972,44 +1955,6 @@ export const DocumentEmbedNode = Node.create<DocumentEmbedNodeOptions>({
 
   renderHTML({ HTMLAttributes }) {
     return ['div', mergeAttributes(HTMLAttributes, { 'data-sedge-doc-embed': '' })];
-  },
-
-  addNodeView() {
-    return ReactNodeViewRenderer(DocumentEmbedNodeView);
-  },
-});
-
-/** 兼容旧版 .doc.json 中已保存的 databaseEmbed 节点 */
-export const DatabaseEmbedNode = Node.create<DocumentEmbedNodeOptions>({
-  name: 'databaseEmbed',
-  group: 'block',
-  atom: true,
-  draggable: true,
-
-  addOptions() {
-    return {
-      onOpenLink: undefined,
-      renderEmbeddedDocument: undefined,
-      renderEmbeddedDatabase: undefined,
-    };
-  },
-
-  addAttributes() {
-    return {
-      targetPath: { default: '' },
-      label: { default: '' },
-      contentKind: { default: 'database' },
-      viewMode: { default: 'preview' },
-      height: { default: 380 },
-    };
-  },
-
-  parseHTML() {
-    return [{ tag: 'div[data-sedge-db-embed]' }];
-  },
-
-  renderHTML({ HTMLAttributes }) {
-    return ['div', mergeAttributes(HTMLAttributes, { 'data-sedge-db-embed': '' })];
   },
 
   addNodeView() {
@@ -2189,15 +2134,8 @@ export const ACTION_BUTTON_COLORS: readonly ActionButtonColorPreset[] = [
   },
 ];
 
-const LEGACY_BUTTON_COLOR_MAP: Record<string, ActionButtonColorId> = {
-  default: 'blue-soft',
-  amber: 'orange',
-  rose: 'red',
-};
-
 export function getActionButtonColorPreset(color: unknown): ActionButtonColorPreset {
-  const raw = String(color ?? 'blue-soft');
-  const key = LEGACY_BUTTON_COLOR_MAP[raw] ?? raw;
+  const key = String(color ?? 'blue-soft');
   return (
     ACTION_BUTTON_COLORS.find((item) => item.id === key) ??
     ACTION_BUTTON_COLORS.find((item) => item.id === 'blue-soft')!

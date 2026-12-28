@@ -140,7 +140,7 @@ describe('module-canvas domain engine', () => {
     expect(findElementsInsideSection(sec, doc.elements)).toContain(a.id);
 
     const semantic = extractCanvasSemanticView(
-      '流程/订单.canvas.json',
+      '流程/订单.board.json',
       serializeCanvasDocument(doc)
     );
     expect(semantic.relations).toEqual([

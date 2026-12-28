@@ -14,7 +14,10 @@ export type CanvasShapeVariant =
   | 'rounded-rect'
   | 'ellipse'
   | 'diamond'
-  | 'parallelogram';
+  | 'parallelogram'
+  | 'triangle'
+  | 'pill'
+  | 'cylinder';
 
 export type AnchorSide = 'auto' | 'top' | 'right' | 'bottom' | 'left';
 export type ConnectorRouting = 'straight' | 'orthogonal' | 'curve';
@@ -110,6 +113,16 @@ export interface CanvasDocRefElement extends CanvasElementBase {
   summary?: string;
 }
 
+export interface CanvasPathElement extends CanvasElementBase {
+  type: 'path';
+  /** 相对于 (x, y) 的扁平坐标数组 [x1, y1, x2, y2, ...] */
+  points: number[];
+  stroke: string;
+  strokeWidth: number;
+  opacity: number;
+  mode: 'pen' | 'highlighter';
+}
+
 export type CanvasElement =
   | CanvasTextElement
   | CanvasStickyElement
@@ -117,7 +130,8 @@ export type CanvasElement =
   | CanvasConnectorElement
   | CanvasImageElement
   | CanvasSectionElement
-  | CanvasDocRefElement;
+  | CanvasDocRefElement
+  | CanvasPathElement;
 
 export interface CanvasGroup {
   id: string;
@@ -150,7 +164,10 @@ export type CanvasToolMode =
   | 'shape-ellipse'
   | 'shape-diamond'
   | 'connector'
-  | 'section';
+  | 'section'
+  | 'pen'
+  | 'highlighter'
+  | 'eraser';
 
 export interface CanvasElementPatch {
   elementId: string;

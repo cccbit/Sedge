@@ -5,7 +5,6 @@ import {
   insertFileNameIntoManualOrder,
   mergePairedDocumentEntries,
   migrateSortConfigOnPathChange,
-  parseLegacyTreeSortMode,
   removePathFromSortConfig,
   reorderSiblingInSortConfig,
   resolveFolderSortPolicy,
@@ -39,7 +38,7 @@ function makeDoc(
     document: '.doc.json',
     markdown: '.md',
     database: '.table',
-    canvas: '.canvas.json',
+    canvas: '.board.json',
     mindmap: '.mindmap.json',
   };
   const fileName = `${name}${extMap[kind]}`;
@@ -247,17 +246,4 @@ describe('workspace tree sort engine', () => {
     expect(cleaned.folderOverrides?.['路线图/子目录']).toBeUndefined();
   });
 
-  it('migrates legacy localStorage sort modes', () => {
-    expect(parseLegacyTreeSortMode('name-desc')).toEqual({
-      mode: 'name',
-      direction: 'desc',
-      foldersFirst: true,
-    });
-    expect(parseLegacyTreeSortMode('updated-desc')).toEqual({
-      mode: 'updated',
-      direction: 'desc',
-      foldersFirst: true,
-    });
-    expect(parseLegacyTreeSortMode('unknown')).toBeNull();
-  });
 });

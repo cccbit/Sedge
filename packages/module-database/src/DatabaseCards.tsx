@@ -103,7 +103,7 @@ export const KanbanDraggableCard: React.FC<{
                 <span
                   key={col.id}
                   className={`inline-flex items-center rounded-md border px-1.5 py-0.5 text-[11px] ${
-                    PILL_COLOR_CLASSES[opt?.color ?? 'slate']
+                    PILL_COLOR_CLASSES[opt?.color ?? 'gray_1']
                   }`}
                 >
                   {opt?.label ?? txt}

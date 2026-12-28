@@ -190,15 +190,7 @@ export function App() {
   useEffect(() => {
     const storageKey = `sedge_doc_icons_v1:${workspaceStorageKey}`;
     try {
-      let raw = window.localStorage.getItem(storageKey);
-      if (!raw && rootPath && rootPath !== workspaceStorageKey) {
-        const legacyKey = `sedge_doc_icons_v1:${rootPath}`;
-        raw = window.localStorage.getItem(legacyKey);
-        if (raw) {
-          window.localStorage.setItem(storageKey, raw);
-          window.localStorage.removeItem(legacyKey);
-        }
-      }
+      const raw = window.localStorage.getItem(storageKey);
       if (raw) {
         const parsed = JSON.parse(raw) as Record<string, string>;
         if (parsed && typeof parsed === 'object') setDocumentIcons(parsed);
@@ -236,7 +228,7 @@ export function App() {
         const isMd = lower.endsWith('.md');
         const isTopLevelJson =
           lower.endsWith('.doc.json') ||
-          lower.endsWith('.canvas.json') ||
+          lower.endsWith('.board.json') ||
           lower.endsWith('.mindmap.json');
         const isTable = lower.endsWith('.table');
         if (isMd || isTopLevelJson || isTable) {
@@ -246,7 +238,7 @@ export function App() {
           if (!isMountedInEditor) {
             const adapter = getPlatformAdapter();
             void (async () => {
-              const rawDoc = await adapter.readDocument(rootPath, rel);
+              const rawDoc = await adapter.readDocumentText(rootPath, rel);
               let nextContent: string | null = null;
               if (isMd) {
                 const { applyIconToMarkdownFrontmatter } = await import('@sedge/module-document');
@@ -279,7 +271,7 @@ export function App() {
                 }
               }
               if (nextContent !== null) {
-                await adapter.writeDocument(rootPath, rel, nextContent);
+                await adapter.writeDocumentText(rootPath, rel, nextContent);
               }
             })().catch(() => {
               // ignore background icon persist failure
@@ -313,7 +305,7 @@ export function App() {
       return (
         lower.endsWith('.md') ||
         lower.endsWith('.doc.json') ||
-        lower.endsWith('.canvas.json') ||
+        lower.endsWith('.board.json') ||
         lower.endsWith('.mindmap.json') ||
         lower.endsWith('.table')
       );
@@ -787,7 +779,7 @@ export function App() {
 
   const stripExt = (name: string) =>
     name
-      .replace(/\.(doc|canvas|mindmap)\.json$/i, '')
+      .replace(/\.(doc|board|mindmap)\.json$/i, '')
       .replace(/\.(md|markdown|txt|xml|opml|json|csv)$/i, '')
       .trim() || '未命名';
 
@@ -833,7 +825,7 @@ export function App() {
         !lower.endsWith('.markdown') &&
         !lower.endsWith('.txt') &&
         !lower.endsWith('.doc.json') &&
-        !lower.endsWith('.canvas.json') &&
+        !lower.endsWith('.board.json') &&
         !lower.endsWith('.mindmap.json')
       ) {
         continue;
@@ -847,7 +839,7 @@ export function App() {
       const text = await file.text();
       const kind: ContentKind = lower.endsWith('.doc.json')
         ? 'document'
-        : lower.endsWith('.canvas.json')
+        : lower.endsWith('.board.json')
           ? 'canvas'
           : lower.endsWith('.mindmap.json')
             ? 'mindmap'

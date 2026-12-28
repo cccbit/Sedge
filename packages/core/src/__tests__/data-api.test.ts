@@ -9,7 +9,7 @@ import {
 
 const MOCK_FILES: Record<string, string> = {
   '架构/设计原则.md': '# 架构设计原则\n本地优先 #架构\n参考 [[架构/拓扑图]]',
-  '架构/拓扑图.canvas.json': JSON.stringify({
+  '架构/拓扑图.board.json': JSON.stringify({
     format: 'sedge-canvas',
     schemaVersion: 1,
     title: '拓扑图',
@@ -68,9 +68,9 @@ const MOCK_TREE: WorkspaceNode[] = [
         createdAtMs: 1,
       },
       {
-        relativePath: '架构/拓扑图.canvas.json',
+        relativePath: '架构/拓扑图.board.json',
         name: '拓扑图',
-        fileName: '拓扑图.canvas.json',
+        fileName: '拓扑图.board.json',
         nodeType: 'document',
         contentKind: 'canvas',
         sizeBytes: 200,
@@ -161,7 +161,7 @@ describe('WorkspaceDataAPIService & DataAccessGuard', () => {
       api.readSemanticDocument('私人日记/2026-12.md', { callerId: 'mcp-1', channel: 'mcp' })
     ).rejects.toThrow('禁止访问范围');
 
-    const canvasView = await api.readSemanticDocument('架构/拓扑图.canvas.json', {
+    const canvasView = await api.readSemanticDocument('架构/拓扑图.board.json', {
       callerId: 'mcp-1',
       channel: 'mcp',
     });

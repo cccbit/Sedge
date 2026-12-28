@@ -829,8 +829,7 @@ export function richDocumentToMarkdownWithReport(
           blocks.push([mdRows[0], divider, ...mdRows.slice(1)].join('\n'));
           break;
         }
-        case 'documentEmbed':
-        case 'databaseEmbed': {
+        case 'documentEmbed': {
           const targetPath = String(node.attrs?.targetPath ?? '');
           const label = String(node.attrs?.label ?? targetPath);
           const stem = stripContentExtension(targetPath);

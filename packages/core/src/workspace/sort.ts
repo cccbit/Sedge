@@ -556,25 +556,6 @@ export function removePathFromSortConfig(
   };
 }
 
-/**
- * 平滑迁移旧版 localStorage 中的 sedge_tree_sort_mode_v1。
- */
-export function parseLegacyTreeSortMode(raw: string | null): TreeSortPolicy | null {
-  switch (raw) {
-    case 'default':
-    case 'name-asc':
-      return { mode: 'name', direction: 'asc', foldersFirst: true };
-    case 'name-desc':
-      return { mode: 'name', direction: 'desc', foldersFirst: true };
-    case 'updated-desc':
-      return { mode: 'updated', direction: 'desc', foldersFirst: true };
-    case 'created-desc':
-      return { mode: 'created', direction: 'desc', foldersFirst: true };
-    default:
-      return null;
-  }
-}
-
 export function formatSortPolicyLabel(policy: TreeSortPolicy): string {
   switch (policy.mode) {
     case 'manual':

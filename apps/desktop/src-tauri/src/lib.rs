@@ -1288,15 +1288,13 @@ async fn export_current_page_to_pdf(
 fn reveal_in_explorer(root_path: String, relative_path: String) -> Result<(), String> {
     let clean = fs_vault::normalize_rel_path(&relative_path)?;
     let vault_root = PathBuf::from(&root_path);
-    let target = if clean.starts_with(".assets/") {
+    let notes_dir = fs_vault::notes_root(&vault_root);
+    let target = if clean.is_empty() {
+        notes_dir.clone()
+    } else if clean.starts_with(".assets/") {
         fs_vault::safe_resolve_under(&vault_root, &clean)?
     } else {
-        let notes_dir = vault_root.join(fs_vault::NOTES_DIR);
-        if clean.is_empty() {
-            notes_dir.clone()
-        } else {
-            fs_vault::safe_resolve_under(&notes_dir, &clean)?
-        }
+        fs_vault::safe_resolve_under(&notes_dir, &clean)?
     };
     if !target.exists() {
         return Err(format!("目标文件或目录不存在: {}", target.display()));
@@ -1355,7 +1353,7 @@ fn open_asset_with_default_app(root_path: String, relative_path: String) -> Resu
     let target = if clean.starts_with(".assets/") {
         fs_vault::safe_resolve_under(&vault_root, &clean)?
     } else {
-        let notes_dir = vault_root.join(fs_vault::NOTES_DIR);
+        let notes_dir = fs_vault::notes_root(&vault_root);
         fs_vault::safe_resolve_under(&notes_dir, &clean)?
     };
     if !target.exists() {

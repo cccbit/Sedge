@@ -365,10 +365,18 @@ textarea,
 .sedge-scroll::-webkit-scrollbar-track {
   background: var(--scrollbar-track);
 }
-/* 左侧目录树滚动条轨道微调：顶部紧凑收口，底部避开悬浮设置栏 */
+/* 左侧目录树滚动条轨道与滑块微调：顶部紧凑收口、底部避开悬浮设置栏，滑块颜色更轻柔 */
 .sedge-sidebar-tree-mask::-webkit-scrollbar-track {
   margin-top: 4px;
   margin-bottom: 52px;
+}
+.sedge-scroll.sedge-sidebar-tree-mask:hover::-webkit-scrollbar-thumb,
+.sedge-scroll.sedge-sidebar-tree-mask:focus-within::-webkit-scrollbar-thumb,
+.sedge-scroll.sedge-sidebar-tree-mask[data-scrolling="true"]::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--scrollbar-thumb) 32%, transparent);
+}
+.sedge-scroll.sedge-sidebar-tree-mask::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--scrollbar-thumb) 58%, transparent);
 }
 
 /* ============================================================================

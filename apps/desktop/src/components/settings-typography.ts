@@ -9,6 +9,7 @@ export type DocParagraphSpacingPresetId = 'compact' | 'standard' | 'relaxed' | '
 export type DocPageWidthId = 'standard' | 'wide' | 'full';
 export type DocTitleStyleId = 'standard' | 'small' | 'hidden';
 export type DocOutlinePositionId = 'left' | 'right' | 'off';
+export type CanvasToolbarPositionId = 'left' | 'bottom';
 export type StartupOpenModeId = 'last-doc' | 'folder' | 'new-doc';
 export type CloseBehaviorId = 'tray' | 'quit';
 
@@ -38,6 +39,7 @@ export interface UiTypographySettings {
   readonly showDocProperties?: boolean;
   readonly showDatabaseHeader?: boolean;
   readonly docOutlinePosition?: DocOutlinePositionId;
+  readonly canvasToolbarPosition?: CanvasToolbarPositionId;
   readonly startupOpenMode?: StartupOpenModeId;
   readonly closeBehavior?: CloseBehaviorId;
   readonly autoLaunch?: boolean;
@@ -176,6 +178,7 @@ const DEFAULT_UI_TYPOGRAPHY_SETTINGS: UiTypographySettings = {
   showDocProperties: false,
   showDatabaseHeader: false,
   docOutlinePosition: 'left',
+  canvasToolbarPosition: 'bottom',
   startupOpenMode: 'last-doc',
   closeBehavior: 'tray',
   autoLaunch: false,
@@ -253,6 +256,8 @@ export function loadUiTypographySettings(): UiTypographySettings {
       parsed.docOutlinePosition && ['left', 'right', 'off'].includes(parsed.docOutlinePosition)
         ? parsed.docOutlinePosition
         : 'left';
+    const canvasToolbarPosition: CanvasToolbarPositionId =
+      parsed.canvasToolbarPosition === 'left' ? 'left' : 'bottom';
     const startupOpenMode: StartupOpenModeId =
       parsed.startupOpenMode && ['last-doc', 'folder', 'new-doc'].includes(parsed.startupOpenMode)
         ? parsed.startupOpenMode
@@ -286,6 +291,7 @@ export function loadUiTypographySettings(): UiTypographySettings {
       showDocProperties: parsed.showDocProperties === true,
       showDatabaseHeader: parsed.showDatabaseHeader === true,
       docOutlinePosition,
+      canvasToolbarPosition,
       startupOpenMode,
       closeBehavior,
       autoLaunch: parsed.autoLaunch === true,
@@ -470,6 +476,7 @@ export function applyUiTypographySettings(settings: UiTypographySettings): void 
   const showDocProperties = settings.showDocProperties === true;
   const showDatabaseHeader = settings.showDatabaseHeader === true;
   const docOutlinePosition: DocOutlinePositionId = settings.docOutlinePosition ?? 'left';
+  const canvasToolbarPosition: CanvasToolbarPositionId = settings.canvasToolbarPosition === 'left' ? 'left' : 'bottom';
 
   root.dataset.docTitleStyle = docTitleStyle;
   root.dataset.showDocInfo = showDocInfo ? 'true' : 'false';
@@ -478,6 +485,7 @@ export function applyUiTypographySettings(settings: UiTypographySettings): void 
   root.dataset.showDocProperties = showDocProperties ? 'true' : 'false';
   root.dataset.showDatabaseHeader = showDatabaseHeader ? 'true' : 'false';
   root.dataset.docOutlinePosition = docOutlinePosition;
+  root.dataset.canvasToolbarPosition = canvasToolbarPosition;
 
   window.dispatchEvent(
     new CustomEvent('sedge:doc-appearance-changed', {
@@ -490,6 +498,7 @@ export function applyUiTypographySettings(settings: UiTypographySettings): void 
         showDocProperties,
         showDatabaseHeader,
         docOutlinePosition,
+        canvasToolbarPosition,
       },
     })
   );
