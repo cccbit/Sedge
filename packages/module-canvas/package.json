@@ -15,6 +15,7 @@
     "@sedge/shared-types": "workspace:*",
     "konva": "^9.3.18",
     "lucide-react": "^0.511.0",
+    "mermaid": "^11.4.1",
     "rbush": "^4.0.1",
     "react-konva": "^19.0.3"
   },

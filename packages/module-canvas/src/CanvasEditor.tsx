@@ -46,6 +46,7 @@ import {
   Triangle,
   Type,
   Undo2,
+  Workflow,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
@@ -93,6 +94,8 @@ import {
   createConnectorElement,
   createDocRefElement,
   createImageElement,
+  createMermaidElement,
+  createMindmapElement,
   createPathElement,
   createSectionElement,
   createShapeElement,
@@ -400,7 +403,8 @@ export interface CanvasEditorProps {
 
 interface TextEditOverlayState {
   elementId: string;
-  elementType: 'section' | 'connector' | 'sticky' | 'text' | 'shape';
+  elementType: 'section' | 'connector' | 'sticky' | 'text' | 'shape' | 'mindmap';
+  mindmapNodeId?: string;
   value: string;
   initialValue: string;
   x: number;
@@ -502,6 +506,29 @@ const DEFAULT_PLACEHOLDER_TEXTS = new Set([
 ]);
 
 import { CanvasImageNode } from './CanvasImageNode';
+import { CanvasMermaidNode } from './CanvasMermaidNode';
+import { CanvasMindmapNode } from './CanvasMindmapNode';
+import { MermaidEditorModal } from './MermaidEditorModal';
+import { MindmapLayoutPicker } from './MindmapLayoutPicker';
+import { prewarmMermaidElements } from './mermaidRenderer';
+import {
+  addMindmapChildNode,
+  addMindmapSiblingNode,
+  computeMindmapLayout,
+  deleteMindmapNodeById,
+  findMindmapNode,
+  findMindmapParent,
+  getMindmapPalette,
+  toggleMindmapNodeCollapse,
+  updateMindmapNodeText,
+} from './mindmap';
+import type {
+  CanvasMermaidElement,
+  CanvasMermaidStyleMode,
+  CanvasMindmapElement,
+  MindmapLayoutType,
+  MindmapNodeData,
+} from './types';
 
 export const CanvasEditor: React.FC<CanvasEditorProps> = ({
   relativePath,
@@ -538,6 +565,12 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
   const clipboardRef = useRef<CanvasClipboardPayload>({ nodes: [], connectors: [] });
 
   const [exportModalKind, setExportModalKind] = useState<CanvasExportModalKind | null>(null);
+  const [mermaidModal, setMermaidModal] = useState<{
+    mode: 'create' | 'edit';
+    elementId?: string;
+    initialCode?: string;
+    initialStyleMode?: CanvasMermaidStyleMode;
+  } | null>(null);
   const [imageExportPrefs, setImageExportPrefs] = useState<CanvasImageExportPrefs>(() =>
     loadCanvasImageExportPrefs()
   );
@@ -612,6 +645,12 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
   const [connectorMenuOpen, setConnectorMenuOpen] = useState(false);
   const [sectionMenuOpen, setSectionMenuOpen] = useState(false);
   const [brushMenuOpen, setBrushMenuOpen] = useState(false);
+  const [mindmapMenuOpen, setMindmapMenuOpen] = useState(false);
+  const [activeMindmapLayout, setActiveMindmapLayout] = useState<MindmapLayoutType>('right');
+  const [selectedMindmapNode, setSelectedMindmapNode] = useState<{
+    elementId: string;
+    nodeId: string;
+  } | null>(null);
   const [quickConnectMenu, setQuickConnectMenu] = useState<QuickConnectMenuState | null>(null);
   const [minimapOpen, setMinimapOpen] = useState(false);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
@@ -648,12 +687,13 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
   }, []);
 
   const openDockMenuByHover = useCallback(
-    (menu: 'shape' | 'connector' | 'section' | 'brush' | 'docRef') => {
+    (menu: 'shape' | 'connector' | 'section' | 'brush' | 'mindmap' | 'docRef') => {
       cancelDockMenuClose();
       setShapeMenuOpen(menu === 'shape');
       setConnectorMenuOpen(menu === 'connector');
       setSectionMenuOpen(menu === 'section');
       setBrushMenuOpen(menu === 'brush');
+      setMindmapMenuOpen(menu === 'mindmap');
       setDocRefMenuOpen(menu === 'docRef');
     },
     [cancelDockMenuClose]
@@ -666,6 +706,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
       setConnectorMenuOpen(false);
       setSectionMenuOpen(false);
       setBrushMenuOpen(false);
+      setMindmapMenuOpen(false);
       setDocRefMenuOpen(false);
       dockHoverCloseTimerRef.current = null;
     }, 150);
@@ -946,6 +987,324 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
       }
     },
     [commitElementsChange, stageSize.height, stageSize.width, toolLocked]
+  );
+
+  const openCreateMermaidModal = useCallback(() => {
+    if (readOnlyReason) return;
+    setMermaidModal({ mode: 'create', initialStyleMode: 'board' });
+  }, [readOnlyReason]);
+
+  const openEditMermaidModal = useCallback(
+    (el: CanvasMermaidElement) => {
+      if (readOnlyReason) return;
+      setMermaidModal({
+        mode: 'edit',
+        elementId: el.id,
+        initialCode: el.code,
+        initialStyleMode: el.styleMode,
+      });
+    },
+    [readOnlyReason]
+  );
+
+  const handleConfirmMermaidModal = useCallback(
+    (payload: {
+      code: string;
+      styleMode: CanvasMermaidStyleMode;
+      naturalWidth: number;
+      naturalHeight: number;
+    }) => {
+      if (!mermaidModal || readOnlyReason) return;
+      if (mermaidModal.mode === 'edit' && mermaidModal.elementId) {
+        const targetId = mermaidModal.elementId;
+        commitElementsChange(
+          '更新 Mermaid 图表',
+          (prev) => {
+            const existing = prev.elements[targetId];
+            if (!existing || existing.type !== 'mermaid') return prev;
+            const baseNatW = Math.max(1, existing.naturalWidth ?? existing.width);
+            const visualScale = Math.min(4, Math.max(0.25, existing.width / baseNatW));
+            const nextWidth = Math.max(80, Math.round(payload.naturalWidth * visualScale));
+            const nextHeight = Math.max(60, Math.round(payload.naturalHeight * visualScale));
+            return {
+              ...prev,
+              elements: {
+                ...prev.elements,
+                [targetId]: {
+                  ...existing,
+                  code: payload.code,
+                  styleMode: payload.styleMode,
+                  width: nextWidth,
+                  height: nextHeight,
+                  naturalWidth: payload.naturalWidth,
+                  naturalHeight: payload.naturalHeight,
+                },
+              },
+            };
+          },
+          [targetId]
+        );
+      } else {
+        const vp = docRef.current.viewport;
+        const centerX = (stageSize.width / 2 - vp.x) / vp.zoom;
+        const centerY = (stageSize.height / 2 - vp.y) / vp.zoom;
+        const maxInitialSide = 560;
+        const fitScale = Math.min(
+          1,
+          maxInitialSide / Math.max(payload.naturalWidth, payload.naturalHeight, 1)
+        );
+        const w = Math.max(120, Math.round(payload.naturalWidth * fitScale));
+        const h = Math.max(80, Math.round(payload.naturalHeight * fitScale));
+        const created = createMermaidElement({
+          x: Math.round(centerX - w / 2),
+          y: Math.round(centerY - h / 2),
+          width: w,
+          height: h,
+          zIndex: getNextZIndex(docRef.current.elements),
+          code: payload.code,
+          styleMode: payload.styleMode,
+          naturalWidth: payload.naturalWidth,
+          naturalHeight: payload.naturalHeight,
+        });
+        commitElementsChange(
+          '插入 Mermaid 图表',
+          (prev) => ({ ...prev, elements: { ...prev.elements, [created.id]: created } }),
+          [created.id]
+        );
+        setSelectedIds([created.id]);
+        if (!toolLocked) {
+          setTool('select');
+        }
+      }
+      setMermaidModal(null);
+    },
+    [commitElementsChange, mermaidModal, readOnlyReason, stageSize.height, stageSize.width, toolLocked]
+  );
+
+  // 当选中元素变化时清理不匹配的思维导图子节点选中态
+  useEffect(() => {
+    setSelectedMindmapNode((prev) => {
+      if (!prev) return null;
+      if (selectedIds.length === 1 && selectedIds[0] === prev.elementId) return prev;
+      return null;
+    });
+  }, [selectedIds]);
+
+  const openMindmapNodeEditor = useCallback(
+    (el: CanvasMindmapElement, nodeId: string, initialChar?: string) => {
+      if (readOnlyReason || el.locked) return;
+      const targetNode = findMindmapNode(el.root, nodeId);
+      if (!targetNode) return;
+      const computed = computeMindmapLayout(el.root, el.layout, canvasFontFamily, isDark);
+      const posNode = computed.nodes.find((n) => n.id === nodeId);
+      if (!posNode) return;
+      const palette = getMindmapPalette(isDark);
+      const branch = palette.branches[Math.max(0, posNode.branchIndex) % palette.branches.length]!;
+      const textColor =
+        posNode.depth === 0
+          ? palette.rootText
+          : posNode.depth === 1
+            ? branch.text
+            : palette.leafText;
+      const { x: vx, y: vy, zoom } = docRef.current.viewport;
+      const rawText = targetNode.text;
+      const isPlaceholder =
+        rawText === '中心主题' ||
+        rawText === '子主题' ||
+        rawText === '分支主题' ||
+        rawText.startsWith('分支主题 ');
+      const value =
+        initialChar !== undefined
+          ? isPlaceholder
+            ? initialChar
+            : `${rawText}${initialChar}`
+          : rawText;
+      const screenW = Math.max(posNode.w, 60) * zoom;
+      const centerX = (el.x + posNode.x + posNode.w / 2) * zoom + vx;
+      setTextContextMenu(null);
+      setContextMenu(null);
+      setTextEdit({
+        elementId: el.id,
+        elementType: 'mindmap',
+        mindmapNodeId: nodeId,
+        value,
+        initialValue: rawText,
+        x: centerX - screenW / 2,
+        centerX,
+        y: (el.y + posNode.y) * zoom + vy,
+        width: screenW,
+        height: posNode.h * zoom,
+        fontSize: posNode.fontSize * zoom,
+        lineHeight: posNode.lineHeight / posNode.fontSize,
+        paddingTop: 0,
+        paddingRight: 8 * zoom,
+        paddingBottom: 0,
+        paddingLeft: 8 * zoom,
+        color: textColor,
+        align: 'center',
+        fontWeight: posNode.depth === 0 ? 600 : posNode.depth === 1 ? 500 : 'normal',
+        singleLine: true,
+        selectAllOnFocus: initialChar === undefined,
+        zoom,
+      });
+    },
+    [canvasFontFamily, isDark, readOnlyReason]
+  );
+
+  const applyMindmapMutation = useCallback(
+    (
+      elementId: string,
+      label: string,
+      mutate: (
+        el: CanvasMindmapElement
+      ) => { root: MindmapNodeData; layout?: MindmapLayoutType; selectNodeId?: string; editNewNode?: boolean } | null
+    ) => {
+      if (readOnlyReason) return;
+      const existing = docRef.current.elements[elementId];
+      if (!existing || existing.type !== 'mindmap' || existing.locked) return;
+      const result = mutate(existing);
+      if (!result) return;
+      const nextLayout = result.layout ?? existing.layout;
+      const oldComputed = computeMindmapLayout(existing.root, existing.layout, canvasFontFamily, isDark);
+      const newComputed = computeMindmapLayout(result.root, nextLayout, canvasFontFamily, isDark);
+      const oldRootPos = oldComputed.nodes.find((n) => n.id === existing.root.id);
+      const newRootPos = newComputed.nodes.find((n) => n.id === result.root.id);
+      const nextX =
+        oldRootPos && newRootPos
+          ? Math.round(existing.x + oldRootPos.x - newRootPos.x)
+          : existing.x;
+      const nextY =
+        oldRootPos && newRootPos
+          ? Math.round(existing.y + oldRootPos.y - newRootPos.y)
+          : existing.y;
+      const updatedEl: CanvasMindmapElement = {
+        ...existing,
+        x: nextX,
+        y: nextY,
+        width: newComputed.width,
+        height: newComputed.height,
+        layout: nextLayout,
+        root: result.root,
+      };
+      commitElementsChange(
+        label,
+        (prev) => ({ ...prev, elements: { ...prev.elements, [elementId]: updatedEl } }),
+        [elementId]
+      );
+      if (result.selectNodeId) {
+        setSelectedIds([elementId]);
+        setSelectedMindmapNode({ elementId, nodeId: result.selectNodeId });
+        if (result.editNewNode) {
+          const targetNodeId = result.selectNodeId;
+          window.requestAnimationFrame(() => {
+            openMindmapNodeEditor(updatedEl, targetNodeId);
+          });
+        }
+      }
+    },
+    [canvasFontFamily, commitElementsChange, isDark, openMindmapNodeEditor, readOnlyReason]
+  );
+
+  const handleInsertMindmap = useCallback(
+    (layout: MindmapLayoutType) => {
+      if (readOnlyReason) return;
+      setActiveMindmapLayout(layout);
+      setMindmapMenuOpen(false);
+      const vp = docRef.current.viewport;
+      const centerX = (stageSize.width / 2 - vp.x) / vp.zoom;
+      const centerY = (stageSize.height / 2 - vp.y) / vp.zoom;
+      const draft = createMindmapElement({
+        x: 0,
+        y: 0,
+        zIndex: getNextZIndex(docRef.current.elements),
+        layout,
+        fontFamily: canvasFontFamily,
+        isDark,
+      });
+      const created: CanvasMindmapElement = {
+        ...draft,
+        x: Math.round(centerX - draft.width / 2),
+        y: Math.round(centerY - draft.height / 2),
+      };
+      commitElementsChange(
+        '插入思维导图',
+        (prev) => ({ ...prev, elements: { ...prev.elements, [created.id]: created } }),
+        [created.id]
+      );
+      setSelectedIds([created.id]);
+      setSelectedMindmapNode({ elementId: created.id, nodeId: created.root.id });
+      if (!toolLocked) {
+        setTool('select');
+      }
+    },
+    [canvasFontFamily, commitElementsChange, isDark, readOnlyReason, stageSize.height, stageSize.width, toolLocked]
+  );
+
+  const handleAddMindmapChild = useCallback(
+    (elementId: string, parentNodeId: string) => {
+      applyMindmapMutation(elementId, '添加思维导图子节点', (el) => {
+        const { root, createdId } = addMindmapChildNode(el.root, parentNodeId, '子主题');
+        return { root, selectNodeId: createdId, editNewNode: true };
+      });
+    },
+    [applyMindmapMutation]
+  );
+
+  const handleAddMindmapSibling = useCallback(
+    (elementId: string, targetNodeId: string) => {
+      applyMindmapMutation(elementId, '添加思维导图同级节点', (el) => {
+        const { root, createdId } = addMindmapSiblingNode(el.root, targetNodeId, '分支主题');
+        return { root, selectNodeId: createdId, editNewNode: true };
+      });
+    },
+    [applyMindmapMutation]
+  );
+
+  const handleDeleteMindmapNode = useCallback(
+    (elementId: string, targetNodeId: string) => {
+      const existing = docRef.current.elements[elementId];
+      if (!existing || existing.type !== 'mindmap') return;
+      if (targetNodeId === existing.root.id) {
+        setSelectedMindmapNode(null);
+        commitElementsChange(
+          '删除思维导图',
+          (prev) => {
+            const next = { ...prev.elements };
+            delete next[elementId];
+            return { ...prev, elements: next };
+          },
+          []
+        );
+        setSelectedIds([]);
+        return;
+      }
+      applyMindmapMutation(elementId, '删除思维导图节点', (el) => {
+        const { root, fallbackSelectedId } = deleteMindmapNodeById(el.root, targetNodeId);
+        return { root, selectNodeId: fallbackSelectedId };
+      });
+    },
+    [applyMindmapMutation, commitElementsChange]
+  );
+
+  const handleToggleMindmapCollapse = useCallback(
+    (elementId: string, nodeId: string) => {
+      applyMindmapMutation(elementId, '折叠/展开思维导图分支', (el) => ({
+        root: toggleMindmapNodeCollapse(el.root, nodeId),
+        selectNodeId: nodeId,
+      }));
+    },
+    [applyMindmapMutation]
+  );
+
+  const handleChangeMindmapLayout = useCallback(
+    (elementId: string, nextLayout: MindmapLayoutType) => {
+      setActiveMindmapLayout(nextLayout);
+      applyMindmapMutation(elementId, '切换思维导图布局', (el) => ({
+        root: el.root,
+        layout: nextLayout,
+      }));
+    },
+    [applyMindmapMutation]
   );
 
   // 监听左侧工作空间文件树拖拽释放到当前画板：在落点插入文档引用卡
@@ -1354,11 +1713,14 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     let cancelled = false;
     setExportPreviewLoading(true);
     const timer = window.setTimeout(() => {
-      if (cancelled) return;
-      try {
-        const currentDoc = docRef.current;
-        if (exportModalKind === 'image' && imageExportPrefs.format === 'svg') {
-          const svg = exportCanvasToSvg(currentDoc, {
+      void (async () => {
+        if (cancelled) return;
+        try {
+          const currentDoc = docRef.current;
+          if (exportModalKind === 'image' && imageExportPrefs.format === 'svg') {
+            await prewarmMermaidElements(currentDoc.elements, isDark);
+            if (cancelled) return;
+            const svg = exportCanvasToSvg(currentDoc, {
             scope: imageExportPrefs.scope,
             selectedIds,
             background: imageExportPrefs.background,
@@ -1421,9 +1783,10 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
           setExportPreviewUrl(null);
           setExportPreviewMeta('预览生成失败');
         }
-      } finally {
-        if (!cancelled) setExportPreviewLoading(false);
-      }
+        } finally {
+          if (!cancelled) setExportPreviewLoading(false);
+        }
+      })();
     }, 60);
     return () => {
       cancelled = true;
@@ -1489,6 +1852,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     try {
       if (imageExportPrefs.format === 'svg') {
         const currentDoc = docRef.current;
+        await prewarmMermaidElements(currentDoc.elements, isDark);
         const svg = exportCanvasToSvg(currentDoc, {
           scope: imageExportPrefs.scope,
           selectedIds,
@@ -1554,6 +1918,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
           : undefined;
 
       if (exportModalKind === 'image' && imageExportPrefs.format === 'svg') {
+        await prewarmMermaidElements(currentDoc.elements, isDark);
         const svg = exportCanvasToSvg(currentDoc, {
           scope: imageExportPrefs.scope,
           selectedIds,
@@ -1785,11 +2150,88 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
         setShiftPressed(true);
       }
 
-      // 单选可编辑元素时：Enter / F2 进入编辑，或直接敲字符即刻打字（对标飞书画板）
+      // 单选可编辑元素时：思维导图支持 Tab 子节点 / Enter 同级 / F2 编辑 / 方向键导航 / 直接打字；其余元素支持 Enter/F2/直接打字
       if (!readOnlyReason && selectedIds.length === 1 && !mod && !e.altKey) {
         const singleEl = docRef.current.elements[selectedIds[0]!];
         if (singleEl && !singleEl.locked) {
-          if (e.key === 'Enter' || e.key === 'F2') {
+          if (singleEl.type === 'mindmap') {
+            const activeNodeId =
+              selectedMindmapNode?.elementId === singleEl.id
+                ? selectedMindmapNode.nodeId
+                : singleEl.root.id;
+            if (e.key === 'Tab') {
+              e.preventDefault();
+              handleAddMindmapChild(singleEl.id, activeNodeId);
+              return;
+            }
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              handleAddMindmapSibling(singleEl.id, activeNodeId);
+              return;
+            }
+            if (e.key === 'F2') {
+              e.preventDefault();
+              openMindmapNodeEditor(singleEl, activeNodeId);
+              return;
+            }
+            if (e.key === 'Delete' || e.key === 'Backspace') {
+              e.preventDefault();
+              handleDeleteMindmapNode(singleEl.id, activeNodeId);
+              return;
+            }
+            if (
+              selectedMindmapNode?.elementId === singleEl.id &&
+              (e.key === 'ArrowUp' ||
+                e.key === 'ArrowDown' ||
+                e.key === 'ArrowLeft' ||
+                e.key === 'ArrowRight')
+            ) {
+              e.preventDefault();
+              const curNode = findMindmapNode(singleEl.root, activeNodeId);
+              const parentInfo = findMindmapParent(singleEl.root, activeNodeId);
+              if (e.key === 'ArrowUp' && parentInfo && parentInfo.index > 0) {
+                setSelectedMindmapNode({
+                  elementId: singleEl.id,
+                  nodeId: parentInfo.parent.children[parentInfo.index - 1]!.id,
+                });
+              } else if (
+                e.key === 'ArrowDown' &&
+                parentInfo &&
+                parentInfo.index + 1 < parentInfo.parent.children.length
+              ) {
+                setSelectedMindmapNode({
+                  elementId: singleEl.id,
+                  nodeId: parentInfo.parent.children[parentInfo.index + 1]!.id,
+                });
+              } else if (e.key === 'ArrowLeft') {
+                if (singleEl.layout === 'left' || singleEl.layout === 'tree-left') {
+                  if (curNode && !curNode.collapsed && curNode.children.length > 0) {
+                    setSelectedMindmapNode({ elementId: singleEl.id, nodeId: curNode.children[0]!.id });
+                  }
+                } else if (parentInfo) {
+                  setSelectedMindmapNode({ elementId: singleEl.id, nodeId: parentInfo.parent.id });
+                }
+              } else if (e.key === 'ArrowRight') {
+                if (singleEl.layout === 'left' || singleEl.layout === 'tree-left') {
+                  if (parentInfo) {
+                    setSelectedMindmapNode({ elementId: singleEl.id, nodeId: parentInfo.parent.id });
+                  }
+                } else if (curNode && !curNode.collapsed && curNode.children.length > 0) {
+                  setSelectedMindmapNode({ elementId: singleEl.id, nodeId: curNode.children[0]!.id });
+                }
+              }
+              return;
+            }
+            if (e.key !== ' ' && (e.key.length === 1 || e.key === 'Process')) {
+              if (e.key.length === 1) {
+                e.preventDefault();
+                openMindmapNodeEditor(singleEl, activeNodeId, e.key);
+              } else {
+                openMindmapNodeEditor(singleEl, activeNodeId);
+              }
+              return;
+            }
+          } else if (e.key === 'Enter' || e.key === 'F2') {
             if (singleEl.type !== 'image' && singleEl.type !== 'path') {
               e.preventDefault();
               openTextEditorRef.current?.(singleEl);
@@ -1924,6 +2366,8 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
         setShapeMenuOpen(false);
         setConnectorMenuOpen(false);
         setBrushMenuOpen(false);
+        setMindmapMenuOpen(false);
+        setSelectedMindmapNode(null);
         setQuickConnectMenu(null);
       }
     };
@@ -1984,13 +2428,18 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
   }, [
     commitElementsChange,
     flushEraserTransaction,
+    handleAddMindmapChild,
+    handleAddMindmapSibling,
+    handleDeleteMindmapNode,
     handleDeleteSelected,
     handleRedo,
     handleUndo,
     onUploadAsset,
+    openMindmapNodeEditor,
     pasteClipboardPayload,
     readOnlyReason,
     selectedIds,
+    selectedMindmapNode,
     stageSize.height,
     stageSize.width,
     textEdit,
@@ -2062,7 +2511,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     const nodes: Konva.Node[] = [];
     for (const id of selectedIds) {
       const el = docRef.current.elements[id];
-      if (!el || el.type === 'connector' || el.locked) continue;
+      if (!el || el.type === 'connector' || el.type === 'mindmap' || el.locked) continue;
       const node = stage.findOne(`#node-${id}`);
       if (node) nodes.push(node);
     }
@@ -2161,6 +2610,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     setShapeMenuOpen(false);
     setConnectorMenuOpen(false);
     setBrushMenuOpen(false);
+    setMindmapMenuOpen(false);
     setQuickConnectMenu(null);
     if (e.evt.button === 2) return;
     const stage = stageRef.current;
@@ -3164,6 +3614,16 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
       if (!initialChar && el.targetPath) onOpenLink?.(el.targetPath);
       return;
     }
+    if (el.type === 'mermaid') {
+      if (!initialChar) openEditMermaidModal(el);
+      return;
+    }
+    if (el.type === 'mindmap') {
+      const targetNodeId =
+        selectedMindmapNode?.elementId === el.id ? selectedMindmapNode.nodeId : el.root.id;
+      openMindmapNodeEditor(el, targetNodeId, initialChar);
+      return;
+    }
     if (el.type === 'image' || el.type === 'path') return;
 
     setTextContextMenu(null);
@@ -3488,7 +3948,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
 
   const commitTextEdit = () => {
     if (!textEdit) return;
-    const { elementId, value, initialValue } = textEdit;
+    const { elementId, mindmapNodeId, value, initialValue } = textEdit;
     setTextEdit(null);
     setTextContextMenu(null);
     if (value === initialValue) return;
@@ -3504,6 +3964,20 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
           updated = { ...cur, label: value };
         } else if (cur.type === 'shape') {
           updated = { ...cur, text: value };
+        } else if (cur.type === 'mindmap' && mindmapNodeId) {
+          const nextRoot = updateMindmapNodeText(cur.root, mindmapNodeId, value.trim() || '主题');
+          const oldComputed = computeMindmapLayout(cur.root, cur.layout, canvasFontFamily, isDark);
+          const newComputed = computeMindmapLayout(nextRoot, cur.layout, canvasFontFamily, isDark);
+          const oldRootPos = oldComputed.nodes.find((n) => n.id === cur.root.id);
+          const newRootPos = newComputed.nodes.find((n) => n.id === nextRoot.id);
+          updated = {
+            ...cur,
+            x: oldRootPos && newRootPos ? Math.round(cur.x + oldRootPos.x - newRootPos.x) : cur.x,
+            y: oldRootPos && newRootPos ? Math.round(cur.y + oldRootPos.y - newRootPos.y) : cur.y,
+            width: newComputed.width,
+            height: newComputed.height,
+            root: nextRoot,
+          };
         } else if (cur.type === 'text') {
           const measured = measureTextBoxWorldSize(
             value,
@@ -3545,6 +4019,12 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
       }
       if (prev.elementType === 'connector') {
         const nextW = Math.max(64, estimateCanvasLabelWidth(nextVal || '标签', 12) + 16) * prev.zoom;
+        const centerX = prev.centerX ?? prev.x + prev.width / 2;
+        return { ...prev, value: nextVal, width: nextW, x: centerX - nextW / 2 };
+      }
+      if (prev.elementType === 'mindmap') {
+        const worldFontSize = Math.max(12, prev.fontSize / prev.zoom);
+        const nextW = Math.max(64, estimateCanvasLabelWidth(nextVal || '主题', worldFontSize) + 28) * prev.zoom;
         const centerX = prev.centerX ?? prev.x + prev.width / 2;
         return { ...prev, value: nextVal, width: nextW, x: centerX - nextW / 2 };
       }
@@ -3966,7 +4446,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
   }, [selectedElements, doc.elements, doc.viewport]);
 
   const selectedHasImage = useMemo(
-    () => selectedElements.some((el) => el.type === 'image'),
+    () => selectedElements.some((el) => el.type === 'image' || el.type === 'mermaid'),
     [selectedElements]
   );
 
@@ -4418,6 +4898,62 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
       );
     }
 
+    if (el.type === 'mermaid') {
+      return (
+        <Group key={el.id} {...commonGroupProps}>
+          <CanvasMermaidNode element={el} isDark={isDark} fontFamily={canvasFontFamily} />
+          {isSelected && (
+            <Rect
+              width={el.width}
+              height={el.height}
+              stroke={selectionColor}
+              strokeWidth={1.5}
+              cornerRadius={6}
+              listening={false}
+            />
+          )}
+        </Group>
+      );
+    }
+
+    if (el.type === 'mindmap') {
+      return (
+        <Group key={el.id} {...commonGroupProps}>
+          <CanvasMindmapNode
+            element={el}
+            isDark={isDark}
+            fontFamily={canvasFontFamily}
+            selectionColor={selectionColor}
+            isSelected={isSelected}
+            selectedNodeId={
+              selectedMindmapNode?.elementId === el.id ? selectedMindmapNode.nodeId : null
+            }
+            editingNodeId={
+              textEdit?.elementId === el.id && textEdit.elementType === 'mindmap'
+                ? (textEdit.mindmapNodeId ?? null)
+                : null
+            }
+            readOnly={Boolean(readOnlyReason || el.locked)}
+            onSelectNode={(nodeId, shiftKey) => {
+              if (shiftKey) {
+                handleSelectElement(el, true);
+              } else {
+                setSelectedIds([el.id]);
+                setSelectedMindmapNode({ elementId: el.id, nodeId });
+              }
+            }}
+            onEditNode={(nodeId) => {
+              setSelectedIds([el.id]);
+              setSelectedMindmapNode({ elementId: el.id, nodeId });
+              openMindmapNodeEditor(el, nodeId);
+            }}
+            onAddChild={(nodeId) => handleAddMindmapChild(el.id, nodeId)}
+            onToggleCollapse={(nodeId) => handleToggleMindmapCollapse(el.id, nodeId)}
+          />
+        </Group>
+      );
+    }
+
     if (el.type === 'doc-ref') {
       return (
         <Group key={el.id} {...commonGroupProps}>
@@ -4710,6 +5246,59 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
             onUngroup={handleUngroupSelected}
             onDelete={handleDeleteSelected}
             onRotate90={handleRotateSelected90}
+            onEditMermaid={
+              selectedElements.length === 1 && selectedElements[0]?.type === 'mermaid'
+                ? () => openEditMermaidModal(selectedElements[0] as CanvasMermaidElement)
+                : undefined
+            }
+            selectedMindmapNodeId={
+              selectedElements.length === 1 && selectedElements[0]?.type === 'mindmap'
+                ? (selectedMindmapNode?.elementId === selectedElements[0].id
+                    ? selectedMindmapNode.nodeId
+                    : selectedElements[0].root.id)
+                : null
+            }
+            onChangeMindmapLayout={
+              selectedElements.length === 1 && selectedElements[0]?.type === 'mindmap'
+                ? (nextLayout) => handleChangeMindmapLayout(selectedElements[0]!.id, nextLayout)
+                : undefined
+            }
+            onAddMindmapChild={
+              selectedElements.length === 1 && selectedElements[0]?.type === 'mindmap'
+                ? () => {
+                    const mm = selectedElements[0] as CanvasMindmapElement;
+                    const nodeId =
+                      selectedMindmapNode?.elementId === mm.id
+                        ? selectedMindmapNode.nodeId
+                        : mm.root.id;
+                    handleAddMindmapChild(mm.id, nodeId);
+                  }
+                : undefined
+            }
+            onAddMindmapSibling={
+              selectedElements.length === 1 && selectedElements[0]?.type === 'mindmap'
+                ? () => {
+                    const mm = selectedElements[0] as CanvasMindmapElement;
+                    const nodeId =
+                      selectedMindmapNode?.elementId === mm.id
+                        ? selectedMindmapNode.nodeId
+                        : mm.root.id;
+                    handleAddMindmapSibling(mm.id, nodeId);
+                  }
+                : undefined
+            }
+            onDeleteMindmapNode={
+              selectedElements.length === 1 && selectedElements[0]?.type === 'mindmap'
+                ? () => {
+                    const mm = selectedElements[0] as CanvasMindmapElement;
+                    const nodeId =
+                      selectedMindmapNode?.elementId === mm.id
+                        ? selectedMindmapNode.nodeId
+                        : mm.root.id;
+                    handleDeleteMindmapNode(mm.id, nodeId);
+                  }
+                : undefined
+            }
             onConvertToDoc={onCreateDocument ? () => void handleConvertSelectedToDoc() : undefined}
           />
         )}
@@ -4826,7 +5415,8 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
           const clickY = e.evt.clientY - rect.top;
           const hitTransformer =
             transformerRef.current != null &&
-            (e.target === transformerRef.current || e.target.getParent() === transformerRef.current);
+            ((e.target as unknown) === transformerRef.current ||
+              e.target.getParent() === transformerRef.current);
           const inSelectionBox =
             selectedIds.length > 0 &&
             selectionAnchorRect != null &&
@@ -5397,7 +5987,8 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
             rotateEnabled={false}
             keepRatio={selectedHasImage || shiftPressed}
             enabledAnchors={
-              selectedElements.length === 1 && selectedElements[0]?.type === 'text'
+              selectedElements.length === 1 &&
+              (selectedElements[0]?.type === 'text' || selectedElements[0]?.type === 'mermaid')
                 ? ['top-left', 'top-right', 'bottom-left', 'bottom-right']
                 : undefined
             }
@@ -6303,7 +6894,64 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
 
             <div className={dividerClass} />
 
-            {/* 媒体与文档引用组 */}
+            {/* 思维导图、图表与媒体引用组 */}
+            <div
+              className="relative"
+              onMouseEnter={() => openDockMenuByHover('mindmap')}
+              onMouseLeave={scheduleDockMenuClose}
+            >
+              <button
+                type="button"
+                title="思维导图（9 种飞书风格布局）"
+                onClick={() => {
+                  setMindmapMenuOpen((v) => !v);
+                  setShapeMenuOpen(false);
+                  setConnectorMenuOpen(false);
+                  setSectionMenuOpen(false);
+                  setBrushMenuOpen(false);
+                  setDocRefMenuOpen(false);
+                }}
+                className={`relative flex h-8 w-8 items-center justify-center rounded-lg transition-colors cursor-pointer ${
+                  mindmapMenuOpen
+                    ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                    : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
+                }`}
+              >
+                {/* 飞书风格思维导图工具图标 */}
+                <svg width="16" height="16" viewBox="0 0 18 18" fill="none" className="h-4 w-4">
+                  <path
+                    d="M3.5 9H6.5M6.5 9V4.8C6.5 4.1 7 3.6 7.7 3.6H14.5M6.5 9H14.5M6.5 9V13.2C6.5 13.9 7 14.4 7.7 14.4H14.5"
+                    stroke="currentColor"
+                    strokeWidth="1.6"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                  <circle cx="3.5" cy="9" r="1.4" fill="currentColor" />
+                </svg>
+              </button>
+              {mindmapMenuOpen && (
+                <div
+                  className={`absolute z-30 ${
+                    isLeftDock
+                      ? 'left-full top-1/2 -translate-y-1/2 ml-2.5'
+                      : 'bottom-11 left-1/2 -translate-x-1/2'
+                  }`}
+                >
+                  <MindmapLayoutPicker
+                    value={activeMindmapLayout}
+                    onSelect={handleInsertMindmap}
+                  />
+                </div>
+              )}
+            </div>
+            <button
+              type="button"
+              title="插入 Mermaid 图表"
+              onClick={openCreateMermaidModal}
+              className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
+            >
+              <Workflow className="h-4 w-4" />
+            </button>
             <button
               type="button"
               title="插入工作空间图片附件"
@@ -6529,6 +7177,18 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
           </div>
         );
       })()}
+
+      {/* Mermaid 图表编辑弹窗（左预览 + 右代码） */}
+      <MermaidEditorModal
+        open={mermaidModal !== null}
+        mode={mermaidModal?.mode ?? 'create'}
+        initialCode={mermaidModal?.initialCode}
+        initialStyleMode={mermaidModal?.initialStyleMode ?? 'board'}
+        isDark={isDark}
+        fontFamily={canvasFontFamily}
+        onClose={() => setMermaidModal(null)}
+        onConfirm={handleConfirmMermaidModal}
+      />
 
       {/* 导出图片 / PDF 设置弹窗（样式对标文档导出 Markdown 弹窗） */}
       <CanvasExportDialog

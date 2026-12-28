@@ -5,14 +5,25 @@ import {
   type CanvasDocumentV1,
   type CanvasElement,
   type CanvasImageElement,
+  type CanvasMermaidElement,
+  type CanvasMermaidStyleMode,
+  type CanvasMindmapElement,
   type CanvasPathElement,
   type CanvasSectionElement,
   type CanvasShapeElement,
   type CanvasShapeVariant,
   type CanvasStickyElement,
   type CanvasTextElement,
+  type MindmapLayoutType,
+  type MindmapNodeData,
   type ParsedCanvasResult,
 } from './types';
+import {
+  computeMindmapLayout,
+  createDefaultMindmapRoot,
+  createMindmapNodeId,
+  isMindmapLayoutType,
+} from './mindmap';
 
 let idCounter = 0;
 
@@ -367,6 +378,83 @@ export function createPathElement(params: {
   };
 }
 
+export function createMermaidElement(params: {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  zIndex: number;
+  code: string;
+  styleMode?: CanvasMermaidStyleMode;
+  naturalWidth?: number;
+  naturalHeight?: number;
+}): CanvasMermaidElement {
+  return {
+    id: createCanvasId('mermaid'),
+    type: 'mermaid',
+    x: params.x,
+    y: params.y,
+    width: Math.max(80, Math.round(params.width)),
+    height: Math.max(60, Math.round(params.height)),
+    zIndex: params.zIndex,
+    rotation: 0,
+    code: params.code,
+    styleMode: params.styleMode ?? 'board',
+    naturalWidth: params.naturalWidth,
+    naturalHeight: params.naturalHeight,
+  };
+}
+
+export function createMindmapElement(params: {
+  x: number;
+  y: number;
+  zIndex: number;
+  layout?: MindmapLayoutType;
+  root?: MindmapNodeData;
+  fontFamily?: string;
+  isDark?: boolean;
+}): CanvasMindmapElement {
+  const layout: MindmapLayoutType = params.layout ?? 'right';
+  const root = params.root ?? createDefaultMindmapRoot();
+  const computed = computeMindmapLayout(
+    root,
+    layout,
+    params.fontFamily ?? 'system-ui, -apple-system, sans-serif',
+    params.isDark ?? false
+  );
+  return {
+    id: createCanvasId('mm'),
+    type: 'mindmap',
+    x: Math.round(params.x),
+    y: Math.round(params.y),
+    width: computed.width,
+    height: computed.height,
+    zIndex: params.zIndex,
+    rotation: 0,
+    layout,
+    root,
+  };
+}
+
+function normalizeMindmapNode(raw: unknown): MindmapNodeData | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  const id = typeof obj.id === 'string' && obj.id ? obj.id : createMindmapNodeId();
+  const text = typeof obj.text === 'string' ? obj.text : '';
+  const rawChildren = Array.isArray(obj.children) ? obj.children : [];
+  const children: MindmapNodeData[] = [];
+  for (const child of rawChildren) {
+    const normalized = normalizeMindmapNode(child);
+    if (normalized) children.push(normalized);
+  }
+  return {
+    id,
+    text,
+    children,
+    ...(obj.collapsed === true ? { collapsed: true } : {}),
+  };
+}
+
 function normalizeElement(raw: Record<string, unknown>, fallbackZ: number): CanvasElement | null {
   const id = typeof raw.id === 'string' && raw.id ? raw.id : createCanvasId();
   const type = typeof raw.type === 'string' ? raw.type : 'shape';
@@ -527,6 +615,43 @@ function normalizeElement(raw: Record<string, unknown>, fallbackZ: number): Canv
         stroke: typeof raw.stroke === 'string' ? raw.stroke : mode === 'highlighter' ? '#FACC15' : '#1E293B',
         strokeWidth: typeof raw.strokeWidth === 'number' ? raw.strokeWidth : mode === 'highlighter' ? 16 : 3,
         opacity: typeof raw.opacity === 'number' ? raw.opacity : mode === 'highlighter' ? 0.42 : 1,
+      };
+    }
+    case 'mermaid':
+      return {
+        id,
+        type: 'mermaid',
+        x,
+        y,
+        width: Math.max(80, width),
+        height: Math.max(60, height),
+        zIndex,
+        rotation,
+        groupId,
+        locked,
+        code: typeof raw.code === 'string' ? raw.code : '',
+        styleMode: raw.styleMode === 'classic' ? 'classic' : 'board',
+        naturalWidth:
+          typeof raw.naturalWidth === 'number' && raw.naturalWidth > 0 ? raw.naturalWidth : undefined,
+        naturalHeight:
+          typeof raw.naturalHeight === 'number' && raw.naturalHeight > 0 ? raw.naturalHeight : undefined,
+      };
+    case 'mindmap': {
+      const layout: MindmapLayoutType = isMindmapLayoutType(raw.layout) ? raw.layout : 'right';
+      const root = normalizeMindmapNode(raw.root) ?? createDefaultMindmapRoot();
+      return {
+        id,
+        type: 'mindmap',
+        x,
+        y,
+        width: Math.max(120, width),
+        height: Math.max(80, height),
+        zIndex,
+        rotation: 0,
+        groupId,
+        locked,
+        layout,
+        root,
       };
     }
     case 'shape':

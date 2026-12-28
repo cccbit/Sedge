@@ -129,6 +129,42 @@ export interface CanvasPathElement extends CanvasElementBase {
   mode: 'pen' | 'highlighter';
 }
 
+export type CanvasMermaidStyleMode = 'board' | 'classic';
+
+export interface CanvasMermaidElement extends CanvasElementBase {
+  type: 'mermaid';
+  code: string;
+  /** board = 画板样式（默认），classic = 经典样式 */
+  styleMode: CanvasMermaidStyleMode;
+  /** 最近一次渲染的自然宽高，用于二次编辑代码后保持用户的缩放倍率 */
+  naturalWidth?: number;
+  naturalHeight?: number;
+}
+
+export type MindmapLayoutType =
+  | 'right'
+  | 'left'
+  | 'down'
+  | 'both'
+  | 'tree-right'
+  | 'tree-left'
+  | 'tree-both'
+  | 'timeline-h'
+  | 'timeline-v';
+
+export interface MindmapNodeData {
+  id: string;
+  text: string;
+  children: MindmapNodeData[];
+  collapsed?: boolean;
+}
+
+export interface CanvasMindmapElement extends CanvasElementBase {
+  type: 'mindmap';
+  layout: MindmapLayoutType;
+  root: MindmapNodeData;
+}
+
 export type CanvasElement =
   | CanvasTextElement
   | CanvasStickyElement
@@ -137,7 +173,9 @@ export type CanvasElement =
   | CanvasImageElement
   | CanvasSectionElement
   | CanvasDocRefElement
-  | CanvasPathElement;
+  | CanvasPathElement
+  | CanvasMermaidElement
+  | CanvasMindmapElement;
 
 export interface CanvasGroup {
   id: string;

@@ -22,11 +22,14 @@ import {
   ChevronUp,
   Circle,
   Clipboard,
+  Code2,
   Copy,
   CopyPlus,
+  CornerDownRight,
   Database,
   Diamond,
   FilePlus2,
+  GitBranch,
   Grid3x3,
   Group as GroupIcon,
   Lock,
@@ -34,6 +37,7 @@ import {
   Minus,
   MoreHorizontal,
   Pill,
+  Plus,
   RectangleHorizontal,
   RotateCw,
   SendToBack,
@@ -58,6 +62,8 @@ import {
   isAdaptiveDefaultColor,
   resolveAdaptiveCanvasColor,
 } from './model';
+import { getMindmapLayoutLabel } from './mindmap';
+import { MindmapLayoutPicker } from './MindmapLayoutPicker';
 import type {
   CanvasConnectorElement,
   CanvasElement,
@@ -67,6 +73,7 @@ import type {
   CanvasStickyElement,
   CanvasTextElement,
   ConnectorRouting,
+  MindmapLayoutType,
 } from './types';
 
 export interface SelectionAnchorRect {
@@ -92,7 +99,13 @@ export interface CanvasSelectionBarProps {
   readonly onUngroup: () => void;
   readonly onDelete: () => void;
   readonly onRotate90?: () => void;
+  readonly onEditMermaid?: () => void;
   readonly onConvertToDoc?: () => void;
+  readonly selectedMindmapNodeId?: string | null;
+  readonly onChangeMindmapLayout?: (layout: MindmapLayoutType) => void;
+  readonly onAddMindmapChild?: () => void;
+  readonly onAddMindmapSibling?: () => void;
+  readonly onDeleteMindmapNode?: () => void;
 }
 
 type SelectionBarMenuId =
@@ -105,6 +118,7 @@ type SelectionBarMenuId =
   | 'textAlign'
   | 'routing'
   | 'arrow'
+  | 'mindmapLayout'
   | 'multiAlign'
   | 'more';
 
@@ -166,7 +180,13 @@ export const CanvasSelectionBar: React.FC<CanvasSelectionBarProps> = ({
   onUngroup,
   onDelete,
   onRotate90,
+  onEditMermaid,
   onConvertToDoc,
+  selectedMindmapNodeId,
+  onChangeMindmapLayout,
+  onAddMindmapChild,
+  onAddMindmapSibling,
+  onDeleteMindmapNode,
 }) => {
   const barRef = useRef<HTMLDivElement | null>(null);
   const closeTimerRef = useRef<number | null>(null);
@@ -429,7 +449,11 @@ export const CanvasSelectionBar: React.FC<CanvasSelectionBarProps> = ({
     const canRotate =
       Boolean(onRotate90) &&
       selectedElements.some(
-        (el) => !el.locked && el.type !== 'connector' && el.type !== 'section'
+        (el) =>
+          !el.locked &&
+          el.type !== 'connector' &&
+          el.type !== 'section' &&
+          el.type !== 'mindmap'
       );
     const rotateHintSideCls = posLeft < 240 ? 'left-full ml-2' : 'right-full mr-2';
 
@@ -1585,6 +1609,117 @@ export const CanvasSelectionBar: React.FC<CanvasSelectionBarProps> = ({
                     </div>
                   )}
                 </div>
+                <div className={dividerCls} />
+              </>
+            );
+          })()}
+
+          {/* Mermaid 图表块：编辑代码 + 画板样式/经典样式快捷切换 */}
+          {single?.type === 'mermaid' && (
+            <>
+              <button
+                type="button"
+                onClick={() => onEditMermaid?.()}
+                title="编辑 Mermaid 代码（双击图表也可编辑）"
+                className="flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[length:var(--text-xs)] font-medium text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+              >
+                <Code2 className="h-3.5 w-3.5 text-[var(--accent)]" />
+                <span>编辑代码</span>
+              </button>
+              <div className={dividerCls} />
+              <div className="flex items-center rounded-lg bg-[var(--bg-subtle)] p-0.5 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => onUpdateElements({ styleMode: 'board' })}
+                  className={`rounded-md px-2 py-1 font-medium transition-colors cursor-pointer ${
+                    single.styleMode === 'board'
+                      ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                      : 'text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]'
+                  }`}
+                >
+                  画板样式
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onUpdateElements({ styleMode: 'classic' })}
+                  className={`rounded-md px-2 py-1 font-medium transition-colors cursor-pointer ${
+                    single.styleMode === 'classic'
+                      ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                      : 'text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]'
+                  }`}
+                >
+                  经典样式
+                </button>
+              </div>
+              <div className={dividerCls} />
+            </>
+          )}
+
+          {/* 思维导图：布局结构切换 + 子节点/同级节点快捷操作 */}
+          {single?.type === 'mindmap' && (() => {
+            const layoutOpen = openMenu === 'mindmapLayout';
+            const activeNodeId = selectedMindmapNodeId ?? single.root.id;
+            const isRootNode = activeNodeId === single.root.id;
+            return (
+              <>
+                <div
+                  className="relative"
+                  onMouseEnter={() => openMenuByHover('mindmapLayout')}
+                  onMouseLeave={scheduleCloseMenu}
+                >
+                  <button
+                    type="button"
+                    title="切换思维导图布局"
+                    onClick={() => toggleMenu('mindmapLayout')}
+                    className={`${getTriggerBtnCls(layoutOpen)} px-2 text-[length:var(--text-xs)] font-medium text-[var(--fg-primary)]`}
+                  >
+                    <GitBranch className="h-3.5 w-3.5 text-[var(--accent)]" />
+                    <span>{getMindmapLayoutLabel(single.layout)}</span>
+                    {renderChevron(layoutOpen)}
+                  </button>
+                  {layoutOpen && (
+                    <div className={`absolute ${popoverPositionCls} left-0 z-40`}>
+                      <MindmapLayoutPicker
+                        value={single.layout}
+                        onSelect={(nextLayout) => {
+                          onChangeMindmapLayout?.(nextLayout);
+                          setOpenMenu(null);
+                        }}
+                      />
+                    </div>
+                  )}
+                </div>
+                <div className={dividerCls} />
+                <button
+                  type="button"
+                  onClick={() => onAddMindmapChild?.()}
+                  title="添加子节点 (Tab)"
+                  className="flex h-8 items-center gap-1 rounded-lg px-2 text-[length:var(--text-xs)] font-medium text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer whitespace-nowrap"
+                >
+                  <Plus className="h-3.5 w-3.5 text-[var(--fg-secondary)]" />
+                  <span>子节点</span>
+                </button>
+                {!isRootNode && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => onAddMindmapSibling?.()}
+                      title="添加同级节点 (Enter)"
+                      className="flex h-8 items-center gap-1 rounded-lg px-2 text-[length:var(--text-xs)] font-medium text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer whitespace-nowrap"
+                    >
+                      <CornerDownRight className="h-3.5 w-3.5 text-[var(--fg-secondary)]" />
+                      <span>同级</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onDeleteMindmapNode?.()}
+                      title="删除选中节点 (Delete)"
+                      className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--fg-secondary)] transition-colors hover:bg-[var(--danger-soft)] hover:text-[var(--danger)] cursor-pointer"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </>
+                )}
                 <div className={dividerCls} />
               </>
             );

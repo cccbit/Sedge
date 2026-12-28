@@ -8,4 +8,5 @@ export * from './export';
 export * from './spatial-index';
 export * from './history';
 export * from './semantic';
+export * from './mindmap';
 export * from './CanvasEditor';

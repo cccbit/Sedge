@@ -3,6 +3,7 @@ import type {
   SemanticOutlineNode,
   SemanticRelationTriple,
 } from '@sedge/shared-types';
+import { collectMindmapText } from './mindmap';
 import { findElementsInsideSection, parseCanvasDocument } from './model';
 import type { CanvasElement } from './types';
 
@@ -21,6 +22,10 @@ function getElementReadableLabel(el: CanvasElement | undefined): string {
       return (el.caption || el.fileName || el.assetPath).trim();
     case 'connector':
       return (el.label ?? '').trim();
+    case 'mermaid':
+      return el.code.trim();
+    case 'mindmap':
+      return collectMindmapText(el.root).join(' / ');
     case 'path':
       return '';
   }
@@ -83,6 +88,15 @@ export function extractCanvasSemanticView(
       }
       if (el.label?.trim()) {
         textParts.push(el.label.trim());
+      }
+    } else if (el.type === 'mindmap') {
+      const rootTitle = el.root.text.trim();
+      if (rootTitle) {
+        outline.push({ level: 1, text: rootTitle, anchorId: el.id });
+      }
+      const lines = collectMindmapText(el.root);
+      if (lines.length > 0) {
+        textParts.push(lines.join('\n'));
       }
     } else if (label) {
       textParts.push(label);

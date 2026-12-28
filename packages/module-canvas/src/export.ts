@@ -1,5 +1,7 @@
 import { resolveConnectorGeometry } from './connector';
 import { estimateCanvasLabelWidth } from './layout';
+import { getCachedMermaidRender } from './mermaidRenderer';
+import { renderMindmapToSvgGroup } from './mindmap';
 import { resolveAdaptiveCanvasColor } from './model';
 import { getElementBounds } from './spatial-index';
 import type { CanvasDocumentV1, CanvasElement } from './types';
@@ -291,6 +293,29 @@ export function exportCanvasToSvg(
       body.push(
         `<path d="${cmds.join(' ')}" fill="none" stroke="${escapeXml(strokeColor)}" stroke-width="${el.strokeWidth}" stroke-opacity="${el.opacity}" stroke-linecap="round" stroke-linejoin="round"${rotTransform}/>`
       );
+      continue;
+    }
+
+    if (el.type === 'mermaid') {
+      const cached = getCachedMermaidRender(el.code, el.styleMode, isDark);
+      if (cached) {
+        const dataUri = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(cached.svg)}`;
+        body.push(
+          `<g${rotTransform}><image x="${el.x}" y="${el.y}" width="${el.width}" height="${el.height}" href="${escapeXml(dataUri)}" preserveAspectRatio="xMidYMid meet"/></g>`
+        );
+      } else {
+        body.push(
+          `<g${rotTransform}>` +
+            `<rect x="${el.x}" y="${el.y}" width="${el.width}" height="${el.height}" rx="8" fill="${isDark ? '#1E293B' : '#F8FAFC'}" stroke="${isDark ? '#475569' : '#CBD5E1'}" stroke-width="1.25"/>` +
+            renderMultilineSvgText('Mermaid 图表', el.x + el.width / 2, el.y + el.height / 2 + 4, 13, isDark ? '#94A3B8' : '#64748B', 'middle') +
+            `</g>`
+        );
+      }
+      continue;
+    }
+
+    if (el.type === 'mindmap') {
+      body.push(renderMindmapToSvgGroup(el, isDark));
       continue;
     }
 
