@@ -244,6 +244,29 @@ export async function exportCanvasSvgWithDialog(
   });
 }
 
+export async function exportCanvasBinaryWithDialog(
+  defaultFileName: string,
+  ext: 'png' | 'pdf',
+  bytesBase64: string,
+  onSaveStarted?: (selectedPath: string) => void
+): Promise<string | null> {
+  const selected = await saveDialog({
+    title: ext === 'pdf' ? '导出白板为 PDF 文档' : '导出白板为 PNG 图片',
+    defaultPath: defaultFileName,
+    filters: [
+      ext === 'pdf'
+        ? { name: 'PDF 文档', extensions: ['pdf'] }
+        : { name: 'PNG 图片', extensions: ['png'] },
+    ],
+  });
+  if (typeof selected !== 'string' || !selected) return null;
+  onSaveStarted?.(selected);
+  return invoke<string>('write_exported_binary_file', {
+    targetPath: selected,
+    bytesBase64,
+  });
+}
+
 export async function setAppBehaviorSettings(settings: {
   closeBehavior: 'tray' | 'quit';
   startMinimizedToTray: boolean;

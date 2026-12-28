@@ -74,7 +74,7 @@ export const CanvasMinimap: React.FC<CanvasMinimapProps> = ({
   return (
     <div
       onMouseDown={(e) => e.stopPropagation()}
-      className="absolute right-3 bottom-14 z-20 overflow-hidden rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] shadow-[var(--shadow-lg)]"
+      className="absolute right-4 bottom-[72px] z-20 overflow-hidden rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] shadow-[var(--shadow-lg)]"
       style={{ width: `${MAP_W}px`, height: `${MAP_H}px` }}
     >
       <svg

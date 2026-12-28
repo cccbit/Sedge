@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowLeftRight, Check, ChevronDown, Columns2, Folder, Pin, Plus, X } from 'lucide-react';
+import { ArrowLeftRight, Columns2, Folder, Pin, Plus, X } from 'lucide-react';
 import {
   AUTO_UNTITLED_CHANGED_EVENT,
   formatAutoUntitledDisplayName,
@@ -12,10 +12,6 @@ import {
   ContextMenuItem,
   ContextMenuSeparator,
   ContextMenuTrigger,
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
 } from '../primitives/Overlay';
 import { ContentKindIcon } from './ContentKindIcon';
 
@@ -344,8 +340,6 @@ export function WorkspaceTabBar({
 
   if (tabs.length === 0 && !onNewTab) return null;
 
-  const showAllTabsMenu = scrollState.hasOverflow || tabs.length >= 6;
-
   // 基于外层标签栏实际可用宽度推导轨道宽度与密度，避免收缩至纯图标态后再拉宽窗口时被内容固有宽度锁死
   const effectiveAnchorForLayout = splitAnchorPath ?? (isSplitMode ? activePath : null);
   const hasSplitGroupForLayout = Boolean(splitPath && effectiveAnchorForLayout);
@@ -363,11 +357,7 @@ export function WorkspaceTabBar({
       sumIdealWidths += 200;
     }
   }
-  const baseActionButtonsWidth =
-    (onNewTab ? 28 : 0) +
-    (showAllTabsMenu ? 28 : 0) +
-    (onNewTab && showAllTabsMenu ? 2 : 0) +
-    (onNewTab || showAllTabsMenu ? 4 : 0);
+  const baseActionButtonsWidth = onNewTab ? 32 : 0;
   const baseAvailableTrackWidth = Math.max(0, barWidth - 8 - baseActionButtonsWidth - 8);
   const baseGapsAndPadding = 20 + Math.max(0, visibleSlotCount - 1) * 3;
   const baseUsableWidth =
@@ -388,11 +378,7 @@ export function WorkspaceTabBar({
 
   const isIconDensity = tabDensity === 'icon' || tabDensity === 'tight';
   const btnSize = isIconDensity ? 24 : 28;
-  const actionButtonsWidth =
-    (onNewTab ? btnSize : 0) +
-    (showAllTabsMenu ? btnSize : 0) +
-    (onNewTab && showAllTabsMenu ? 2 : 0) +
-    (onNewTab || showAllTabsMenu ? (isIconDensity ? 2 : 4) : 0);
+  const actionButtonsWidth = onNewTab ? btnSize + (isIconDensity ? 2 : 4) : 0;
   const perDividerSpace = tabDensity === 'normal' ? 3 : 1;
   const gapsAndTrackPadding = 20 + Math.max(0, visibleSlotCount - 1) * perDividerSpace;
   const idealTrackWidth = sumIdealWidths + gapsAndTrackPadding;
@@ -410,6 +396,7 @@ export function WorkspaceTabBar({
     >
       {/* Chrome / Obsidian 风格标签轨道：按外层可用宽度实时弹性伸缩，触及 26px 图标下限后无缝转入横向滚动；外翻凹角通过 -mb-px 延伸无缝衔接画布 */}
       <div
+        data-tauri-drag-region
         style={trackWidth != null ? { width: `${trackWidth}px` } : undefined}
         className="relative flex h-full min-w-0 shrink-0 items-end"
       >
@@ -939,101 +926,24 @@ export function WorkspaceTabBar({
         </div>
       </div>
 
-      {/* 固定在标签轨道右侧的操作区：新建标签 + 查看全部标签下拉，始终不越界不覆盖窗口按钮 */}
-      {(onNewTab || showAllTabsMenu) && (
-        <div className={cn('flex h-full shrink-0 items-end gap-0.5', isIconDensity ? 'pl-0.5' : 'pl-1')}>
-          {onNewTab && (
-            <button
-              type="button"
-              title="新建标签页 (Ctrl+N)"
-              aria-label="新建标签页"
-              onClick={onNewTab}
-              className={cn(
-                'mb-[6px] flex h-7 shrink-0 items-center justify-center rounded-md text-[var(--fg-secondary)] outline-none transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] focus-visible:ring-1 focus-visible:ring-[var(--accent)] cursor-pointer',
-                isIconDensity ? 'w-6' : 'w-7'
-              )}
-            >
-              <Plus className="h-4 w-4" strokeWidth={1.75} />
-            </button>
-          )}
-
-          {showAllTabsMenu && (
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <button
-                  type="button"
-                  title={`查看全部标签页 (${tabs.length})`}
-                  aria-label="查看全部标签页"
-                  className={cn(
-                    'mb-[6px] flex h-7 shrink-0 items-center justify-center rounded-md text-[var(--fg-secondary)] outline-none transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] focus-visible:ring-1 focus-visible:ring-[var(--accent)] cursor-pointer',
-                    isIconDensity ? 'w-6' : 'w-7'
-                  )}
-                >
-                  <ChevronDown className="h-3.5 w-3.5" />
-                </button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent
-                align="end"
-                onCloseAutoFocus={(e) => e.preventDefault()}
-                className="sedge-scroll max-h-80 w-64 overflow-y-auto"
-              >
-                {tabs.map((tab) => {
-                  const isActive = tab.relativePath === activePath;
-                  const displayTitle = tab.isFolder
-                    ? tab.title
-                    : formatAutoUntitledDisplayName(tab.title, tab.relativePath);
-                  return (
-                    <DropdownMenuItem
-                      key={tab.relativePath}
-                      onSelect={() => onSelectTab(tab.relativePath)}
-                      className="group/item flex items-center gap-2"
-                    >
-                      {tab.isFolder ? (
-                        <Folder
-                          className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]"
-                          strokeWidth={1.75}
-                        />
-                      ) : documentIcons?.[tab.relativePath] ? (
-                        <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center text-[13px] leading-none">
-                          {documentIcons[tab.relativePath]}
-                        </span>
-                      ) : tab.contentKind ? (
-                        <ContentKindIcon
-                          kind={tab.contentKind}
-                          className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]"
-                        />
-                      ) : null}
-                      <span
-                        className={cn(
-                          'min-w-0 flex-1 truncate',
-                          isActive && 'font-medium text-[var(--fg-primary)]'
-                        )}
-                      >
-                        {displayTitle}
-                      </span>
-                      {tab.isDirty && (
-                        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--accent)]" />
-                      )}
-                      {isActive && <Check className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />}
-                      {!tab.isPinned && (
-                        <button
-                          type="button"
-                          aria-label="关闭标签"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onCloseTab(tab.relativePath);
-                          }}
-                          className="rounded p-0.5 text-[var(--fg-muted)] opacity-0 transition-opacity hover:bg-[var(--bg-active)] hover:text-[var(--fg-primary)] group-hover/item:opacity-100 cursor-pointer"
-                        >
-                          <X className="h-3 w-3" />
-                        </button>
-                      )}
-                    </DropdownMenuItem>
-                  );
-                })}
-              </DropdownMenuContent>
-            </DropdownMenu>
-          )}
+      {/* 固定在标签轨道右侧的操作区：新建标签按钮，始终不越界不覆盖窗口按钮 */}
+      {onNewTab && (
+        <div
+          data-tauri-drag-region
+          className={cn('flex h-full shrink-0 items-end gap-0.5', isIconDensity ? 'pl-0.5' : 'pl-1')}
+        >
+          <button
+            type="button"
+            title="新建标签页 (Ctrl+N)"
+            aria-label="新建标签页"
+            onClick={onNewTab}
+            className={cn(
+              'mb-[6px] flex h-7 shrink-0 items-center justify-center rounded-md text-[var(--fg-secondary)] outline-none transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] focus-visible:ring-1 focus-visible:ring-[var(--accent)] cursor-pointer',
+              isIconDensity ? 'w-6' : 'w-7'
+            )}
+          >
+            <Plus className="h-4 w-4" strokeWidth={1.75} />
+          </button>
         </div>
       )}
 

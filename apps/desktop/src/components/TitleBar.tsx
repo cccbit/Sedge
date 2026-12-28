@@ -142,7 +142,7 @@ export function TitleBar({
       {showSaveStatus && <SaveStatusIndicator />}
 
       {/* 右侧搜索（仅在侧栏收起时显示）与窗口控件 */}
-      <div className="flex shrink-0 items-center gap-1">
+      <div data-tauri-drag-region className="flex shrink-0 items-center gap-1">
         {showSearch && (
           <IconButton
             label="快速搜索与跳转"
@@ -154,10 +154,10 @@ export function TitleBar({
         )}
 
         {/* 页面更多设置（...）插槽：保留兼容 */}
-        <div id="sedge-page-menu-slot" className="flex items-center" />
+        <div id="sedge-page-menu-slot" data-tauri-drag-region className="flex items-center" />
 
         {isTauri && !isMacOS && (
-          <div className="ml-1 flex h-10 items-center">
+          <div data-tauri-drag-region className="ml-1 flex h-10 items-center">
             <button
               type="button"
               aria-label="最小化"

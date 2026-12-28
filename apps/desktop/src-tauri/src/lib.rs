@@ -955,6 +955,36 @@ async fn write_exported_text_file(
 }
 
 #[tauri::command]
+async fn write_exported_binary_file(
+    exported_state: State<'_, ExportedFilesState>,
+    target_path: String,
+    bytes_base64: String,
+) -> Result<String, String> {
+    use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};
+    let clean_b64 = bytes_base64
+        .split_once(',')
+        .map(|(_, rest)| rest)
+        .unwrap_or(&bytes_base64)
+        .trim()
+        .to_string();
+    let bytes = BASE64_STANDARD
+        .decode(clean_b64.as_bytes())
+        .map_err(|e| format!("导出数据解码失败: {e}"))?;
+    let written = tauri::async_runtime::spawn_blocking(move || {
+        let path = PathBuf::from(&target_path);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| format!("创建目标目录失败: {e}"))?;
+        }
+        std::fs::write(&path, &bytes).map_err(|e| format!("写入文件失败: {e}"))?;
+        Ok::<String, String>(target_path)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    exported_state.register(Path::new(&written));
+    Ok(written)
+}
+
+#[tauri::command]
 async fn export_markdown_with_assets(
     exported_state: State<'_, ExportedFilesState>,
     root_path: String,
@@ -1650,6 +1680,7 @@ pub fn run() {
             delete_snapshot,
             export_vault_zip,
             write_exported_text_file,
+            write_exported_binary_file,
             export_markdown_with_assets,
             export_current_page_to_pdf,
             save_doc_version,

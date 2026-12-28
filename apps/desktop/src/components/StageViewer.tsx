@@ -22,12 +22,15 @@ import {
   Focus,
   FolderOpen,
   GitCompare,
+  Grid3x3,
   HelpCircle,
   History,
+  Image as ImageIcon,
   IndentIncrease,
   Info,
   Lock,
   LockOpen,
+  Map as MapIcon,
   Maximize2,
   MoreHorizontal,
   PanelLeftClose,
@@ -76,6 +79,7 @@ import {
   type DocOutlinePositionId,
 } from './SettingsPage';
 import {
+  exportCanvasBinaryWithDialog,
   exportCanvasSvgWithDialog,
   exportCsvWithDialog,
   exportCurrentPageToPdf,
@@ -128,16 +132,19 @@ async function saveMindmapExportWithCard(payload: {
 
 async function saveCanvasExportWithCard(payload: {
   readonly fileName: string;
-  readonly ext: 'svg';
+  readonly ext: 'svg' | 'png' | 'pdf';
   readonly content: string;
 }): Promise<void> {
   const exportToast = createExportToast(payload.fileName);
   try {
-    const savedPath = await exportCanvasSvgWithDialog(
-      payload.fileName,
-      payload.content,
-      () => exportToast.start()
-    );
+    const savedPath =
+      payload.ext === 'svg'
+        ? await exportCanvasSvgWithDialog(payload.fileName, payload.content, () =>
+            exportToast.start()
+          )
+        : await exportCanvasBinaryWithDialog(payload.fileName, payload.ext, payload.content, () =>
+            exportToast.start()
+          );
     if (!savedPath) {
       exportToast.cancel();
       return;
@@ -739,7 +746,7 @@ export function StageViewer({
     () => document.documentElement.dataset.focusParagraphMode === 'true'
   );
   const [pageMenuOpen, setPageMenuOpen] = useState(false);
-  const [pageMenuView, setPageMenuView] = useState<'main' | 'page-settings' | 'view' | 'export' | 'split'>('main');
+  const [pageMenuView, setPageMenuView] = useState<'main' | 'page-settings' | 'view' | 'export' | 'split' | 'canvas-grid'>('main');
   const [markdownExportDialogOpen, setMarkdownExportDialogOpen] = useState(false);
   const [markdownExportScope, setMarkdownExportScope] = useState<MarkdownExportScope>('text-only');
   const [exporting, setExporting] = useState(false);
@@ -765,6 +772,37 @@ export function StageViewer({
     canUndo: false,
     canRedo: false,
     readOnly: false,
+  });
+  const [canvasActionRequest, setCanvasActionRequest] = useState<{
+    type:
+      | 'undo'
+      | 'redo'
+      | 'open-export-image'
+      | 'open-export-pdf'
+      | 'copy-image-clipboard'
+      | 'export-png'
+      | 'export-selection-png'
+      | 'export-svg'
+      | 'toggle-minimap'
+      | 'grid-dots'
+      | 'grid-lines'
+      | 'grid-none';
+    token: number;
+  } | null>(null);
+  const [canvasToolbarState, setCanvasToolbarState] = useState<{
+    canUndo: boolean;
+    canRedo: boolean;
+    hasSelection: boolean;
+    readOnly: boolean;
+    minimapOpen: boolean;
+    gridMode: 'dots' | 'lines' | 'none';
+  }>({
+    canUndo: false,
+    canRedo: false,
+    hasSelection: false,
+    readOnly: false,
+    minimapOpen: false,
+    gridMode: 'dots',
   });
   const [convertDialogState, setConvertDialogState] = useState<{
     open: boolean;
@@ -1850,6 +1888,216 @@ export function StageViewer({
                   </>
                 )}
 
+                {contentKind === 'canvas' && (
+                  <>
+                    <button
+                      type="button"
+                      onMouseEnter={() => setPageMenuView('main')}
+                      onClick={() => {
+                        handleToggleLockPage();
+                        closePageMenu();
+                      }}
+                      className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                    >
+                      <span className="flex items-center gap-2">
+                        {isPageLocked ? (
+                          <LockOpen className="h-3.5 w-3.5 text-amber-500" />
+                        ) : (
+                          <Lock className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                        )}
+                        <span>{isPageLocked ? '解锁页面' : '锁定页面'}</span>
+                      </span>
+                      <span
+                        className={`rounded-full px-1.5 py-0.5 text-[10px] font-medium ${
+                          isPageLocked
+                            ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
+                            : 'bg-[var(--bg-muted)] text-[var(--fg-muted)]'
+                        }`}
+                      >
+                        {isPageLocked ? '已锁' : '关'}
+                      </span>
+                    </button>
+
+                    <div className="my-1 h-px bg-[var(--border-subtle)]" />
+
+                    {/* 小地图开关（对标文档视图开关样式） */}
+                    <button
+                      type="button"
+                      onMouseEnter={() => setPageMenuView('main')}
+                      onClick={() =>
+                        setCanvasActionRequest((prev) => ({
+                          type: 'toggle-minimap',
+                          token: (prev?.token ?? 0) + 1,
+                        }))
+                      }
+                      className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                    >
+                      <span className="flex items-center gap-2">
+                        <MapIcon className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                        <span>小地图</span>
+                      </span>
+                      <span
+                        aria-hidden="true"
+                        className={`relative inline-flex h-[18px] w-[32px] shrink-0 items-center rounded-full transition-colors ${
+                          canvasToolbarState.minimapOpen
+                            ? 'bg-[var(--accent)]'
+                            : 'bg-[var(--border-strong,var(--bg-muted))]'
+                        }`}
+                      >
+                        <span
+                          className={`inline-block h-[14px] w-[14px] transform rounded-full bg-white shadow-xs transition-transform ${
+                            canvasToolbarState.minimapOpen ? 'translate-x-[16px]' : 'translate-x-[2px]'
+                          }`}
+                        />
+                      </span>
+                    </button>
+
+                    {/* 背景网格设置（独立侧出二级面板） */}
+                    <div
+                      className="relative"
+                      onMouseEnter={() => setPageMenuView('canvas-grid')}
+                    >
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPageMenuView((v) => (v === 'canvas-grid' ? 'main' : 'canvas-grid'))
+                        }
+                        className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left transition-colors cursor-pointer ${
+                          pageMenuView === 'canvas-grid'
+                            ? 'bg-[var(--bg-hover)]'
+                            : 'hover:bg-[var(--bg-hover)]'
+                        }`}
+                      >
+                        <span className="flex items-center gap-2">
+                          <Grid3x3 className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                          <span>背景网格</span>
+                        </span>
+                        <span className="flex items-center gap-1 text-xs text-[var(--fg-muted)]">
+                          <span>
+                            {canvasToolbarState.gridMode === 'dots'
+                              ? '点阵'
+                              : canvasToolbarState.gridMode === 'lines'
+                                ? '网格'
+                                : '无'}
+                          </span>
+                          <ChevronRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                        </span>
+                      </button>
+
+                      {pageMenuView === 'canvas-grid' && (
+                        <div className="absolute right-full top-0 z-50 pr-1.5">
+                          <div className="w-[148px] space-y-0.5 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 shadow-xl">
+                            {(
+                              [
+                                { id: 'dots', action: 'grid-dots', label: '点阵' },
+                                { id: 'lines', action: 'grid-lines', label: '网格' },
+                                { id: 'none', action: 'grid-none', label: '无背景' },
+                              ] as const
+                            ).map((opt) => (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                onClick={() => {
+                                  setCanvasActionRequest((prev) => ({
+                                    type: opt.action,
+                                    token: (prev?.token ?? 0) + 1,
+                                  }));
+                                  closePageMenu();
+                                }}
+                                className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                              >
+                                <span>{opt.label}</span>
+                                {canvasToolbarState.gridMode === opt.id && (
+                                  <Check className="h-3.5 w-3.5 text-[var(--accent)]" />
+                                )}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    <div
+                      className="relative"
+                      onMouseEnter={() => setPageMenuView('export')}
+                    >
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPageMenuView((v) => (v === 'export' ? 'main' : 'export'))
+                      }
+                      className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left transition-colors cursor-pointer ${
+                        pageMenuView === 'export'
+                          ? 'bg-[var(--bg-hover)]'
+                          : 'hover:bg-[var(--bg-hover)]'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2">
+                        <Download className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                        <span>下载 / 导出</span>
+                      </span>
+                      <ChevronRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                    </button>
+
+                    {pageMenuView === 'export' && (
+                      <div className="absolute right-full top-0 z-50 pr-1.5">
+                        <div className="w-[216px] space-y-0.5 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 shadow-xl">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setCanvasActionRequest((prev) => ({
+                                type: 'open-export-image',
+                                token: (prev?.token ?? 0) + 1,
+                              }));
+                              closePageMenu();
+                            }}
+                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                          >
+                            <ImageIcon className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                            <span>导出 PNG / SVG…</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setCanvasActionRequest((prev) => ({
+                                type: 'open-export-pdf',
+                                token: (prev?.token ?? 0) + 1,
+                              }));
+                              closePageMenu();
+                            }}
+                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                          >
+                            <FileText className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                            <span>导出 PDF…</span>
+                          </button>
+
+                          <div className="my-1 h-px bg-[var(--border-subtle)]" />
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setCanvasActionRequest((prev) => ({
+                                type: 'copy-image-clipboard',
+                                token: (prev?.token ?? 0) + 1,
+                              }));
+                              closePageMenu();
+                            }}
+                            className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                          >
+                            <span className="flex items-center gap-2">
+                              <Copy className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                              <span>复制到剪贴板</span>
+                            </span>
+                            <span className="text-[11px] text-[var(--fg-muted)]">Ctrl+Shift+C</span>
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                  </>
+                )}
+
                 <div className="my-1 h-px bg-[var(--border-subtle)]" />
 
                 <button
@@ -2044,7 +2292,7 @@ export function StageViewer({
                 只读对照
               </span>
             )}
-            {isTextDocument && isPageLocked && (
+            {(isTextDocument || contentKind === 'canvas') && isPageLocked && (
               <button
                 type="button"
                 onClick={handleToggleLockPage}
@@ -2115,6 +2363,42 @@ export function StageViewer({
                   </>
                 )}
 
+                <span className="mx-1 h-4 w-px bg-[var(--border-subtle)]" aria-hidden="true" />
+              </>
+            )}
+
+            {contentKind === 'canvas' && !canvasToolbarState.readOnly && (
+              <>
+                <button
+                  type="button"
+                  title="撤销 (Ctrl+Z)"
+                  aria-label="撤销"
+                  disabled={!canvasToolbarState.canUndo}
+                  onClick={() =>
+                    setCanvasActionRequest((prev) => ({
+                      type: 'undo',
+                      token: (prev?.token ?? 0) + 1,
+                    }))
+                  }
+                  className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--sidebar-icon)] transition-colors hover:bg-[var(--bg-hover)] disabled:pointer-events-none disabled:opacity-35 cursor-pointer"
+                >
+                  <Undo2 className="h-4 w-4" strokeWidth={1.75} />
+                </button>
+                <button
+                  type="button"
+                  title="重做 (Ctrl+Y)"
+                  aria-label="重做"
+                  disabled={!canvasToolbarState.canRedo}
+                  onClick={() =>
+                    setCanvasActionRequest((prev) => ({
+                      type: 'redo',
+                      token: (prev?.token ?? 0) + 1,
+                    }))
+                  }
+                  className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--sidebar-icon)] transition-colors hover:bg-[var(--bg-hover)] disabled:pointer-events-none disabled:opacity-35 cursor-pointer"
+                >
+                  <Redo2 className="h-4 w-4" strokeWidth={1.75} />
+                </button>
                 <span className="mx-1 h-4 w-px bg-[var(--border-subtle)]" aria-hidden="true" />
               </>
             )}
@@ -2465,6 +2749,10 @@ export function StageViewer({
               resolveAssetUrl={resolveAssetUrl}
               onOpenAssetPicker={onOpenAssetPicker}
               toolbarPosition={canvasToolbarPosition}
+              locked={isPageLocked}
+              hideTopRightToolbar
+              toolbarActionRequest={canvasActionRequest}
+              onToolbarStateChange={setCanvasToolbarState}
               onSaveExport={isTauriRuntime() ? saveCanvasExportWithCard : undefined}
               onCreateDocument={async ({ title, content: noteContent }) => {
                 const created = await createDocument(

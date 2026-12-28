@@ -53,6 +53,8 @@ export interface CanvasTextElement extends CanvasElementBase {
   fontWeight: 'normal' | 'medium' | 'semibold' | 'bold';
   color: string;
   align: 'left' | 'center' | 'right';
+  /** 是否由用户手动设定了固定宽度（false/未设置时随内容自动伸缩宽度，无多余空白） */
+  fixedWidth?: boolean;
 }
 
 export interface CanvasStickyElement extends CanvasElementBase {
@@ -103,6 +105,10 @@ export interface CanvasSectionElement extends CanvasElementBase {
   title: string;
   fill: string;
   stroke: string;
+  /** 边框粗细（0 表示无边框，默认 1.25） */
+  strokeWidth?: number;
+  /** 虚线/点线样式，未设置表示实线 */
+  dash?: number[];
 }
 
 export interface CanvasDocRefElement extends CanvasElementBase {

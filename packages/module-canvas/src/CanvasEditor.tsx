@@ -21,19 +21,17 @@ import {
   Circle as CircleIcon,
   ClipboardPaste,
   Copy,
+  CornerDownRight,
   Database,
   Diamond,
   Download,
   Eraser,
   FileText,
   Frame,
-  Grid3x3,
   Hand,
   Highlighter,
   Image as ImageIcon,
   Lock,
-  Map as MapIcon,
-  Maximize2,
   MousePointer2,
   Pencil,
   Pill,
@@ -42,6 +40,7 @@ import {
   RectangleHorizontal,
   Redo2,
   Scissors,
+  Spline,
   Square,
   StickyNote,
   Triangle,
@@ -56,7 +55,22 @@ import {
   pickBestAnchorSide,
   resolveConnectorGeometry,
 } from './connector';
-import { exportCanvasToSvg } from './export';
+import {
+  CanvasExportDialog,
+  type CanvasExportModalKind,
+  type CanvasImageExportPrefs,
+  type CanvasPdfExportPrefs,
+} from './CanvasExportDialog';
+import {
+  base64ToBlob,
+  computeCanvasExportBounds,
+  dataUrlToBase64,
+  embedCanvasDataInPngBase64,
+  encodeJpegToSinglePagePdfBase64,
+  exportCanvasToSvg,
+  type CanvasExportBackground,
+  type CanvasExportScope,
+} from './export';
 import { computeSmartGuides, type AlignmentGuideLine } from './guides';
 import { CanvasHistoryStack, buildPatchesFromDiff } from './history';
 import {
@@ -72,7 +86,6 @@ import {
 import {
   HIGHLIGHTER_COLOR_PRESETS,
   PEN_COLOR_PRESETS,
-  PEN_WIDTH_PRESETS,
   SECTION_PRESETS,
   SHAPE_PRESETS,
   STICKY_PRESETS,
@@ -88,7 +101,9 @@ import {
   findElementsInsideSection,
   getMinZIndex,
   getNextZIndex,
+  isAdaptiveDefaultColor,
   parseCanvasDocument,
+  resolveAdaptiveCanvasColor,
   serializeCanvasDocument,
 } from './model';
 import {
@@ -99,6 +114,7 @@ import {
 import { CanvasSpatialIndex, getElementBounds } from './spatial-index';
 import { CanvasMinimap } from './CanvasMinimap';
 import {
+  CanvasBrushDock,
   CanvasContextMenu,
   CanvasSelectionBar,
   type CanvasContextMenuState,
@@ -113,12 +129,235 @@ import type {
   CanvasPoint,
   CanvasShapeVariant,
   CanvasToolMode,
+  ConnectorRouting,
 } from './types';
+
+type BrushToolId = 'pen' | 'highlighter' | 'eraser';
+
+interface PersistedCanvasToolDefaults {
+  shapeVariant: CanvasShapeVariant;
+  connectorRouting: ConnectorRouting;
+  brushTool: BrushToolId;
+  penColor: string;
+  highlighterColor: string;
+  penWidth: number;
+}
+
+const CANVAS_TOOL_DEFAULTS_STORAGE_KEY = 'sedge:canvas:tool-defaults:v1';
+
+const VALID_SHAPE_VARIANTS = new Set<CanvasShapeVariant>([
+  'rect',
+  'rounded-rect',
+  'ellipse',
+  'diamond',
+  'parallelogram',
+  'triangle',
+  'pill',
+  'cylinder',
+]);
+
+const VALID_CONNECTOR_ROUTINGS = new Set<ConnectorRouting>(['orthogonal', 'curve', 'straight']);
+const VALID_BRUSH_TOOLS = new Set<BrushToolId>(['pen', 'highlighter', 'eraser']);
+
+function loadCanvasToolDefaults(): PersistedCanvasToolDefaults {
+  const fallback: PersistedCanvasToolDefaults = {
+    shapeVariant: 'rounded-rect',
+    connectorRouting: 'orthogonal',
+    brushTool: 'pen',
+    penColor: PEN_COLOR_PRESETS[0]!.stroke,
+    highlighterColor: HIGHLIGHTER_COLOR_PRESETS[0]!.stroke,
+    penWidth: 3,
+  };
+  if (typeof window === 'undefined') return fallback;
+  try {
+    const raw = window.localStorage.getItem(CANVAS_TOOL_DEFAULTS_STORAGE_KEY);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw) as Partial<PersistedCanvasToolDefaults>;
+    return {
+      shapeVariant:
+        parsed.shapeVariant && VALID_SHAPE_VARIANTS.has(parsed.shapeVariant)
+          ? parsed.shapeVariant
+          : fallback.shapeVariant,
+      connectorRouting:
+        parsed.connectorRouting && VALID_CONNECTOR_ROUTINGS.has(parsed.connectorRouting)
+          ? parsed.connectorRouting
+          : fallback.connectorRouting,
+      brushTool:
+        parsed.brushTool && VALID_BRUSH_TOOLS.has(parsed.brushTool)
+          ? parsed.brushTool
+          : fallback.brushTool,
+      penColor: typeof parsed.penColor === 'string' && parsed.penColor ? parsed.penColor : fallback.penColor,
+      highlighterColor:
+        typeof parsed.highlighterColor === 'string' && parsed.highlighterColor
+          ? parsed.highlighterColor
+          : fallback.highlighterColor,
+      penWidth:
+        typeof parsed.penWidth === 'number' && Number.isFinite(parsed.penWidth) && parsed.penWidth > 0
+          ? parsed.penWidth
+          : fallback.penWidth,
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+function normalizeAngleDeg(deg: number): number {
+  return ((deg % 360) + 360) % 360;
+}
+
+function getElementVisualCenter(el: {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  rotation?: number;
+}): { x: number; y: number } {
+  const rad = ((el.rotation ?? 0) * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const hw = el.width / 2;
+  const hh = el.height / 2;
+  return {
+    x: el.x + hw * cos - hh * sin,
+    y: el.y + hw * sin + hh * cos,
+  };
+}
+
+function getElementRotatedCorners(el: {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  rotation?: number;
+}): Array<{ x: number; y: number }> {
+  const rad = ((el.rotation ?? 0) * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const w = el.width;
+  const h = el.height;
+  return [
+    { x: el.x, y: el.y },
+    { x: el.x + w * cos, y: el.y + w * sin },
+    { x: el.x + w * cos - h * sin, y: el.y + w * sin + h * cos },
+    { x: el.x - h * sin, y: el.y + h * cos },
+  ];
+}
+
+function positionFromCenterAndRotation(
+  cx: number,
+  cy: number,
+  width: number,
+  height: number,
+  rotationDeg: number
+): { x: number; y: number } {
+  const rad = (rotationDeg * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const hw = width / 2;
+  const hh = height / 2;
+  return {
+    x: cx - hw * cos + hh * sin,
+    y: cy - hw * sin - hh * cos,
+  };
+}
+
+function getRotateCursorCss(angleDeg: number): string {
+  const rot = Math.round(angleDeg);
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><g transform="rotate(${rot} 12 12)"><path d="M6.5 11.5 A6.5 6.5 0 0 1 13 5" fill="none" stroke="#ffffff" stroke-width="4" stroke-linecap="round"/><path d="M4.2 10.2 L6.5 13.8 L9.1 10.6 M12.2 2.7 L15.6 5.1 L12.4 7.7" fill="none" stroke="#ffffff" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M6.5 11.5 A6.5 6.5 0 0 1 13 5" fill="none" stroke="#1e293b" stroke-width="2" stroke-linecap="round"/><path d="M4.2 10.2 L6.5 13.8 L9.1 10.6 M12.2 2.7 L15.6 5.1 L12.4 7.7" fill="none" stroke="#1e293b" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></g></svg>`;
+  return `url("data:image/svg+xml,${encodeURIComponent(svg)}") 12 12, grab`;
+}
 
 export interface CanvasDocSuggestion {
   readonly relativePath: string;
   readonly title: string;
   readonly contentKind?: string;
+}
+
+export interface CanvasToolbarState {
+  readonly canUndo: boolean;
+  readonly canRedo: boolean;
+  readonly hasSelection: boolean;
+  readonly readOnly: boolean;
+  readonly minimapOpen: boolean;
+  readonly gridMode: CanvasGridMode;
+}
+
+const CANVAS_IMAGE_EXPORT_PREFS_KEY = 'sedge:canvas:export-image-prefs:v1';
+const CANVAS_PDF_EXPORT_PREFS_KEY = 'sedge:canvas:export-pdf-prefs:v1';
+
+function loadCanvasImageExportPrefs(): CanvasImageExportPrefs {
+  const fallback: CanvasImageExportPrefs = {
+    format: 'png',
+    scope: 'all',
+    background: 'white',
+    includeGrid: false,
+    embedSceneData: false,
+    scale: 2,
+    padding: 32,
+  };
+  try {
+    const raw = localStorage.getItem(CANVAS_IMAGE_EXPORT_PREFS_KEY);
+    if (!raw) return fallback;
+    const p = JSON.parse(raw) as Partial<CanvasImageExportPrefs>;
+    const rawBg = p.background as string | undefined;
+    return {
+      format: p.format === 'svg' ? 'svg' : 'png',
+      scope: p.scope === 'selection' || p.scope === 'viewport' ? p.scope : 'all',
+      background:
+        rawBg === 'transparent' ? 'transparent' : rawBg === 'dark' || rawBg === 'theme' ? 'dark' : 'white',
+      includeGrid: Boolean(p.includeGrid),
+      embedSceneData: Boolean(p.embedSceneData),
+      scale: p.scale === 1 || p.scale === 3 || p.scale === 4 ? p.scale : 2,
+      padding: p.padding === 0 || p.padding === 16 || p.padding === 64 ? p.padding : 32,
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+function loadCanvasPdfExportPrefs(): CanvasPdfExportPrefs {
+  const fallback: CanvasPdfExportPrefs = {
+    scope: 'all',
+    pageSize: 'fit',
+    background: 'white',
+    includeGrid: false,
+    scale: 2,
+    padding: 32,
+  };
+  try {
+    const raw = localStorage.getItem(CANVAS_PDF_EXPORT_PREFS_KEY);
+    if (!raw) return fallback;
+    const p = JSON.parse(raw) as Partial<CanvasPdfExportPrefs>;
+    const rawBg = p.background as string | undefined;
+    return {
+      scope: p.scope === 'selection' || p.scope === 'viewport' ? p.scope : 'all',
+      pageSize:
+        p.pageSize === 'a4-landscape' || p.pageSize === 'a4-portrait' ? p.pageSize : 'fit',
+      background: rawBg === 'dark' || rawBg === 'theme' ? 'dark' : 'white',
+      includeGrid: Boolean(p.includeGrid),
+      scale: p.scale === 1 || p.scale === 3 ? p.scale : 2,
+      padding: p.padding === 0 || p.padding === 16 || p.padding === 64 ? p.padding : 32,
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+export interface CanvasActionRequest {
+  readonly type:
+    | 'undo'
+    | 'redo'
+    | 'open-export-image'
+    | 'open-export-pdf'
+    | 'copy-image-clipboard'
+    | 'export-png'
+    | 'export-selection-png'
+    | 'export-svg'
+    | 'toggle-minimap'
+    | 'grid-dots'
+    | 'grid-lines'
+    | 'grid-none';
+  readonly token: number;
 }
 
 export interface CanvasEditorProps {
@@ -144,11 +383,19 @@ export interface CanvasEditorProps {
   }) => Promise<{ relativePath: string; title: string; contentKind?: string } | null>;
   readonly onSaveExport?: (payload: {
     readonly fileName: string;
-    readonly ext: 'svg';
+    readonly ext: 'svg' | 'png' | 'pdf';
     readonly content: string;
   }) => Promise<void> | void;
   /** 主工具坞停靠位置：bottom（底部横向）或 left（左侧纵向） */
   readonly toolbarPosition?: 'bottom' | 'left';
+  /** 宿主页面锁定状态（只读模式，允许平移缩放与导出，禁止编辑） */
+  readonly locked?: boolean;
+  /** 由宿主顶部状态栏接管撤销/重做与导出入口时隐藏画板内右上角浮条 */
+  readonly hideTopRightToolbar?: boolean;
+  /** 来自宿主顶部状态栏的撤销/重做/导出动作指令 */
+  readonly toolbarActionRequest?: CanvasActionRequest | null;
+  /** 向宿主顶部状态栏同步撤销/重做/选中/只读状态 */
+  readonly onToolbarStateChange?: (state: CanvasToolbarState) => void;
 }
 
 interface TextEditOverlayState {
@@ -237,6 +484,9 @@ interface QuickConnectMenuState {
   screenY: number;
 }
 
+const DEFAULT_CANVAS_FONT_FAMILY =
+  'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei UI", "PingFang SC", sans-serif';
+
 const DEFAULT_PLACEHOLDER_TEXTS = new Set([
   '',
   '双击编辑文本',
@@ -267,6 +517,10 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
   onCreateDocument,
   onSaveExport,
   toolbarPosition = 'bottom',
+  locked = false,
+  hideTopRightToolbar = false,
+  toolbarActionRequest,
+  onToolbarStateChange,
 }) => {
   const isDark = colorScheme === 'dark';
   const selectionColor = useMemo(() => {
@@ -277,8 +531,26 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     return val || '#2563EB';
   }, [colorScheme]);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const mainDockRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<Konva.Stage | null>(null);
+  const sceneLayerRef = useRef<Konva.Layer | null>(null);
+  const quickCopyTimerRef = useRef<number | null>(null);
   const clipboardRef = useRef<CanvasClipboardPayload>({ nodes: [], connectors: [] });
+
+  const [exportModalKind, setExportModalKind] = useState<CanvasExportModalKind | null>(null);
+  const [imageExportPrefs, setImageExportPrefs] = useState<CanvasImageExportPrefs>(() =>
+    loadCanvasImageExportPrefs()
+  );
+  const [pdfExportPrefs, setPdfExportPrefs] = useState<CanvasPdfExportPrefs>(() =>
+    loadCanvasPdfExportPrefs()
+  );
+  const [exportPreviewUrl, setExportPreviewUrl] = useState<string | null>(null);
+  const [exportPreviewMeta, setExportPreviewMeta] = useState<string>('');
+  const [exportPreviewLoading, setExportPreviewLoading] = useState<boolean>(false);
+  const [exportOversized, setExportOversized] = useState<boolean>(false);
+  const [exportBusy, setExportBusy] = useState<boolean>(false);
+  const [exportCopied, setExportCopied] = useState<boolean>(false);
+  const [quickCopyNotice, setQuickCopyNotice] = useState<string | null>(null);
   const transformerRef = useRef<Konva.Transformer | null>(null);
   const historyRef = useRef<CanvasHistoryStack>(new CanvasHistoryStack(150));
   const lastEmittedRef = useRef<string>('');
@@ -286,29 +558,59 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
 
   const initialParsed = useMemo(() => parseCanvasDocument(rawContent), []);
   const [stageSize, setStageSize] = useState({ width: 960, height: 640 });
+  const [mainDockWidth, setMainDockWidth] = useState(496);
   const [doc, setDoc] = useState<CanvasDocumentV1>(() => initialParsed.document);
   const docRef = useRef<CanvasDocumentV1>(doc);
   docRef.current = doc;
-  const [readOnlyReason, setReadOnlyReason] = useState<string | undefined>(
+  const [parseReadOnlyReason, setParseReadOnlyReason] = useState<string | undefined>(
     () => initialParsed.readOnlyReason
   );
+  const readOnlyReason = locked ? '当前白板已锁定（只读模式）' : parseReadOnlyReason;
   const [tool, setTool] = useState<CanvasToolMode>('select');
   const [toolLocked, setToolLocked] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [hoveredElementId, setHoveredElementId] = useState<string | null>(null);
   const [draggingIds, setDraggingIds] = useState<Set<string>>(() => new Set());
+  const [rotateIndicator, setRotateIndicator] = useState<{ x: number; y: number; angle: number } | null>(null);
+  const rotateDragRef = useRef<{
+    center: { x: number; y: number };
+    startPointerAngleDeg: number;
+    elementsBefore: Record<string, CanvasElement>;
+    items: Array<{
+      id: string;
+      width: number;
+      height: number;
+      cx: number;
+      cy: number;
+      rotation: number;
+    }>;
+  } | null>(null);
   const [guides, setGuides] = useState<AlignmentGuideLine[]>([]);
   const [marquee, setMarquee] = useState<MarqueeBox | null>(null);
   const [draftConnector, setDraftConnector] = useState<DraftConnectorState | null>(null);
   const [rebindConnector, setRebindConnector] = useState<RebindConnectorState | null>(null);
   const [draftCreate, setDraftCreate] = useState<DraftCreateState | null>(null);
+  const initialToolDefaultsRef = useRef<PersistedCanvasToolDefaults | null>(null);
+  if (!initialToolDefaultsRef.current) {
+    initialToolDefaultsRef.current = loadCanvasToolDefaults();
+  }
+  const initialToolDefaults = initialToolDefaultsRef.current;
+
   const [draftStroke, setDraftStroke] = useState<DraftStrokeState | null>(null);
-  const [penColor, setPenColor] = useState<string>(PEN_COLOR_PRESETS[0]!.stroke);
-  const [highlighterColor, setHighlighterColor] = useState<string>(HIGHLIGHTER_COLOR_PRESETS[0]!.stroke);
-  const [penWidth, setPenWidth] = useState<number>(3);
+  const [penColor, setPenColor] = useState<string>(initialToolDefaults.penColor);
+  const [highlighterColor, setHighlighterColor] = useState<string>(initialToolDefaults.highlighterColor);
+  const [penWidth, setPenWidth] = useState<number>(initialToolDefaults.penWidth);
   const [eraserCursor, setEraserCursor] = useState<CanvasPoint | null>(null);
-  const [activeShapeVariant, setActiveShapeVariant] = useState<CanvasShapeVariant>('rounded-rect');
+  const [activeShapeVariant, setActiveShapeVariant] = useState<CanvasShapeVariant>(
+    initialToolDefaults.shapeVariant
+  );
+  const [activeConnectorRouting, setActiveConnectorRouting] = useState<ConnectorRouting>(
+    initialToolDefaults.connectorRouting
+  );
+  const [lastBrushTool, setLastBrushTool] = useState<BrushToolId>(initialToolDefaults.brushTool);
   const [shapeMenuOpen, setShapeMenuOpen] = useState(false);
+  const [connectorMenuOpen, setConnectorMenuOpen] = useState(false);
+  const [sectionMenuOpen, setSectionMenuOpen] = useState(false);
   const [brushMenuOpen, setBrushMenuOpen] = useState(false);
   const [quickConnectMenu, setQuickConnectMenu] = useState<QuickConnectMenuState | null>(null);
   const [minimapOpen, setMinimapOpen] = useState(false);
@@ -318,6 +620,73 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
   const [textContextMenu, setTextContextMenu] = useState<TextEditContextMenuState | null>(null);
   const [contextMenu, setContextMenu] = useState<CanvasContextMenuState | null>(null);
   const [docRefMenuOpen, setDocRefMenuOpen] = useState(false);
+  const dockHoverCloseTimerRef = useRef<number | null>(null);
+
+  // 持久化工具栏上一次使用的默认子工具与画笔样式
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      const payload: PersistedCanvasToolDefaults = {
+        shapeVariant: activeShapeVariant,
+        connectorRouting: activeConnectorRouting,
+        brushTool: lastBrushTool,
+        penColor,
+        highlighterColor,
+        penWidth,
+      };
+      window.localStorage.setItem(CANVAS_TOOL_DEFAULTS_STORAGE_KEY, JSON.stringify(payload));
+    } catch {
+      // 忽略隐私模式或配额限制
+    }
+  }, [activeShapeVariant, activeConnectorRouting, lastBrushTool, penColor, highlighterColor, penWidth]);
+
+  const cancelDockMenuClose = useCallback(() => {
+    if (dockHoverCloseTimerRef.current !== null) {
+      window.clearTimeout(dockHoverCloseTimerRef.current);
+      dockHoverCloseTimerRef.current = null;
+    }
+  }, []);
+
+  const openDockMenuByHover = useCallback(
+    (menu: 'shape' | 'connector' | 'section' | 'brush' | 'docRef') => {
+      cancelDockMenuClose();
+      setShapeMenuOpen(menu === 'shape');
+      setConnectorMenuOpen(menu === 'connector');
+      setSectionMenuOpen(menu === 'section');
+      setBrushMenuOpen(menu === 'brush');
+      setDocRefMenuOpen(menu === 'docRef');
+    },
+    [cancelDockMenuClose]
+  );
+
+  const scheduleDockMenuClose = useCallback(() => {
+    cancelDockMenuClose();
+    dockHoverCloseTimerRef.current = window.setTimeout(() => {
+      setShapeMenuOpen(false);
+      setConnectorMenuOpen(false);
+      setSectionMenuOpen(false);
+      setBrushMenuOpen(false);
+      setDocRefMenuOpen(false);
+      dockHoverCloseTimerRef.current = null;
+    }, 150);
+  }, [cancelDockMenuClose]);
+
+  useEffect(() => () => cancelDockMenuClose(), [cancelDockMenuClose]);
+
+  useEffect(() => {
+    if (toolbarPosition !== 'bottom' || readOnlyReason) return;
+    const node = mainDockRef.current;
+    if (!node) return;
+    const updateWidth = () => {
+      const w = Math.round(node.getBoundingClientRect().width);
+      if (w > 0) setMainDockWidth((prev) => (Math.abs(prev - w) > 1 ? w : prev));
+    };
+    updateWidth();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(updateWidth);
+    ro.observe(node);
+    return () => ro.disconnect();
+  }, [toolbarPosition, readOnlyReason]);
   const [spacePressed, setSpacePressed] = useState(false);
   const [shiftPressed, setShiftPressed] = useState(false);
   const [historyTick, setHistoryTick] = useState(0);
@@ -349,7 +718,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     const parsed = parseCanvasDocument(rawContent);
     docRef.current = parsed.document;
     setDoc(parsed.document);
-    setReadOnlyReason(parsed.readOnlyReason);
+    setParseReadOnlyReason(parsed.readOnlyReason);
     setSelectedIds([]);
     setTextEdit(null);
     setTextContextMenu(null);
@@ -358,21 +727,108 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     setHistoryTick((t) => t + 1);
   }, [relativePath, contentRevision, rawContent]);
 
-  // 监听容器尺寸变化
+  // 锁定白板时自动退出选中/编辑态并切到抓手便于浏览，解锁时恢复选择工具
+  useEffect(() => {
+    if (locked) {
+      setSelectedIds([]);
+      setTextEdit(null);
+      setTextContextMenu(null);
+      setContextMenu(null);
+      setDraftStroke(null);
+      setDraftCreate(null);
+      setDraftConnector(null);
+      setTool('pan');
+    } else {
+      setTool((prev) => (prev === 'pan' ? 'select' : prev));
+    }
+  }, [locked]);
+
+  // 同步 Sedge 全局 --font-ui 字体栈，并在设置页切换字体时实时响应更新
+  const readUiFontFamily = () => {
+    if (typeof window === 'undefined') return DEFAULT_CANVAS_FONT_FAMILY;
+    const computed = getComputedStyle(document.documentElement)
+      .getPropertyValue('--font-ui')
+      .trim();
+    return computed || DEFAULT_CANVAS_FONT_FAMILY;
+  };
+  const [canvasFontFamily, setCanvasFontFamily] = useState<string>(readUiFontFamily);
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const syncFont = () => {
+      const next = readUiFontFamily();
+      setCanvasFontFamily((prev) => (prev === next ? prev : next));
+    };
+    syncFont();
+    const mo = new MutationObserver(syncFont);
+    mo.observe(document.documentElement, { attributes: true, attributeFilter: ['style'] });
+    return () => mo.disconnect();
+  }, []);
+
+  // 实时跟踪屏幕 DPR 变化（如多屏拖放或调整系统缩放），首次挂载与变更时均按真实 DPR 同步各 Konva Layer
+  const [devicePixelRatio, setDevicePixelRatio] = useState<number>(() =>
+    typeof window !== 'undefined' && window.devicePixelRatio > 0 ? window.devicePixelRatio : 1
+  );
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const syncStagePixelRatio = (dpr: number) => {
+      const stage = stageRef.current;
+      if (!stage) return;
+      for (const layer of stage.getLayers()) {
+        if (layer.getCanvas().getPixelRatio() !== dpr) {
+          layer.getCanvas().setPixelRatio(dpr);
+          layer.batchDraw();
+        }
+      }
+    };
+    let mediaQuery: MediaQueryList | null = null;
+    const handleDprChange = () => {
+      const nextDpr = window.devicePixelRatio > 0 ? window.devicePixelRatio : 1;
+      setDevicePixelRatio(nextDpr);
+      syncStagePixelRatio(nextDpr);
+      bindMediaQuery();
+    };
+    const bindMediaQuery = () => {
+      mediaQuery?.removeEventListener('change', handleDprChange);
+      const curDpr = window.devicePixelRatio > 0 ? window.devicePixelRatio : 1;
+      mediaQuery = window.matchMedia(`(resolution: ${curDpr}dppx)`);
+      mediaQuery.addEventListener('change', handleDprChange);
+    };
+    syncStagePixelRatio(window.devicePixelRatio > 0 ? window.devicePixelRatio : 1);
+    bindMediaQuery();
+    return () => {
+      mediaQuery?.removeEventListener('change', handleDprChange);
+    };
+  }, []);
+
+  // 监听容器尺寸变化：按当前 DPR 对齐 CSS 宽高步进（如 1.5x 对齐偶数、1.25x/1.75x 对齐 4 的倍数），
+  // 确保 Konva 内部 canvas.width = width * dpr 严格为整数，消除非整数 DPR 截断引起的整屏二次插值
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
+    const getCssSizeStep = (dpr: number): number => {
+      for (let k = 1; k <= 8; k += 1) {
+        if (Math.abs(k * dpr - Math.round(k * dpr)) < 1e-4) {
+          return k;
+        }
+      }
+      return 1;
+    };
     const updateSize = () => {
       const rect = el.getBoundingClientRect();
       if (rect.width > 0 && rect.height > 0) {
-        setStageSize({ width: Math.floor(rect.width), height: Math.floor(rect.height) });
+        const step = getCssSizeStep(devicePixelRatio);
+        const width = Math.max(step, Math.floor(rect.width / step) * step);
+        const height = Math.max(step, Math.floor(rect.height / step) * step);
+        setStageSize((prev) =>
+          prev.width === width && prev.height === height ? prev : { width, height }
+        );
       }
     };
     updateSize();
     const ro = new ResizeObserver(updateSize);
     ro.observe(el);
     return () => ro.disconnect();
-  }, []);
+  }, [devicePixelRatio]);
 
   // 同步构建 rbush 空间索引；拖拽期间暂停全量重建，避免每帧卡顿（dragEnd 后自动更新）
   const spatialIndexRef = useRef<CanvasSpatialIndex | null>(null);
@@ -465,6 +921,31 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
       emitDocChange(next);
     },
     [emitDocChange, readOnlyReason]
+  );
+
+  const insertPresetSection = useCallback(
+    (width: number, height: number) => {
+      const vp = docRef.current.viewport;
+      const cx = (stageSize.width / 2 - vp.x) / Math.max(0.1, vp.zoom);
+      const cy = (stageSize.height / 2 - vp.y) / Math.max(0.1, vp.zoom);
+      const base = createSectionElement(
+        Math.round(cx - width / 2),
+        Math.round(cy - height / 2),
+        getMinZIndex(docRef.current.elements)
+      );
+      const created = { ...base, width, height };
+      commitElementsChange(
+        '新增分区',
+        (prev) => ({ ...prev, elements: { ...prev.elements, [created.id]: created } }),
+        [created.id]
+      );
+      setSelectedIds([created.id]);
+      setSectionMenuOpen(false);
+      if (!toolLocked) {
+        setTool('select');
+      }
+    },
+    [commitElementsChange, stageSize.height, stageSize.width, toolLocked]
   );
 
   // 监听左侧工作空间文件树拖拽释放到当前画板：在落点插入文档引用卡
@@ -675,79 +1156,569 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     [commitElementsChange, onUploadAsset, readOnlyReason, relativePath]
   );
 
-  const handleExportPng = useCallback(() => {
-    const stage = stageRef.current;
-    if (!stage) return;
-    const dataUrl = stage.toDataURL({ pixelRatio: 2 });
-    const a = document.createElement('a');
-    a.href = dataUrl;
-    a.download = `${docRef.current.title || 'canvas'}.png`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    setExportMenuOpen(false);
+  const showQuickCopyNotice = useCallback((msg: string) => {
+    setQuickCopyNotice(msg);
+    if (quickCopyTimerRef.current) {
+      window.clearTimeout(quickCopyTimerRef.current);
+    }
+    quickCopyTimerRef.current = window.setTimeout(() => {
+      setQuickCopyNotice(null);
+      quickCopyTimerRef.current = null;
+    }, 2200);
   }, []);
 
-  const handleExportSelectionPng = useCallback(() => {
-    const stage = stageRef.current;
-    if (!stage || selectedIds.length === 0) return;
-    const currentDoc = docRef.current;
-    let minX = Infinity;
-    let minY = Infinity;
-    let maxX = -Infinity;
-    let maxY = -Infinity;
-    for (const id of selectedIds) {
-      const el = currentDoc.elements[id];
-      if (!el) continue;
-      const b = getElementBounds(el, currentDoc.elements);
-      minX = Math.min(minX, b.minX);
-      minY = Math.min(minY, b.minY);
-      maxX = Math.max(maxX, b.maxX);
-      maxY = Math.max(maxY, b.maxY);
-    }
-    if (!Number.isFinite(minX)) return;
-    const pad = 16;
-    const { x: vx, y: vy, zoom } = currentDoc.viewport;
-    const sx = Math.max(0, Math.floor((minX - pad) * zoom + vx));
-    const sy = Math.max(0, Math.floor((minY - pad) * zoom + vy));
-    const ex = Math.min(stageSize.width, Math.ceil((maxX + pad) * zoom + vx));
-    const ey = Math.min(stageSize.height, Math.ceil((maxY + pad) * zoom + vy));
-    const width = Math.max(16, ex - sx);
-    const height = Math.max(16, ey - sy);
-    const dataUrl = stage.toDataURL({ x: sx, y: sy, width, height, pixelRatio: 2 });
-    const a = document.createElement('a');
-    a.href = dataUrl;
-    a.download = `${currentDoc.title || 'canvas'}-selection.png`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    setExportMenuOpen(false);
-  }, [selectedIds, stageSize.height, stageSize.width]);
+  const updateImageExportPrefs = useCallback((patch: Partial<CanvasImageExportPrefs>) => {
+    setImageExportPrefs((prev) => {
+      const next = { ...prev, ...patch };
+      try {
+        localStorage.setItem(CANVAS_IMAGE_EXPORT_PREFS_KEY, JSON.stringify(next));
+      } catch {
+        // ignore storage quota errors
+      }
+      return next;
+    });
+  }, []);
 
-  const handleExportSvg = useCallback(() => {
-    const currentDoc = docRef.current;
-    const svg = exportCanvasToSvg(
-      currentDoc,
-      selectedIds.length > 0 ? selectedIds : undefined,
-      isDark
-    );
-    const fileName = `${currentDoc.title || 'canvas'}.svg`;
-    if (onSaveExport) {
-      void onSaveExport({ fileName, ext: 'svg', content: svg });
-      setExportMenuOpen(false);
-      return;
+  const updatePdfExportPrefs = useCallback((patch: Partial<CanvasPdfExportPrefs>) => {
+    setPdfExportPrefs((prev) => {
+      const next = { ...prev, ...patch };
+      try {
+        localStorage.setItem(CANVAS_PDF_EXPORT_PREFS_KEY, JSON.stringify(next));
+      } catch {
+        // ignore storage quota errors
+      }
+      return next;
+    });
+  }, []);
+
+  /**
+   * 纯净无杂物的画布栅格化导出（不截取 InteractionLayer 选中框/锚点，支持超视口全内容渲染）。
+   */
+  const renderExportCompositeCanvas = useCallback(
+    (opts: {
+      scope: CanvasExportScope;
+      background: CanvasExportBackground;
+      includeGrid: boolean;
+      scale: number;
+      padding: number;
+      maxDim?: number;
+    }): { canvas: HTMLCanvasElement; widthPx: number; heightPx: number; oversized: boolean } | null => {
+      const layer = sceneLayerRef.current;
+      if (!layer) return null;
+      const currentDoc = docRef.current;
+      const bounds = computeCanvasExportBounds(
+        currentDoc,
+        opts.scope,
+        selectedIds,
+        opts.padding,
+        stageSize
+      );
+      const rawW = bounds.width * opts.scale;
+      const rawH = bounds.height * opts.scale;
+      const oversized = rawW > 8192 || rawH > 8192;
+      const maxAllowed = opts.maxDim ?? 8192;
+      const clampFactor = Math.min(1, maxAllowed / Math.max(1, rawW, rawH));
+      const effectiveScale = opts.scale * clampFactor;
+      const widthPx = Math.max(1, Math.round(bounds.width * effectiveScale));
+      const heightPx = Math.max(1, Math.round(bounds.height * effectiveScale));
+
+      const exportIsDark =
+        opts.background === 'dark' ? true : opts.background === 'white' ? false : isDark;
+
+      // 临时重置 SceneLayer 变换，并按导出背景明暗临时适配语义默认前景色
+      const savedX = layer.x();
+      const savedY = layer.y();
+      const savedScaleX = layer.scaleX();
+      const savedScaleY = layer.scaleY();
+      const restoredNodes: Array<() => void> = [];
+      let sceneCanvas: HTMLCanvasElement;
+      try {
+        if (exportIsDark !== isDark) {
+          const targetColor = exportIsDark ? '#F1F5F9' : '#1E293B';
+          for (const node of layer.find('.sedge-adaptive-stroke')) {
+            const shape = node as Konva.Shape;
+            const prevStroke = shape.stroke();
+            shape.stroke(targetColor);
+            restoredNodes.push(() => shape.stroke(prevStroke));
+          }
+          for (const node of layer.find('.sedge-adaptive-text')) {
+            const shape = node as Konva.Shape;
+            const prevFill = shape.fill();
+            shape.fill(targetColor);
+            restoredNodes.push(() => shape.fill(prevFill));
+          }
+        }
+        layer.x(0);
+        layer.y(0);
+        layer.scaleX(1);
+        layer.scaleY(1);
+        sceneCanvas = layer.toCanvas({
+          x: bounds.minX,
+          y: bounds.minY,
+          width: bounds.width,
+          height: bounds.height,
+          pixelRatio: effectiveScale,
+        });
+      } finally {
+        for (const restore of restoredNodes) restore();
+        layer.x(savedX);
+        layer.y(savedY);
+        layer.scaleX(savedScaleX);
+        layer.scaleY(savedScaleY);
+      }
+
+      const out = document.createElement('canvas');
+      out.width = widthPx;
+      out.height = heightPx;
+      const ctx = out.getContext('2d');
+      if (!ctx) return { canvas: sceneCanvas, widthPx, heightPx, oversized };
+
+      if (opts.background !== 'transparent') {
+        const bgColor = opts.background === 'dark' ? '#0F172A' : '#FFFFFF';
+        ctx.fillStyle = bgColor;
+        ctx.fillRect(0, 0, widthPx, heightPx);
+
+        if (opts.includeGrid && currentDoc.viewport.gridMode !== 'none') {
+          const gridSpacingWorld = 28;
+          const stepPx = gridSpacingWorld * effectiveScale;
+          if (stepPx >= 6) {
+            const startWorldX = Math.floor(bounds.minX / gridSpacingWorld) * gridSpacingWorld;
+            const startWorldY = Math.floor(bounds.minY / gridSpacingWorld) * gridSpacingWorld;
+            const useDarkGrid = opts.background === 'dark';
+            if (currentDoc.viewport.gridMode === 'dots') {
+              ctx.fillStyle = useDarkGrid
+                ? 'rgba(148, 163, 184, 0.22)'
+                : 'rgba(100, 116, 139, 0.24)';
+              const r = Math.max(0.8, Math.min(2.2, effectiveScale));
+              for (let wx = startWorldX; wx <= bounds.minX + bounds.width; wx += gridSpacingWorld) {
+                const px = (wx - bounds.minX) * effectiveScale;
+                for (let wy = startWorldY; wy <= bounds.minY + bounds.height; wy += gridSpacingWorld) {
+                  const py = (wy - bounds.minY) * effectiveScale;
+                  ctx.beginPath();
+                  ctx.arc(px, py, r, 0, Math.PI * 2);
+                  ctx.fill();
+                }
+              }
+            } else {
+              ctx.strokeStyle = useDarkGrid
+                ? 'rgba(148, 163, 184, 0.08)'
+                : 'rgba(100, 116, 139, 0.09)';
+              ctx.lineWidth = Math.max(1, effectiveScale * 0.75);
+              ctx.beginPath();
+              for (let wx = startWorldX; wx <= bounds.minX + bounds.width; wx += gridSpacingWorld) {
+                const px = (wx - bounds.minX) * effectiveScale;
+                ctx.moveTo(px, 0);
+                ctx.lineTo(px, heightPx);
+              }
+              for (let wy = startWorldY; wy <= bounds.minY + bounds.height; wy += gridSpacingWorld) {
+                const py = (wy - bounds.minY) * effectiveScale;
+                ctx.moveTo(0, py);
+                ctx.lineTo(widthPx, py);
+              }
+              ctx.stroke();
+            }
+          }
+        }
+      }
+
+      ctx.drawImage(sceneCanvas, 0, 0, widthPx, heightPx);
+      return { canvas: out, widthPx, heightPx, oversized };
+    },
+    [isDark, selectedIds, stageSize]
+  );
+
+  // 打开导出弹窗时自动同步默认范围（有选中默认选中区域，否则全部内容）
+  const openExportModal = useCallback(
+    (kind: CanvasExportModalKind) => {
+      const defaultScope: CanvasExportScope = selectedIds.length > 0 ? 'selection' : 'all';
+      if (kind === 'image') {
+        setImageExportPrefs((prev) => ({
+          ...prev,
+          scope: prev.scope === 'selection' && selectedIds.length === 0 ? 'all' : defaultScope,
+        }));
+      } else {
+        setPdfExportPrefs((prev) => ({
+          ...prev,
+          scope: prev.scope === 'selection' && selectedIds.length === 0 ? 'all' : defaultScope,
+        }));
+      }
+      setExportCopied(false);
+      setExportModalKind(kind);
+    },
+    [selectedIds.length]
+  );
+
+  // 弹窗打开或参数变更时实时生成缩略预览与输出尺寸提示
+  useEffect(() => {
+    if (!exportModalKind) return;
+    let cancelled = false;
+    setExportPreviewLoading(true);
+    const timer = window.setTimeout(() => {
+      if (cancelled) return;
+      try {
+        const currentDoc = docRef.current;
+        if (exportModalKind === 'image' && imageExportPrefs.format === 'svg') {
+          const svg = exportCanvasToSvg(currentDoc, {
+            scope: imageExportPrefs.scope,
+            selectedIds,
+            background: imageExportPrefs.background,
+            padding: imageExportPrefs.padding,
+            isDark,
+            viewportSize: stageSize,
+          });
+          const bounds = computeCanvasExportBounds(
+            currentDoc,
+            imageExportPrefs.scope,
+            selectedIds,
+            imageExportPrefs.padding,
+            stageSize
+          );
+          const url = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+          if (!cancelled) {
+            setExportPreviewUrl(url);
+            setExportPreviewMeta(`${bounds.width} × ${bounds.height} (SVG 矢量)`);
+            setExportOversized(false);
+          }
+        } else {
+          const isPdf = exportModalKind === 'pdf';
+          const scope = isPdf ? pdfExportPrefs.scope : imageExportPrefs.scope;
+          const background = isPdf ? pdfExportPrefs.background : imageExportPrefs.background;
+          const includeGrid = isPdf ? pdfExportPrefs.includeGrid : imageExportPrefs.includeGrid;
+          const scale = isPdf ? pdfExportPrefs.scale : imageExportPrefs.scale;
+          const padding = isPdf ? pdfExportPrefs.padding : imageExportPrefs.padding;
+
+          const bounds = computeCanvasExportBounds(currentDoc, scope, selectedIds, padding, stageSize);
+          const targetW = Math.round(bounds.width * scale);
+          const targetH = Math.round(bounds.height * scale);
+          const oversized = targetW > 8192 || targetH > 8192;
+
+          const rendered = renderExportCompositeCanvas({
+            scope,
+            background,
+            includeGrid,
+            scale: Math.min(scale, 640 / Math.max(1, bounds.width, bounds.height)),
+            padding,
+            maxDim: 640,
+          });
+          if (!cancelled) {
+            setExportPreviewUrl(rendered ? rendered.canvas.toDataURL('image/png') : null);
+            if (isPdf) {
+              const sizeLabel =
+                pdfExportPrefs.pageSize === 'a4-landscape'
+                  ? 'A4 横向'
+                  : pdfExportPrefs.pageSize === 'a4-portrait'
+                    ? 'A4 纵向'
+                    : '自适应单页';
+              setExportPreviewMeta(`${sizeLabel} · ${targetW} × ${targetH} px`);
+            } else {
+              setExportPreviewMeta(`${targetW} × ${targetH} px`);
+            }
+            setExportOversized(oversized);
+          }
+        }
+      } catch {
+        if (!cancelled) {
+          setExportPreviewUrl(null);
+          setExportPreviewMeta('预览生成失败');
+        }
+      } finally {
+        if (!cancelled) setExportPreviewLoading(false);
+      }
+    }, 60);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [
+    doc,
+    exportModalKind,
+    imageExportPrefs,
+    isDark,
+    pdfExportPrefs,
+    renderExportCompositeCanvas,
+    selectedIds,
+    stageSize,
+  ]);
+
+  const copyCanvasPngToClipboard = useCallback(
+    async (scope: CanvasExportScope, background: CanvasExportBackground, includeGrid: boolean, scale: number, padding: number) => {
+      const rendered = renderExportCompositeCanvas({
+        scope,
+        background,
+        includeGrid,
+        scale,
+        padding,
+      });
+      if (!rendered) {
+        showQuickCopyNotice('无法生成图片，请重试');
+        return false;
+      }
+      const dataUrl = rendered.canvas.toDataURL('image/png');
+      const blob = base64ToBlob(dataUrlToBase64(dataUrl), 'image/png');
+      if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+        return true;
+      }
+      showQuickCopyNotice('当前环境不支持直接写入图片剪贴板');
+      return false;
+    },
+    [renderExportCompositeCanvas, showQuickCopyNotice]
+  );
+
+  const handleQuickCopyToClipboard = useCallback(async () => {
+    try {
+      const scope: CanvasExportScope = selectedIds.length > 0 ? 'selection' : 'all';
+      const ok = await copyCanvasPngToClipboard(
+        scope,
+        imageExportPrefs.background,
+        imageExportPrefs.includeGrid,
+        imageExportPrefs.scale,
+        imageExportPrefs.padding
+      );
+      if (ok) {
+        showQuickCopyNotice(scope === 'selection' ? '已复制选中区域到剪贴板' : '已复制画布图片到剪贴板');
+      }
+    } catch {
+      showQuickCopyNotice('复制失败，请检查剪贴板权限');
     }
-    const blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
+  }, [copyCanvasPngToClipboard, imageExportPrefs, selectedIds.length, showQuickCopyNotice]);
+
+  const handleDialogCopyToClipboard = useCallback(async () => {
+    if (exportModalKind !== 'image') return;
+    setExportBusy(true);
+    try {
+      if (imageExportPrefs.format === 'svg') {
+        const currentDoc = docRef.current;
+        const svg = exportCanvasToSvg(currentDoc, {
+          scope: imageExportPrefs.scope,
+          selectedIds,
+          background: imageExportPrefs.background,
+          padding: imageExportPrefs.padding,
+          isDark,
+          viewportSize: stageSize,
+          embedSceneJson: imageExportPrefs.embedSceneData
+            ? serializeCanvasDocument(currentDoc)
+            : undefined,
+        });
+        await navigator.clipboard.writeText(svg);
+        setExportCopied(true);
+        showQuickCopyNotice('已复制 SVG 代码到剪贴板');
+      } else {
+        const ok = await copyCanvasPngToClipboard(
+          imageExportPrefs.scope,
+          imageExportPrefs.background,
+          imageExportPrefs.includeGrid,
+          imageExportPrefs.scale,
+          imageExportPrefs.padding
+        );
+        if (ok) {
+          setExportCopied(true);
+          showQuickCopyNotice('已复制图片到剪贴板');
+        }
+      }
+      window.setTimeout(() => setExportCopied(false), 1800);
+    } catch {
+      showQuickCopyNotice('复制失败，请检查剪贴板权限');
+    } finally {
+      setExportBusy(false);
+    }
+  }, [
+    copyCanvasPngToClipboard,
+    exportModalKind,
+    imageExportPrefs,
+    isDark,
+    selectedIds,
+    showQuickCopyNotice,
+    stageSize,
+  ]);
+
+  const triggerBrowserDownload = useCallback((url: string, fileName: string, revoke = false) => {
     const a = document.createElement('a');
     a.href = url;
     a.download = fileName;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-    setExportMenuOpen(false);
-  }, [isDark, onSaveExport, selectedIds]);
+    if (revoke) URL.revokeObjectURL(url);
+  }, []);
+
+  const handleConfirmExport = useCallback(async () => {
+    if (!exportModalKind) return;
+    setExportBusy(true);
+    try {
+      const currentDoc = docRef.current;
+      const baseName = currentDoc.title || 'canvas';
+      const embeddedSceneJson =
+        exportModalKind === 'image' && imageExportPrefs.embedSceneData
+          ? serializeCanvasDocument(currentDoc)
+          : undefined;
+
+      if (exportModalKind === 'image' && imageExportPrefs.format === 'svg') {
+        const svg = exportCanvasToSvg(currentDoc, {
+          scope: imageExportPrefs.scope,
+          selectedIds,
+          background: imageExportPrefs.background,
+          padding: imageExportPrefs.padding,
+          isDark,
+          viewportSize: stageSize,
+          embedSceneJson: embeddedSceneJson,
+        });
+        const fileName = `${baseName}${imageExportPrefs.scope === 'selection' ? '-selection' : ''}.svg`;
+        setExportModalKind(null);
+        if (onSaveExport) {
+          await onSaveExport({ fileName, ext: 'svg', content: svg });
+        } else {
+          const blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
+          triggerBrowserDownload(URL.createObjectURL(blob), fileName, true);
+        }
+        return;
+      }
+
+      if (exportModalKind === 'image') {
+        const rendered = renderExportCompositeCanvas({
+          scope: imageExportPrefs.scope,
+          background: imageExportPrefs.background,
+          includeGrid: imageExportPrefs.includeGrid,
+          scale: imageExportPrefs.scale,
+          padding: imageExportPrefs.padding,
+        });
+        if (!rendered) return;
+        const dataUrl = rendered.canvas.toDataURL('image/png');
+        const rawPngBase64 = dataUrlToBase64(dataUrl);
+        const pngBase64 = embeddedSceneJson
+          ? embedCanvasDataInPngBase64(rawPngBase64, embeddedSceneJson)
+          : rawPngBase64;
+        const fileName = `${baseName}${imageExportPrefs.scope === 'selection' ? '-selection' : ''}.png`;
+        setExportModalKind(null);
+        if (onSaveExport) {
+          await onSaveExport({ fileName, ext: 'png', content: pngBase64 });
+        } else {
+          const outUrl = embeddedSceneJson
+            ? `data:image/png;base64,${pngBase64}`
+            : dataUrl;
+          triggerBrowserDownload(outUrl, fileName);
+        }
+        return;
+      }
+
+      // PDF 导出
+      const rendered = renderExportCompositeCanvas({
+        scope: pdfExportPrefs.scope,
+        background: pdfExportPrefs.background,
+        includeGrid: pdfExportPrefs.includeGrid,
+        scale: pdfExportPrefs.scale,
+        padding: pdfExportPrefs.padding,
+      });
+      if (!rendered) return;
+      const bgHex = pdfExportPrefs.background === 'dark' ? '#0F172A' : '#FFFFFF';
+      const jpegDataUrl = rendered.canvas.toDataURL('image/jpeg', 0.92);
+      const pdfBase64 = encodeJpegToSinglePagePdfBase64(
+        jpegDataUrl,
+        rendered.widthPx,
+        rendered.heightPx,
+        pdfExportPrefs.pageSize,
+        bgHex
+      );
+      const fileName = `${baseName}${pdfExportPrefs.scope === 'selection' ? '-selection' : ''}.pdf`;
+      setExportModalKind(null);
+      if (onSaveExport) {
+        await onSaveExport({ fileName, ext: 'pdf', content: pdfBase64 });
+      } else {
+        const blob = base64ToBlob(pdfBase64, 'application/pdf');
+        triggerBrowserDownload(URL.createObjectURL(blob), fileName, true);
+      }
+    } finally {
+      setExportBusy(false);
+    }
+  }, [
+    exportModalKind,
+    imageExportPrefs,
+    isDark,
+    onSaveExport,
+    pdfExportPrefs,
+    renderExportCompositeCanvas,
+    selectedIds,
+    stageSize,
+    triggerBrowserDownload,
+  ]);
+
+  // 向宿主顶部状态栏同步画板撤销/重做/选中/只读/小地图/背景网格状态
+  useEffect(() => {
+    onToolbarStateChange?.({
+      canUndo: historyRef.current.canUndo,
+      canRedo: historyRef.current.canRedo,
+      hasSelection: selectedIds.length > 0,
+      readOnly: Boolean(readOnlyReason),
+      minimapOpen,
+      gridMode: doc.viewport.gridMode,
+    });
+  }, [
+    doc.viewport.gridMode,
+    historyTick,
+    minimapOpen,
+    onToolbarStateChange,
+    readOnlyReason,
+    relativePath,
+    selectedIds.length,
+  ]);
+
+  // 响应宿主顶部状态栏发出的撤销/重做/导出/小地图/背景网格动作
+  const lastHandledActionTokenRef = useRef<number>(0);
+  useEffect(() => {
+    if (!toolbarActionRequest || toolbarActionRequest.token === lastHandledActionTokenRef.current) {
+      return;
+    }
+    lastHandledActionTokenRef.current = toolbarActionRequest.token;
+    if (toolbarActionRequest.type === 'undo') {
+      handleUndo();
+    } else if (toolbarActionRequest.type === 'redo') {
+      handleRedo();
+    } else if (toolbarActionRequest.type === 'open-export-image') {
+      openExportModal('image');
+    } else if (toolbarActionRequest.type === 'open-export-pdf') {
+      openExportModal('pdf');
+    } else if (toolbarActionRequest.type === 'copy-image-clipboard') {
+      void handleQuickCopyToClipboard();
+    } else if (toolbarActionRequest.type === 'export-png') {
+      openExportModal('image');
+    } else if (toolbarActionRequest.type === 'export-selection-png') {
+      openExportModal('image');
+    } else if (toolbarActionRequest.type === 'export-svg') {
+      updateImageExportPrefs({ format: 'svg' });
+      openExportModal('image');
+    } else if (toolbarActionRequest.type === 'toggle-minimap') {
+      setMinimapOpen((v) => !v);
+    } else if (
+      toolbarActionRequest.type === 'grid-dots' ||
+      toolbarActionRequest.type === 'grid-lines' ||
+      toolbarActionRequest.type === 'grid-none'
+    ) {
+      const nextGridMode: CanvasGridMode =
+        toolbarActionRequest.type === 'grid-dots'
+          ? 'dots'
+          : toolbarActionRequest.type === 'grid-lines'
+            ? 'lines'
+            : 'none';
+      setDoc((prev) => {
+        if (prev.viewport.gridMode === nextGridMode) return prev;
+        const nextDoc = {
+          ...prev,
+          viewport: { ...prev.viewport, gridMode: nextGridMode },
+          updatedAt: new Date().toISOString(),
+        };
+        emitDocChange(nextDoc);
+        return nextDoc;
+      });
+    }
+  }, [
+    emitDocChange,
+    handleQuickCopyToClipboard,
+    handleRedo,
+    handleUndo,
+    openExportModal,
+    toolbarActionRequest,
+    updateImageExportPrefs,
+  ]);
 
   const applyEraseAtPoint = useCallback((worldPt: CanvasPoint) => {
     const snap = eraserSnapshotRef.current;
@@ -864,10 +1835,13 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
       } else if (!mod && !e.altKey && !readOnlyReason && key === 'f') {
         setTool('section');
       } else if (!mod && !e.altKey && !readOnlyReason && key === 'p') {
+        setLastBrushTool('pen');
         setTool('pen');
       } else if (!mod && !e.altKey && !readOnlyReason && key === 'm') {
+        setLastBrushTool('highlighter');
         setTool('highlighter');
       } else if (!mod && !e.altKey && !readOnlyReason && key === 'e') {
+        setLastBrushTool('eraser');
         setTool('eraser');
       } else if (mod && key === 'z') {
         e.preventDefault();
@@ -883,7 +1857,10 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
           .map((el) => el.id);
         setSelectedIds(allIds);
       } else if (mod && key === 'c') {
-        if (selectedIds.length > 0) {
+        if (e.shiftKey) {
+          e.preventDefault();
+          void handleQuickCopyToClipboard();
+        } else if (selectedIds.length > 0) {
           clipboardRef.current = collectClipboardPayload(selectedIds, docRef.current.elements);
         }
       } else if (mod && key === 'v') {
@@ -945,6 +1922,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
         setExportMenuOpen(false);
         setZoomMenuOpen(false);
         setShapeMenuOpen(false);
+        setConnectorMenuOpen(false);
         setBrushMenuOpen(false);
         setQuickConnectMenu(null);
       }
@@ -1181,6 +2159,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     setExportMenuOpen(false);
     setZoomMenuOpen(false);
     setShapeMenuOpen(false);
+    setConnectorMenuOpen(false);
     setBrushMenuOpen(false);
     setQuickConnectMenu(null);
     if (e.evt.button === 2) return;
@@ -1204,11 +2183,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
       setDraftStroke({
         mode: tool,
         points: [worldPt],
-        stroke: isHi
-          ? highlighterColor
-          : isDark && penColor === '#1E293B'
-            ? '#F1F5F9'
-            : penColor,
+        stroke: isHi ? highlighterColor : penColor,
         strokeWidth: isHi ? Math.max(14, penWidth * 4) : penWidth,
         opacity: isHi ? 0.4 : 1,
       });
@@ -1496,6 +2471,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
             hasValidTarget && hitEnd
               ? { elementId: hitEnd.id, anchor: draftConnector.hoverTargetAnchor ?? 'auto' }
               : undefined,
+          routing: activeConnectorRouting,
         });
         commitElementsChange(
           '新增连线',
@@ -1542,12 +2518,32 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
       };
 
       if (draftCreate.tool === 'text') {
-        created = createTextElement(isDragSized ? minX : cx - 90, isDragSized ? minY : cy - 22, nextZ);
-        if (isDragSized) created = { ...created, width: Math.round(dragW), height: Math.round(Math.max(36, dragH)) };
+        const baseText = createTextElement(0, 0, nextZ);
+        if (isDragSized) {
+          const fixedW = Math.max(48, Math.round(dragW));
+          const measured = measureTextBoxWorldSize(baseText.text, baseText.fontSize, baseText.fontWeight, fixedW);
+          created = {
+            ...baseText,
+            x: Math.round(minX),
+            y: Math.round(minY),
+            width: measured.width,
+            height: Math.max(measured.height, Math.round(dragH)),
+            fixedWidth: true,
+          };
+        } else {
+          const measured = measureTextBoxWorldSize(baseText.text, baseText.fontSize, baseText.fontWeight);
+          created = {
+            ...baseText,
+            x: Math.round(cx - measured.width / 2),
+            y: Math.round(cy - measured.height / 2),
+            width: measured.width,
+            height: measured.height,
+          };
+        }
       } else if (draftCreate.tool === 'sticky') {
         created = createStickyElement(
-          isDragSized ? minX : cx - 100,
-          isDragSized ? minY : cy - 75,
+          Math.round(isDragSized ? minX : cx - 100),
+          Math.round(isDragSized ? minY : cy - 75),
           nextZ,
           '灵感便签…',
           Object.keys(doc.elements).length
@@ -1556,21 +2552,21 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
       } else if (draftCreate.tool === 'shape-rect') {
         const variant = activeShapeVariant;
         created = createShapeElement(
-          isDragSized ? minX : cx - 90,
-          isDragSized ? minY : cy - 42,
+          Math.round(isDragSized ? minX : cx - 90),
+          Math.round(isDragSized ? minY : cy - 42),
           nextZ,
           variant,
           defaultLabelForShape(variant)
         );
         if (isDragSized) created = { ...created, width: Math.round(Math.max(60, dragW)), height: Math.round(Math.max(40, dragH)) };
       } else if (draftCreate.tool === 'shape-ellipse') {
-        created = createShapeElement(isDragSized ? minX : cx - 95, isDragSized ? minY : cy - 38, nextZ, 'ellipse', '状态');
+        created = createShapeElement(Math.round(isDragSized ? minX : cx - 95), Math.round(isDragSized ? minY : cy - 38), nextZ, 'ellipse', '状态');
         if (isDragSized) created = { ...created, width: Math.round(Math.max(60, dragW)), height: Math.round(Math.max(40, dragH)) };
       } else if (draftCreate.tool === 'shape-diamond') {
-        created = createShapeElement(isDragSized ? minX : cx - 80, isDragSized ? minY : cy - 55, nextZ, 'diamond', '判断条件');
+        created = createShapeElement(Math.round(isDragSized ? minX : cx - 80), Math.round(isDragSized ? minY : cy - 55), nextZ, 'diamond', '判断条件');
         if (isDragSized) created = { ...created, width: Math.round(Math.max(70, dragW)), height: Math.round(Math.max(50, dragH)) };
       } else if (draftCreate.tool === 'section') {
-        created = createSectionElement(isDragSized ? minX : cx - 220, isDragSized ? minY : cy - 150, getMinZIndex(doc.elements));
+        created = createSectionElement(Math.round(isDragSized ? minX : cx - 220), Math.round(isDragSized ? minY : cy - 150), getMinZIndex(doc.elements));
         if (isDragSized) created = { ...created, width: Math.round(Math.max(180, dragW)), height: Math.round(Math.max(120, dragH)) };
       }
 
@@ -1715,7 +2711,26 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     if (!snap) return;
     dragSnapshotRef.current = null;
 
-    const current = docRef.current;
+    // 拖拽落位后对最终世界坐标取整，保持拖拽过程丝滑的同时让静止图形与文字对齐像素网格
+    let current = docRef.current;
+    let roundedChanged = false;
+    const roundedElements = { ...current.elements };
+    for (const id of snap.movingIds) {
+      const cur = roundedElements[id];
+      if (!cur || cur.type === 'connector') continue;
+      const rx = Math.round(cur.x);
+      const ry = Math.round(cur.y);
+      if (rx !== cur.x || ry !== cur.y) {
+        roundedElements[id] = { ...cur, x: rx, y: ry };
+        roundedChanged = true;
+      }
+    }
+    if (roundedChanged) {
+      current = { ...current, elements: roundedElements };
+      docRef.current = current;
+      setDoc(current);
+    }
+
     const patches = buildPatchesFromDiff(snap.elementsBefore, current.elements, snap.movingIds);
     if (patches.length > 0) {
       historyRef.current.push({ label: '移动元素', patches });
@@ -1723,6 +2738,258 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
       emitDocChange(current);
     }
   };
+
+  const handleRotateSelected90 = useCallback(() => {
+    if (readOnlyReason || selectedIds.length === 0) return;
+    const rotatable = selectedIds
+      .map((id) => docRef.current.elements[id])
+      .filter(
+        (el): el is CanvasElement =>
+          el != null && !el.locked && el.type !== 'connector' && el.type !== 'section'
+      );
+    if (rotatable.length === 0) return;
+
+    let groupCx = 0;
+    let groupCy = 0;
+    if (rotatable.length === 1) {
+      const c = getElementVisualCenter(rotatable[0]!);
+      groupCx = c.x;
+      groupCy = c.y;
+    } else {
+      let minX = Number.POSITIVE_INFINITY;
+      let minY = Number.POSITIVE_INFINITY;
+      let maxX = Number.NEGATIVE_INFINITY;
+      let maxY = Number.NEGATIVE_INFINITY;
+      for (const el of rotatable) {
+        for (const pt of getElementRotatedCorners(el)) {
+          if (pt.x < minX) minX = pt.x;
+          if (pt.x > maxX) maxX = pt.x;
+          if (pt.y < minY) minY = pt.y;
+          if (pt.y > maxY) maxY = pt.y;
+        }
+      }
+      groupCx = (minX + maxX) / 2;
+      groupCy = (minY + maxY) / 2;
+    }
+
+    const ids = rotatable.map((el) => el.id);
+    commitElementsChange(
+      '顺时针旋转 90°',
+      (prev) => {
+        const nextElements = { ...prev.elements };
+        for (const id of ids) {
+          const cur = nextElements[id];
+          if (!cur || cur.locked || cur.type === 'connector' || cur.type === 'section') continue;
+          const c = getElementVisualCenter(cur);
+          const dx = c.x - groupCx;
+          const dy = c.y - groupCy;
+          // 顺时针旋转 90°: (dx, dy) -> (-dy, dx)
+          const newCx = groupCx - dy;
+          const newCy = groupCy + dx;
+          const nextRotation = normalizeAngleDeg(Math.round((cur.rotation ?? 0) + 90));
+          const nextPos = positionFromCenterAndRotation(newCx, newCy, cur.width, cur.height, nextRotation);
+          nextElements[id] = {
+            ...cur,
+            x: Math.round(nextPos.x),
+            y: Math.round(nextPos.y),
+            rotation: nextRotation,
+          };
+        }
+        return { ...prev, elements: nextElements };
+      },
+      ids
+    );
+  }, [commitElementsChange, readOnlyReason, selectedIds]);
+
+  const startCornerRotate = useCallback(
+    (cursorAngleDeg: number) => {
+      if (readOnlyReason) return;
+      const stage = stageRef.current;
+      if (!stage) return;
+      const pointer = stage.getPointerPosition();
+      if (!pointer) return;
+
+      const rotatable = selectedIds
+        .map((id) => docRef.current.elements[id])
+        .filter(
+          (el): el is CanvasElement =>
+            el != null && !el.locked && el.type !== 'connector' && el.type !== 'section'
+        );
+      if (rotatable.length === 0) return;
+
+      const items = rotatable.map((el) => {
+        const c = getElementVisualCenter(el);
+        return {
+          id: el.id,
+          width: el.width,
+          height: el.height,
+          cx: c.x,
+          cy: c.y,
+          rotation: el.rotation ?? 0,
+        };
+      });
+
+      let center = { x: items[0]!.cx, y: items[0]!.cy };
+      if (items.length > 1) {
+        let minX = Number.POSITIVE_INFINITY;
+        let minY = Number.POSITIVE_INFINITY;
+        let maxX = Number.NEGATIVE_INFINITY;
+        let maxY = Number.NEGATIVE_INFINITY;
+        for (const el of rotatable) {
+          for (const pt of getElementRotatedCorners(el)) {
+            if (pt.x < minX) minX = pt.x;
+            if (pt.x > maxX) maxX = pt.x;
+            if (pt.y < minY) minY = pt.y;
+            if (pt.y > maxY) maxY = pt.y;
+          }
+        }
+        center = { x: (minX + maxX) / 2, y: (minY + maxY) / 2 };
+      }
+
+      const vp = docRef.current.viewport;
+      const worldStart = {
+        x: (pointer.x - vp.x) / Math.max(0.1, vp.zoom),
+        y: (pointer.y - vp.y) / Math.max(0.1, vp.zoom),
+      };
+      const startPointerAngleDeg =
+        (Math.atan2(worldStart.y - center.y, worldStart.x - center.x) * 180) / Math.PI;
+
+      rotateDragRef.current = {
+        center,
+        startPointerAngleDeg,
+        elementsBefore: docRef.current.elements,
+        items,
+      };
+
+      const container = stage.container();
+      container.style.cursor = getRotateCursorCss(cursorAngleDeg);
+      setRotateIndicator({
+        x: pointer.x + 14,
+        y: pointer.y - 28,
+        angle: Math.round(normalizeAngleDeg(items.length === 1 ? items[0]!.rotation : 0)),
+      });
+
+      const onWindowMouseMove = (ev: MouseEvent) => {
+        const drag = rotateDragRef.current;
+        const st = stageRef.current;
+        if (!drag || !st) return;
+        const rect = st.container().getBoundingClientRect();
+        const sx = ev.clientX - rect.left;
+        const sy = ev.clientY - rect.top;
+        const curVp = docRef.current.viewport;
+        const wx = (sx - curVp.x) / Math.max(0.1, curVp.zoom);
+        const wy = (sy - curVp.y) / Math.max(0.1, curVp.zoom);
+        const curPointerAngleDeg =
+          (Math.atan2(wy - drag.center.y, wx - drag.center.x) * 180) / Math.PI;
+        let deltaDeg = curPointerAngleDeg - drag.startPointerAngleDeg;
+
+        if (drag.items.length === 1) {
+          const baseRot = drag.items[0]!.rotation;
+          let targetRot = baseRot + deltaDeg;
+          if (ev.shiftKey) {
+            targetRot = Math.round(targetRot / 15) * 15;
+          } else {
+            const nearestRight = Math.round(targetRot / 90) * 90;
+            if (Math.abs(targetRot - nearestRight) <= 3) {
+              targetRot = nearestRight;
+            }
+          }
+          deltaDeg = targetRot - baseRot;
+        } else {
+          if (ev.shiftKey) {
+            deltaDeg = Math.round(deltaDeg / 15) * 15;
+          } else {
+            const nearestRight = Math.round(deltaDeg / 90) * 90;
+            if (Math.abs(deltaDeg - nearestRight) <= 3) {
+              deltaDeg = nearestRight;
+            }
+          }
+        }
+
+        const deltaRad = (deltaDeg * Math.PI) / 180;
+        const cosD = Math.cos(deltaRad);
+        const sinD = Math.sin(deltaRad);
+        const current = docRef.current;
+        const nextElements = { ...current.elements };
+
+        for (const item of drag.items) {
+          const curEl = nextElements[item.id];
+          if (!curEl || curEl.type === 'connector') continue;
+          const dx = item.cx - drag.center.x;
+          const dy = item.cy - drag.center.y;
+          const newCx = drag.center.x + dx * cosD - dy * sinD;
+          const newCy = drag.center.y + dx * sinD + dy * cosD;
+          const nextRotation = normalizeAngleDeg(Math.round(item.rotation + deltaDeg));
+          const nextPos = positionFromCenterAndRotation(
+            newCx,
+            newCy,
+            item.width,
+            item.height,
+            nextRotation
+          );
+          nextElements[item.id] = {
+            ...curEl,
+            x: nextPos.x,
+            y: nextPos.y,
+            rotation: nextRotation,
+          };
+        }
+
+        const nextDoc: CanvasDocumentV1 = { ...current, elements: nextElements };
+        docRef.current = nextDoc;
+        setDoc(nextDoc);
+        st.container().style.cursor = getRotateCursorCss(cursorAngleDeg + deltaDeg);
+        const displayAngle =
+          drag.items.length === 1
+            ? Math.round(normalizeAngleDeg(drag.items[0]!.rotation + deltaDeg))
+            : Math.round(normalizeAngleDeg(deltaDeg));
+        setRotateIndicator({ x: sx + 14, y: sy - 28, angle: displayAngle });
+      };
+
+      const onWindowMouseUp = () => {
+        window.removeEventListener('mousemove', onWindowMouseMove);
+        window.removeEventListener('mouseup', onWindowMouseUp);
+        const drag = rotateDragRef.current;
+        rotateDragRef.current = null;
+        setRotateIndicator(null);
+        const st = stageRef.current;
+        if (st) st.container().style.cursor = '';
+        if (!drag) return;
+
+        let current = docRef.current;
+        let roundedChanged = false;
+        const roundedElements = { ...current.elements };
+        const touchedIds = drag.items.map((it) => it.id);
+        for (const id of touchedIds) {
+          const cur = roundedElements[id];
+          if (!cur || cur.type === 'connector') continue;
+          const rx = Math.round(cur.x);
+          const ry = Math.round(cur.y);
+          const rr = normalizeAngleDeg(Math.round(cur.rotation ?? 0));
+          if (rx !== cur.x || ry !== cur.y || rr !== (cur.rotation ?? 0)) {
+            roundedElements[id] = { ...cur, x: rx, y: ry, rotation: rr };
+            roundedChanged = true;
+          }
+        }
+        if (roundedChanged) {
+          current = { ...current, elements: roundedElements };
+          docRef.current = current;
+          setDoc(current);
+        }
+
+        const patches = buildPatchesFromDiff(drag.elementsBefore, current.elements, touchedIds);
+        if (patches.length > 0) {
+          historyRef.current.push({ label: '旋转元素', patches });
+          setHistoryTick((t) => t + 1);
+          emitDocChange(current);
+        }
+      };
+
+      window.addEventListener('mousemove', onWindowMouseMove);
+      window.addEventListener('mouseup', onWindowMouseUp);
+    },
+    [emitDocChange, readOnlyReason, selectedIds]
+  );
 
   const handleTransformEnd = (el: CanvasElement, e: Konva.KonvaEventObject<Event>) => {
     if (readOnlyReason) return;
@@ -1763,6 +3030,25 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
             elements: { ...prev.elements, [el.id]: nextPath },
           };
         }
+        if (cur.type === 'text') {
+          const fixedW = Math.max(36, nextWidth);
+          const measured = measureTextBoxWorldSize(cur.text, cur.fontSize, cur.fontWeight, fixedW);
+          return {
+            ...prev,
+            elements: {
+              ...prev.elements,
+              [el.id]: {
+                ...cur,
+                x: nextX,
+                y: nextY,
+                width: measured.width,
+                height: measured.height,
+                rotation: nextRotation,
+                fixedWidth: true,
+              },
+            },
+          };
+        }
         return {
           ...prev,
           elements: {
@@ -1782,7 +3068,74 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     );
   };
 
-  // 估算便签 / 文本框多行折行后的世界坐标高度（编辑态实时撑高与提交态保持完全一致）
+  // 精确测量文本框（Auto-Width 或固定宽度折行）的紧贴世界坐标宽高
+  const measureTextBoxWorldSize = (
+    value: string,
+    fontSize: number,
+    fontWeight: 'normal' | 'medium' | 'semibold' | 'bold' = 'normal',
+    fixedWorldWidth?: number
+  ): { width: number; height: number } => {
+    const size = fontSize || 15;
+    const padX = 4;
+    const padY = 3;
+    const lineHeightPx = size * 1.4;
+    const rawLines = (value || ' ').split('\n');
+    const cssWeight = fontWeight === 'bold' ? '700' : fontWeight === 'semibold' ? '600' : fontWeight === 'medium' ? '500' : '400';
+
+    let ctx: CanvasRenderingContext2D | null = null;
+    if (typeof document !== 'undefined') {
+      const c = document.createElement('canvas');
+      ctx = c.getContext('2d');
+      if (ctx) { ctx.font = `${cssWeight} ${size}px ${canvasFontFamily}`; }
+    }
+    const measureLine = (str: string): number => {
+      if (!str) return 0;
+      if (ctx) return ctx.measureText(str).width;
+      let w = 0;
+      for (const ch of str) w += ch.charCodeAt(0) > 255 ? size : size * 0.56;
+      return w;
+    };
+
+    if (fixedWorldWidth !== undefined) {
+      const targetW = Math.max(36, Math.round(fixedWorldWidth));
+      const innerW = Math.max(20, targetW - padX * 2);
+      let visualLines = 0;
+      for (const rawLine of rawLines) {
+        if (!rawLine) {
+          visualLines += 1;
+          continue;
+        }
+        let currentW = 0;
+        let lineCount = 1;
+        for (const ch of rawLine) {
+          const cw = measureLine(ch);
+          if (currentW > 0 && currentW + cw > innerW) {
+            lineCount += 1;
+            currentW = cw;
+          } else {
+            currentW += cw;
+          }
+        }
+        visualLines += lineCount;
+      }
+      return {
+        width: targetW,
+        height: Math.ceil(Math.max(1, visualLines) * lineHeightPx + padY * 2),
+      };
+    }
+
+    let maxLineW = 0;
+    for (const rawLine of rawLines) {
+      const lw = measureLine(rawLine);
+      if (lw > maxLineW) maxLineW = lw;
+    }
+    const minW = Math.ceil(size * 2) + padX * 2;
+    const width = Math.max(minW, Math.ceil(maxLineW) + padX * 2 + 2);
+    const height = Math.ceil(Math.max(1, rawLines.length) * lineHeightPx + padY * 2);
+    return { width, height };
+  };
+
+  // 估算便签多行折行后的世界坐标高度（编辑态实时撑高与提交态保持完全一致）
   const estimateMultilineWorldHeight = (
     value: string,
     worldWidth: number,
@@ -1790,7 +3143,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     elementType: 'sticky' | 'text'
   ): number => {
     const padX = elementType === 'sticky' ? 28 : 8;
-    const padY = elementType === 'sticky' ? 28 : 10;
+    const padY = elementType === 'sticky' ? 28 : 6;
     const innerW = Math.max(40, worldWidth - padX);
     const lineHeightPx = (fontSize || 14) * 1.48;
     let visualLines = 0;
@@ -1820,7 +3173,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
       const geom = resolveConnectorGeometry(el, docRef.current.elements);
       const baseLabel = el.label ?? '';
       const value = initialChar ? `${baseLabel}${initialChar}` : baseLabel;
-      const labelW = Math.max(64, estimateCanvasLabelWidth(value || '标签', 11.5) + 16);
+      const labelW = Math.max(64, estimateCanvasLabelWidth(value || '标签', 12) + 16);
       const centerX = geom.labelPosition.x * zoom + vx;
       const screenW = labelW * zoom;
       setTextEdit({
@@ -1833,7 +3186,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
         y: (geom.labelPosition.y - 12) * zoom + vy,
         width: screenW,
         height: 24 * zoom,
-        fontSize: 11.5 * zoom,
+        fontSize: 12 * zoom,
         lineHeight: 1.2,
         paddingTop: 0,
         paddingRight: 8 * zoom,
@@ -1942,7 +3295,39 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
       return;
     }
 
-    const padWorld = el.type === 'sticky' ? 14 : 4;
+    if (el.type === 'text') {
+      const measured = measureTextBoxWorldSize(
+        value,
+        fontSize,
+        el.fontWeight,
+        el.fixedWidth ? el.width : undefined
+      );
+      setTextEdit({
+        elementId: el.id,
+        elementType: 'text',
+        value,
+        initialValue: rawValue,
+        x: el.x * zoom + vx,
+        y: el.y * zoom + vy,
+        width: measured.width * zoom,
+        height: measured.height * zoom,
+        fontSize: fontSize * zoom,
+        lineHeight: 1.4,
+        paddingTop: 3 * zoom,
+        paddingRight: 4 * zoom,
+        paddingBottom: 3 * zoom,
+        paddingLeft: 4 * zoom,
+        color,
+        align,
+        fontWeight,
+        rotation: el.rotation ?? 0,
+        selectAllOnFocus: initialChar === undefined && isPlaceholder,
+        zoom,
+      });
+      return;
+    }
+
+    const padWorld = 14;
     const screenH = el.height * zoom;
     setTextEdit({
       elementId: el.id,
@@ -1996,6 +3381,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
         startPoint: startPt,
         endPoint: targetWorldPoint,
         startBinding: { elementId: sourceId, anchor: resolvedSide },
+        routing: activeConnectorRouting,
       });
       commitElementsChange(
         '新增连线',
@@ -2081,6 +3467,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
       endPoint: endPt,
       startBinding: { elementId: sourceId, anchor: resolvedSide },
       endBinding: { elementId: newNode.id, anchor: targetAnchor },
+      routing: activeConnectorRouting,
     });
 
     commitElementsChange(
@@ -2117,12 +3504,25 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
           updated = { ...cur, label: value };
         } else if (cur.type === 'shape') {
           updated = { ...cur, text: value };
-        } else if (cur.type === 'text' || cur.type === 'sticky') {
+        } else if (cur.type === 'text') {
+          const measured = measureTextBoxWorldSize(
+            value,
+            cur.fontSize || 15,
+            cur.fontWeight,
+            cur.fixedWidth ? cur.width : undefined
+          );
+          updated = {
+            ...cur,
+            text: value,
+            width: measured.width,
+            height: measured.height,
+          };
+        } else if (cur.type === 'sticky') {
           const neededHeight = estimateMultilineWorldHeight(
             value,
             cur.width,
             cur.fontSize || 14,
-            cur.type
+            'sticky'
           );
           updated = {
             ...cur,
@@ -2144,18 +3544,35 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
         return { ...prev, value: nextVal, width: nextW };
       }
       if (prev.elementType === 'connector') {
-        const nextW = Math.max(64, estimateCanvasLabelWidth(nextVal || '标签', 11.5) + 16) * prev.zoom;
+        const nextW = Math.max(64, estimateCanvasLabelWidth(nextVal || '标签', 12) + 16) * prev.zoom;
         const centerX = prev.centerX ?? prev.x + prev.width / 2;
         return { ...prev, value: nextVal, width: nextW, x: centerX - nextW / 2 };
       }
-      if (prev.elementType === 'sticky' || prev.elementType === 'text') {
+      if (prev.elementType === 'text') {
         const curEl = docRef.current.elements[prev.elementId];
-        if (curEl && (curEl.type === 'sticky' || curEl.type === 'text')) {
+        if (curEl && curEl.type === 'text') {
+          const measured = measureTextBoxWorldSize(
+            nextVal,
+            curEl.fontSize || 15,
+            curEl.fontWeight,
+            curEl.fixedWidth ? curEl.width : undefined
+          );
+          return {
+            ...prev,
+            value: nextVal,
+            width: measured.width * prev.zoom,
+            height: measured.height * prev.zoom,
+          };
+        }
+      }
+      if (prev.elementType === 'sticky') {
+        const curEl = docRef.current.elements[prev.elementId];
+        if (curEl && curEl.type === 'sticky') {
           const neededWorldH = estimateMultilineWorldHeight(
             nextVal,
             curEl.width,
             curEl.fontSize || 14,
-            curEl.type
+            'sticky'
           );
           const nextH = Math.max(prev.minHeight ?? curEl.height * prev.zoom, neededWorldH * prev.zoom);
           return { ...prev, value: nextVal, height: nextH };
@@ -2504,6 +3921,50 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     [doc.elements, selectedIds]
   );
 
+  const selectionAnchorRect = useMemo(() => {
+    if (selectedElements.length === 0) return null;
+    let minX = Number.POSITIVE_INFINITY;
+    let minY = Number.POSITIVE_INFINITY;
+    let maxX = Number.NEGATIVE_INFINITY;
+    let maxY = Number.NEGATIVE_INFINITY;
+
+    for (const el of selectedElements) {
+      if (el.type === 'connector') {
+        const geom = resolveConnectorGeometry(el, doc.elements);
+        for (let i = 0; i < geom.points.length; i += 2) {
+          const px = geom.points[i]!;
+          const py = geom.points[i + 1]!;
+          if (px < minX) minX = px;
+          if (px > maxX) maxX = px;
+          if (py < minY) minY = py;
+          if (py > maxY) maxY = py;
+        }
+      } else if (el.type === 'section' || !el.rotation) {
+        const topY = el.type === 'section' ? el.y - 36 : el.y;
+        if (el.x < minX) minX = el.x;
+        if (topY < minY) minY = topY;
+        if (el.x + el.width > maxX) maxX = el.x + el.width;
+        if (el.y + el.height > maxY) maxY = el.y + el.height;
+      } else {
+        for (const pt of getElementRotatedCorners(el)) {
+          if (pt.x < minX) minX = pt.x;
+          if (pt.x > maxX) maxX = pt.x;
+          if (pt.y < minY) minY = pt.y;
+          if (pt.y > maxY) maxY = pt.y;
+        }
+      }
+    }
+
+    if (!Number.isFinite(minX) || !Number.isFinite(minY)) return null;
+    const { x: vx, y: vy, zoom } = doc.viewport;
+    return {
+      left: minX * zoom + vx,
+      top: minY * zoom + vy,
+      right: maxX * zoom + vx,
+      bottom: maxY * zoom + vy,
+    };
+  }, [selectedElements, doc.elements, doc.viewport]);
+
   const selectedHasImage = useMemo(
     () => selectedElements.some((el) => el.type === 'image'),
     [selectedElements]
@@ -2524,7 +3985,17 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
         for (const id of selectedIds) {
           const cur = nextElements[id];
           if (!cur || cur.locked) continue;
-          nextElements[id] = { ...cur, ...patch } as CanvasElement;
+          let nextEl = { ...cur, ...patch } as CanvasElement;
+          if (nextEl.type === 'text' && ('fontSize' in patch || 'fontWeight' in patch)) {
+            const measured = measureTextBoxWorldSize(
+              nextEl.text,
+              nextEl.fontSize,
+              nextEl.fontWeight,
+              nextEl.fixedWidth ? nextEl.width : undefined
+            );
+            nextEl = { ...nextEl, width: measured.width, height: measured.height };
+          }
+          nextElements[id] = nextEl;
           changed = true;
         }
         return changed ? { ...prev, elements: nextElements } : prev;
@@ -2671,7 +4142,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
         isEditingConnector || el.label
           ? Math.max(
               isEditingConnector ? 64 : 0,
-              estimateCanvasLabelWidth(activeConnectorLabel || '标签', 11.5) +
+              estimateCanvasLabelWidth(activeConnectorLabel || '标签', 12) +
                 (isEditingConnector ? 16 : 0)
             )
           : 0;
@@ -2680,6 +4151,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
           key={el.id}
           id={`node-${el.id}`}
           onClick={(e) => {
+            if (e.evt.button !== 0) return;
             e.cancelBubble = true;
             handleSelectElement(el, e.evt.shiftKey);
           }}
@@ -2714,7 +4186,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
             />
           )}
           {(el.label || isEditingConnector) && (
-            <Group x={geom.labelPosition.x - labelW / 2} y={geom.labelPosition.y - 12}>
+            <Group x={Math.round(geom.labelPosition.x - labelW / 2)} y={Math.round(geom.labelPosition.y - 12)}>
               <Rect
                 width={labelW}
                 height={24}
@@ -2730,7 +4202,8 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
                   height={24}
                   align="center"
                   verticalAlign="middle"
-                  fontSize={11.5}
+                  fontSize={12}
+                  fontFamily={canvasFontFamily}
                   fill={isDark ? '#E2E8F0' : '#334155'}
                 />
               )}
@@ -2765,6 +4238,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
         }
       },
       onClick: (e: Konva.KonvaEventObject<MouseEvent>) => {
+        if (e.evt.button !== 0) return;
         e.cancelBubble = true;
         handleSelectElement(el, e.evt.shiftKey);
       },
@@ -2783,6 +4257,8 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
       const isEditingTitle = textEdit?.elementId === el.id;
       const labelText = isEditingTitle ? textEdit.value : (el.title || '分区');
       const labelW = Math.max(54, estimateCanvasLabelWidth(labelText || '分区', 13) + 14);
+      const baseStrokeWidth = el.strokeWidth ?? 1.25;
+      const hasBorder = baseStrokeWidth > 0;
       return (
         <React.Fragment key={el.id}>
           {/* 分区主体容器：Transformer 紧贴此主体框，不包含上方外部标题胶囊 */}
@@ -2791,8 +4267,9 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
               width={el.width}
               height={el.height}
               fill={isDark ? 'rgba(30, 41, 59, 0.42)' : el.fill}
-              stroke={isSelected ? selectionColor : isDark ? '#475569' : el.stroke}
-              strokeWidth={isSelected ? 2 : 1.25}
+              stroke={isSelected ? selectionColor : hasBorder ? (isDark ? '#475569' : el.stroke) : 'transparent'}
+              strokeWidth={isSelected ? Math.max(1.5, baseStrokeWidth) : baseStrokeWidth}
+              dash={hasBorder ? el.dash : undefined}
               cornerRadius={10}
             />
           </Group>
@@ -2816,6 +4293,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
               }
             }}
             onClick={(e) => {
+              if (e.evt.button !== 0) return;
               e.cancelBubble = true;
               handleSelectElement(el, e.evt.shiftKey);
             }}
@@ -2841,6 +4319,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
                 height={28}
                 text={labelText}
                 fontSize={13}
+                fontFamily={canvasFontFamily}
                 fontStyle="500"
                 fill={isDark ? '#E2E8F0' : '#475569'}
                 verticalAlign="middle"
@@ -2877,6 +4356,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
               height={displayHeight - 28}
               text={el.text}
               fontSize={el.fontSize}
+              fontFamily={canvasFontFamily}
               lineHeight={1.45}
               fill={el.color}
             />
@@ -2887,13 +4367,12 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
 
     if (el.type === 'text') {
       const isEditingText = textEdit?.elementId === el.id;
-      const displayHeight = isEditingText
-        ? Math.max(el.height, textEdit.height / textEdit.zoom)
-        : el.height;
+      const displayWidth = isEditingText ? textEdit.width / textEdit.zoom : el.width;
+      const displayHeight = isEditingText ? textEdit.height / textEdit.zoom : el.height;
       return (
         <Group key={el.id} {...commonGroupProps}>
           <Rect
-            width={el.width}
+            width={displayWidth}
             height={displayHeight}
             fill="transparent"
             stroke={isSelected || isEditingText ? selectionColor : 'transparent'}
@@ -2903,16 +4382,18 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
           />
           {!isEditingText && (
             <KonvaText
+              name={isAdaptiveDefaultColor(el.color) ? 'sedge-adaptive-text' : undefined}
               x={4}
-              y={4}
-              width={el.width - 8}
-              height={displayHeight - 8}
+              y={3}
+              width={Math.max(12, displayWidth - 8)}
+              height={Math.max(12, displayHeight - 6)}
               text={el.text}
               fontSize={el.fontSize}
+              fontFamily={canvasFontFamily}
               fontStyle={el.fontWeight === 'bold' ? 'bold' : 'normal'}
-              fill={isDark && el.color === '#1E293B' ? '#F1F5F9' : el.color}
+              fill={resolveAdaptiveCanvasColor(el.color, isDark)}
               align={el.align}
-              lineHeight={1.45}
+              lineHeight={1.4}
             />
           )}
         </Group>
@@ -2952,13 +4433,14 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
             shadowOffsetY={2}
           />
           <Rect x={12} y={12} width={28} height={28} fill="#DBEAFE" cornerRadius={6} />
-          <KonvaText x={19} y={18} text="↗" fontSize={14} fill={selectionColor} fontStyle="bold" />
+          <KonvaText x={19} y={18} text="↗" fontSize={14} fontFamily={canvasFontFamily} fill={selectionColor} fontStyle="bold" />
           <KonvaText
             x={48}
-            y={14}
+            y={13}
             width={el.width - 60}
             text={el.title}
-            fontSize={13.5}
+            fontSize={14}
+            fontFamily={canvasFontFamily}
             fontStyle="600"
             fill={isDark ? '#F1F5F9' : '#0F172A'}
             ellipsis
@@ -2966,10 +4448,11 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
           />
           <KonvaText
             x={48}
-            y={34}
+            y={32}
             width={el.width - 60}
             text={el.targetPath}
-            fontSize={11}
+            fontSize={12}
+            fontFamily={canvasFontFamily}
             fill={isDark ? '#94A3B8' : '#64748B'}
             ellipsis
             wrap="none"
@@ -2977,11 +4460,12 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
           {el.summary && (
             <KonvaText
               x={14}
-              y={52}
+              y={50}
               width={el.width - 28}
-              height={Math.max(16, el.height - 76)}
+              height={Math.max(16, el.height - 74)}
               text={el.summary}
-              fontSize={11}
+              fontSize={12}
+              fontFamily={canvasFontFamily}
               lineHeight={1.35}
               fill={isDark ? '#CBD5E1' : '#475569'}
               ellipsis
@@ -2989,9 +4473,10 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
           )}
           <KonvaText
             x={14}
-            y={el.height - 20}
+            y={el.height - 22}
             text="双击打开关联文档"
-            fontSize={10.5}
+            fontSize={12}
+            fontFamily={canvasFontFamily}
             fill="#3B82F6"
           />
         </Group>
@@ -3002,8 +4487,17 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
       return (
         <Group key={el.id} {...commonGroupProps}>
           <Line
+            name={
+              el.mode === 'pen' && isAdaptiveDefaultColor(el.stroke)
+                ? 'sedge-adaptive-stroke'
+                : undefined
+            }
             points={el.points}
-            stroke={el.stroke}
+            stroke={
+              el.mode === 'pen'
+                ? resolveAdaptiveCanvasColor(el.stroke, isDark)
+                : el.stroke
+            }
             strokeWidth={el.strokeWidth}
             opacity={el.opacity}
             tension={0.4}
@@ -3043,17 +4537,18 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
         {!isEditingShape && (
           <KonvaText
             x={12}
-            y={el.shape === 'cylinder' ? Math.min(24, el.height * 0.24) : el.shape === 'triangle' ? el.height * 0.3 : 8}
+            y={el.shape === 'cylinder' ? Math.round(Math.min(24, el.height * 0.24)) : el.shape === 'triangle' ? Math.round(el.height * 0.3) : 8}
             width={el.width - 24}
             height={
               el.shape === 'cylinder'
-                ? Math.max(20, el.height - Math.min(32, el.height * 0.34))
+                ? Math.round(Math.max(20, el.height - Math.min(32, el.height * 0.34)))
                 : el.shape === 'triangle'
-                  ? Math.max(20, el.height * 0.62)
+                  ? Math.round(Math.max(20, el.height * 0.62))
                   : el.height - 16
             }
             text={el.text}
             fontSize={el.fontSize}
+            fontFamily={canvasFontFamily}
             fill={el.color}
             align="center"
             verticalAlign="middle"
@@ -3184,99 +4679,134 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
         cursor: spacePressed || tool === 'pan' ? 'grab' : tool === 'select' ? 'default' : 'crosshair',
       }}
     >
-      {/* 向前兼容只读保护提示条 */}
-      {readOnlyReason && (
+      {/* 向前兼容只读保护提示条（宿主锁定由顶部状态栏已锁定徽章承接，不重复弹出） */}
+      {parseReadOnlyReason && (
         <div className="absolute top-3 left-1/2 z-[var(--z-toolbar)] flex -translate-x-1/2 items-center gap-2 rounded-[var(--radius-md)] border border-[var(--warning-border)] bg-[var(--warning-soft)] px-3.5 py-1.5 text-[length:var(--text-xs)] text-[var(--fg-primary)] backdrop-blur-md">
           <Lock className="h-3.5 w-3.5 text-[var(--warning)]" />
-          <span>{readOnlyReason}</span>
+          <span>{parseReadOnlyReason}</span>
         </div>
       )}
 
-      {/* 顶部选中对象上下文属性浮条（单选属性 + 多选对齐/分布） */}
-      {!readOnlyReason && selectedElements.length > 0 && (
-        <CanvasSelectionBar
-          selectedElements={selectedElements}
-          onUpdateElements={handleUpdateSelectedElements}
-          onAlign={handleAlignSelected}
-          onDistribute={handleDistributeSelected}
-          onReorderZ={handleReorderZ}
-          onToggleLock={handleToggleLock}
-          onDuplicate={handleDuplicateSelected}
-          onGroup={handleGroupSelected}
-          onUngroup={handleUngroupSelected}
-          onDelete={handleDeleteSelected}
-          onConvertToDoc={onCreateDocument ? () => void handleConvertSelectedToDoc() : undefined}
-        />
+      {/* 选中对象上方悬浮上下文工具条（拖拽/框选/新建过程中自动隐藏） */}
+      {!readOnlyReason &&
+        selectedElements.length > 0 &&
+        draggingIds.size === 0 &&
+        !rotateIndicator &&
+        !marquee &&
+        !draftCreate && (
+          <CanvasSelectionBar
+            selectedElements={selectedElements}
+            anchorRect={selectionAnchorRect}
+            containerWidth={stageSize.width}
+            containerHeight={stageSize.height}
+            isDark={isDark}
+            onUpdateElements={handleUpdateSelectedElements}
+            onAlign={handleAlignSelected}
+            onDistribute={handleDistributeSelected}
+            onReorderZ={handleReorderZ}
+            onToggleLock={handleToggleLock}
+            onDuplicate={handleDuplicateSelected}
+            onGroup={handleGroupSelected}
+            onUngroup={handleUngroupSelected}
+            onDelete={handleDeleteSelected}
+            onRotate90={handleRotateSelected90}
+            onConvertToDoc={onCreateDocument ? () => void handleConvertSelectedToDoc() : undefined}
+          />
+        )}
+
+      {/* 拖拽角落旋转时的实时角度提示胶囊 */}
+      {rotateIndicator && (
+        <div
+          style={{
+            left: `${Math.max(8, Math.min(rotateIndicator.x, stageSize.width - 56))}px`,
+            top: `${Math.max(8, Math.min(rotateIndicator.y, stageSize.height - 30))}px`,
+          }}
+          className="pointer-events-none absolute z-30 rounded-md border border-[var(--border-default)] bg-[var(--bg-elevated)] px-2 py-0.5 font-[family-name:var(--font-ui)] text-[11px] font-medium tabular-nums text-[var(--fg-primary)] shadow-[var(--shadow-md)]"
+        >
+          {rotateIndicator.angle}°
+        </div>
       )}
 
-      {/* 右上角撤销/重做与导出菜单 */}
-      <div className="absolute top-3 right-3 z-20 flex items-center gap-0.5 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1 font-[family-name:var(--font-ui)] shadow-[var(--shadow-lg)]">
-        <button
-          type="button"
-          disabled={!historyRef.current.canUndo}
-          onClick={handleUndo}
-          title="撤销 (Ctrl+Z)"
-          aria-label="撤销"
-          className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] disabled:opacity-35 cursor-pointer"
-        >
-          <Undo2 className="h-4 w-4" />
-        </button>
-        <button
-          type="button"
-          disabled={!historyRef.current.canRedo}
-          onClick={handleRedo}
-          title="重做 (Ctrl+Y)"
-          aria-label="重做"
-          className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] disabled:opacity-35 cursor-pointer"
-        >
-          <Redo2 className="h-4 w-4" />
-        </button>
-        <div className="mx-0.5 h-4 w-px bg-[var(--border-subtle)]" />
-        <div className="relative">
+      {/* 右上角撤销/重做与导出菜单（宿主顶部状态栏接管时隐藏） */}
+      {!hideTopRightToolbar && (
+        <div className="absolute top-3 right-3 z-20 flex items-center gap-0.5 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1 font-[family-name:var(--font-ui)] shadow-[var(--shadow-lg)]">
           <button
             type="button"
-            onClick={() => setExportMenuOpen((v) => !v)}
-            title="导出画板 (PNG / SVG)"
-            aria-label="导出画板"
-            className={`flex h-7 w-7 items-center justify-center rounded-lg transition-colors cursor-pointer ${
-              exportMenuOpen
-                ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-                : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
-            }`}
+            disabled={!historyRef.current.canUndo}
+            onClick={handleUndo}
+            title="撤销 (Ctrl+Z)"
+            aria-label="撤销"
+            className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] disabled:opacity-35 cursor-pointer"
           >
-            <Download className="h-4 w-4" />
+            <Undo2 className="h-4 w-4" />
           </button>
-          {exportMenuOpen && (
-            <div
-              onMouseDown={(e) => e.stopPropagation()}
-              className="absolute top-9 right-0 z-30 w-48 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 font-[family-name:var(--font-ui)] text-[length:var(--text-sm)] text-[var(--fg-primary)] shadow-[var(--shadow-lg)]"
+          <button
+            type="button"
+            disabled={!historyRef.current.canRedo}
+            onClick={handleRedo}
+            title="重做 (Ctrl+Y)"
+            aria-label="重做"
+            className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] disabled:opacity-35 cursor-pointer"
+          >
+            <Redo2 className="h-4 w-4" />
+          </button>
+          <div className="mx-0.5 h-4 w-px bg-[var(--border-subtle)]" />
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setExportMenuOpen((v) => !v)}
+              title="导出画板 (PNG / SVG)"
+              aria-label="导出画板"
+              className={`flex h-7 w-7 items-center justify-center rounded-lg transition-colors cursor-pointer ${
+                exportMenuOpen
+                  ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                  : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
+              }`}
             >
-              <button
-                type="button"
-                onClick={handleExportPng}
-                className="flex w-full items-center rounded-md px-2.5 py-1.5 text-left text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+              <Download className="h-4 w-4" />
+            </button>
+            {exportMenuOpen && (
+              <div
+                onMouseDown={(e) => e.stopPropagation()}
+                className="absolute top-9 right-0 z-30 w-52 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 font-[family-name:var(--font-ui)] text-[length:var(--text-sm)] text-[var(--fg-primary)] shadow-[var(--shadow-lg)]"
               >
-                导出当前视图 (PNG)
-              </button>
-              <button
-                type="button"
-                disabled={selectedIds.length === 0}
-                onClick={handleExportSelectionPng}
-                className="flex w-full items-center rounded-md px-2.5 py-1.5 text-left text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-40 cursor-pointer"
-              >
-                导出选中区域 (PNG)
-              </button>
-              <button
-                type="button"
-                onClick={handleExportSvg}
-                className="flex w-full items-center rounded-md px-2.5 py-1.5 text-left text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
-              >
-                导出矢量图 (SVG)
-              </button>
-            </div>
-          )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setExportMenuOpen(false);
+                    openExportModal('image');
+                  }}
+                  className="flex w-full items-center rounded-md px-2.5 py-1.5 text-left text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                >
+                  导出 PNG / SVG…
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setExportMenuOpen(false);
+                    openExportModal('pdf');
+                  }}
+                  className="flex w-full items-center rounded-md px-2.5 py-1.5 text-left text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                >
+                  导出 PDF…
+                </button>
+                <div className="my-1 h-px bg-[var(--border-subtle)]" />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setExportMenuOpen(false);
+                    void handleQuickCopyToClipboard();
+                  }}
+                  className="flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                >
+                  <span>复制到剪贴板</span>
+                  <span className="text-[11px] text-[var(--fg-muted)]">Ctrl+Shift+C</span>
+                </button>
+              </div>
+            )}
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Konva 三层动静隔离主舞台 */}
       <Stage
@@ -3292,11 +4822,31 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
           if (readOnlyReason) return;
           const rect = containerRef.current?.getBoundingClientRect();
           if (!rect) return;
+          const clickX = e.evt.clientX - rect.left;
+          const clickY = e.evt.clientY - rect.top;
+          const hitTransformer =
+            transformerRef.current != null &&
+            (e.target === transformerRef.current || e.target.getParent() === transformerRef.current);
+          const inSelectionBox =
+            selectedIds.length > 0 &&
+            selectionAnchorRect != null &&
+            clickX >= selectionAnchorRect.left &&
+            clickX <= selectionAnchorRect.right &&
+            clickY >= selectionAnchorRect.top &&
+            clickY <= selectionAnchorRect.bottom;
+          if (hitTransformer || inSelectionBox) {
+            setContextMenu({
+              x: clickX,
+              y: clickY,
+              hasSelection: true,
+            });
+            return;
+          }
           if (e.target === stageRef.current) {
             setSelectedIds([]);
             setContextMenu({
-              x: e.evt.clientX - rect.left,
-              y: e.evt.clientY - rect.top,
+              x: clickX,
+              y: clickY,
               hasSelection: false,
             });
           }
@@ -3342,10 +4892,11 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
           />
         </Layer>
 
-        {/* Layer 2: SceneLayer — 统一承载视口裁剪后的全部图元，保证拖拽与选中过程中 Konva 节点稳定不卸载 */}
+        {/* Layer 2: SceneLayer — 视口坐标对齐到物理像素网格（1/dpr 步进，兼顾平移流畅度与静止清晰度） */}
         <Layer
-          x={doc.viewport.x}
-          y={doc.viewport.y}
+          ref={sceneLayerRef}
+          x={Math.round(doc.viewport.x * devicePixelRatio) / devicePixelRatio}
+          y={Math.round(doc.viewport.y * devicePixelRatio) / devicePixelRatio}
           scaleX={doc.viewport.zoom}
           scaleY={doc.viewport.zoom}
         >
@@ -3354,8 +4905,8 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
 
         {/* Layer 3: InteractionLayer — 锚点手柄、实时绘制预览、智能对齐线、框选与 Transformer */}
         <Layer
-          x={doc.viewport.x}
-          y={doc.viewport.y}
+          x={Math.round(doc.viewport.x * devicePixelRatio) / devicePixelRatio}
+          y={Math.round(doc.viewport.y * devicePixelRatio) / devicePixelRatio}
           scaleX={doc.viewport.zoom}
           scaleY={doc.viewport.zoom}
         >
@@ -3621,6 +5172,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
                           height={28}
                           text="新分区"
                           fontSize={13}
+                          fontFamily={canvasFontFamily}
                           fontStyle="500"
                           fill={isDark ? '#E2E8F0' : '#475569'}
                           verticalAlign="middle"
@@ -3654,6 +5206,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
                           height={Math.max(12, ph - 12)}
                           text="输入文本…"
                           fontSize={15}
+                          fontFamily={canvasFontFamily}
                           fill={isDark ? 'rgba(241, 245, 249, 0.45)' : 'rgba(30, 41, 59, 0.4)'}
                           lineHeight={1.45}
                         />
@@ -3727,7 +5280,11 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
           {draftStroke && draftStroke.points.length >= 2 && (
             <Line
               points={draftStroke.points.flatMap((p) => [p.x, p.y])}
-              stroke={draftStroke.stroke}
+              stroke={
+                draftStroke.mode === 'highlighter'
+                  ? draftStroke.stroke
+                  : resolveAdaptiveCanvasColor(draftStroke.stroke, isDark)
+              }
               strokeWidth={draftStroke.strokeWidth}
               opacity={draftStroke.opacity}
               tension={0.4}
@@ -3750,10 +5307,100 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
             />
           )}
 
+          {/* Figma 风格四角外侧悬停旋转热区（位于 Transformer 之下，不遮挡四角缩放手柄） */}
+          {tool === 'select' &&
+            !readOnlyReason &&
+            !spacePressed &&
+            draggingIds.size === 0 &&
+            !marquee &&
+            !draftCreate &&
+            !textEdit &&
+            (() => {
+              const rotatable = selectedElements.filter(
+                (el) => !el.locked && el.type !== 'connector' && el.type !== 'section'
+              );
+              if (rotatable.length === 0) return null;
+              const invZoom = 1 / Math.max(0.2, doc.viewport.zoom);
+              const zoneSize = 20 * invZoom;
+              const inset = 3 * invZoom;
+
+              let boxX = 0;
+              let boxY = 0;
+              let boxW = 0;
+              let boxH = 0;
+              let boxRot = 0;
+              if (rotatable.length === 1) {
+                const target = rotatable[0]!;
+                boxX = target.x;
+                boxY = target.y;
+                boxW = target.width;
+                boxH = target.height;
+                boxRot = target.rotation ?? 0;
+              } else {
+                let minX = Number.POSITIVE_INFINITY;
+                let minY = Number.POSITIVE_INFINITY;
+                let maxX = Number.NEGATIVE_INFINITY;
+                let maxY = Number.NEGATIVE_INFINITY;
+                for (const el of rotatable) {
+                  for (const pt of getElementRotatedCorners(el)) {
+                    if (pt.x < minX) minX = pt.x;
+                    if (pt.x > maxX) maxX = pt.x;
+                    if (pt.y < minY) minY = pt.y;
+                    if (pt.y > maxY) maxY = pt.y;
+                  }
+                }
+                boxX = minX;
+                boxY = minY;
+                boxW = maxX - minX;
+                boxH = maxY - minY;
+              }
+
+              const corners = [
+                { key: 'tl', x: -zoneSize + inset, y: -zoneSize + inset, angle: 0 + boxRot },
+                { key: 'tr', x: boxW - inset, y: -zoneSize + inset, angle: 90 + boxRot },
+                { key: 'br', x: boxW - inset, y: boxH - inset, angle: 180 + boxRot },
+                { key: 'bl', x: -zoneSize + inset, y: boxH - inset, angle: 270 + boxRot },
+              ];
+
+              return (
+                <Group x={boxX} y={boxY} rotation={boxRot}>
+                  {corners.map((corner) => (
+                    <Rect
+                      key={corner.key}
+                      x={corner.x}
+                      y={corner.y}
+                      width={zoneSize}
+                      height={zoneSize}
+                      fill="rgba(0,0,0,0.001)"
+                      onMouseEnter={(e) => {
+                        if (rotateDragRef.current) return;
+                        const container = e.target.getStage()?.container();
+                        if (container) container.style.cursor = getRotateCursorCss(corner.angle);
+                      }}
+                      onMouseLeave={(e) => {
+                        if (rotateDragRef.current) return;
+                        const container = e.target.getStage()?.container();
+                        if (container) container.style.cursor = '';
+                      }}
+                      onMouseDown={(e) => {
+                        e.cancelBubble = true;
+                        startCornerRotate(corner.angle);
+                      }}
+                    />
+                  ))}
+                </Group>
+              );
+            })()}
+
           <Transformer
             ref={transformerRef}
-            rotateEnabled
+            rotateEnabled={false}
             keepRatio={selectedHasImage || shiftPressed}
+            enabledAnchors={
+              selectedElements.length === 1 && selectedElements[0]?.type === 'text'
+                ? ['top-left', 'top-right', 'bottom-left', 'bottom-right']
+                : undefined
+            }
             borderStroke={selectionColor}
             anchorStroke={selectionColor}
             anchorFill="#FFFFFF"
@@ -4028,56 +5675,29 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
         />
       )}
 
-      {/* 画笔 / 荧光笔快捷调色与线宽浮条 */}
-      {!readOnlyReason && (tool === 'pen' || tool === 'highlighter') && (
-        <div
-          onMouseDown={(e) => e.stopPropagation()}
-          className={`absolute left-1/2 z-20 flex -translate-x-1/2 items-center gap-1.5 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] px-2.5 py-1.5 font-[family-name:var(--font-ui)] shadow-[var(--shadow-lg)] ${
-            toolbarPosition === 'left' ? 'bottom-4' : 'bottom-16'
-          }`}
-        >
-          {(tool === 'highlighter' ? HIGHLIGHTER_COLOR_PRESETS : PEN_COLOR_PRESETS).map((preset) => {
-            const currentColor = tool === 'highlighter' ? highlighterColor : penColor;
-            const active = currentColor === preset.stroke;
-            return (
-              <button
-                key={preset.stroke}
-                type="button"
-                title={preset.name}
-                onClick={() =>
-                  tool === 'highlighter'
-                    ? setHighlighterColor(preset.stroke)
-                    : setPenColor(preset.stroke)
-                }
-                className={`h-4 w-4 rounded-full border transition-transform cursor-pointer ${
-                  active
-                    ? 'scale-115 border-[var(--accent)] ring-2 ring-[var(--accent)]/30'
-                    : 'border-[var(--border-strong)] hover:scale-105'
-                }`}
-                style={{ backgroundColor: preset.stroke }}
-              />
-            );
-          })}
-          <div className="mx-1 h-4 w-px bg-[var(--border-subtle)]" />
-          {PEN_WIDTH_PRESETS.map((w) => (
-            <button
-              key={w}
-              type="button"
-              title={`线宽 ${w}px`}
-              onClick={() => setPenWidth(w)}
-              className={`flex h-7 w-7 items-center justify-center rounded-lg transition-colors cursor-pointer ${
-                penWidth === w
-                  ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-                  : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
-              }`}
-            >
-              <span
-                className="rounded-full bg-current"
-                style={{ width: `${Math.min(14, w + 3)}px`, height: `${Math.min(14, w + 3)}px` }}
-              />
-            </button>
-          ))}
-        </div>
+      {/* 画笔 / 荧光笔 / 橡皮擦底部胶囊工具条 */}
+      {!readOnlyReason && (tool === 'pen' || tool === 'highlighter' || tool === 'eraser') && (
+        <CanvasBrushDock
+          activeTool={tool}
+          penColor={penColor}
+          highlighterColor={highlighterColor}
+          penWidth={penWidth}
+          toolbarPosition={toolbarPosition}
+          isDark={isDark}
+          onSelectTool={(nextBrush) => {
+            setLastBrushTool(nextBrush);
+            setTool(nextBrush);
+          }}
+          onChangeColor={(color) => {
+            if (tool === 'highlighter') setHighlighterColor(color);
+            else setPenColor(color);
+          }}
+          onChangeWidth={setPenWidth}
+          onClose={() => {
+            setTool('select');
+            setEraserCursor(null);
+          }}
+        />
       )}
 
       {/* 锚点拖至空白处释放时的“连接到新节点”快捷浮层 */}
@@ -4134,43 +5754,69 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
           tool === 'shape-rect' || tool === 'shape-ellipse' || tool === 'shape-diamond';
         const isBrushTool = tool === 'pen' || tool === 'highlighter' || tool === 'eraser';
         const shapeIconMap: Record<CanvasShapeVariant, typeof Square> = {
-          'rounded-rect': Square,
-          rect: RectangleHorizontal,
+          'rounded-rect': RectangleHorizontal,
+          rect: Square,
           ellipse: CircleIcon,
           diamond: Diamond,
-          parallelogram: Square,
+          parallelogram: RectangleHorizontal,
           triangle: Triangle,
           pill: Pill,
           cylinder: Database,
         };
-        const ActiveShapeIcon = shapeIconMap[activeShapeVariant] ?? Square;
+        const ActiveShapeIcon = shapeIconMap[activeShapeVariant] ?? RectangleHorizontal;
+        const connectorOptions: readonly {
+          routing: ConnectorRouting;
+          label: string;
+          icon: typeof ArrowUpRight;
+        }[] = [
+          { routing: 'orthogonal', label: '折线', icon: CornerDownRight },
+          { routing: 'curve', label: '曲线', icon: Spline },
+          { routing: 'straight', label: '直线', icon: ArrowUpRight },
+        ];
+        const activeConnectorOption =
+          connectorOptions.find((opt) => opt.routing === activeConnectorRouting) ??
+          connectorOptions[0]!;
+        const ActiveConnectorIcon = activeConnectorOption.icon;
         const ActiveBrushIcon =
-          tool === 'highlighter' ? Highlighter : tool === 'eraser' ? Eraser : Pencil;
+          lastBrushTool === 'highlighter'
+            ? Highlighter
+            : lastBrushTool === 'eraser'
+              ? Eraser
+              : Pencil;
         const shapeOptions: readonly {
           variant: CanvasShapeVariant;
           label: string;
           shortcut?: string;
           icon: typeof Square;
         }[] = [
-          { variant: 'rounded-rect', label: '圆角矩形', shortcut: 'R', icon: Square },
-          { variant: 'rect', label: '直角矩形', icon: RectangleHorizontal },
+          { variant: 'rounded-rect', label: '圆角矩形', shortcut: 'R', icon: RectangleHorizontal },
+          { variant: 'rect', label: '直角矩形', icon: Square },
           { variant: 'ellipse', label: '椭圆 / 状态', shortcut: 'O', icon: CircleIcon },
           { variant: 'diamond', label: '菱形判断', shortcut: 'D', icon: Diamond },
           { variant: 'pill', label: '胶囊起止', icon: Pill },
-          { variant: 'parallelogram', label: '输入 / 输出', icon: Square },
+          { variant: 'parallelogram', label: '输入 / 输出', icon: RectangleHorizontal },
           { variant: 'triangle', label: '三角形', icon: Triangle },
           { variant: 'cylinder', label: '数据库', icon: Database },
         ];
+        const activeShapeLabel =
+          shapeOptions.find((opt) => opt.variant === activeShapeVariant)?.label ?? '图形';
         const dividerClass = isLeftDock
           ? 'my-0.5 h-px w-5 bg-[var(--border-subtle)]'
           : 'mx-0.5 h-5 w-px bg-[var(--border-subtle)]';
+        const isCompactZoomForDock = stageSize.width < 720;
+        const reservedZoomW = isCompactZoomForDock ? 68 : 146;
+        const centeredLeft = (stageSize.width - mainDockWidth) / 2;
+        const maxLeft = stageSize.width - 16 - reservedZoomW - 12 - mainDockWidth;
+        const bottomDockLeft = Math.round(Math.max(16, Math.min(centeredLeft, maxLeft)));
         return (
           <div
+            ref={mainDockRef}
             onMouseDown={(e) => e.stopPropagation()}
+            style={isLeftDock ? undefined : { left: `${bottomDockLeft}px` }}
             className={`absolute z-20 flex items-center gap-1 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] font-[family-name:var(--font-ui)] shadow-[var(--shadow-lg)] ${
               isLeftDock
                 ? 'left-3 top-1/2 -translate-y-1/2 flex-col px-1.5 py-2'
-                : 'bottom-4 left-1/2 -translate-x-1/2 flex-row px-2 py-1.5'
+                : 'bottom-4 flex-row px-2 py-1.5'
             }`}
           >
             {/* 导航组：选择 / 抓手 */}
@@ -4188,6 +5834,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
                   onClick={() => {
                     setTool(item.id);
                     setShapeMenuOpen(false);
+                    setConnectorMenuOpen(false);
                     setBrushMenuOpen(false);
                   }}
                   className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors cursor-pointer ${
@@ -4203,18 +5850,23 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
 
             <div className={dividerClass} />
 
-            {/* 核心构建组：图形二级面板 + 便签 / 文本 / 连线 / 分区 */}
-            <div className="relative">
+            {/* 核心构建组：图形二级面板 + 文本 / 便签 / 连线二级面板 / 分区 */}
+            <div
+              className="relative"
+              onMouseEnter={() => openDockMenuByHover('shape')}
+              onMouseLeave={scheduleDockMenuClose}
+            >
               <button
                 type="button"
-                title="图形库（支持 8 种流程图形状，R/O/D）"
+                title={`图形：${activeShapeLabel}（R/O/D）`}
                 onClick={() => {
                   if (!isShapeTool) {
                     setTool('shape-rect');
-                    setShapeMenuOpen(true);
+                    setShapeMenuOpen(false);
                   } else {
                     setShapeMenuOpen((v) => !v);
                   }
+                  setConnectorMenuOpen(false);
                   setBrushMenuOpen(false);
                   setDocRefMenuOpen(false);
                 }}
@@ -4226,7 +5878,9 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
                     : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
                 }`}
               >
-                <ActiveShapeIcon className="h-4 w-4" />
+                <ActiveShapeIcon
+                  className={`h-4 w-4 ${activeShapeVariant === 'parallelogram' ? '-skew-x-12' : ''}`}
+                />
                 {isLeftDock ? (
                   <span className="pointer-events-none absolute right-1 bottom-1 h-1 w-1 rounded-full bg-current opacity-60" />
                 ) : (
@@ -4243,7 +5897,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
                 >
                   {shapeOptions.map((opt) => {
                     const Icon = opt.icon;
-                    const active = isShapeTool && activeShapeVariant === opt.variant;
+                    const active = activeShapeVariant === opt.variant;
                     return isLeftDock ? (
                       <button
                         key={opt.variant}
@@ -4260,7 +5914,9 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
                             : 'text-[var(--fg-primary)] hover:bg-[var(--bg-hover)]'
                         }`}
                       >
-                        <Icon className="h-4 w-4" />
+                        <Icon
+                          className={`h-4 w-4 ${opt.variant === 'parallelogram' ? '-skew-x-12' : ''}`}
+                        />
                       </button>
                     ) : (
                       <button
@@ -4280,8 +5936,8 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
                         <span className="flex items-center gap-2 truncate">
                           <Icon
                             className={`h-4 w-4 shrink-0 ${
-                              active ? 'text-[var(--accent)]' : 'text-[var(--sidebar-icon)]'
-                            }`}
+                              opt.variant === 'parallelogram' ? '-skew-x-12 ' : ''
+                            }${active ? 'text-[var(--accent)]' : 'text-[var(--sidebar-icon)]'}`}
                           />
                           <span className="truncate">{opt.label}</span>
                         </span>
@@ -4300,8 +5956,6 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
             {([
               { id: 'text', icon: Type, label: '文本框 (T)' },
               { id: 'sticky', icon: StickyNote, label: '便签 (S)' },
-              { id: 'connector', icon: ArrowUpRight, label: '智能连线 (L)' },
-              { id: 'section', icon: Frame, label: '分区容器 (F)' },
             ] as const).map((item) => {
               const Icon = item.icon;
               const active = tool === item.id;
@@ -4313,6 +5967,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
                   onClick={() => {
                     setTool(item.id);
                     setShapeMenuOpen(false);
+                    setConnectorMenuOpen(false);
                     setBrushMenuOpen(false);
                   }}
                   className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors cursor-pointer ${
@@ -4326,21 +5981,248 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
               );
             })}
 
+            {/* 智能连线二级面板（折线 / 曲线 / 直线） */}
+            <div
+              className="relative"
+              onMouseEnter={() => openDockMenuByHover('connector')}
+              onMouseLeave={scheduleDockMenuClose}
+            >
+              <button
+                type="button"
+                title={`智能连线：${activeConnectorOption.label} (L)`}
+                onClick={() => {
+                  if (tool !== 'connector') {
+                    setTool('connector');
+                    setConnectorMenuOpen(false);
+                  } else {
+                    setConnectorMenuOpen((v) => !v);
+                  }
+                  setShapeMenuOpen(false);
+                  setBrushMenuOpen(false);
+                  setDocRefMenuOpen(false);
+                }}
+                className={`relative flex h-8 items-center justify-center rounded-lg transition-colors cursor-pointer ${
+                  isLeftDock ? 'w-8' : 'gap-0.5 px-1.5'
+                } ${
+                  tool === 'connector'
+                    ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                    : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
+                }`}
+              >
+                <ActiveConnectorIcon className="h-4 w-4" />
+                {isLeftDock ? (
+                  <span className="pointer-events-none absolute right-1 bottom-1 h-1 w-1 rounded-full bg-current opacity-60" />
+                ) : (
+                  <ChevronDown className="h-3 w-3 opacity-70" />
+                )}
+              </button>
+              {connectorMenuOpen && (
+                <div
+                  className={`absolute z-30 flex w-36 flex-col gap-0.5 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 font-[family-name:var(--font-ui)] text-[length:var(--text-sm)] text-[var(--fg-primary)] shadow-[var(--shadow-lg)] ${
+                    isLeftDock
+                      ? 'left-full top-0 ml-2.5'
+                      : 'bottom-11 left-1/2 -translate-x-1/2'
+                  }`}
+                >
+                  {connectorOptions.map((opt) => {
+                    const Icon = opt.icon;
+                    const active = activeConnectorRouting === opt.routing;
+                    return (
+                      <button
+                        key={opt.routing}
+                        type="button"
+                        onClick={() => {
+                          setActiveConnectorRouting(opt.routing);
+                          setTool('connector');
+                          setConnectorMenuOpen(false);
+                        }}
+                        className={`flex items-center justify-between rounded-md px-2.5 py-1.5 text-left text-[length:var(--text-sm)] transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-[var(--accent-soft)] text-[var(--accent)] font-medium'
+                            : 'text-[var(--fg-primary)] hover:bg-[var(--bg-hover)]'
+                        }`}
+                      >
+                        <span className="flex items-center gap-2">
+                          <Icon
+                            className={`h-4 w-4 shrink-0 ${
+                              active ? 'text-[var(--accent)]' : 'text-[var(--sidebar-icon)]'
+                            }`}
+                          />
+                          <span>{opt.label}</span>
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* 分区容器：自定义拖拽 + 预设比例（16:9 / 4:3 / 1:1 / A4）二级菜单 */}
+            <div
+              className="relative"
+              onMouseEnter={() => openDockMenuByHover('section')}
+              onMouseLeave={scheduleDockMenuClose}
+            >
+              <button
+                type="button"
+                title="分区容器 (F)"
+                onClick={() => {
+                  if (tool !== 'section') {
+                    setTool('section');
+                    setSectionMenuOpen(false);
+                  } else {
+                    setSectionMenuOpen((v) => !v);
+                  }
+                  setShapeMenuOpen(false);
+                  setConnectorMenuOpen(false);
+                  setBrushMenuOpen(false);
+                  setDocRefMenuOpen(false);
+                }}
+                className={`relative flex h-8 items-center justify-center rounded-lg transition-colors cursor-pointer ${
+                  isLeftDock ? 'w-8' : 'gap-0.5 px-1.5'
+                } ${
+                  tool === 'section' || sectionMenuOpen
+                    ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                    : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
+                }`}
+              >
+                <svg width="16" height="16" viewBox="0 0 20 20" fill="none" className="h-4 w-4">
+                  <path
+                    d="M11 4.5H16C16.8284 4.5 17.5 5.17157 17.5 6V14.5C17.5 15.3284 16.8284 16 16 16H4C3.17157 16 2.5 15.3284 2.5 14.5V11.5"
+                    stroke="currentColor"
+                    strokeWidth="1.6"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                  <rect
+                    x="2.5"
+                    y="3.5"
+                    width="6.5"
+                    height="4.5"
+                    rx="1.2"
+                    stroke="currentColor"
+                    strokeWidth="1.6"
+                  />
+                </svg>
+                {isLeftDock ? (
+                  <span className="pointer-events-none absolute right-1 bottom-1 h-1 w-1 rounded-full bg-current opacity-60" />
+                ) : (
+                  <ChevronDown className="h-3 w-3 opacity-70" />
+                )}
+              </button>
+              {sectionMenuOpen && (
+                <div
+                  className={`absolute z-30 w-[228px] rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-3 font-[family-name:var(--font-ui)] text-[var(--fg-primary)] shadow-[var(--shadow-lg)] ${
+                    isLeftDock
+                      ? 'left-full top-0 ml-2.5'
+                      : 'bottom-11 left-1/2 -translate-x-1/2'
+                  }`}
+                >
+                  <div className="mb-2.5 flex items-center gap-2">
+                    <span className="text-[13px] font-medium text-[var(--fg-primary)]">分区</span>
+                    <span className="rounded bg-[var(--bg-hover)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--fg-muted)]">
+                      F
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTool('section');
+                        setSectionMenuOpen(false);
+                      }}
+                      className={`flex flex-col items-center justify-center gap-1.5 rounded-lg py-2 text-[12px] transition-colors cursor-pointer ${
+                        tool === 'section'
+                          ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                          : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
+                      }`}
+                    >
+                      <svg width="20" height="20" viewBox="0 0 20 20" fill="none">
+                        <path
+                          d="M3 7V5a2 2 0 0 1 2-2h2M13 3h2a2 2 0 0 1 2 2v2M17 13v2a2 2 0 0 1-2 2h-2M7 17H5a2 2 0 0 1-2-2v-2"
+                          stroke="currentColor"
+                          strokeWidth="1.6"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        />
+                      </svg>
+                      <span>自定义</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => insertPresetSection(960, 540)}
+                      className="flex flex-col items-center justify-center gap-1.5 rounded-lg py-2 text-[12px] text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
+                    >
+                      <svg width="22" height="20" viewBox="0 0 22 20" fill="none">
+                        <rect x="2" y="4.5" width="18" height="11" rx="1.6" stroke="currentColor" strokeWidth="1.6" />
+                      </svg>
+                      <span>16 : 9</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => insertPresetSection(800, 600)}
+                      className="flex flex-col items-center justify-center gap-1.5 rounded-lg py-2 text-[12px] text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
+                    >
+                      <svg width="20" height="20" viewBox="0 0 20 20" fill="none">
+                        <rect x="2.5" y="4" width="15" height="12" rx="1.6" stroke="currentColor" strokeWidth="1.6" />
+                      </svg>
+                      <span>4 : 3</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => insertPresetSection(600, 600)}
+                      className="flex flex-col items-center justify-center gap-1.5 rounded-lg py-2 text-[12px] text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
+                    >
+                      <svg width="20" height="20" viewBox="0 0 20 20" fill="none">
+                        <rect x="3.5" y="3.5" width="13" height="13" rx="1.6" stroke="currentColor" strokeWidth="1.6" />
+                      </svg>
+                      <span>1 : 1</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => insertPresetSection(595, 842)}
+                      className="flex flex-col items-center justify-center gap-1.5 rounded-lg py-2 text-[12px] text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
+                    >
+                      <svg width="20" height="20" viewBox="0 0 20 20" fill="none">
+                        <path
+                          d="M5 3.2A1.2 1.2 0 0 1 6.2 2h5.2L15 5.6v11.2a1.2 1.2 0 0 1-1.2 1.2H6.2A1.2 1.2 0 0 1 5 16.8V3.2Z"
+                          stroke="currentColor"
+                          strokeWidth="1.6"
+                          strokeLinejoin="round"
+                        />
+                        <path d="M11 2v4h4" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
+                      </svg>
+                      <span>A4</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+
             <div className={dividerClass} />
 
             {/* 自由绘制组：画笔 / 荧光笔 / 橡皮擦二级面板 + 连续绘制锁定 */}
-            <div className="relative">
+            <div
+              className="relative"
+              onMouseEnter={() => openDockMenuByHover('brush')}
+              onMouseLeave={scheduleDockMenuClose}
+            >
               <button
                 type="button"
                 title="自由绘制工具（画笔 P / 荧光笔 M / 橡皮擦 E）"
                 onClick={() => {
                   if (!isBrushTool) {
-                    setTool('pen');
-                    setBrushMenuOpen(true);
+                    setTool(lastBrushTool);
+                    setBrushMenuOpen(false);
                   } else {
                     setBrushMenuOpen((v) => !v);
                   }
                   setShapeMenuOpen(false);
+                  setConnectorMenuOpen(false);
                   setDocRefMenuOpen(false);
                 }}
                 className={`relative flex h-8 items-center justify-center rounded-lg transition-colors cursor-pointer ${
@@ -4372,12 +6254,13 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
                     { id: 'eraser', label: '局部橡皮擦', shortcut: 'E', icon: Eraser },
                   ] as const).map((b) => {
                     const Icon = b.icon;
-                    const active = tool === b.id;
+                    const active = lastBrushTool === b.id;
                     return (
                       <button
                         key={b.id}
                         type="button"
                         onClick={() => {
+                          setLastBrushTool(b.id);
                           setTool(b.id);
                           setBrushMenuOpen(false);
                         }}
@@ -4429,13 +6312,18 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
             >
               <ImageIcon className="h-4 w-4" />
             </button>
-            <div className="relative">
+            <div
+              className="relative"
+              onMouseEnter={() => openDockMenuByHover('docRef')}
+              onMouseLeave={scheduleDockMenuClose}
+            >
               <button
                 type="button"
                 title="插入工作空间文档引用卡"
                 onClick={() => {
                   setDocRefMenuOpen((v) => !v);
                   setShapeMenuOpen(false);
+                  setConnectorMenuOpen(false);
                   setBrushMenuOpen(false);
                 }}
                 className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors cursor-pointer ${
@@ -4500,129 +6388,177 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
         />
       )}
 
-      {/* 右下角缩放、小地图、适应画布与网格切换控件 */}
-      <div className="absolute right-3 bottom-4 z-20 flex items-center gap-0.5 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1 font-[family-name:var(--font-ui)] text-[var(--fg-secondary)] shadow-[var(--shadow-lg)]">
-        <button
-          type="button"
-          title={minimapOpen ? '收起小地图' : '展开小地图'}
-          onClick={() => setMinimapOpen((v) => !v)}
-          className={`flex h-7 w-7 items-center justify-center rounded-lg transition-colors cursor-pointer ${
-            minimapOpen
-              ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-              : 'hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
-          }`}
-        >
-          <MapIcon className="h-4 w-4" />
-        </button>
-        <button
-          type="button"
-          title="切换背景网格（点阵/网格/无）"
-          onClick={handleCycleGrid}
-          className="flex h-7 w-7 items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
-        >
-          <Grid3x3 className="h-4 w-4" />
-        </button>
-        <button
-          type="button"
-          title="适应内容"
-          onClick={handleFitView}
-          className="flex h-7 w-7 items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
-        >
-          <Maximize2 className="h-4 w-4" />
-        </button>
-        <button
-          type="button"
-          title="缩小"
-          aria-label="缩小"
-          onClick={() =>
-            setDoc((prev) => ({
-              ...prev,
-              viewport: { ...prev.viewport, zoom: Math.max(0.2, prev.viewport.zoom / 1.2) },
-            }))
-          }
-          className="flex h-7 w-7 items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
-        >
-          <ZoomOut className="h-4 w-4" />
-        </button>
-        <div className="relative">
-          <button
-            type="button"
-            title="缩放比例菜单"
-            onClick={() => setZoomMenuOpen((v) => !v)}
-            className={`flex h-7 min-w-11 items-center justify-center rounded-lg px-1.5 text-center font-mono text-[length:var(--text-xs)] transition-colors cursor-pointer ${
-              zoomMenuOpen
-                ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-                : 'text-[var(--fg-primary)] hover:bg-[var(--bg-hover)]'
-            }`}
+      {/* 右下角缩放控制条（始终显示：窄屏自动收起为单百分比按钮，底部主工具栏弹性左移防重叠） */}
+      {(() => {
+        const isBrushDockVisible =
+          !readOnlyReason && (tool === 'pen' || tool === 'highlighter' || tool === 'eraser');
+        const isCompactZoom =
+          toolbarPosition === 'bottom'
+            ? stageSize.width < 720
+            : isBrushDockVisible && stageSize.width < 680;
+        const zoomOut = () =>
+          setDoc((prev) => ({
+            ...prev,
+            viewport: { ...prev.viewport, zoom: Math.max(0.2, prev.viewport.zoom / 1.2) },
+          }));
+        const zoomIn = () =>
+          setDoc((prev) => ({
+            ...prev,
+            viewport: { ...prev.viewport, zoom: Math.min(3.5, prev.viewport.zoom * 1.2) },
+          }));
+
+        return (
+          <div
+            onMouseDown={(e) => e.stopPropagation()}
+            className="absolute right-3 bottom-3 z-20 flex items-center gap-0.5 rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] px-1 py-0.5 font-[family-name:var(--font-ui)] text-[var(--fg-secondary)] shadow-[var(--shadow-md)]"
           >
-            {Math.round(doc.viewport.zoom * 100)}%
-          </button>
-          {zoomMenuOpen && (
-            <div
-              onMouseDown={(e) => e.stopPropagation()}
-              className="absolute right-0 bottom-9 z-30 w-40 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 font-[family-name:var(--font-ui)] text-[length:var(--text-sm)] text-[var(--fg-primary)] shadow-[var(--shadow-lg)]"
-            >
-              {[0.25, 0.5, 1, 1.5, 2].map((z) => {
-                const active = Math.abs(doc.viewport.zoom - z) < 0.02;
-                return (
+            {!isCompactZoom && (
+              <button
+                type="button"
+                title="缩小"
+                aria-label="缩小"
+                onClick={zoomOut}
+                className="flex h-6 w-6 items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
+              >
+                <ZoomOut className="h-3.5 w-3.5" />
+              </button>
+            )}
+            <div className="relative">
+              <button
+                type="button"
+                title="缩放比例菜单"
+                onClick={() => setZoomMenuOpen((v) => !v)}
+                className={`flex h-6 min-w-10 items-center justify-center rounded-md px-1.5 text-center font-mono text-[11px] font-medium tabular-nums transition-colors cursor-pointer ${
+                  zoomMenuOpen
+                    ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                    : 'text-[var(--fg-primary)] hover:bg-[var(--bg-hover)]'
+                }`}
+              >
+                {Math.round(doc.viewport.zoom * 100)}%
+              </button>
+              {zoomMenuOpen && (
+                <div
+                  onMouseDown={(e) => e.stopPropagation()}
+                  className="absolute right-0 bottom-8 z-30 w-32 rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1 font-[family-name:var(--font-ui)] text-[length:var(--text-xs)] text-[var(--fg-primary)] shadow-[var(--shadow-lg)]"
+                >
+                  {isCompactZoom && (
+                    <>
+                      <div className="flex items-center justify-between gap-1 px-0.5 pb-1">
+                        <button
+                          type="button"
+                          title="缩小"
+                          aria-label="缩小"
+                          onClick={zoomOut}
+                          className="flex h-6 w-6 items-center justify-center rounded-md text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
+                        >
+                          <ZoomOut className="h-3.5 w-3.5" />
+                        </button>
+                        <span className="font-mono text-[11px] font-medium tabular-nums text-[var(--fg-muted)]">
+                          {Math.round(doc.viewport.zoom * 100)}%
+                        </span>
+                        <button
+                          type="button"
+                          title="放大"
+                          aria-label="放大"
+                          onClick={zoomIn}
+                          className="flex h-6 w-6 items-center justify-center rounded-md text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
+                        >
+                          <ZoomIn className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                      <div className="my-1 h-px bg-[var(--border-subtle)]" />
+                    </>
+                  )}
+                  {[0.25, 0.5, 1, 1.5, 2].map((z) => {
+                    const active = Math.abs(doc.viewport.zoom - z) < 0.02;
+                    return (
+                      <button
+                        key={z}
+                        type="button"
+                        onClick={() => {
+                          setDoc((prev) => ({
+                            ...prev,
+                            viewport: { ...prev.viewport, zoom: z },
+                          }));
+                          setZoomMenuOpen(false);
+                        }}
+                        className={`flex w-full items-center justify-between rounded-md px-2 py-1 text-left transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-[var(--accent-soft)] text-[var(--accent)] font-medium'
+                            : 'text-[var(--fg-primary)] hover:bg-[var(--bg-hover)]'
+                        }`}
+                      >
+                        <span>{Math.round(z * 100)}%</span>
+                        {active && <span className="text-[10px]">●</span>}
+                      </button>
+                    );
+                  })}
+                  <div className="my-1 h-px bg-[var(--border-subtle)]" />
                   <button
-                    key={z}
                     type="button"
                     onClick={() => {
-                      setDoc((prev) => ({
-                        ...prev,
-                        viewport: { ...prev.viewport, zoom: z },
-                      }));
+                      handleFitView();
                       setZoomMenuOpen(false);
                     }}
-                    className={`flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left transition-colors cursor-pointer ${
-                      active
-                        ? 'bg-[var(--accent-soft)] text-[var(--accent)] font-medium'
-                        : 'text-[var(--fg-primary)] hover:bg-[var(--bg-hover)]'
-                    }`}
+                    className="flex w-full items-center rounded-md px-2 py-1 text-left text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
                   >
-                    <span>{Math.round(z * 100)}%</span>
-                    {active && <span className="text-[length:var(--text-2xs)]">●</span>}
+                    适应全部内容
                   </button>
-                );
-              })}
-              <div className="my-1 h-px bg-[var(--border-subtle)]" />
-              <button
-                type="button"
-                onClick={() => {
-                  handleFitView();
-                  setZoomMenuOpen(false);
-                }}
-                className="flex w-full items-center rounded-md px-2.5 py-1.5 text-left text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
-              >
-                适应全部内容
-              </button>
-              <button
-                type="button"
-                disabled={selectedIds.length === 0}
-                onClick={handleFitSelection}
-                className="flex w-full items-center rounded-md px-2.5 py-1.5 text-left text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-40 cursor-pointer"
-              >
-                适应选中区域
-              </button>
+                  <button
+                    type="button"
+                    disabled={selectedIds.length === 0}
+                    onClick={handleFitSelection}
+                    className="flex w-full items-center rounded-md px-2 py-1 text-left text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-40 cursor-pointer"
+                  >
+                    适应选中区域
+                  </button>
+                </div>
+              )}
             </div>
-          )}
+            {!isCompactZoom && (
+              <button
+                type="button"
+                title="放大"
+                aria-label="放大"
+                onClick={zoomIn}
+                className="flex h-6 w-6 items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
+              >
+                <ZoomIn className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+        );
+      })()}
+
+      {/* 导出图片 / PDF 设置弹窗（样式对标文档导出 Markdown 弹窗） */}
+      <CanvasExportDialog
+        open={exportModalKind !== null}
+        kind={exportModalKind ?? 'image'}
+        hasSelection={selectedIds.length > 0}
+        imagePrefs={imageExportPrefs}
+        pdfPrefs={pdfExportPrefs}
+        previewUrl={exportPreviewUrl}
+        previewMeta={exportPreviewMeta}
+        previewIsTransparent={
+          exportModalKind === 'image' && imageExportPrefs.background === 'transparent'
+        }
+        previewLoading={exportPreviewLoading}
+        busy={exportBusy}
+        copied={exportCopied}
+        oversizedWarning={exportOversized}
+        onChangeImagePrefs={(patch) => updateImageExportPrefs(patch)}
+        onChangePdfPrefs={(patch) => updatePdfExportPrefs(patch)}
+        onClose={() => setExportModalKind(null)}
+        onCopy={() => void handleDialogCopyToClipboard()}
+        onConfirmExport={() => void handleConfirmExport()}
+      />
+
+      {/* 快捷复制轻量提示 */}
+      {quickCopyNotice && (
+        <div className="pointer-events-none fixed bottom-16 left-1/2 z-[140] -translate-x-1/2 rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] px-3.5 py-1.5 font-[family-name:var(--font-ui)] text-[12.5px] font-medium text-[var(--fg-primary)] shadow-lg">
+          {quickCopyNotice}
         </div>
-        <button
-          type="button"
-          title="放大"
-          aria-label="放大"
-          onClick={() =>
-            setDoc((prev) => ({
-              ...prev,
-              viewport: { ...prev.viewport, zoom: Math.min(3.5, prev.viewport.zoom * 1.2) },
-            }))
-          }
-          className="flex h-7 w-7 items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
-        >
-          <ZoomIn className="h-4 w-4" />
-        </button>
-      </div>
+      )}
     </div>
   );
 };

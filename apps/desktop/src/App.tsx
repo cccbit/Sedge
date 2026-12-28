@@ -2410,6 +2410,7 @@ export function App() {
             >
               {!sidebarOpen && (
                 <div
+                  data-tauri-drag-region
                   className={`flex shrink-0 items-center gap-1 ${
                     isMacDesktop ? 'pl-[78px]' : 'pl-[14px]'
                   }`}

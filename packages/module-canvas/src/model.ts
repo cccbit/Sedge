@@ -80,6 +80,24 @@ export const PEN_COLOR_PRESETS = [
   { name: '紫罗兰', stroke: '#7C3AED' },
 ] as const;
 
+/**
+ * 判断颜色是否为画布语义默认前景色（浅色墨黑 / 深色亮白）。
+ */
+export function isAdaptiveDefaultColor(color: string): boolean {
+  const upper = color.toUpperCase();
+  return upper === '#1E293B' || upper === '#F1F5F9';
+}
+
+/**
+ * 按目标画布明暗自动映射语义默认前景色（深色显亮白、浅色显墨黑），其余彩色原样返回。
+ */
+export function resolveAdaptiveCanvasColor(color: string, isDark: boolean): string {
+  const upper = color.toUpperCase();
+  if (isDark && upper === '#1E293B') return '#F1F5F9';
+  if (!isDark && upper === '#F1F5F9') return '#1E293B';
+  return color;
+}
+
 export const HIGHLIGHTER_COLOR_PRESETS = [
   { name: '荧光黄', stroke: '#FACC15' },
   { name: '荧光绿', stroke: '#4ADE80' },
@@ -130,16 +148,28 @@ export function createTextElement(
   zIndex: number,
   text = '双击编辑文本'
 ): CanvasTextElement {
+  const fontSize = 15;
+  const lines = (text || ' ').split('\n');
+  let maxLineW = 0;
+  for (const line of lines) {
+    let w = 0;
+    for (const ch of line) {
+      w += ch.charCodeAt(0) > 255 ? fontSize : fontSize * 0.56;
+    }
+    if (w > maxLineW) maxLineW = w;
+  }
+  const width = Math.max(fontSize * 2 + 8, Math.ceil(maxLineW) + 10);
+  const height = Math.ceil(lines.length * fontSize * 1.4 + 6);
   return {
     id: createCanvasId('txt'),
     type: 'text',
     x,
     y,
-    width: 180,
-    height: 44,
+    width,
+    height,
     zIndex,
     text,
-    fontSize: 15,
+    fontSize,
     fontWeight: 'normal',
     color: '#1E293B',
     align: 'left',
@@ -370,6 +400,7 @@ function normalizeElement(raw: Record<string, unknown>, fallbackZ: number): Canv
             : 'normal',
         color: typeof raw.color === 'string' ? raw.color : '#1E293B',
         align: raw.align === 'center' || raw.align === 'right' ? raw.align : 'left',
+        fixedWidth: raw.fixedWidth === true ? true : undefined,
       };
     case 'sticky':
       return {
@@ -455,6 +486,8 @@ function normalizeElement(raw: Record<string, unknown>, fallbackZ: number): Canv
         title: typeof raw.title === 'string' ? raw.title : '分区',
         fill: typeof raw.fill === 'string' ? raw.fill : 'rgba(241, 245, 249, 0.55)',
         stroke: typeof raw.stroke === 'string' ? raw.stroke : '#CBD5E1',
+        strokeWidth: typeof raw.strokeWidth === 'number' ? raw.strokeWidth : undefined,
+        dash: Array.isArray(raw.dash) ? (raw.dash as number[]) : undefined,
       };
     case 'doc-ref':
       return {
