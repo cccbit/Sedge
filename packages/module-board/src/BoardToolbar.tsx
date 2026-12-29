@@ -70,12 +70,12 @@ import {
   type InlineStyleAttr,
 } from './rich-text';
 import {
-  addCanvasCustomColor,
-  loadCanvasCustomColors,
-  openCanvasLinkUrl,
-  removeCanvasCustomColor,
-  saveCanvasCustomColors,
-  validateCanvasLinkUrl,
+  addBoardCustomColor,
+  loadBoardCustomColors,
+  openBoardLinkUrl,
+  removeBoardCustomColor,
+  saveBoardCustomColors,
+  validateBoardLinkUrl,
 } from './editor-utils';
 import { CustomColorSection } from './CustomColorSection';
 import {
@@ -90,7 +90,7 @@ import {
   TEXT_BG_LIGHT_PRESETS,
   TEXT_COLOR_PRESETS,
   isAdaptiveDefaultColor,
-  resolveAdaptiveCanvasColor,
+  resolveAdaptiveBoardColor,
 } from './model';
 import {
   findMindmapNode,
@@ -106,17 +106,17 @@ import {
   type TableCellRange,
 } from './table';
 import type {
-  CanvasConnectorElement,
-  CanvasElement,
-  CanvasPathElement,
-  CanvasRichTextProps,
-  CanvasShapeElement,
-  CanvasShapeVariant,
-  CanvasStickyElement,
-  CanvasTableCell,
-  CanvasTableElement,
-  CanvasTextElement,
-  CanvasTextStyleRun,
+  BoardConnectorElement,
+  BoardElement,
+  BoardPathElement,
+  BoardRichTextProps,
+  BoardShapeElement,
+  BoardShapeVariant,
+  BoardStickyElement,
+  BoardTableCell,
+  BoardTableElement,
+  BoardTextElement,
+  BoardTextStyleRun,
   ConnectorArrowHead,
   ConnectorRouting,
   MindmapLayoutType,
@@ -129,13 +129,13 @@ export interface SelectionAnchorRect {
   readonly bottom: number;
 }
 
-export interface CanvasSelectionBarProps {
-  readonly selectedElements: CanvasElement[];
+export interface BoardSelectionBarProps {
+  readonly selectedElements: BoardElement[];
   readonly anchorRect: SelectionAnchorRect | null;
   readonly containerWidth: number;
   readonly containerHeight: number;
   readonly isDark: boolean;
-  readonly onUpdateElements: (patch: Partial<CanvasElement>) => void;
+  readonly onUpdateElements: (patch: Partial<BoardElement>) => void;
   readonly openLinkToken?: number;
   /** 文本编辑态下当前光标/选区覆盖的行范围（0-indexed，闭区间）；非编辑态为 null 表示整块操作 */
   readonly activeTextLineRange?: { readonly startLine: number; readonly endLine: number } | null;
@@ -164,7 +164,7 @@ export interface CanvasSelectionBarProps {
   readonly onDeleteMindmapNode?: () => void;
   readonly selectedTableCell?: { readonly row: number; readonly col: number } | null;
   readonly selectedTableRange?: TableCellRange | null;
-  readonly onUpdateTableCell?: (patch: Partial<CanvasTableCell>) => void;
+  readonly onUpdateTableCell?: (patch: Partial<BoardTableCell>) => void;
   readonly onInsertTableRow?: (position: 'above' | 'below') => void;
   readonly onDeleteTableRow?: () => void;
   readonly onInsertTableCol?: (position: 'left' | 'right') => void;
@@ -210,7 +210,7 @@ function getTriggerBtnCls(isOpen: boolean): string {
   }`;
 }
 
-export const CanvasSelectionBar: React.FC<CanvasSelectionBarProps> = React.memo(({
+export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
   selectedElements,
   anchorRect,
   containerWidth,
@@ -256,7 +256,7 @@ export const CanvasSelectionBar: React.FC<CanvasSelectionBarProps> = React.memo(
   const isDraggingSliderRef = useRef(false);
   const isCustomColorPickerOpenRef = useRef(false);
   const [openMenu, setOpenMenu] = useState<SelectionBarMenuId | null>(null);
-  const [customColors, setCustomColors] = useState<string[]>(() => loadCanvasCustomColors());
+  const [customColors, setCustomColors] = useState<string[]>(() => loadBoardCustomColors());
   const [customColorPickerOpen, setCustomColorPickerOpen] = useState(false);
 
   const handleCustomColorPickerOpenChange = (open: boolean) => {
@@ -276,16 +276,16 @@ export const CanvasSelectionBar: React.FC<CanvasSelectionBarProps> = React.memo(
 
   const handleCommitCustomColor = (hex: string) => {
     setCustomColors((prev) => {
-      const next = addCanvasCustomColor(prev, hex);
-      saveCanvasCustomColors(next);
+      const next = addBoardCustomColor(prev, hex);
+      saveBoardCustomColors(next);
       return next;
     });
   };
 
   const handleDeleteCustomColor = (hex: string) => {
     setCustomColors((prev) => {
-      const next = removeCanvasCustomColor(prev, hex);
-      saveCanvasCustomColors(next);
+      const next = removeBoardCustomColor(prev, hex);
+      saveBoardCustomColors(next);
       return next;
     });
   };
@@ -354,7 +354,7 @@ export const CanvasSelectionBar: React.FC<CanvasSelectionBarProps> = React.memo(
       isCustomColorPickerOpenRef.current = false;
       setCustomColorPickerOpen(false);
     } else {
-      setCustomColors(loadCanvasCustomColors());
+      setCustomColors(loadBoardCustomColors());
     }
   }, [openMenu]);
 
@@ -381,19 +381,19 @@ export const CanvasSelectionBar: React.FC<CanvasSelectionBarProps> = React.memo(
     italic?: boolean;
     underline?: boolean;
     strikethrough?: boolean;
-    inlineStyles?: CanvasTextStyleRun[];
+    inlineStyles?: BoardTextStyleRun[];
     blockType?: 'plain' | 'quote';
     linkUrl?: string;
     align: 'left' | 'center' | 'right';
     onPatch: (
-      patch: Partial<CanvasRichTextProps & { text: string; color?: string; fontSize?: number }>
+      patch: Partial<BoardRichTextProps & { text: string; color?: string; fontSize?: number }>
     ) => void;
   }
 
   const richTextTarget: RichTextTarget | null = (() => {
     if (!single) return null;
     if (single.type === 'text') {
-      const el = single as CanvasTextElement;
+      const el = single as BoardTextElement;
       return {
         text: el.text,
         fontSize: el.fontSize,
@@ -407,11 +407,11 @@ export const CanvasSelectionBar: React.FC<CanvasSelectionBarProps> = React.memo(
         blockType: el.blockType,
         linkUrl: el.linkUrl,
         align: el.align,
-        onPatch: (patch) => onUpdateElements(patch as Partial<CanvasElement>),
+        onPatch: (patch) => onUpdateElements(patch as Partial<BoardElement>),
       };
     }
     if (single.type === 'sticky') {
-      const el = single as CanvasStickyElement;
+      const el = single as BoardStickyElement;
       return {
         text: el.text,
         fontSize: el.fontSize,
@@ -425,11 +425,11 @@ export const CanvasSelectionBar: React.FC<CanvasSelectionBarProps> = React.memo(
         blockType: el.blockType,
         linkUrl: el.linkUrl,
         align: el.align ?? 'left',
-        onPatch: (patch) => onUpdateElements(patch as Partial<CanvasElement>),
+        onPatch: (patch) => onUpdateElements(patch as Partial<BoardElement>),
       };
     }
     if (single.type === 'shape') {
-      const el = single as CanvasShapeElement;
+      const el = single as BoardShapeElement;
       return {
         text: el.text,
         fontSize: el.fontSize,
@@ -443,7 +443,7 @@ export const CanvasSelectionBar: React.FC<CanvasSelectionBarProps> = React.memo(
         blockType: el.blockType,
         linkUrl: el.linkUrl,
         align: el.align ?? 'center',
-        onPatch: (patch) => onUpdateElements(patch as Partial<CanvasElement>),
+        onPatch: (patch) => onUpdateElements(patch as Partial<BoardElement>),
       };
     }
     if (single.type === 'mindmap') {
@@ -471,7 +471,7 @@ export const CanvasSelectionBar: React.FC<CanvasSelectionBarProps> = React.memo(
       };
     }
     if (single.type === 'connector') {
-      const el = single as CanvasConnectorElement;
+      const el = single as BoardConnectorElement;
       return {
         text: el.label ?? '',
         fontSize: el.labelFontSize ?? 12,
@@ -486,7 +486,7 @@ export const CanvasSelectionBar: React.FC<CanvasSelectionBarProps> = React.memo(
         linkUrl: el.labelLinkUrl,
         align: el.labelAlign ?? 'center',
         onPatch: (patch) => {
-          const next: Partial<CanvasConnectorElement> = {};
+          const next: Partial<BoardConnectorElement> = {};
           if ('text' in patch) next.label = patch.text;
           if ('fontSize' in patch) next.labelFontSize = patch.fontSize;
           if ('color' in patch) next.labelColor = patch.color;
@@ -504,7 +504,7 @@ export const CanvasSelectionBar: React.FC<CanvasSelectionBarProps> = React.memo(
       };
     }
     if (single.type === 'table') {
-      const el = single as CanvasTableElement;
+      const el = single as BoardTableElement;
       const row = Math.max(0, Math.min(el.cells.length - 1, selectedTableCell?.row ?? 0));
       const col = Math.max(0, Math.min(el.colWidths.length - 1, selectedTableCell?.col ?? 0));
       const cell = el.cells[row]?.[col] ?? { text: '' };
@@ -664,7 +664,7 @@ export const CanvasSelectionBar: React.FC<CanvasSelectionBarProps> = React.memo(
   const renderFontSizeDropdown = (
     fontSize: number,
     onPatch: (patch: { fontSize: number }) => void = (p) =>
-      onUpdateElements(p as Partial<CanvasElement>)
+      onUpdateElements(p as Partial<BoardElement>)
   ) => {
     const isOpen = openMenu === 'fontSize';
     const commitFontSize = (raw: string) => {
@@ -1152,11 +1152,11 @@ export const CanvasSelectionBar: React.FC<CanvasSelectionBarProps> = React.memo(
     currentBgColor?: string,
     showBackgroundSection = false,
     onPatch: (patch: { color?: string; backgroundColor?: string }) => void = (p) =>
-      onUpdateElements(p as Partial<CanvasElement>)
+      onUpdateElements(p as Partial<BoardElement>)
   ) => {
     const isOpen = openMenu === 'textColor';
     const hasBg = Boolean(currentBgColor && currentBgColor !== 'transparent');
-    const resolvedTextColor = resolveAdaptiveCanvasColor(currentColor, isDark);
+    const resolvedTextColor = resolveAdaptiveBoardColor(currentColor, isDark);
     return (
       <div
         className="relative"
@@ -1194,7 +1194,7 @@ export const CanvasSelectionBar: React.FC<CanvasSelectionBarProps> = React.memo(
               {TEXT_COLOR_PRESETS.map((p) => {
                 const isDefaultPreset = p.color === '#1E293B';
                 const isWhitePreset = p.color === '#FFFFFF';
-                const displayColor = resolveAdaptiveCanvasColor(p.color, isDark);
+                const displayColor = resolveAdaptiveBoardColor(p.color, isDark);
                 const isActive =
                   currentColor.toUpperCase() === p.color.toUpperCase() ||
                   (isDefaultPreset && isAdaptiveDefaultColor(currentColor));
@@ -1910,7 +1910,7 @@ export const CanvasSelectionBar: React.FC<CanvasSelectionBarProps> = React.memo(
 
           {/* 便签元素：背景色 / 文字颜色 / 字号 */}
           {single?.type === 'sticky' && (() => {
-            const el = single as CanvasStickyElement;
+            const el = single as BoardStickyElement;
             const fillOpen = openMenu === 'fill';
             return (
               <>
@@ -1983,7 +1983,7 @@ export const CanvasSelectionBar: React.FC<CanvasSelectionBarProps> = React.memo(
 
           {/* 形状元素：形状切换 | 填充色 边框样式 | 文字颜色 字号 */}
           {single?.type === 'shape' && (() => {
-            const el = single as CanvasShapeElement;
+            const el = single as BoardShapeElement;
             const isDashed = Array.isArray(el.dash) && el.dash.length > 0;
             const shapeOpen = openMenu === 'shape';
             const fillOpen = openMenu === 'fill';
@@ -2145,7 +2145,7 @@ export const CanvasSelectionBar: React.FC<CanvasSelectionBarProps> = React.memo(
 
           {/* 连线元素：起点箭头 / 交换方向 / 终点箭头 | 线条颜色 / 线条样式 / 路由 | +T（有文字后切换为文字编辑菜单） */}
           {single?.type === 'connector' && (() => {
-            const el = single as CanvasConnectorElement;
+            const el = single as BoardConnectorElement;
             const routingOpen = openMenu === 'routing';
             const startArrowOpen = openMenu === 'startArrow';
             const endArrowOpen = openMenu === 'endArrow';
@@ -2529,12 +2529,12 @@ export const CanvasSelectionBar: React.FC<CanvasSelectionBarProps> = React.memo(
 
           {/* 手绘路径元素：与底部画笔坞一致（笔触粗细滑块 + 笔触颜色圆点） */}
           {single?.type === 'path' && (() => {
-            const el = single as CanvasPathElement;
+            const el = single as BoardPathElement;
             const palette = el.mode === 'highlighter' ? HIGHLIGHTER_COLOR_PRESETS : PEN_COLOR_PRESETS;
             const widthOpen = openMenu === 'strokeWidth';
             const colorOpen = openMenu === 'stroke';
             const displayCurrentColor =
-              el.mode === 'pen' ? resolveAdaptiveCanvasColor(el.stroke, isDark) : el.stroke;
+              el.mode === 'pen' ? resolveAdaptiveBoardColor(el.stroke, isDark) : el.stroke;
             const MIN_WIDTH = 1;
             const MAX_WIDTH = 24;
             const clampedWidth = Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, Math.round(el.strokeWidth)));
@@ -2640,7 +2640,7 @@ export const CanvasSelectionBar: React.FC<CanvasSelectionBarProps> = React.memo(
                           const isDefaultPreset = el.mode === 'pen' && p.stroke === '#1E293B';
                           const displayStroke =
                             el.mode === 'pen'
-                              ? resolveAdaptiveCanvasColor(p.stroke, isDark)
+                              ? resolveAdaptiveBoardColor(p.stroke, isDark)
                               : p.stroke;
                           const isActive =
                             el.stroke === p.stroke ||
@@ -2817,7 +2817,7 @@ export const CanvasSelectionBar: React.FC<CanvasSelectionBarProps> = React.memo(
 
           {/* 表格元素：表格对象态（标题 / 边框样式 / 填充色）| 单元格态（填充色 / 合并拆分）| 编辑态（完整富文本） */}
           {single?.type === 'table' && richTextTarget && (() => {
-            const el = single as CanvasTableElement;
+            const el = single as BoardTableElement;
             const row = Math.max(0, Math.min(el.cells.length - 1, selectedTableCell?.row ?? 0));
             const col = Math.max(0, Math.min(el.colWidths.length - 1, selectedTableCell?.col ?? 0));
             const cell = el.cells[row]?.[col] ?? { text: '' };
@@ -3367,7 +3367,7 @@ export const CanvasSelectionBar: React.FC<CanvasSelectionBarProps> = React.memo(
           <button
             type="button"
             title={`打开链接：${url}`}
-            onClick={() => openCanvasLinkUrl(url)}
+            onClick={() => openBoardLinkUrl(url)}
             className="flex min-w-0 max-w-[200px] items-center gap-1.5 rounded-lg px-2 py-1 text-[12px] text-[var(--accent)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
           >
             <ExternalLink className="h-3.5 w-3.5 shrink-0" />
@@ -3433,7 +3433,7 @@ export const CanvasSelectionBar: React.FC<CanvasSelectionBarProps> = React.memo(
       const panelTop = Math.round(
         belowY + 60 <= containerHeight - 12 ? belowY : aboveY
       );
-      const linkValidation = validateCanvasLinkUrl(linkDraftUrl);
+      const linkValidation = validateBoardLinkUrl(linkDraftUrl);
       const showLinkError = linkDraftUrl.trim().length > 0 && !linkValidation.valid;
       const submitLink = () => {
         if (!linkValidation.valid || !linkValidation.normalizedUrl) return;
@@ -3505,17 +3505,17 @@ export const CanvasSelectionBar: React.FC<CanvasSelectionBarProps> = React.memo(
     </>
   );
 });
-CanvasSelectionBar.displayName = 'CanvasSelectionBar';
+BoardSelectionBar.displayName = 'BoardSelectionBar';
 
 
-export interface CanvasContextMenuState {
+export interface BoardContextMenuState {
   readonly x: number;
   readonly y: number;
   readonly hasSelection: boolean;
 }
 
-export interface CanvasContextMenuProps {
-  readonly menu: CanvasContextMenuState | null;
+export interface BoardContextMenuProps {
+  readonly menu: BoardContextMenuState | null;
   readonly containerWidth: number;
   readonly containerHeight: number;
   readonly selectedCount: number;
@@ -3539,7 +3539,7 @@ export interface CanvasContextMenuProps {
 const menuItemCls =
   'flex w-full items-center justify-between gap-4 rounded-md px-2.5 py-1.5 text-left text-[length:var(--text-sm)] text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer disabled:opacity-40 disabled:pointer-events-none';
 
-export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = React.memo(({
+export const BoardContextMenu: React.FC<BoardContextMenuProps> = React.memo(({
   menu,
   containerWidth,
   containerHeight,
@@ -3726,9 +3726,9 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = React.memo(({
     </div>
   );
 });
-CanvasContextMenu.displayName = 'CanvasContextMenu';
+BoardContextMenu.displayName = 'BoardContextMenu';
 
-export interface CanvasBrushDockProps {
+export interface BoardBrushDockProps {
   readonly activeTool: 'pen' | 'highlighter' | 'eraser';
   readonly penColor: string;
   readonly highlighterColor: string;
@@ -3743,7 +3743,7 @@ export interface CanvasBrushDockProps {
 
 type BrushDockMenuId = 'width' | 'color';
 
-export const CanvasBrushDock: React.FC<CanvasBrushDockProps> = React.memo(({
+export const BoardBrushDock: React.FC<BoardBrushDockProps> = React.memo(({
   activeTool,
   penColor,
   highlighterColor,
@@ -3759,7 +3759,7 @@ export const CanvasBrushDock: React.FC<CanvasBrushDockProps> = React.memo(({
   const closeTimerRef = useRef<number | null>(null);
   const isDraggingSliderRef = useRef(false);
   const [openMenu, setOpenMenu] = useState<BrushDockMenuId | null>(null);
-  const [customColors, setCustomColors] = useState<string[]>(() => loadCanvasCustomColors());
+  const [customColors, setCustomColors] = useState<string[]>(() => loadBoardCustomColors());
   const [customColorPickerOpen, setCustomColorPickerOpen] = useState(false);
 
   const hasFocusedDockInput = () => {
@@ -3799,7 +3799,7 @@ export const CanvasBrushDock: React.FC<CanvasBrushDockProps> = React.memo(({
     if (openMenu !== 'color') {
       setCustomColorPickerOpen(false);
     } else {
-      setCustomColors(loadCanvasCustomColors());
+      setCustomColors(loadBoardCustomColors());
     }
   }, [openMenu]);
 
@@ -3842,7 +3842,7 @@ export const CanvasBrushDock: React.FC<CanvasBrushDockProps> = React.memo(({
   }, [activeTool]);
 
   const isEraser = activeTool === 'eraser';
-  const displayPenColor = resolveAdaptiveCanvasColor(penColor, isDark);
+  const displayPenColor = resolveAdaptiveBoardColor(penColor, isDark);
   const currentColor = activeTool === 'highlighter' ? highlighterColor : penColor;
   const displayCurrentColor =
     activeTool === 'highlighter' ? highlighterColor : displayPenColor;
@@ -4130,7 +4130,7 @@ export const CanvasBrushDock: React.FC<CanvasBrushDockProps> = React.memo(({
                 const swatchColor =
                   activeTool === 'highlighter'
                     ? preset.stroke
-                    : resolveAdaptiveCanvasColor(preset.stroke, isDark);
+                    : resolveAdaptiveBoardColor(preset.stroke, isDark);
                 const isActive =
                   currentColor === preset.stroke ||
                   (isDefaultPreset && isAdaptiveDefaultColor(currentColor));
@@ -4177,15 +4177,15 @@ export const CanvasBrushDock: React.FC<CanvasBrushDockProps> = React.memo(({
               onApplyColor={(color) => onChangeColor(color)}
               onCommitCustomColor={(hex) => {
                 setCustomColors((prev) => {
-                  const next = addCanvasCustomColor(prev, hex);
-                  saveCanvasCustomColors(next);
+                  const next = addBoardCustomColor(prev, hex);
+                  saveBoardCustomColors(next);
                   return next;
                 });
               }}
               onDeleteColor={(hex) => {
                 setCustomColors((prev) => {
-                  const next = removeCanvasCustomColor(prev, hex);
-                  saveCanvasCustomColors(next);
+                  const next = removeBoardCustomColor(prev, hex);
+                  saveBoardCustomColors(next);
                   return next;
                 });
               }}
@@ -4207,4 +4207,4 @@ export const CanvasBrushDock: React.FC<CanvasBrushDockProps> = React.memo(({
     </div>
   );
 });
-CanvasBrushDock.displayName = 'CanvasBrushDock';
+BoardBrushDock.displayName = 'BoardBrushDock';

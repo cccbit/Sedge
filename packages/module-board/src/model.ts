@@ -1,25 +1,25 @@
 import {
-  CURRENT_CANVAS_SCHEMA_VERSION,
-  type CanvasConnectorElement,
-  type CanvasDocRefElement,
-  type CanvasDocumentV1,
-  type CanvasElement,
-  type CanvasImageElement,
-  type CanvasMermaidElement,
-  type CanvasMermaidStyleMode,
-  type CanvasMindmapElement,
-  type CanvasPathElement,
-  type CanvasRichTextProps,
-  type CanvasSectionElement,
-  type CanvasShapeElement,
-  type CanvasShapeVariant,
-  type CanvasStickyElement,
-  type CanvasTableCell,
-  type CanvasTableElement,
-  type CanvasTextElement,
+  CURRENT_BOARD_SCHEMA_VERSION,
+  type BoardConnectorElement,
+  type BoardDocRefElement,
+  type BoardDocumentV1,
+  type BoardElement,
+  type BoardImageElement,
+  type BoardMermaidElement,
+  type BoardMermaidStyleMode,
+  type BoardMindmapElement,
+  type BoardPathElement,
+  type BoardRichTextProps,
+  type BoardSectionElement,
+  type BoardShapeElement,
+  type BoardShapeVariant,
+  type BoardStickyElement,
+  type BoardTableCell,
+  type BoardTableElement,
+  type BoardTextElement,
   type MindmapLayoutType,
   type MindmapNodeData,
-  type ParsedCanvasResult,
+  type ParsedBoardResult,
 } from './types';
 import { resolveConnectorGeometry } from './connector';
 import {
@@ -40,7 +40,7 @@ import { getShapeDefinition, isValidShapeVariant } from './shapes';
 
 let idCounter = 0;
 
-export function createCanvasId(prefix = 'el'): string {
+export function createBoardId(prefix = 'el'): string {
   idCounter += 1;
   const rand = Math.random().toString(36).slice(2, 7);
   return `${prefix}_${Date.now().toString(36)}_${idCounter}_${rand}`;
@@ -141,7 +141,7 @@ export function isAdaptiveDefaultColor(color: string): boolean {
 /**
  * 按目标画布明暗自动映射语义默认前景色（深色显亮白、浅色显墨黑），其余彩色原样返回。
  */
-export function resolveAdaptiveCanvasColor(color: string, isDark: boolean): string {
+export function resolveAdaptiveBoardColor(color: string, isDark: boolean): string {
   const upper = color.toUpperCase();
   if (isDark && upper === '#1E293B') return '#F1F5F9';
   if (!isDark && upper === '#F1F5F9') return '#1E293B';
@@ -158,10 +158,10 @@ export const HIGHLIGHTER_COLOR_PRESETS = [
 
 export const PEN_WIDTH_PRESETS = [2, 3, 5, 8, 16] as const;
 
-export function createEmptyCanvasDocument(title = '未命名白板'): CanvasDocumentV1 {
+export function createEmptyBoardDocument(title = '未命名白板'): BoardDocumentV1 {
   return {
-    format: 'sedge-canvas',
-    schemaVersion: CURRENT_CANVAS_SCHEMA_VERSION,
+    format: 'sedge-board',
+    schemaVersion: CURRENT_BOARD_SCHEMA_VERSION,
     title,
     updatedAt: new Date().toISOString(),
     viewport: { x: 0, y: 0, zoom: 1, gridMode: 'dots' },
@@ -170,7 +170,7 @@ export function createEmptyCanvasDocument(title = '未命名白板'): CanvasDocu
   };
 }
 
-export function getNextZIndex(elements: Record<string, CanvasElement>): number {
+export function getNextZIndex(elements: Record<string, BoardElement>): number {
   let maxZ = 0;
   for (const el of Object.values(elements)) {
     if (typeof el.zIndex === 'number' && el.zIndex > maxZ) {
@@ -180,7 +180,7 @@ export function getNextZIndex(elements: Record<string, CanvasElement>): number {
   return maxZ + 1;
 }
 
-export function getMinZIndex(elements: Record<string, CanvasElement>): number {
+export function getMinZIndex(elements: Record<string, BoardElement>): number {
   let minZ = 1;
   let initialized = false;
   for (const el of Object.values(elements)) {
@@ -197,7 +197,7 @@ export function createTextElement(
   y: number,
   zIndex: number,
   text = '双击编辑文本'
-): CanvasTextElement {
+): BoardTextElement {
   const fontSize = 15;
   const lines = (text || ' ').split('\n');
   let maxLineW = 0;
@@ -211,7 +211,7 @@ export function createTextElement(
   const width = Math.max(fontSize * 2 + 8, Math.ceil(maxLineW) + 10);
   const height = Math.ceil(lines.length * fontSize * 1.4 + 6);
   return {
-    id: createCanvasId('txt'),
+    id: createBoardId('txt'),
     type: 'text',
     x,
     y,
@@ -232,10 +232,10 @@ export function createStickyElement(
   zIndex: number,
   text = '灵感便签…',
   presetIndex = 0
-): CanvasStickyElement {
+): BoardStickyElement {
   const preset = STICKY_PRESETS[presetIndex % STICKY_PRESETS.length]!;
   return {
-    id: createCanvasId('stk'),
+    id: createBoardId('stk'),
     type: 'sticky',
     x,
     y,
@@ -253,12 +253,12 @@ export function createShapeElement(
   x: number,
   y: number,
   zIndex: number,
-  shape: CanvasShapeVariant = 'rounded-rect',
+  shape: BoardShapeVariant = 'rounded-rect',
   text = '节点'
-): CanvasShapeElement {
+): BoardShapeElement {
   const def = getShapeDefinition(shape);
   return {
-    id: createCanvasId('shp'),
+    id: createBoardId('shp'),
     type: 'shape',
     shape,
     x,
@@ -280,9 +280,9 @@ export function createSectionElement(
   y: number,
   zIndex: number,
   title = '分区标题'
-): CanvasSectionElement {
+): BoardSectionElement {
   return {
-    id: createCanvasId('sec'),
+    id: createBoardId('sec'),
     type: 'section',
     x,
     y,
@@ -301,9 +301,9 @@ export function createImageElement(
   zIndex: number,
   assetPath: string,
   fileName?: string
-): CanvasImageElement {
+): BoardImageElement {
   return {
-    id: createCanvasId('img'),
+    id: createBoardId('img'),
     type: 'image',
     x,
     y,
@@ -322,9 +322,9 @@ export function createDocRefElement(
   targetPath: string,
   title: string,
   contentKind?: string
-): CanvasDocRefElement {
+): BoardDocRefElement {
   return {
-    id: createCanvasId('ref'),
+    id: createBoardId('ref'),
     type: 'doc-ref',
     x,
     y,
@@ -351,10 +351,10 @@ const VALID_CONNECTOR_ARROW_HEADS = new Set<string>([
 
 function sanitizeArrowHead(
   raw: unknown,
-  fallback: CanvasConnectorElement['endArrow']
-): CanvasConnectorElement['endArrow'] {
+  fallback: BoardConnectorElement['endArrow']
+): BoardConnectorElement['endArrow'] {
   return typeof raw === 'string' && VALID_CONNECTOR_ARROW_HEADS.has(raw)
-    ? (raw as CanvasConnectorElement['endArrow'])
+    ? (raw as BoardConnectorElement['endArrow'])
     : fallback;
 }
 
@@ -363,20 +363,20 @@ export function createConnectorElement(
     zIndex: number;
     startPoint: { x: number; y: number };
     endPoint: { x: number; y: number };
-    startBinding?: CanvasConnectorElement['startBinding'];
-    endBinding?: CanvasConnectorElement['endBinding'];
+    startBinding?: BoardConnectorElement['startBinding'];
+    endBinding?: BoardConnectorElement['endBinding'];
     label?: string;
-    routing?: CanvasConnectorElement['routing'];
-    startArrow?: CanvasConnectorElement['startArrow'];
-    endArrow?: CanvasConnectorElement['endArrow'];
+    routing?: BoardConnectorElement['routing'];
+    startArrow?: BoardConnectorElement['startArrow'];
+    endArrow?: BoardConnectorElement['endArrow'];
   }
-): CanvasConnectorElement {
+): BoardConnectorElement {
   const minX = Math.min(params.startPoint.x, params.endPoint.x);
   const minY = Math.min(params.startPoint.y, params.endPoint.y);
   const maxX = Math.max(params.startPoint.x, params.endPoint.x);
   const maxY = Math.max(params.startPoint.y, params.endPoint.y);
   return {
-    id: createCanvasId('con'),
+    id: createBoardId('con'),
     type: 'connector',
     x: minX,
     y: minY,
@@ -407,10 +407,10 @@ export function createPathElement(params: {
   stroke?: string;
   strokeWidth?: number;
   opacity?: number;
-}): CanvasPathElement {
+}): BoardPathElement {
   const isHi = params.mode === 'highlighter';
   return {
-    id: createCanvasId('path'),
+    id: createBoardId('path'),
     type: 'path',
     x: params.x,
     y: params.y,
@@ -432,12 +432,12 @@ export function createMermaidElement(params: {
   height: number;
   zIndex: number;
   code: string;
-  styleMode?: CanvasMermaidStyleMode;
+  styleMode?: BoardMermaidStyleMode;
   naturalWidth?: number;
   naturalHeight?: number;
-}): CanvasMermaidElement {
+}): BoardMermaidElement {
   return {
-    id: createCanvasId('mermaid'),
+    id: createBoardId('mermaid'),
     type: 'mermaid',
     x: params.x,
     y: params.y,
@@ -460,7 +460,7 @@ export function createMindmapElement(params: {
   root?: MindmapNodeData;
   fontFamily?: string;
   isDark?: boolean;
-}): CanvasMindmapElement {
+}): BoardMindmapElement {
   const layout: MindmapLayoutType = params.layout ?? 'right';
   const root = params.root ?? createDefaultMindmapRoot();
   const computed = computeMindmapLayout(
@@ -470,7 +470,7 @@ export function createMindmapElement(params: {
     params.isDark ?? false
   );
   return {
-    id: createCanvasId('mm'),
+    id: createBoardId('mm'),
     type: 'mindmap',
     x: Math.round(params.x),
     y: Math.round(params.y),
@@ -489,16 +489,16 @@ export function createTableElement(
   zIndex: number,
   rows = 3,
   cols = 3
-): CanvasTableElement {
+): BoardTableElement {
   const safeRows = Math.max(1, Math.min(20, Math.floor(rows)));
   const safeCols = Math.max(1, Math.min(12, Math.floor(cols)));
   const colWidths = Array.from({ length: safeCols }, () => DEFAULT_TABLE_COL_WIDTH);
   const rowHeights = Array.from({ length: safeRows }, () => DEFAULT_TABLE_ROW_HEIGHT);
-  const cells: CanvasTableCell[][] = Array.from({ length: safeRows }, () =>
+  const cells: BoardTableCell[][] = Array.from({ length: safeRows }, () =>
     Array.from({ length: safeCols }, () => createEmptyTableCell())
   );
   return {
-    id: createCanvasId('tbl'),
+    id: createBoardId('tbl'),
     type: 'table',
     x: Math.round(x),
     y: Math.round(y),
@@ -514,8 +514,8 @@ export function createTableElement(
   };
 }
 
-function sanitizeRichTextProps(raw: Record<string, unknown>): CanvasRichTextProps {
-  const out: CanvasRichTextProps = {};
+function sanitizeRichTextProps(raw: Record<string, unknown>): BoardRichTextProps {
+  const out: BoardRichTextProps = {};
   if (
     raw.fontWeight === 'normal' ||
     raw.fontWeight === 'medium' ||
@@ -596,19 +596,19 @@ function sanitizeDash(raw: unknown): number[] | undefined {
 
 function sanitizeConnectorBinding(
   raw: unknown
-): CanvasConnectorElement['startBinding'] {
+): BoardConnectorElement['startBinding'] {
   if (!raw || typeof raw !== 'object') return undefined;
   const obj = raw as Record<string, unknown>;
   if (typeof obj.elementId !== 'string' || !obj.elementId.trim()) return undefined;
   const anchor =
     typeof obj.anchor === 'string' && VALID_ANCHOR_SIDES.has(obj.anchor)
-      ? (obj.anchor as NonNullable<CanvasConnectorElement['startBinding']>['anchor'])
+      ? (obj.anchor as NonNullable<BoardConnectorElement['startBinding']>['anchor'])
       : 'auto';
   return { elementId: obj.elementId, anchor };
 }
 
-function normalizeElement(raw: Record<string, unknown>, fallbackZ: number): CanvasElement | null {
-  const id = typeof raw.id === 'string' && raw.id ? raw.id : createCanvasId();
+function normalizeElement(raw: Record<string, unknown>, fallbackZ: number): BoardElement | null {
+  const id = typeof raw.id === 'string' && raw.id ? raw.id : createBoardId();
   const type = typeof raw.type === 'string' ? raw.type : 'shape';
   const x = typeof raw.x === 'number' && Number.isFinite(raw.x) ? raw.x : 0;
   const y = typeof raw.y === 'number' && Number.isFinite(raw.y) ? raw.y : 0;
@@ -875,7 +875,7 @@ function normalizeElement(raw: Record<string, unknown>, fallbackZ: number): Canv
           ? rawRows
           : [DEFAULT_TABLE_ROW_HEIGHT, DEFAULT_TABLE_ROW_HEIGHT, DEFAULT_TABLE_ROW_HEIGHT];
       const rawCellsMatrix = Array.isArray(raw.cells) ? raw.cells : [];
-      const cells: CanvasTableCell[][] = rowHeights.map((_, rIdx) => {
+      const cells: BoardTableCell[][] = rowHeights.map((_, rIdx) => {
         const rawRow = Array.isArray(rawCellsMatrix[rIdx])
           ? (rawCellsMatrix[rIdx] as unknown[])
           : [];
@@ -946,7 +946,7 @@ function normalizeElement(raw: Record<string, unknown>, fallbackZ: number): Canv
     case 'shape':
     default: {
       const shapeVal = raw.shape;
-      const shape: CanvasShapeVariant = isValidShapeVariant(shapeVal)
+      const shape: BoardShapeVariant = isValidShapeVariant(shapeVal)
         ? shapeVal
         : 'rounded-rect';
       return {
@@ -991,21 +991,21 @@ function normalizeElement(raw: Record<string, unknown>, fallbackZ: number): Canv
   }
 }
 
-export function parseCanvasDocument(
+export function parseBoardDocument(
   rawContent: string,
   fallbackTitle = '未命名白板'
-): ParsedCanvasResult {
+): ParsedBoardResult {
   if (!rawContent || !rawContent.trim()) {
-    return { document: createEmptyCanvasDocument(fallbackTitle), readOnly: false };
+    return { document: createEmptyBoardDocument(fallbackTitle), readOnly: false };
   }
 
   try {
     const parsed = JSON.parse(rawContent) as Record<string, unknown>;
     const schemaVersion =
-      typeof parsed.schemaVersion === 'number' ? parsed.schemaVersion : CURRENT_CANVAS_SCHEMA_VERSION;
-    const readOnly = schemaVersion > CURRENT_CANVAS_SCHEMA_VERSION;
+      typeof parsed.schemaVersion === 'number' ? parsed.schemaVersion : CURRENT_BOARD_SCHEMA_VERSION;
+    const readOnly = schemaVersion > CURRENT_BOARD_SCHEMA_VERSION;
     const readOnlyReason = readOnly
-      ? `该画板文件版本 (v${schemaVersion}) 高于当前客户端支持版本 (v${CURRENT_CANVAS_SCHEMA_VERSION})，已自动锁定为只读安全预览模式以防字段丢失。`
+      ? `该画板文件版本 (v${schemaVersion}) 高于当前客户端支持版本 (v${CURRENT_BOARD_SCHEMA_VERSION})，已自动锁定为只读安全预览模式以防字段丢失。`
       : undefined;
 
     const rawViewport = (parsed.viewport ?? {}) as Record<string, unknown>;
@@ -1023,7 +1023,7 @@ export function parseCanvasDocument(
     };
 
     const rawElements = (parsed.elements ?? {}) as Record<string, Record<string, unknown>>;
-    const elements: Record<string, CanvasElement> = {};
+    const elements: Record<string, BoardElement> = {};
     let idx = 1;
     for (const [key, item] of Object.entries(rawElements)) {
       if (!item || typeof item !== 'object') continue;
@@ -1035,7 +1035,7 @@ export function parseCanvasDocument(
     }
 
     const rawGroups = (parsed.groups ?? {}) as Record<string, { id?: string; memberIds?: string[] }>;
-    const groups: CanvasDocumentV1['groups'] = {};
+    const groups: BoardDocumentV1['groups'] = {};
     const assignedGroupByEl = new Map<string, string>();
     for (const [gid, g] of Object.entries(rawGroups)) {
       if (!g || !Array.isArray(g.memberIds)) continue;
@@ -1066,7 +1066,7 @@ export function parseCanvasDocument(
 
     return {
       document: {
-        format: 'sedge-canvas',
+        format: 'sedge-board',
         schemaVersion,
         title: typeof parsed.title === 'string' && parsed.title.trim() ? parsed.title : fallbackTitle,
         ...(typeof parsed.icon === 'string' && parsed.icon.trim()
@@ -1082,17 +1082,17 @@ export function parseCanvasDocument(
     };
   } catch {
     return {
-      document: createEmptyCanvasDocument(fallbackTitle),
+      document: createEmptyBoardDocument(fallbackTitle),
       readOnly: true,
       readOnlyReason: '白板 JSON 格式受损，已锁定为只读保护模式防止自动覆写原文件。',
     };
   }
 }
 
-export function serializeCanvasDocument(doc: CanvasDocumentV1): string {
-  const payload: CanvasDocumentV1 = {
+export function serializeBoardDocument(doc: BoardDocumentV1): string {
+  const payload: BoardDocumentV1 = {
     ...doc,
-    format: 'sedge-canvas',
+    format: 'sedge-board',
     updatedAt: new Date().toISOString(),
   };
   return JSON.stringify(payload, null, 2);
@@ -1102,8 +1102,8 @@ export function serializeCanvasDocument(doc: CanvasDocumentV1): string {
  * 计算位于指定分区（Section）包含范围内的全部子元素 ID
  */
 export function findElementsInsideSection(
-  section: CanvasSectionElement,
-  elements: Record<string, CanvasElement>
+  section: BoardSectionElement,
+  elements: Record<string, BoardElement>
 ): string[] {
   const inside: string[] = [];
   const sx1 = section.x;
@@ -1135,12 +1135,12 @@ export function findElementsInsideSection(
 /**
  * 删除指定元素集合，同时安全解绑指向这些元素的连线并同步清理分组（成员 <= 1 自动解散）。
  */
-export function deleteCanvasElements(
-  doc: CanvasDocumentV1,
+export function deleteBoardElements(
+  doc: BoardDocumentV1,
   idsToDelete: ReadonlySet<string>
-): CanvasDocumentV1 {
+): BoardDocumentV1 {
   if (idsToDelete.size === 0) return doc;
-  const nextElements: Record<string, CanvasElement> = { ...doc.elements };
+  const nextElements: Record<string, BoardElement> = { ...doc.elements };
   let removedAny = false;
   for (const id of idsToDelete) {
     if (nextElements[id]) {
@@ -1154,7 +1154,7 @@ export function deleteCanvasElements(
   for (const el of Object.values(nextElements)) {
     if (el.type !== 'connector') continue;
     let changed = false;
-    const copy: CanvasConnectorElement = { ...el };
+    const copy: BoardConnectorElement = { ...el };
     if (copy.startBinding && idsToDelete.has(copy.startBinding.elementId)) {
       const geom = resolveConnectorGeometry(el, doc.elements);
       copy.startBinding = undefined;
@@ -1172,7 +1172,7 @@ export function deleteCanvasElements(
     }
   }
 
-  const nextGroups: CanvasDocumentV1['groups'] = { ...doc.groups };
+  const nextGroups: BoardDocumentV1['groups'] = { ...doc.groups };
   for (const [groupId, group] of Object.entries(doc.groups)) {
     const remaining = group.memberIds.filter((id) => !idsToDelete.has(id) && Boolean(nextElements[id]));
     if (remaining.length <= 1) {
@@ -1194,11 +1194,11 @@ export function deleteCanvasElements(
 /**
  * 将选中元素编为新组：先从各自旧组剥离（旧组剩余 <= 1 个成员则自动解散），再写入新组，保证双向一致。
  */
-export function groupCanvasElements(
-  doc: CanvasDocumentV1,
+export function groupBoardElements(
+  doc: BoardDocumentV1,
   memberIds: readonly string[],
-  newGroupId = createCanvasId('grp')
-): CanvasDocumentV1 {
+  newGroupId = createBoardId('grp')
+): BoardDocumentV1 {
   const validIds: string[] = [];
   const seen = new Set<string>();
   for (const id of memberIds) {
@@ -1209,8 +1209,8 @@ export function groupCanvasElements(
   }
   if (validIds.length < 2) return doc;
 
-  const nextElements: Record<string, CanvasElement> = { ...doc.elements };
-  const nextGroups: CanvasDocumentV1['groups'] = { ...doc.groups };
+  const nextElements: Record<string, BoardElement> = { ...doc.elements };
+  const nextGroups: BoardDocumentV1['groups'] = { ...doc.groups };
 
   // 先从旧组剥离将被重编组的成员
   for (const [oldGid, group] of Object.entries(doc.groups)) {
@@ -1243,10 +1243,10 @@ export function groupCanvasElements(
 /**
  * 解散选中元素所属的全部分组，并清除组内所有成员（含未选中成员）的 groupId。
  */
-export function ungroupCanvasElements(
-  doc: CanvasDocumentV1,
+export function ungroupBoardElements(
+  doc: BoardDocumentV1,
   selectedIds: readonly string[]
-): CanvasDocumentV1 {
+): BoardDocumentV1 {
   if (selectedIds.length === 0) return doc;
   const groupsToDissolve = new Set<string>();
   for (const id of selectedIds) {
@@ -1255,8 +1255,8 @@ export function ungroupCanvasElements(
   }
   if (groupsToDissolve.size === 0) return doc;
 
-  const nextElements: Record<string, CanvasElement> = { ...doc.elements };
-  const nextGroups: CanvasDocumentV1['groups'] = { ...doc.groups };
+  const nextElements: Record<string, BoardElement> = { ...doc.elements };
+  const nextGroups: BoardDocumentV1['groups'] = { ...doc.groups };
 
   for (const gid of groupsToDissolve) {
     const group = nextGroups[gid];

@@ -73,7 +73,7 @@ describe('Sedge Core - 相对路径与附件引用重算', () => {
 
 describe('Sedge Core - Schema 版本迁移与向前兼容保护', () => {
   it('遇到未来未知高版本文件时进入只读保护模式', () => {
-    const res = runSchemaMigration({ format: 'sedge-canvas', schemaVersion: 3 }, 1, []);
+    const res = runSchemaMigration({ format: 'sedge-board', schemaVersion: 3 }, 1, []);
     expect(res.status).toBe('unsupported-future-version');
     expect(res.readOnly).toBe(true);
   });
@@ -117,8 +117,8 @@ describe('Sedge Core - 标准化 AI 访问安全网关与语义提取', () => {
   });
 
   it('从画板独立 JSON 提取文本与有向连线关系三元组', () => {
-    const canvasJson = JSON.stringify({
-      format: 'sedge-canvas',
+    const boardJson = JSON.stringify({
+      format: 'sedge-board',
       schemaVersion: 1,
       title: '订单架构图',
       elements: {
@@ -133,7 +133,7 @@ describe('Sedge Core - 标准化 AI 访问安全网关与语义提取', () => {
         },
       },
     });
-    const semantic = extractSemanticDocumentView('架构/订单.board.json', 'canvas', canvasJson);
+    const semantic = extractSemanticDocumentView('架构/订单.board.json', 'board', boardJson);
     expect(semantic.relations).toEqual([
       { fromLabel: '提交订单', relationLabel: '库存不足', toLabel: '触发补货预警' },
     ]);

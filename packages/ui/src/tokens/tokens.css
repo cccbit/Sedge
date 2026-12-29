@@ -122,7 +122,7 @@
   --kind-markdown: #4b6584;
   --kind-document: #3b66f5;
   --kind-database: #c47d20;
-  --kind-canvas: #7c52c9;
+  --kind-board: #7c52c9;
   --kind-mindmap: #258a66;
 
   /* Tooltip 专用深色高对比气泡变量 */
@@ -195,7 +195,7 @@
   --kind-markdown: #8da5c4;
   --kind-document: #7498ff;
   --kind-database: #e2a44c;
-  --kind-canvas: #b18ef0;
+  --kind-board: #b18ef0;
   --kind-mindmap: #52bd95;
 
   --tooltip-bg: #18191d;

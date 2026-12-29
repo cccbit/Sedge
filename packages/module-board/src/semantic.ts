@@ -4,11 +4,11 @@ import type {
   SemanticRelationTriple,
 } from '@sedge/shared-types';
 import { collectMindmapText } from './mindmap';
-import { findElementsInsideSection, parseCanvasDocument } from './model';
+import { findElementsInsideSection, parseBoardDocument } from './model';
 import { collectTableText } from './table';
-import type { CanvasElement } from './types';
+import type { BoardElement } from './types';
 
-function getElementReadableLabel(el: CanvasElement | undefined): string {
+function getElementReadableLabel(el: BoardElement | undefined): string {
   if (!el) return '';
   switch (el.type) {
     case 'text':
@@ -39,12 +39,12 @@ function getElementReadableLabel(el: CanvasElement | undefined): string {
  * 剥离像素坐标与视觉渲染噪音，提取文本、便签、形状文字、分区包含关系、文档引用，
  * 并将绑定连线解析为结构化有向关系三元组 [起点元素] --(连线标签)--> [终点元素]。
  */
-export function extractCanvasSemanticView(
+export function extractBoardSemanticView(
   relativePath: string,
   rawContent: string,
   fallbackTitle = '未命名白板'
 ): SemanticDocumentView {
-  const { document: doc } = parseCanvasDocument(rawContent, fallbackTitle);
+  const { document: doc } = parseBoardDocument(rawContent, fallbackTitle);
   const elements = doc.elements;
   const textParts: string[] = [];
   const outline: SemanticOutlineNode[] = [];
@@ -117,7 +117,7 @@ export function extractCanvasSemanticView(
   return {
     relativePath,
     title: doc.title,
-    contentKind: 'canvas',
+    contentKind: 'board',
     plainText: textParts.join('\n'),
     outline,
     tags: Array.from(tags),

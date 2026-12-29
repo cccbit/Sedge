@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { exportCanvasToSvg } from '../export';
+import { exportBoardToSvg } from '../export';
 import {
   MINDMAP_LAYOUT_GROUPS,
   addMindmapChildNode,
@@ -12,15 +12,15 @@ import {
   updateMindmapNodeText,
 } from '../mindmap';
 import {
-  createEmptyCanvasDocument,
+  createEmptyBoardDocument,
   createMindmapElement,
-  parseCanvasDocument,
-  serializeCanvasDocument,
+  parseBoardDocument,
+  serializeBoardDocument,
 } from '../model';
-import { extractCanvasSemanticView } from '../semantic';
+import { extractBoardSemanticView } from '../semantic';
 import type { MindmapLayoutType } from '../types';
 
-describe('module-canvas mindmap engine', () => {
+describe('module-board mindmap engine', () => {
   const allLayouts: MindmapLayoutType[] = MINDMAP_LAYOUT_GROUPS.flatMap((g) =>
     g.items.map((item) => item.id)
   );
@@ -74,7 +74,7 @@ describe('module-canvas mindmap engine', () => {
   });
 
   it('round-trips mindmap elements through serialization, semantic extraction, and SVG export', () => {
-    const doc = createEmptyCanvasDocument('头脑风暴白板');
+    const doc = createEmptyBoardDocument('头脑风暴白板');
     const mm = createMindmapElement({
       x: 120,
       y: 80,
@@ -83,8 +83,8 @@ describe('module-canvas mindmap engine', () => {
     });
     doc.elements[mm.id] = mm;
 
-    const raw = serializeCanvasDocument(doc);
-    const parsed = parseCanvasDocument(raw);
+    const raw = serializeBoardDocument(doc);
+    const parsed = parseBoardDocument(raw);
     expect(parsed.readOnly).toBe(false);
     const restored = parsed.document.elements[mm.id];
     expect(restored?.type).toBe('mindmap');
@@ -94,11 +94,11 @@ describe('module-canvas mindmap engine', () => {
       expect(restored.root.children).toHaveLength(3);
     }
 
-    const semantic = extractCanvasSemanticView('brainstorm.board.json', raw);
+    const semantic = extractBoardSemanticView('brainstorm.board.json', raw);
     expect(semantic.outline.some((o) => o.text === '中心主题')).toBe(true);
     expect(semantic.plainText).toContain('分支主题 1');
 
-    const svg = exportCanvasToSvg(doc);
+    const svg = exportBoardToSvg(doc);
     expect(svg).toContain('<svg');
     expect(svg).toContain('中心主题');
     expect(svg).toContain('<path');

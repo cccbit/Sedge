@@ -2150,7 +2150,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
         markdown: '未命名笔记',
         document: '未命名文档',
         database: '未命名数据库',
-        canvas: '未命名白板',
+        board: '未命名白板',
         mindmap: '未命名导图',
       };
       let base = customName?.trim() || defaultTitleMap[kind];

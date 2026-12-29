@@ -2729,7 +2729,7 @@ export function RichDocumentEditor({
           'database',
           'db',
           'table',
-          'canvas',
+          'board',
           'whiteboard',
           'mindmap',
           'flowchart',
@@ -3133,7 +3133,7 @@ export function RichDocumentEditor({
           rawKind === 'document' ||
           rawKind === 'markdown' ||
           rawKind === 'database' ||
-          rawKind === 'canvas' ||
+          rawKind === 'board' ||
           rawKind === 'mindmap'
             ? rawKind
             : (targetPath ? inferContentKindFromPath(targetPath) : null) ?? 'document';
@@ -7348,7 +7348,7 @@ export function RichDocumentEditor({
                     targetPath: item.relativePath,
                     label: item.title,
                     contentKind: kind,
-                    height: kind === 'canvas' || kind === 'mindmap' ? 420 : 380,
+                    height: kind === 'board' || kind === 'mindmap' ? 420 : 380,
                   },
                 })
                 .run();

@@ -370,7 +370,7 @@ export function extractSemanticDocumentView(
     const parsed = JSON.parse(rawContent) as Record<string, unknown>;
     const title = typeof parsed.title === 'string' && parsed.title.trim() ? parsed.title : fallbackTitle;
 
-    if (contentKind === 'canvas') {
+    if (contentKind === 'board') {
       const elements = (parsed.elements ?? {}) as Record<string, Record<string, unknown>>;
       const textParts: string[] = [];
       const outline: SemanticOutlineNode[] = [];
@@ -539,7 +539,7 @@ export function extractSemanticDocumentView(
             const rendered = val
               .map((item) => {
                 const s = String(item).trim();
-                if (/\.(?:md|doc\.json|canvas\.json|mindmap\.json|table)$/i.test(s)) {
+                if (/\.(?:md|doc\.json|board\.json|mindmap\.json|table)$/i.test(s)) {
                   links.add(s);
                 }
                 return optMap?.get(s) ?? s;

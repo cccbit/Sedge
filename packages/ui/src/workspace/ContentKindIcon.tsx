@@ -11,7 +11,7 @@ const KIND_COLOR_CLASS: Record<ContentKind, string> = {
   markdown: 'text-[var(--kind-markdown)]',
   document: 'text-[var(--kind-document)]',
   database: 'text-[var(--kind-database)]',
-  canvas: 'text-[var(--kind-canvas)]',
+  board: 'text-[var(--kind-board)]',
   mindmap: 'text-[var(--kind-mindmap)]',
 };
 
@@ -62,7 +62,7 @@ function DatabaseIcon({ className }: { className?: string }) {
   );
 }
 
-function CanvasIcon({ className }: { className?: string }) {
+function BoardIcon({ className }: { className?: string }) {
   return (
     <svg
       viewBox="0 0 24 24"
@@ -126,8 +126,8 @@ export function ContentKindIcon({
       return <FileText className={cls} strokeWidth={1.75} />;
     case 'database':
       return <DatabaseIcon className={cls} />;
-    case 'canvas':
-      return <CanvasIcon className={cls} />;
+    case 'board':
+      return <BoardIcon className={cls} />;
     case 'mindmap':
       return <MindmapIcon className={cls} />;
   }

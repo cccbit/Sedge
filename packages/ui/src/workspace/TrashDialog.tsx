@@ -7,7 +7,7 @@ import { EmptyState } from '../primitives/Input';
 import { ContentKindIcon, FolderNodeIcon } from './ContentKindIcon';
 
 function formatTrashDisplayPath(relativePath: string): string {
-  return relativePath.replace(/\.(doc\.json|canvas\.json|mindmap\.json|table|md)$/i, '');
+  return relativePath.replace(/\.(doc\.json|board\.json|mindmap\.json|table|md)$/i, '');
 }
 
 export function TrashDialog({

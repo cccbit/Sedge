@@ -1,13 +1,13 @@
 import { buildRoundedPolylineSvgPath, resolveConnectorGeometry } from './connector';
-import { estimateCanvasLabelWidth } from './layout';
+import { estimateBoardLabelWidth } from './layout';
 import { getCachedMermaidRender } from './mermaidRenderer';
 import { renderMindmapToSvgGroup } from './mindmap';
-import { resolveAdaptiveCanvasColor } from './model';
+import { resolveAdaptiveBoardColor } from './model';
 import { renderRichSvgTextLines } from './rich-text';
 import { getShapeDefinition, isCalloutShape } from './shapes';
 import { getElementBounds } from './spatial-index';
 import { resolveTableMasterCell } from './table';
-import type { CanvasDocumentV1, CanvasElement } from './types';
+import type { BoardDocumentV1, BoardElement } from './types';
 
 function escapeXml(text: string): string {
   return text
@@ -38,22 +38,22 @@ function renderMultilineSvgText(
   return `<text x="${x}" y="${y}" font-family="system-ui, -apple-system, sans-serif" font-size="${fontSize}" font-weight="${fontWeight}" fill="${escapeXml(fill)}" text-anchor="${anchor}">${tspans}</text>`;
 }
 
-export type CanvasExportScope = 'all' | 'selection' | 'viewport';
-export type CanvasExportBackground = 'transparent' | 'white' | 'dark';
-export type CanvasExportImageFormat = 'png' | 'svg';
-export type CanvasPdfPageSize = 'fit' | 'a4-landscape' | 'a4-portrait';
+export type BoardExportScope = 'all' | 'selection' | 'viewport';
+export type BoardExportBackground = 'transparent' | 'white' | 'dark';
+export type BoardExportImageFormat = 'png' | 'svg';
+export type BoardPdfPageSize = 'fit' | 'a4-landscape' | 'a4-portrait';
 
-export interface CanvasExportBounds {
+export interface BoardExportBounds {
   readonly minX: number;
   readonly minY: number;
   readonly width: number;
   readonly height: number;
 }
 
-export interface CanvasSvgExportOptions {
-  readonly scope?: CanvasExportScope;
+export interface BoardSvgExportOptions {
+  readonly scope?: BoardExportScope;
   readonly selectedIds?: readonly string[];
-  readonly background?: CanvasExportBackground;
+  readonly background?: BoardExportBackground;
   readonly padding?: number;
   readonly isDark?: boolean;
   readonly viewportSize?: { readonly width: number; readonly height: number };
@@ -66,7 +66,7 @@ export interface CanvasSvgExportOptions {
  * 按导出背景推导有效明暗主题，保证 Mermaid 预热与 SVG 导出查缓存口径一致。
  */
 export function resolveExportEffectiveIsDark(
-  background: CanvasExportBackground | undefined,
+  background: BoardExportBackground | undefined,
   fallbackIsDark = false
 ): boolean {
   if (background === 'dark') return true;
@@ -77,13 +77,13 @@ export function resolveExportEffectiveIsDark(
 /**
  * 计算指定导出范围与留白下的画布世界坐标包围盒。
  */
-export function computeCanvasExportBounds(
-  doc: CanvasDocumentV1,
-  scope: CanvasExportScope,
+export function computeBoardExportBounds(
+  doc: BoardDocumentV1,
+  scope: BoardExportScope,
   selectedIds: readonly string[] = [],
   padding = 32,
   viewportSize?: { readonly width: number; readonly height: number }
-): CanvasExportBounds {
+): BoardExportBounds {
   if (scope === 'viewport' && viewportSize && viewportSize.width > 0 && viewportSize.height > 0) {
     const zoom = Math.max(0.05, doc.viewport.zoom || 1);
     const minX = -doc.viewport.x / zoom;
@@ -96,11 +96,11 @@ export function computeCanvasExportBounds(
     };
   }
 
-  const targets: CanvasElement[] =
+  const targets: BoardElement[] =
     scope === 'selection' && selectedIds.length > 0
       ? selectedIds
           .map((id) => doc.elements[id])
-          .filter((el): el is CanvasElement => Boolean(el))
+          .filter((el): el is BoardElement => Boolean(el))
       : Object.values(doc.elements);
 
   if (targets.length === 0) {
@@ -132,12 +132,12 @@ export function computeCanvasExportBounds(
 /**
  * 将白板全部元素、选中集合或当前视口导出为独立可缩放的 SVG 矢量文档。
  */
-export function exportCanvasToSvg(
-  doc: CanvasDocumentV1,
-  selectedIdsOrOptions?: readonly string[] | CanvasSvgExportOptions,
+export function exportBoardToSvg(
+  doc: BoardDocumentV1,
+  selectedIdsOrOptions?: readonly string[] | BoardSvgExportOptions,
   isDarkArg = false
 ): string {
-  const opts: CanvasSvgExportOptions = Array.isArray(selectedIdsOrOptions)
+  const opts: BoardSvgExportOptions = Array.isArray(selectedIdsOrOptions)
     ? {
         scope: selectedIdsOrOptions.length > 0 ? 'selection' : 'all',
         selectedIds: selectedIdsOrOptions,
@@ -145,7 +145,7 @@ export function exportCanvasToSvg(
         background: isDarkArg ? 'dark' : 'white',
         padding: 32,
       }
-    : ((selectedIdsOrOptions as CanvasSvgExportOptions | undefined) ?? {
+    : ((selectedIdsOrOptions as BoardSvgExportOptions | undefined) ?? {
         scope: 'all',
         isDark: isDarkArg,
         background: isDarkArg ? 'dark' : 'white',
@@ -159,11 +159,11 @@ export function exportCanvasToSvg(
   const bgFill =
     background === 'transparent' ? null : background === 'dark' ? '#0F172A' : '#FFFFFF';
 
-  const targets: CanvasElement[] =
+  const targets: BoardElement[] =
     scope === 'selection' && opts.selectedIds && opts.selectedIds.length > 0
       ? opts.selectedIds
           .map((id) => doc.elements[id])
-          .filter((el): el is CanvasElement => Boolean(el))
+          .filter((el): el is BoardElement => Boolean(el))
       : Object.values(doc.elements);
 
   if (targets.length === 0) {
@@ -171,14 +171,14 @@ export function exportCanvasToSvg(
     return `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180" viewBox="0 0 320 180">${bgRect}</svg>`;
   }
 
-  const bounds = computeCanvasExportBounds(doc, scope, opts.selectedIds, pad, opts.viewportSize);
+  const bounds = computeBoardExportBounds(doc, scope, opts.selectedIds, pad, opts.viewportSize);
   const vbX = bounds.minX;
   const vbY = bounds.minY;
   const vbW = bounds.width;
   const vbH = bounds.height;
 
   const sorted = [...targets].sort((a, b) => {
-    const rank = (el: CanvasElement) => (el.type === 'section' ? 0 : el.type === 'connector' ? 2 : 1);
+    const rank = (el: BoardElement) => (el.type === 'section' ? 0 : el.type === 'connector' ? 2 : 1);
     const rDiff = rank(a) - rank(b);
     return rDiff !== 0 ? rDiff : a.zIndex - b.zIndex;
   });
@@ -200,7 +200,7 @@ export function exportCanvasToSvg(
               el.dash?.length ? ` stroke-dasharray="${el.dash.join(' ')}"` : ''
             }`;
       const titleText = el.title || '分区';
-      const labelW = Math.max(54, estimateCanvasLabelWidth(titleText, 13) + 14);
+      const labelW = Math.max(54, estimateBoardLabelWidth(titleText, 13) + 14);
       const labelFill = isDark ? '#1E293B' : '#F3F4F6';
       const labelStroke = isDark ? '#475569' : '#CBD5E1';
       body.push(
@@ -256,7 +256,7 @@ export function exportCanvasToSvg(
     }
 
     if (el.type === 'text') {
-      const fill = resolveAdaptiveCanvasColor(el.color, isDark);
+      const fill = resolveAdaptiveBoardColor(el.color, isDark);
       const isQuote = el.blockType === 'quote';
       const quoteIndent = isQuote ? 12 : 0;
       const textStartX = el.x + 4 + quoteIndent;
@@ -278,7 +278,7 @@ export function exportCanvasToSvg(
         bgRects = rawLines
           .map((line, idx) => {
             if (!line) return '';
-            const lw = Math.min(availW, estimateCanvasLabelWidth(line, el.fontSize));
+            const lw = Math.min(availW, estimateBoardLabelWidth(line, el.fontSize));
             if (lw <= 0) return '';
             const padX = 2;
             const lx =
@@ -466,7 +466,7 @@ export function exportCanvasToSvg(
         cmds.push(`${i === 0 ? 'M' : 'L'} ${px} ${py}`);
       }
       const strokeColor =
-        el.mode === 'pen' ? resolveAdaptiveCanvasColor(el.stroke, isDark) : el.stroke;
+        el.mode === 'pen' ? resolveAdaptiveBoardColor(el.stroke, isDark) : el.stroke;
       body.push(
         `<path d="${cmds.join(' ')}" fill="none" stroke="${escapeXml(strokeColor)}" stroke-width="${el.strokeWidth}" stroke-opacity="${el.opacity}" stroke-linecap="round" stroke-linejoin="round"${rotTransform}/>`
       );
@@ -512,7 +512,7 @@ export function exportCanvasToSvg(
       const parts: string[] = [];
       if (el.showTitle) {
         const titleText = el.title || '表格';
-        const labelW = Math.max(46, estimateCanvasLabelWidth(titleText, 12) + 16);
+        const labelW = Math.max(46, estimateBoardLabelWidth(titleText, 12) + 16);
         const labelFill = isDark ? '#1E293B' : '#F3F4F6';
         const labelStroke = isDark ? '#475569' : '#CBD5E1';
         parts.push(
@@ -574,7 +574,7 @@ export function exportCanvasToSvg(
                 : align === 'right'
                   ? cellX + 10 + quoteIndent + availW
                   : cellX + 10 + quoteIndent;
-            const fill = resolveAdaptiveCanvasColor(cell.color ?? el.color, isDark);
+            const fill = resolveAdaptiveBoardColor(cell.color ?? el.color, isDark);
             parts.push(
               renderRichSvgTextLines({
                 text: cell.text,
@@ -676,7 +676,7 @@ export function exportCanvasToSvg(
       let lineMaskAttr = '';
       if (el.label?.trim()) {
         const labelFontSize = el.labelFontSize ?? 12;
-        const maskW = estimateCanvasLabelWidth(el.label, labelFontSize) + 10;
+        const maskW = estimateBoardLabelWidth(el.label, labelFontSize) + 10;
         const maskH = Math.max(24, Math.ceil(labelFontSize * 1.6) + 6) + 2;
         const maskId = `lbl_mask_${el.id.replace(/[^a-zA-Z0-9_-]/g, '')}`;
         const rotAttr =
@@ -705,13 +705,13 @@ export function exportCanvasToSvg(
       let labelSvg = '';
       if (el.label) {
         const labelFontSize = el.labelFontSize ?? 12;
-        const labelW = estimateCanvasLabelWidth(el.label, labelFontSize);
+        const labelW = estimateBoardLabelWidth(el.label, labelFontSize);
         const labelH = Math.max(24, Math.ceil(labelFontSize * 1.6) + 6);
         const hasCustomLabelBg = Boolean(
           el.labelBackgroundColor && el.labelBackgroundColor !== 'transparent'
         );
         const labelColor = el.labelColor
-          ? resolveAdaptiveCanvasColor(el.labelColor, isDark)
+          ? resolveAdaptiveBoardColor(el.labelColor, isDark)
           : isDark
             ? '#E2E8F0'
             : '#334155';
@@ -738,7 +738,7 @@ export function exportCanvasToSvg(
   }
 
   const metadataTag = opts.embedSceneJson
-    ? `<metadata id="sedge-canvas" data-encoding="base64">${utf8ToBase64(opts.embedSceneJson)}</metadata>`
+    ? `<metadata id="sedge-board" data-encoding="base64">${utf8ToBase64(opts.embedSceneJson)}</metadata>`
     : '';
 
   return (
@@ -792,7 +792,7 @@ export function encodeJpegToSinglePagePdfBase64(
   jpegDataUrlOrBase64: string,
   imageWidthPx: number,
   imageHeightPx: number,
-  pageSize: CanvasPdfPageSize = 'fit',
+  pageSize: BoardPdfPageSize = 'fit',
   backgroundHex: string = '#FFFFFF'
 ): string {
   const jpegBytes = base64ToUint8Array(jpegDataUrlOrBase64);
@@ -953,10 +953,10 @@ export function utf8ToBase64(text: string): string {
 }
 
 /**
- * 将序列化的画布 JSON 以标准 PNG `tEXt` chunk（关键词 `sedge-canvas`）写入 IEND 之前。
+ * 将序列化的画布 JSON 以标准 PNG `tEXt` chunk（关键词 `sedge-board`）写入 IEND 之前。
  * 数据以 UTF-8 -> base64 编码存储，确保符合 PNG Latin-1 规范且兼容所有图片查看器。
  */
-export function embedCanvasDataInPngBase64(pngBase64: string, sceneJson: string): string {
+export function embedBoardDataInPngBase64(pngBase64: string, sceneJson: string): string {
   const pngBytes = base64ToUint8Array(pngBase64);
   if (pngBytes.length < 20) return pngBase64;
   // 验证 PNG 魔数 89 50 4E 47 0D 0A 1A 0A
@@ -995,7 +995,7 @@ export function embedCanvasDataInPngBase64(pngBase64: string, sceneJson: string)
   if (iendOffset < 0) return pngBase64;
 
   const encoder = new TextEncoder();
-  const keywordBytes = encoder.encode('sedge-canvas');
+  const keywordBytes = encoder.encode('sedge-board');
   const dataBytes = encoder.encode(utf8ToBase64(sceneJson));
   const chunkDataLen = keywordBytes.length + 1 + dataBytes.length;
 

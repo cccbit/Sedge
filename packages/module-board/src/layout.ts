@@ -1,11 +1,11 @@
 import type {
-  CanvasConnectorElement,
-  CanvasElement,
-  CanvasGroup,
+  BoardConnectorElement,
+  BoardElement,
+  BoardGroup,
   MindmapNodeData,
 } from './types';
 
-function getElementVisualBounds(el: CanvasElement): {
+function getElementVisualBounds(el: BoardElement): {
   minX: number;
   minY: number;
   maxX: number;
@@ -63,10 +63,10 @@ export type AlignDirection = 'left' | 'center-x' | 'right' | 'top' | 'center-y' 
 export type DistributeAxis = 'horizontal' | 'vertical';
 
 function getMovableElements(
-  elements: Record<string, CanvasElement>,
+  elements: Record<string, BoardElement>,
   ids: readonly string[]
-): CanvasElement[] {
-  const out: CanvasElement[] = [];
+): BoardElement[] {
+  const out: BoardElement[] = [];
   for (const id of ids) {
     const el = elements[id];
     if (!el || el.locked || el.type === 'connector') continue;
@@ -78,11 +78,11 @@ function getMovableElements(
 /**
  * 对选中元素执行六向对齐（左/水平居中/右/顶/垂直居中/底），自动跳过连线与锁定元素。
  */
-export function alignCanvasElements(
-  elements: Record<string, CanvasElement>,
+export function alignBoardElements(
+  elements: Record<string, BoardElement>,
   ids: readonly string[],
   direction: AlignDirection
-): Record<string, CanvasElement> {
+): Record<string, BoardElement> {
   const movable = getMovableElements(elements, ids);
   if (movable.length < 2) return elements;
 
@@ -100,7 +100,7 @@ export function alignCanvasElements(
   const centerX = (minX + maxX) / 2;
   const centerY = (minY + maxY) / 2;
 
-  const next: Record<string, CanvasElement> = { ...elements };
+  const next: Record<string, BoardElement> = { ...elements };
   let changed = false;
   for (const { el, b } of entries) {
     let deltaX = 0;
@@ -138,11 +138,11 @@ export function alignCanvasElements(
 /**
  * 对 3 个及以上选中元素按外边距等距分布（保持首尾元素不动，均分中间间距）。
  */
-export function distributeCanvasElements(
-  elements: Record<string, CanvasElement>,
+export function distributeBoardElements(
+  elements: Record<string, BoardElement>,
   ids: readonly string[],
   axis: DistributeAxis
-): Record<string, CanvasElement> {
+): Record<string, BoardElement> {
   const movable = getMovableElements(elements, ids);
   if (movable.length < 3) return elements;
 
@@ -151,7 +151,7 @@ export function distributeCanvasElements(
     .sort((a, b) => (axis === 'horizontal' ? a.b.minX - b.b.minX : a.b.minY - b.b.minY));
   const first = sorted[0]!;
   const last = sorted[sorted.length - 1]!;
-  const next: Record<string, CanvasElement> = { ...elements };
+  const next: Record<string, BoardElement> = { ...elements };
   let changed = false;
 
   if (axis === 'horizontal') {
@@ -190,7 +190,7 @@ export function distributeCanvasElements(
 /**
  * 按字符宽度估算连线标签框宽度（兼容中英文混排），避免文字截断。
  */
-export function estimateCanvasLabelWidth(label: string, fontSize = 11.5): number {
+export function estimateBoardLabelWidth(label: string, fontSize = 11.5): number {
   let units = 0;
   for (const ch of label) {
     const code = ch.codePointAt(0) ?? 0;
@@ -199,9 +199,9 @@ export function estimateCanvasLabelWidth(label: string, fontSize = 11.5): number
   return Math.max(64, Math.min(260, Math.ceil(units * fontSize + 22)));
 }
 
-export interface CanvasClipboardPayload {
-  readonly nodes: CanvasElement[];
-  readonly connectors: CanvasConnectorElement[];
+export interface BoardClipboardPayload {
+  readonly nodes: BoardElement[];
+  readonly connectors: BoardConnectorElement[];
 }
 
 /**
@@ -209,11 +209,11 @@ export interface CanvasClipboardPayload {
  */
 export function collectClipboardPayload(
   selectedIds: readonly string[],
-  allElements: Record<string, CanvasElement>
-): CanvasClipboardPayload {
+  allElements: Record<string, BoardElement>
+): BoardClipboardPayload {
   const nodeIds = new Set<string>();
-  const nodes: CanvasElement[] = [];
-  const freeConnectors: CanvasConnectorElement[] = [];
+  const nodes: BoardElement[] = [];
+  const freeConnectors: BoardConnectorElement[] = [];
 
   for (const id of selectedIds) {
     const el = allElements[id];
@@ -228,7 +228,7 @@ export function collectClipboardPayload(
     }
   }
 
-  const connectors: CanvasConnectorElement[] = [...freeConnectors];
+  const connectors: BoardConnectorElement[] = [...freeConnectors];
   const addedConnIds = new Set(freeConnectors.map((c) => c.id));
   if (nodeIds.size >= 2) {
     for (const el of Object.values(allElements)) {
@@ -252,14 +252,14 @@ export function collectClipboardPayload(
  * 克隆剪贴板载荷中的节点与内部连线，自动重映射绑定 ID、导图节点 ID、分组关系并按偏移量平移。
  */
 export function cloneClipboardPayload(
-  payload: CanvasClipboardPayload,
+  payload: BoardClipboardPayload,
   startZIndex: number,
   createId: (prefix: string) => string,
   offset = 24
-): { elements: CanvasElement[]; newIds: string[]; newGroups: Record<string, CanvasGroup> } {
+): { elements: BoardElement[]; newIds: string[]; newGroups: Record<string, BoardGroup> } {
   const idMap = new Map<string, string>();
   const oldGroupToNewMembers = new Map<string, string[]>();
-  const elements: CanvasElement[] = [];
+  const elements: BoardElement[] = [];
   const newIds: string[] = [];
   let nextZ = startZIndex;
 
@@ -324,7 +324,7 @@ export function cloneClipboardPayload(
   }
 
   // 若同一原分组内有 >= 2 个成员一起被复制，则重建新分组保留编组关系
-  const newGroups: Record<string, CanvasGroup> = {};
+  const newGroups: Record<string, BoardGroup> = {};
   const elById = new Map(elements.map((el) => [el.id, el]));
   for (const members of oldGroupToNewMembers.values()) {
     if (members.length < 2) continue;

@@ -1,15 +1,15 @@
 import { getElementAnchorPoint, pickBestAnchorSide } from './connector';
-import { createCanvasId, getNextZIndex } from './model';
+import { createBoardId, getNextZIndex } from './model';
 import type {
   AnchorSide,
-  CanvasConnectorElement,
-  CanvasElement,
-  CanvasGroup,
-  CanvasPoint,
-  CanvasSectionElement,
-  CanvasShapeElement,
-  CanvasShapeVariant,
-  CanvasTextElement,
+  BoardConnectorElement,
+  BoardElement,
+  BoardGroup,
+  BoardPoint,
+  BoardSectionElement,
+  BoardShapeElement,
+  BoardShapeVariant,
+  BoardTextElement,
   ConnectorArrowHead,
   ConnectorRouting,
 } from './types';
@@ -24,8 +24,8 @@ export interface DrawioImportStats {
 }
 
 export interface DrawioImportResult {
-  elements: Record<string, CanvasElement>;
-  groups: Record<string, CanvasGroup>;
+  elements: Record<string, BoardElement>;
+  groups: Record<string, BoardGroup>;
   elementIds: string[];
   stats: DrawioImportStats;
   warnings: string[];
@@ -33,7 +33,7 @@ export interface DrawioImportResult {
 
 export interface DrawioImportOptions {
   /** 当前画板已有元素；非空时将导入内容自动偏移到现有内容右侧，避免重叠 */
-  existingElements?: Record<string, CanvasElement>;
+  existingElements?: Record<string, BoardElement>;
   /** 当前画布是否为深色模式，用于 default 颜色适配 */
   isDark?: boolean;
 }
@@ -389,8 +389,8 @@ interface RawCell {
   width: number;
   height: number;
   relative: boolean;
-  sourcePoint?: CanvasPoint;
-  targetPoint?: CanvasPoint;
+  sourcePoint?: BoardPoint;
+  targetPoint?: BoardPoint;
   hasGeometry: boolean;
 }
 
@@ -403,8 +403,8 @@ function extractCellsFromModel(modelNode: XmlNode): RawCell[] {
     if (!id) return;
     const style = parseStyleString(cellNode.attrs.style ?? '');
     const geom = findFirstChild(cellNode, 'mxGeometry');
-    let sourcePoint: CanvasPoint | undefined;
-    let targetPoint: CanvasPoint | undefined;
+    let sourcePoint: BoardPoint | undefined;
+    let targetPoint: BoardPoint | undefined;
 
     if (geom) {
       for (const child of geom.children) {
@@ -496,7 +496,7 @@ function mapAnchorFromNormalized(xStr: string | undefined, yStr: string | undefi
   return 'right';
 }
 
-function detectShapeVariant(cell: RawCell): CanvasShapeVariant {
+function detectShapeVariant(cell: RawCell): BoardShapeVariant {
   const s = cell.style;
   const shape = (s.get('shape') ?? '').toLowerCase();
 
@@ -741,8 +741,8 @@ function convertSinglePage(
   isDark: boolean,
   warnings: string[]
 ): {
-  elements: CanvasElement[];
-  groups: CanvasGroup[];
+  elements: BoardElement[];
+  groups: BoardGroup[];
   stats: Omit<DrawioImportStats, 'pages'>;
   bounds: { minX: number; minY: number; maxX: number; maxY: number } | null;
 } {
@@ -770,8 +770,8 @@ function convertSinglePage(
   }
 
   // 递归解析节点绝对坐标（相对于根节点 0 / 1）
-  const absPosCache = new Map<string, CanvasPoint>();
-  const getAbsolutePos = (cell: RawCell, visited = new Set<string>()): CanvasPoint => {
+  const absPosCache = new Map<string, BoardPoint>();
+  const getAbsolutePos = (cell: RawCell, visited = new Set<string>()): BoardPoint => {
     const cached = absPosCache.get(cell.id);
     if (cached) return cached;
     if (visited.has(cell.id)) return { x: cell.x, y: cell.y };
@@ -794,9 +794,9 @@ function convertSinglePage(
   const defaultText = isDark ? '#F1F5F9' : '#1E293B';
 
   const idRemap = new Map<string, string>();
-  const sectionElements: CanvasSectionElement[] = [];
-  const nodeElements: Array<CanvasShapeElement | CanvasTextElement> = [];
-  const createdByNewId = new Map<string, CanvasElement>();
+  const sectionElements: BoardSectionElement[] = [];
+  const nodeElements: Array<BoardShapeElement | BoardTextElement> = [];
+  const createdByNewId = new Map<string, BoardElement>();
   const groupContainerChildren = new Map<string, string[]>();
 
   let nextZ = startZ;
@@ -836,8 +836,8 @@ function convertSinglePage(
     if (isSectionContainerCell(cell, children.length > 0)) {
       const fillRaw = normalizeColor(cell.style.get('fillColor'), isDark ? 'rgba(30, 41, 59, 0.45)' : 'rgba(241, 245, 249, 0.55)');
       const stroke = normalizeColor(cell.style.get('strokeColor'), isDark ? '#475569' : '#CBD5E1');
-      const sec: CanvasSectionElement = {
-        id: createCanvasId('sec'),
+      const sec: BoardSectionElement = {
+        id: createBoardId('sec'),
         type: 'section',
         x: Math.round(abs.x),
         y: Math.round(abs.y),
@@ -868,8 +868,8 @@ function convertSinglePage(
       const fontStyle = parseNum(cell.style.get('fontStyle'), 0);
       const alignRaw = (cell.style.get('align') ?? '').toLowerCase();
       const align = alignRaw === 'center' || alignRaw === 'right' ? alignRaw : 'left';
-      const el: CanvasTextElement = {
-        id: createCanvasId('txt'),
+      const el: BoardTextElement = {
+        id: createBoardId('txt'),
         type: 'text',
         x: Math.round(pos.x),
         y: Math.round(pos.y),
@@ -905,8 +905,8 @@ function convertSinglePage(
     const fill = normalizeColor(cell.style.get('fillColor'), defaultFill);
     const stroke = normalizeColor(cell.style.get('strokeColor'), defaultStroke);
     const pos = convertCenterRotationToTopLeft(abs.x, abs.y, width, height, rotation);
-    const el: CanvasShapeElement = {
-      id: createCanvasId('shp'),
+    const el: BoardShapeElement = {
+      id: createBoardId('shp'),
       type: 'shape',
       shape,
       x: Math.round(pos.x),
@@ -944,7 +944,7 @@ function convertSinglePage(
   }
 
   // 第二遍：创建连线
-  const connectorElements: CanvasConnectorElement[] = [];
+  const connectorElements: BoardConnectorElement[] = [];
   for (const cell of rawCells) {
     if (!cell.edge) continue;
 
@@ -1015,8 +1015,8 @@ function convertSinglePage(
     const maxX = Math.max(startPoint.x, endPoint.x);
     const maxY = Math.max(startPoint.y, endPoint.y);
 
-    const conn: CanvasConnectorElement = {
-      id: createCanvasId('con'),
+    const conn: BoardConnectorElement = {
+      id: createBoardId('con'),
       type: 'connector',
       x: Math.round(minX),
       y: Math.round(minY),
@@ -1040,10 +1040,10 @@ function convertSinglePage(
   }
 
   // 第三遍：组装原生 group（仅包含 ≥ 2 个直接子元素的 Draw.io group 容器）
-  const groups: CanvasGroup[] = [];
+  const groups: BoardGroup[] = [];
   for (const [, memberIds] of groupContainerChildren.entries()) {
     if (memberIds.length < 2) continue;
-    const gid = createCanvasId('grp');
+    const gid = createBoardId('grp');
     groups.push({ id: gid, memberIds });
     for (const mid of memberIds) {
       const el = createdByNewId.get(mid);
@@ -1051,7 +1051,7 @@ function convertSinglePage(
     }
   }
 
-  const allElements: CanvasElement[] = [
+  const allElements: BoardElement[] = [
     ...sectionElements,
     ...nodeElements,
     ...connectorElements,
@@ -1103,7 +1103,7 @@ function convertSinglePage(
   };
 }
 
-function shiftElements(elements: CanvasElement[], dx: number, dy: number): void {
+function shiftElements(elements: BoardElement[], dx: number, dy: number): void {
   if (!dx && !dy) return;
   for (const el of elements) {
     el.x = Math.round(el.x + dx);
@@ -1124,7 +1124,7 @@ function shiftElements(elements: CanvasElement[], dx: number, dy: number): void 
 /**
  * 解析 Draw.io（`.drawio` / `.xml` / `.drawio.svg`）文本内容为白板元素与分组。
  */
-export async function parseDrawioToCanvasElements(
+export async function parseDrawioToBoardElements(
   rawContent: string,
   options: DrawioImportOptions = {}
 ): Promise<DrawioImportResult> {
@@ -1188,8 +1188,8 @@ export async function parseDrawioToCanvasElements(
   const existing = options.existingElements ?? {};
   let nextZ = getNextZIndex(existing);
 
-  const allElements: CanvasElement[] = [];
-  const allGroups: Record<string, CanvasGroup> = {};
+  const allElements: BoardElement[] = [];
+  const allGroups: Record<string, BoardGroup> = {};
   const stats: DrawioImportStats = {
     pages: pages.length,
     shapes: 0,
@@ -1223,8 +1223,8 @@ export async function parseDrawioToCanvasElements(
 
       const pageW = Math.max(240, res.bounds.maxX - res.bounds.minX + pad * 2);
       const pageH = Math.max(180, res.bounds.maxY - res.bounds.minY + pad * 2);
-      const pageSec: CanvasSectionElement = {
-        id: createCanvasId('sec'),
+      const pageSec: BoardSectionElement = {
+        id: createBoardId('sec'),
         type: 'section',
         x: Math.round(cursorX),
         y: 0,
@@ -1289,7 +1289,7 @@ export async function parseDrawioToCanvasElements(
     }
   }
 
-  const elementsRecord: Record<string, CanvasElement> = {};
+  const elementsRecord: Record<string, BoardElement> = {};
   const elementIds: string[] = [];
   for (const el of allElements) {
     elementsRecord[el.id] = el;

@@ -60,7 +60,7 @@ function formatDisplayFileName(fileName: string): string {
 
 function formatDocTitle(relativePath: string): string {
   const base = relativePath.split('/').pop() ?? relativePath;
-  return base.replace(/\.(doc\.json|canvas\.json|mindmap\.json|table|md)$/i, '');
+  return base.replace(/\.(doc\.json|board\.json|mindmap\.json|table|md)$/i, '');
 }
 
 function formatBytes(bytes: number): string {

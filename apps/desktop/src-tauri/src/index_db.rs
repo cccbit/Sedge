@@ -689,7 +689,7 @@ fn upsert_document_row(
     let kind_keywords = match content_kind {
         "markdown" => "markdown 笔记 md",
         "document" => "sedge文档 富文本 文档 doc",
-        "canvas" => "无限画板 画板 canvas 白板",
+        "board" => "无限画板 画板 board 白板",
         "mindmap" => "思维导图 导图 mindmap",
         "database" => "数据库 表格 table",
         _ => "",

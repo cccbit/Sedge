@@ -28,7 +28,7 @@ const CONTENT_KIND_RANK: Record<ContentKind, number> = {
   document: 1,
   markdown: 2,
   database: 3,
-  canvas: 4,
+  board: 4,
   mindmap: 5,
 };
 

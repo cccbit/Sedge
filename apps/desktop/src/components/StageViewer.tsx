@@ -80,8 +80,8 @@ import {
   type DocOutlinePositionId,
 } from './SettingsPage';
 import {
-  exportCanvasBinaryWithDialog,
-  exportCanvasSvgWithDialog,
+  exportBoardBinaryWithDialog,
+  exportBoardSvgWithDialog,
   exportCsvWithDialog,
   exportCurrentPageToPdf,
   exportMarkdownWithAssetsDialog,
@@ -131,7 +131,7 @@ async function saveMindmapExportWithCard(payload: {
   }
 }
 
-async function saveCanvasExportWithCard(payload: {
+async function saveBoardExportWithCard(payload: {
   readonly fileName: string;
   readonly ext: 'svg' | 'png' | 'pdf';
   readonly content: string;
@@ -140,10 +140,10 @@ async function saveCanvasExportWithCard(payload: {
   try {
     const savedPath =
       payload.ext === 'svg'
-        ? await exportCanvasSvgWithDialog(payload.fileName, payload.content, () =>
+        ? await exportBoardSvgWithDialog(payload.fileName, payload.content, () =>
             exportToast.start()
           )
-        : await exportCanvasBinaryWithDialog(payload.fileName, payload.ext, payload.content, () =>
+        : await exportBoardBinaryWithDialog(payload.fileName, payload.ext, payload.content, () =>
             exportToast.start()
           );
     if (!savedPath) {
@@ -153,7 +153,7 @@ async function saveCanvasExportWithCard(payload: {
     exportToast.success({ savedPath });
   } catch (err) {
     exportToast.error(err, () => {
-      void saveCanvasExportWithCard(payload);
+      void saveBoardExportWithCard(payload);
     });
   }
 }
@@ -172,8 +172,8 @@ const LazyRichDocumentEditor = lazy(() =>
   import('@sedge/module-document').then((m) => ({ default: m.RichDocumentEditor }))
 );
 
-const LazyCanvasEditor = lazy(() =>
-  import('@sedge/module-canvas').then((m) => ({ default: m.CanvasEditor }))
+const LazyBoardEditor = lazy(() =>
+  import('@sedge/module-board').then((m) => ({ default: m.BoardEditor }))
 );
 
 const LazyMindmapEditor = lazy(() =>
@@ -330,7 +330,7 @@ function extractEmbeddedSnippet(rawContent: string, kind: ContentKind): string {
       walk(parsed.root ?? parsed.data ?? parsed);
       return labels.join(' · ').slice(0, 140).trim();
     }
-    if (kind === 'canvas') {
+    if (kind === 'board') {
       const elements = parsed.elements;
       const texts: string[] = [];
       if (elements && typeof elements === 'object') {
@@ -417,16 +417,16 @@ const EmbeddedDocumentFrame: React.FC<EmbeddedDocumentFrameProps> = ({
 
   const [diskContent, setDiskContent] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [canvasToolbarPosition, setCanvasToolbarPosition] = useState<'left' | 'bottom'>(() =>
-    document.documentElement.dataset.canvasToolbarPosition === 'left' ? 'left' : 'bottom'
+  const [boardToolbarPosition, setBoardToolbarPosition] = useState<'left' | 'bottom'>(() =>
+    document.documentElement.dataset.boardToolbarPosition === 'bottom' ? 'bottom' : 'left'
   );
   const saveTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     const onAppearanceChanged = (e: Event) => {
-      const detail = (e as CustomEvent<{ canvasToolbarPosition?: 'left' | 'bottom' }>).detail;
-      if (detail?.canvasToolbarPosition) {
-        setCanvasToolbarPosition(detail.canvasToolbarPosition);
+      const detail = (e as CustomEvent<{ boardToolbarPosition?: 'left' | 'bottom' }>).detail;
+      if (detail?.boardToolbarPosition) {
+        setBoardToolbarPosition(detail.boardToolbarPosition);
       }
     };
     window.addEventListener('sedge:doc-appearance-changed', onAppearanceChanged);
@@ -559,8 +559,8 @@ const EmbeddedDocumentFrame: React.FC<EmbeddedDocumentFrameProps> = ({
             onRevealAsset={handleRevealAsset}
             onOpenAssetPicker={onOpenAssetPicker}
           />
-        ) : resolvedKind === 'canvas' ? (
-          <LazyCanvasEditor
+        ) : resolvedKind === 'board' ? (
+          <LazyBoardEditor
             relativePath={targetPath}
             rawContent={effectiveContent}
             contentRevision={openRevision}
@@ -571,8 +571,8 @@ const EmbeddedDocumentFrame: React.FC<EmbeddedDocumentFrameProps> = ({
             onUploadAsset={onUploadAsset}
             resolveAssetUrl={resolveAssetUrl}
             onOpenAssetPicker={onOpenAssetPicker}
-            toolbarPosition={canvasToolbarPosition}
-            onSaveExport={isTauriRuntime() ? saveCanvasExportWithCard : undefined}
+            toolbarPosition={boardToolbarPosition}
+            onSaveExport={isTauriRuntime() ? saveBoardExportWithCard : undefined}
             onCreateDocument={async ({ title, content }) => {
               const created = await createDocument(
                 getParentFolderFromRelativePath(targetPath),
@@ -733,8 +733,8 @@ export function StageViewer({
   const [showDatabaseHeader, setShowDatabaseHeader] = useState<boolean>(
     () => document.documentElement.dataset.showDatabaseHeader === 'true'
   );
-  const [canvasToolbarPosition, setCanvasToolbarPosition] = useState<'left' | 'bottom'>(() =>
-    document.documentElement.dataset.canvasToolbarPosition === 'left' ? 'left' : 'bottom'
+  const [boardToolbarPosition, setBoardToolbarPosition] = useState<'left' | 'bottom'>(() =>
+    document.documentElement.dataset.boardToolbarPosition === 'bottom' ? 'bottom' : 'left'
   );
   const [globalDocPageWidth, setGlobalDocPageWidth] = useState<'standard' | 'wide' | 'full'>(() => {
     const raw = document.documentElement.dataset.docPageWidth;
@@ -747,7 +747,7 @@ export function StageViewer({
     () => document.documentElement.dataset.focusParagraphMode === 'true'
   );
   const [pageMenuOpen, setPageMenuOpen] = useState(false);
-  const [pageMenuView, setPageMenuView] = useState<'main' | 'page-settings' | 'view' | 'export' | 'split' | 'canvas-grid'>('main');
+  const [pageMenuView, setPageMenuView] = useState<'main' | 'page-settings' | 'view' | 'export' | 'split' | 'board-grid'>('main');
   const [markdownExportDialogOpen, setMarkdownExportDialogOpen] = useState(false);
   const [markdownExportScope, setMarkdownExportScope] = useState<MarkdownExportScope>('text-only');
   const [exporting, setExporting] = useState(false);
@@ -774,7 +774,7 @@ export function StageViewer({
     canRedo: false,
     readOnly: false,
   });
-  const [canvasActionRequest, setCanvasActionRequest] = useState<{
+  const [boardActionRequest, setBoardActionRequest] = useState<{
     type:
       | 'undo'
       | 'redo'
@@ -792,7 +792,7 @@ export function StageViewer({
       | 'grid-none';
     token: number;
   } | null>(null);
-  const [canvasToolbarState, setCanvasToolbarState] = useState<{
+  const [boardToolbarState, setBoardToolbarState] = useState<{
     canUndo: boolean;
     canRedo: boolean;
     hasSelection: boolean;
@@ -895,7 +895,7 @@ export function StageViewer({
           showDocInfo?: boolean;
           showDocProperties?: boolean;
           showDatabaseHeader?: boolean;
-          canvasToolbarPosition?: 'left' | 'bottom';
+          boardToolbarPosition?: 'left' | 'bottom';
         }>
       ).detail;
       if (detail?.docPageWidth) {
@@ -913,8 +913,8 @@ export function StageViewer({
       if (typeof detail?.showDatabaseHeader === 'boolean') {
         setShowDatabaseHeader(detail.showDatabaseHeader);
       }
-      if (detail?.canvasToolbarPosition) {
-        setCanvasToolbarPosition(detail.canvasToolbarPosition);
+      if (detail?.boardToolbarPosition) {
+        setBoardToolbarPosition(detail.boardToolbarPosition);
       }
     };
     const onFocusModesChanged = (e: Event) => {
@@ -1893,7 +1893,7 @@ export function StageViewer({
                   </>
                 )}
 
-                {contentKind === 'canvas' && (
+                {contentKind === 'board' && (
                   <>
                     <button
                       type="button"
@@ -1930,7 +1930,7 @@ export function StageViewer({
                       type="button"
                       onMouseEnter={() => setPageMenuView('main')}
                       onClick={() =>
-                        setCanvasActionRequest((prev) => ({
+                        setBoardActionRequest((prev) => ({
                           type: 'toggle-minimap',
                           token: (prev?.token ?? 0) + 1,
                         }))
@@ -1944,14 +1944,14 @@ export function StageViewer({
                       <span
                         aria-hidden="true"
                         className={`relative inline-flex h-[18px] w-[32px] shrink-0 items-center rounded-full transition-colors ${
-                          canvasToolbarState.minimapOpen
+                          boardToolbarState.minimapOpen
                             ? 'bg-[var(--accent)]'
                             : 'bg-[var(--border-strong,var(--bg-muted))]'
                         }`}
                       >
                         <span
                           className={`inline-block h-[14px] w-[14px] transform rounded-full bg-white shadow-xs transition-transform ${
-                            canvasToolbarState.minimapOpen ? 'translate-x-[16px]' : 'translate-x-[2px]'
+                            boardToolbarState.minimapOpen ? 'translate-x-[16px]' : 'translate-x-[2px]'
                           }`}
                         />
                       </span>
@@ -1965,7 +1965,7 @@ export function StageViewer({
                       <button
                         type="button"
                         onClick={() =>
-                          setCanvasActionRequest((prev) => ({
+                          setBoardActionRequest((prev) => ({
                             type: 'toggle-quick-create',
                             token: (prev?.token ?? 0) + 1,
                           }))
@@ -1981,14 +1981,14 @@ export function StageViewer({
                           <span
                             aria-hidden="true"
                             className={`relative inline-flex h-[18px] w-[32px] shrink-0 items-center rounded-full transition-colors ${
-                              canvasToolbarState.quickCreateOpen
+                              boardToolbarState.quickCreateOpen
                                 ? 'bg-[var(--accent)]'
                                 : 'bg-[var(--border-strong,var(--bg-muted))]'
                             }`}
                           >
                             <span
                               className={`inline-block h-[14px] w-[14px] transform rounded-full bg-white shadow-xs transition-transform ${
-                                canvasToolbarState.quickCreateOpen ? 'translate-x-[16px]' : 'translate-x-[2px]'
+                                boardToolbarState.quickCreateOpen ? 'translate-x-[16px]' : 'translate-x-[2px]'
                               }`}
                             />
                           </span>
@@ -2002,15 +2002,15 @@ export function StageViewer({
                     {/* 背景网格设置（独立侧出二级面板） */}
                     <div
                       className="relative"
-                      onMouseEnter={() => setPageMenuView('canvas-grid')}
+                      onMouseEnter={() => setPageMenuView('board-grid')}
                     >
                       <button
                         type="button"
                         onClick={() =>
-                          setPageMenuView((v) => (v === 'canvas-grid' ? 'main' : 'canvas-grid'))
+                          setPageMenuView((v) => (v === 'board-grid' ? 'main' : 'board-grid'))
                         }
                         className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left transition-colors cursor-pointer ${
-                          pageMenuView === 'canvas-grid'
+                          pageMenuView === 'board-grid'
                             ? 'bg-[var(--bg-hover)]'
                             : 'hover:bg-[var(--bg-hover)]'
                         }`}
@@ -2021,9 +2021,9 @@ export function StageViewer({
                         </span>
                         <span className="flex items-center gap-1 text-xs text-[var(--fg-muted)]">
                           <span>
-                            {canvasToolbarState.gridMode === 'dots'
+                            {boardToolbarState.gridMode === 'dots'
                               ? '点阵'
-                              : canvasToolbarState.gridMode === 'lines'
+                              : boardToolbarState.gridMode === 'lines'
                                 ? '网格'
                                 : '无'}
                           </span>
@@ -2031,7 +2031,7 @@ export function StageViewer({
                         </span>
                       </button>
 
-                      {pageMenuView === 'canvas-grid' && (
+                      {pageMenuView === 'board-grid' && (
                         <div className="absolute right-full top-0 z-50 pr-1.5">
                           <div className="w-[148px] space-y-0.5 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 shadow-xl">
                             {(
@@ -2045,7 +2045,7 @@ export function StageViewer({
                                 key={opt.id}
                                 type="button"
                                 onClick={() => {
-                                  setCanvasActionRequest((prev) => ({
+                                  setBoardActionRequest((prev) => ({
                                     type: opt.action,
                                     token: (prev?.token ?? 0) + 1,
                                   }));
@@ -2054,7 +2054,7 @@ export function StageViewer({
                                 className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
                               >
                                 <span>{opt.label}</span>
-                                {canvasToolbarState.gridMode === opt.id && (
+                                {boardToolbarState.gridMode === opt.id && (
                                   <Check className="h-3.5 w-3.5 text-[var(--accent)]" />
                                 )}
                               </button>
@@ -2072,7 +2072,7 @@ export function StageViewer({
                         type="button"
                         disabled={isPageLocked}
                         onClick={() => {
-                          setCanvasActionRequest((prev) => ({
+                          setBoardActionRequest((prev) => ({
                             type: 'import-drawio',
                             token: (prev?.token ?? 0) + 1,
                           }));
@@ -2116,7 +2116,7 @@ export function StageViewer({
                           <button
                             type="button"
                             onClick={() => {
-                              setCanvasActionRequest((prev) => ({
+                              setBoardActionRequest((prev) => ({
                                 type: 'open-export-image',
                                 token: (prev?.token ?? 0) + 1,
                               }));
@@ -2131,7 +2131,7 @@ export function StageViewer({
                           <button
                             type="button"
                             onClick={() => {
-                              setCanvasActionRequest((prev) => ({
+                              setBoardActionRequest((prev) => ({
                                 type: 'open-export-pdf',
                                 token: (prev?.token ?? 0) + 1,
                               }));
@@ -2148,7 +2148,7 @@ export function StageViewer({
                           <button
                             type="button"
                             onClick={() => {
-                              setCanvasActionRequest((prev) => ({
+                              setBoardActionRequest((prev) => ({
                                 type: 'copy-image-clipboard',
                                 token: (prev?.token ?? 0) + 1,
                               }));
@@ -2363,7 +2363,7 @@ export function StageViewer({
                 只读对照
               </span>
             )}
-            {(isTextDocument || contentKind === 'canvas') && isPageLocked && (
+            {(isTextDocument || contentKind === 'board') && isPageLocked && (
               <button
                 type="button"
                 onClick={handleToggleLockPage}
@@ -2438,15 +2438,15 @@ export function StageViewer({
               </>
             )}
 
-            {contentKind === 'canvas' && !canvasToolbarState.readOnly && (
+            {contentKind === 'board' && !boardToolbarState.readOnly && (
               <>
                 <button
                   type="button"
                   title="撤销 (Ctrl+Z)"
                   aria-label="撤销"
-                  disabled={!canvasToolbarState.canUndo}
+                  disabled={!boardToolbarState.canUndo}
                   onClick={() =>
-                    setCanvasActionRequest((prev) => ({
+                    setBoardActionRequest((prev) => ({
                       type: 'undo',
                       token: (prev?.token ?? 0) + 1,
                     }))
@@ -2459,9 +2459,9 @@ export function StageViewer({
                   type="button"
                   title="重做 (Ctrl+Y)"
                   aria-label="重做"
-                  disabled={!canvasToolbarState.canRedo}
+                  disabled={!boardToolbarState.canRedo}
                   onClick={() =>
-                    setCanvasActionRequest((prev) => ({
+                    setBoardActionRequest((prev) => ({
                       type: 'redo',
                       token: (prev?.token ?? 0) + 1,
                     }))
@@ -2805,10 +2805,10 @@ export function StageViewer({
             )}
           </div>
         </div>
-      ) : contentKind === 'canvas' ? (
+      ) : contentKind === 'board' ? (
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
           <Suspense fallback={<div className="flex-1" />}>
-            <LazyCanvasEditor
+            <LazyBoardEditor
               relativePath={relativePath}
               rawContent={content}
               contentRevision={contentRevision}
@@ -2819,12 +2819,12 @@ export function StageViewer({
               onUploadAsset={uploadAsset}
               resolveAssetUrl={resolveAssetUrl}
               onOpenAssetPicker={onOpenAssetPicker}
-              toolbarPosition={canvasToolbarPosition}
+              toolbarPosition={boardToolbarPosition}
               locked={isPageLocked}
               hideTopRightToolbar
-              toolbarActionRequest={canvasActionRequest}
-              onToolbarStateChange={setCanvasToolbarState}
-              onSaveExport={isTauriRuntime() ? saveCanvasExportWithCard : undefined}
+              toolbarActionRequest={boardActionRequest}
+              onToolbarStateChange={setBoardToolbarState}
+              onSaveExport={isTauriRuntime() ? saveBoardExportWithCard : undefined}
               onCreateDocument={async ({ title, content: noteContent }) => {
                 const created = await createDocument(
                   getParentFolderFromRelativePath(relativePath),

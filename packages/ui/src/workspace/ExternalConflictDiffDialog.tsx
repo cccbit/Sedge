@@ -150,10 +150,10 @@ export function ExternalConflictDiffDialog({
   onSaveLocalAsCopy,
   onKeepLocal,
 }: ExternalConflictDiffDialogProps) {
-  const isJsonDoc = /\.(doc|mindmap|canvas)\.json$/i.test(relativePath);
+  const isJsonDoc = /\.(doc|mindmap|board)\.json$/i.test(relativePath);
   const [viewMode, setViewMode] = useState<'readable' | 'source'>('readable');
 
-  const displayPath = relativePath.replace(/\.(doc\.json|canvas\.json|mindmap\.json|table|md)$/i, '');
+  const displayPath = relativePath.replace(/\.(doc\.json|board\.json|mindmap\.json|table|md)$/i, '');
 
   const diffData = useMemo(() => {
     if (!open) return { lines: [], isReadableStructured: false };

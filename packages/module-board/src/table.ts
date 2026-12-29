@@ -1,11 +1,11 @@
-import type { CanvasTableCell, CanvasTableElement } from './types';
+import type { BoardTableCell, BoardTableElement } from './types';
 
 export const DEFAULT_TABLE_COL_WIDTH = 180;
 export const DEFAULT_TABLE_ROW_HEIGHT = 56;
 export const MIN_TABLE_COL_WIDTH = 36;
 export const MIN_TABLE_ROW_HEIGHT = 24;
 
-export function createEmptyTableCell(): CanvasTableCell {
+export function createEmptyTableCell(): BoardTableCell {
   return { text: '' };
 }
 
@@ -15,14 +15,14 @@ export function sumNumbers(nums: readonly number[]): number {
   return acc;
 }
 
-export function recomputeTableDimensions(el: CanvasTableElement): CanvasTableElement {
+export function recomputeTableDimensions(el: BoardTableElement): BoardTableElement {
   const width = Math.max(MIN_TABLE_COL_WIDTH, Math.round(sumNumbers(el.colWidths)));
   const height = Math.max(MIN_TABLE_ROW_HEIGHT, Math.round(sumNumbers(el.rowHeights)));
   return { ...el, width, height };
 }
 
 export function getTableCellRect(
-  el: CanvasTableElement,
+  el: BoardTableElement,
   row: number,
   col: number
 ): { x: number; y: number; width: number; height: number } {
@@ -41,7 +41,7 @@ export function getTableCellRect(
 }
 
 export function hitTestTableCell(
-  el: CanvasTableElement,
+  el: BoardTableElement,
   localX: number,
   localY: number
 ): { row: number; col: number } | null {
@@ -68,11 +68,11 @@ export function hitTestTableCell(
 }
 
 export function updateTableCell(
-  el: CanvasTableElement,
+  el: BoardTableElement,
   row: number,
   col: number,
-  patch: Partial<CanvasTableCell>
-): CanvasTableElement {
+  patch: Partial<BoardTableCell>
+): BoardTableElement {
   if (row < 0 || row >= el.cells.length) return el;
   const targetRow = el.cells[row]!;
   if (col < 0 || col >= targetRow.length) return el;
@@ -85,10 +85,10 @@ export function updateTableCell(
 }
 
 export function updateTableRowCells(
-  el: CanvasTableElement,
+  el: BoardTableElement,
   row: number,
-  patch: Partial<CanvasTableCell>
-): CanvasTableElement {
+  patch: Partial<BoardTableCell>
+): BoardTableElement {
   if (row < 0 || row >= el.cells.length) return el;
   const nextCells = el.cells.map((rCells, rIdx) =>
     rIdx === row ? rCells.map((cell) => ({ ...cell, ...patch })) : rCells
@@ -97,10 +97,10 @@ export function updateTableRowCells(
 }
 
 export function updateTableColCells(
-  el: CanvasTableElement,
+  el: BoardTableElement,
   col: number,
-  patch: Partial<CanvasTableCell>
-): CanvasTableElement {
+  patch: Partial<BoardTableCell>
+): BoardTableElement {
   if (col < 0 || col >= el.colWidths.length) return el;
   const nextCells = el.cells.map((rCells) =>
     rCells.map((cell, cIdx) => (cIdx === col ? { ...cell, ...patch } : cell))
@@ -116,7 +116,7 @@ export interface TableCellRange {
 }
 
 export function normalizeTableCellRange(
-  el: CanvasTableElement,
+  el: BoardTableElement,
   range: TableCellRange
 ): TableCellRange {
   const maxR = Math.max(0, el.rowHeights.length - 1);
@@ -129,10 +129,10 @@ export function normalizeTableCellRange(
 }
 
 export function updateTableCellRange(
-  el: CanvasTableElement,
+  el: BoardTableElement,
   range: TableCellRange,
-  patch: Partial<CanvasTableCell>
-): CanvasTableElement {
+  patch: Partial<BoardTableCell>
+): BoardTableElement {
   const norm = normalizeTableCellRange(el, range);
   const nextCells = el.cells.map((rCells, rIdx) => {
     if (rIdx < norm.startRow || rIdx > norm.endRow) return rCells;
@@ -144,10 +144,10 @@ export function updateTableCellRange(
 }
 
 export function moveTableCol(
-  el: CanvasTableElement,
+  el: BoardTableElement,
   fromCol: number,
   toCol: number
-): CanvasTableElement {
+): BoardTableElement {
   const count = el.colWidths.length;
   if (fromCol < 0 || fromCol >= count || toCol < 0 || toCol >= count || fromCol === toCol) {
     return el;
@@ -166,10 +166,10 @@ export function moveTableCol(
 }
 
 export function moveTableRow(
-  el: CanvasTableElement,
+  el: BoardTableElement,
   fromRow: number,
   toRow: number
-): CanvasTableElement {
+): BoardTableElement {
   const count = el.rowHeights.length;
   if (fromRow < 0 || fromRow >= count || toRow < 0 || toRow >= count || fromRow === toRow) {
     return el;
@@ -185,13 +185,13 @@ export function moveTableRow(
 }
 
 export function insertTableRow(
-  el: CanvasTableElement,
+  el: BoardTableElement,
   atIndex: number,
   rowHeight = DEFAULT_TABLE_ROW_HEIGHT
-): CanvasTableElement {
+): BoardTableElement {
   const idx = Math.max(0, Math.min(el.rowHeights.length, atIndex));
   const cols = el.colWidths.length;
-  const newRow: CanvasTableCell[] = Array.from({ length: cols }, () => createEmptyTableCell());
+  const newRow: BoardTableCell[] = Array.from({ length: cols }, () => createEmptyTableCell());
   const nextRowHeights = [
     ...el.rowHeights.slice(0, idx),
     Math.max(MIN_TABLE_ROW_HEIGHT, Math.round(rowHeight)),
@@ -205,7 +205,7 @@ export function insertTableRow(
   });
 }
 
-export function deleteTableRow(el: CanvasTableElement, rowIndex: number): CanvasTableElement {
+export function deleteTableRow(el: BoardTableElement, rowIndex: number): BoardTableElement {
   if (el.rowHeights.length <= 1) return el;
   if (rowIndex < 0 || rowIndex >= el.rowHeights.length) return el;
   const nextRowHeights = el.rowHeights.filter((_, idx) => idx !== rowIndex);
@@ -218,10 +218,10 @@ export function deleteTableRow(el: CanvasTableElement, rowIndex: number): Canvas
 }
 
 export function insertTableCol(
-  el: CanvasTableElement,
+  el: BoardTableElement,
   atIndex: number,
   colWidth = DEFAULT_TABLE_COL_WIDTH
-): CanvasTableElement {
+): BoardTableElement {
   const idx = Math.max(0, Math.min(el.colWidths.length, atIndex));
   const nextColWidths = [
     ...el.colWidths.slice(0, idx),
@@ -240,7 +240,7 @@ export function insertTableCol(
   });
 }
 
-export function deleteTableCol(el: CanvasTableElement, colIndex: number): CanvasTableElement {
+export function deleteTableCol(el: BoardTableElement, colIndex: number): BoardTableElement {
   if (el.colWidths.length <= 1) return el;
   if (colIndex < 0 || colIndex >= el.colWidths.length) return el;
   const nextColWidths = el.colWidths.filter((_, idx) => idx !== colIndex);
@@ -253,10 +253,10 @@ export function deleteTableCol(el: CanvasTableElement, colIndex: number): Canvas
 }
 
 export function resizeTableCol(
-  el: CanvasTableElement,
+  el: BoardTableElement,
   colIndex: number,
   nextWidth: number
-): CanvasTableElement {
+): BoardTableElement {
   if (colIndex < 0 || colIndex >= el.colWidths.length) return el;
   const clamped = Math.max(MIN_TABLE_COL_WIDTH, Math.round(nextWidth));
   const nextColWidths = el.colWidths.map((w, idx) => (idx === colIndex ? clamped : w));
@@ -264,10 +264,10 @@ export function resizeTableCol(
 }
 
 export function resizeTableRow(
-  el: CanvasTableElement,
+  el: BoardTableElement,
   rowIndex: number,
   nextHeight: number
-): CanvasTableElement {
+): BoardTableElement {
   if (rowIndex < 0 || rowIndex >= el.rowHeights.length) return el;
   const clamped = Math.max(MIN_TABLE_ROW_HEIGHT, Math.round(nextHeight));
   const nextRowHeights = el.rowHeights.map((h, idx) => (idx === rowIndex ? clamped : h));
@@ -276,11 +276,11 @@ export function resizeTableRow(
 
 /** 等比缩放整个表格（列宽、行高、默认字号及单元格自定义字号同步缩放） */
 export function scaleTableElement(
-  el: CanvasTableElement,
+  el: BoardTableElement,
   scaleX: number,
   scaleY: number,
   scaleFont: boolean
-): CanvasTableElement {
+): BoardTableElement {
   const nextColWidths = el.colWidths.map((w) =>
     Math.max(MIN_TABLE_COL_WIDTH, Math.round(w * scaleX))
   );
@@ -309,7 +309,7 @@ export function scaleTableElement(
   });
 }
 
-export function collectTableText(el: CanvasTableElement): string[] {
+export function collectTableText(el: BoardTableElement): string[] {
   const out: string[] = [];
   if (el.showTitle && el.title?.trim()) {
     out.push(el.title.trim());
@@ -328,7 +328,7 @@ export function collectTableText(el: CanvasTableElement): string[] {
 
 /** 追溯单元格对应的主单元格坐标（若本身未被合并则返回自身） */
 export function resolveTableMasterCell(
-  el: CanvasTableElement,
+  el: BoardTableElement,
   row: number,
   col: number
 ): { row: number; col: number } {
@@ -346,7 +346,7 @@ export function resolveTableMasterCell(
 
 /** 获取单元格（含合并跨度 rowSpan / colSpan）的实际局部矩形 */
 export function getTableCellSpanRect(
-  el: CanvasTableElement,
+  el: BoardTableElement,
   row: number,
   col: number
 ): { row: number; col: number; x: number; y: number; width: number; height: number } {
@@ -371,7 +371,7 @@ export function getTableCellSpanRect(
 
 /** 将选区扩展至完整覆盖其中涉及的所有合并单元格 */
 export function expandTableRangeForMerges(
-  el: CanvasTableElement,
+  el: BoardTableElement,
   range: TableCellRange
 ): TableCellRange {
   let { startRow, startCol, endRow, endCol } = normalizeTableCellRange(el, range);
@@ -408,7 +408,7 @@ export function expandTableRangeForMerges(
   return { startRow, startCol, endRow, endCol };
 }
 
-export function canMergeTableRange(el: CanvasTableElement, range: TableCellRange): boolean {
+export function canMergeTableRange(el: BoardTableElement, range: TableCellRange): boolean {
   const exp = expandTableRangeForMerges(el, range);
   const totalCells = (exp.endRow - exp.startRow + 1) * (exp.endCol - exp.startCol + 1);
   if (totalCells <= 1) return false;
@@ -419,7 +419,7 @@ export function canMergeTableRange(el: CanvasTableElement, range: TableCellRange
   return !alreadySingleMerged;
 }
 
-export function canSplitTableRange(el: CanvasTableElement, range: TableCellRange): boolean {
+export function canSplitTableRange(el: BoardTableElement, range: TableCellRange): boolean {
   const exp = expandTableRangeForMerges(el, range);
   for (let r = exp.startRow; r <= exp.endRow; r += 1) {
     for (let c = exp.startCol; c <= exp.endCol; c += 1) {
@@ -435,9 +435,9 @@ export function canSplitTableRange(el: CanvasTableElement, range: TableCellRange
 
 /** 合并选区内的单元格为一个大单元格（自动拼接非空文本并保留左上角单元格样式） */
 export function mergeTableCells(
-  el: CanvasTableElement,
+  el: BoardTableElement,
   range: TableCellRange
-): { table: CanvasTableElement; mergedRange: TableCellRange } {
+): { table: BoardTableElement; mergedRange: TableCellRange } {
   const exp = expandTableRangeForMerges(el, range);
   if (!canMergeTableRange(el, exp)) return { table: el, mergedRange: exp };
 
@@ -459,7 +459,7 @@ export function mergeTableCells(
     return rCells.map((cell, cIdx) => {
       if (cIdx < exp.startCol || cIdx > exp.endCol) return cell;
       if (rIdx === exp.startRow && cIdx === exp.startCol) {
-        const nextAnchor: CanvasTableCell = {
+        const nextAnchor: BoardTableCell = {
           ...anchor,
           text: texts.join('\n'),
           rowSpan,
@@ -483,9 +483,9 @@ export function mergeTableCells(
 
 /** 拆分选区内所有已合并的单元格 */
 export function splitTableCells(
-  el: CanvasTableElement,
+  el: BoardTableElement,
   range: TableCellRange
-): { table: CanvasTableElement; splitRange: TableCellRange } {
+): { table: BoardTableElement; splitRange: TableCellRange } {
   const exp = expandTableRangeForMerges(el, range);
   if (!canSplitTableRange(el, exp)) return { table: el, splitRange: exp };
 
@@ -493,7 +493,7 @@ export function splitTableCells(
     if (rIdx < exp.startRow || rIdx > exp.endRow) return rCells;
     return rCells.map((cell, cIdx) => {
       if (cIdx < exp.startCol || cIdx > exp.endCol) return cell;
-      const copy: CanvasTableCell = { ...cell };
+      const copy: BoardTableCell = { ...cell };
       delete copy.rowSpan;
       delete copy.colSpan;
       delete copy.mergedInto;

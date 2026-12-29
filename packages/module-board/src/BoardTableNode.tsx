@@ -1,8 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Circle, Group, Line, Rect, Shape as KonvaShape, Text as KonvaText } from 'react-konva';
 import type Konva from 'konva';
-import { openCanvasLinkUrl } from './editor-utils';
-import { isAdaptiveDefaultColor, resolveAdaptiveCanvasColor } from './model';
+import { openBoardLinkUrl } from './editor-utils';
+import { isAdaptiveDefaultColor, resolveAdaptiveBoardColor } from './model';
 import { drawRichTextOnCanvas } from './rich-text';
 import {
   MIN_TABLE_COL_WIDTH,
@@ -12,15 +12,15 @@ import {
   resolveTableMasterCell,
   type TableCellRange,
 } from './table';
-import type { CanvasTableElement } from './types';
+import type { BoardTableElement } from './types';
 
 export interface TableCellCoord {
   readonly row: number;
   readonly col: number;
 }
 
-export interface CanvasTableNodeProps {
-  readonly element: CanvasTableElement;
+export interface BoardTableNodeProps {
+  readonly element: BoardTableElement;
   readonly isDark: boolean;
   readonly fontFamily: string;
   readonly selectionColor: string;
@@ -40,7 +40,7 @@ export interface CanvasTableNodeProps {
   readonly onMoveRow: (fromRow: number, toRow: number) => void;
 }
 
-export const CanvasTableNode: React.FC<CanvasTableNodeProps> = React.memo(({
+export const BoardTableNode: React.FC<BoardTableNodeProps> = React.memo(({
   element,
   isDark,
   fontFamily,
@@ -873,7 +873,7 @@ export const CanvasTableNode: React.FC<CanvasTableNodeProps> = React.memo(({
               ? isDark
                 ? '#60A5FA'
                 : '#3B63D1'
-              : resolveAdaptiveCanvasColor(rawColor, isDark);
+              : resolveAdaptiveBoardColor(rawColor, isDark);
           const padX = 10;
           const padY = 8;
 
@@ -907,7 +907,7 @@ export const CanvasTableNode: React.FC<CanvasTableNodeProps> = React.memo(({
                 if (e.evt.button !== 0) return;
                 e.cancelBubble = true;
                 if (cell.linkUrl && (e.evt.ctrlKey || e.evt.metaKey)) {
-                  openCanvasLinkUrl(cell.linkUrl);
+                  openBoardLinkUrl(cell.linkUrl);
                   return;
                 }
                 // 表格对象态下第 2 次单击某格 -> 钻入单元格操作态
@@ -1256,4 +1256,4 @@ export const CanvasTableNode: React.FC<CanvasTableNodeProps> = React.memo(({
     </Group>
   );
 });
-CanvasTableNode.displayName = 'CanvasTableNode';
+BoardTableNode.displayName = 'BoardTableNode';

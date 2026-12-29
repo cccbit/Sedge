@@ -1,4 +1,4 @@
-import type { CanvasPoint, CanvasShapeVariant } from './types';
+import type { BoardPoint, BoardShapeVariant } from './types';
 
 export type ShapeCategoryId =
   | 'basic'
@@ -41,13 +41,13 @@ export interface ShapeSvgGeometry {
 
 export interface ShapeGeometryOptions {
   /** 对话气泡（callout / callout-oval）尖角尖端相对元素左上角的局部坐标 */
-  readonly tailTip?: CanvasPoint;
+  readonly tailTip?: BoardPoint;
   /** 圆环弧（moon）内半径与外半径的比值，范围 0.15 ~ 0.9 */
   readonly ringInnerRatio?: number;
 }
 
 export interface ShapeDefinition {
-  readonly id: CanvasShapeVariant;
+  readonly id: BoardShapeVariant;
   readonly label: string;
   readonly category: ShapeCategoryId;
   readonly defaultWidth: number;
@@ -66,11 +66,11 @@ export interface ShapeDefinition {
   ) => ShapeSvgGeometry;
 }
 
-export function isCalloutShape(variant: CanvasShapeVariant): boolean {
+export function isCalloutShape(variant: BoardShapeVariant): boolean {
   return variant === 'callout' || variant === 'callout-oval';
 }
 
-export function isLifelineShape(variant: CanvasShapeVariant): boolean {
+export function isLifelineShape(variant: BoardShapeVariant): boolean {
   return (
     variant === 'seq-actor' ||
     variant === 'seq-object' ||
@@ -95,7 +95,7 @@ export function getRingArcHandlePoint(
   w: number,
   h: number,
   customRatio?: number
-): CanvasPoint {
+): BoardPoint {
   const cx = w / 2;
   const cy = h / 2;
   const outerR = Math.max(2, Math.min(w, h) / 2);
@@ -104,11 +104,11 @@ export function getRingArcHandlePoint(
 }
 
 export function getCalloutTailTip(
-  variant: CanvasShapeVariant,
+  variant: BoardShapeVariant,
   w: number,
   h: number,
-  custom?: CanvasPoint
-): CanvasPoint {
+  custom?: BoardPoint
+): BoardPoint {
   if (custom && Number.isFinite(custom.x) && Number.isFinite(custom.y)) {
     return custom;
   }
@@ -121,7 +121,7 @@ export function getCalloutTailTip(
 function buildRectCalloutPath(
   w: number,
   h: number,
-  customTip?: CanvasPoint,
+  customTip?: BoardPoint,
   cornerRadius = 10
 ): string {
   const hasCustom = Boolean(customTip);
@@ -207,7 +207,7 @@ function buildRectCalloutPath(
 function buildOvalCalloutPath(
   w: number,
   h: number,
-  customTip?: CanvasPoint
+  customTip?: BoardPoint
 ): string {
   const hasCustom = Boolean(customTip);
   const bodyH = hasCustom ? h : h * 0.78;
@@ -2231,18 +2231,18 @@ export const SHAPE_DEFINITIONS: readonly ShapeDefinition[] = [
   },
 ] as const;
 
-export const SHAPE_DEFINITION_MAP: ReadonlyMap<CanvasShapeVariant, ShapeDefinition> = new Map(
+export const SHAPE_DEFINITION_MAP: ReadonlyMap<BoardShapeVariant, ShapeDefinition> = new Map(
   SHAPE_DEFINITIONS.map((def) => [def.id, def])
 );
 
-export const VALID_SHAPE_VARIANT_SET: ReadonlySet<CanvasShapeVariant> = new Set(
+export const VALID_SHAPE_VARIANT_SET: ReadonlySet<BoardShapeVariant> = new Set(
   SHAPE_DEFINITIONS.map((def) => def.id)
 );
 
-export function getShapeDefinition(variant: CanvasShapeVariant): ShapeDefinition {
+export function getShapeDefinition(variant: BoardShapeVariant): ShapeDefinition {
   return SHAPE_DEFINITION_MAP.get(variant) ?? SHAPE_DEFINITIONS[0]!;
 }
 
-export function isValidShapeVariant(value: unknown): value is CanvasShapeVariant {
-  return typeof value === 'string' && VALID_SHAPE_VARIANT_SET.has(value as CanvasShapeVariant);
+export function isValidShapeVariant(value: unknown): value is BoardShapeVariant {
+  return typeof value === 'string' && VALID_SHAPE_VARIANT_SET.has(value as BoardShapeVariant);
 }

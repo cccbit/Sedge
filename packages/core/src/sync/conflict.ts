@@ -105,8 +105,8 @@ export function resolveConflictKindForPath(relativePath: string): {
   if (kind === 'document') {
     return { contentKind: kind, resolutionKind: 'document-conflict-copy' };
   }
-  if (kind === 'canvas') {
-    return { contentKind: kind, resolutionKind: 'canvas-conflict-copy' };
+  if (kind === 'board') {
+    return { contentKind: kind, resolutionKind: 'board-conflict-copy' };
   }
   if (kind === 'mindmap') {
     return { contentKind: kind, resolutionKind: 'mindmap-conflict-copy' };

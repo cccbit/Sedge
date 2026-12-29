@@ -1,58 +1,58 @@
 import { describe, expect, it } from 'vitest';
 import {
-  alignCanvasElements,
+  alignBoardElements,
   cloneClipboardPayload,
   collectClipboardPayload,
-  distributeCanvasElements,
-  estimateCanvasLabelWidth,
+  distributeBoardElements,
+  estimateBoardLabelWidth,
 } from '../layout';
 import {
   createConnectorElement,
   createMindmapElement,
   createShapeElement,
 } from '../model';
-import type { CanvasElement } from '../types';
+import type { BoardElement } from '../types';
 
-function makeShapes(): Record<string, CanvasElement> {
+function makeShapes(): Record<string, BoardElement> {
   const a = { ...createShapeElement(10, 20, 1, 'rounded-rect', 'A'), id: 'a', width: 100, height: 60 };
   const b = { ...createShapeElement(160, 80, 2, 'rounded-rect', 'B'), id: 'b', width: 80, height: 40 };
   const c = { ...createShapeElement(410, 200, 3, 'rounded-rect', 'C'), id: 'c', width: 100, height: 80 };
   return { a, b, c };
 }
 
-describe('module-canvas layout helpers', () => {
+describe('module-board layout helpers', () => {
   it('aligns movable elements in all 6 directions', () => {
     const els = makeShapes();
 
-    const left = alignCanvasElements(els, ['a', 'b', 'c'], 'left');
+    const left = alignBoardElements(els, ['a', 'b', 'c'], 'left');
     expect(left.a!.x).toBe(10);
     expect(left.b!.x).toBe(10);
     expect(left.c!.x).toBe(10);
 
-    const right = alignCanvasElements(els, ['a', 'b', 'c'], 'right');
+    const right = alignBoardElements(els, ['a', 'b', 'c'], 'right');
     // maxX = 410 + 100 = 510
     expect(right.a!.x).toBe(410);
     expect(right.b!.x).toBe(430);
     expect(right.c!.x).toBe(410);
 
-    const centerX = alignCanvasElements(els, ['a', 'b', 'c'], 'center-x');
+    const centerX = alignBoardElements(els, ['a', 'b', 'c'], 'center-x');
     // minX=10, maxX=510 => centerX=260
     expect(centerX.a!.x).toBe(210);
     expect(centerX.b!.x).toBe(220);
     expect(centerX.c!.x).toBe(210);
 
-    const top = alignCanvasElements(els, ['a', 'b', 'c'], 'top');
+    const top = alignBoardElements(els, ['a', 'b', 'c'], 'top');
     expect(top.a!.y).toBe(20);
     expect(top.b!.y).toBe(20);
     expect(top.c!.y).toBe(20);
 
-    const bottom = alignCanvasElements(els, ['a', 'b', 'c'], 'bottom');
+    const bottom = alignBoardElements(els, ['a', 'b', 'c'], 'bottom');
     // maxY = 200 + 80 = 280
     expect(bottom.a!.y).toBe(220);
     expect(bottom.b!.y).toBe(240);
     expect(bottom.c!.y).toBe(200);
 
-    const centerY = alignCanvasElements(els, ['a', 'b', 'c'], 'center-y');
+    const centerY = alignBoardElements(els, ['a', 'b', 'c'], 'center-y');
     // minY=20, maxY=280 => centerY=150
     expect(centerY.a!.y).toBe(120);
     expect(centerY.b!.y).toBe(130);
@@ -72,7 +72,7 @@ describe('module-canvas layout helpers', () => {
     };
     els.conn = conn;
 
-    const aligned = alignCanvasElements(els, ['a', 'b', 'c', 'conn'], 'left');
+    const aligned = alignBoardElements(els, ['a', 'b', 'c', 'conn'], 'left');
     expect(aligned.a!.x).toBe(10);
     expect(aligned.b!.x).toBe(160); // locked, untouched
     expect(aligned.c!.x).toBe(10);
@@ -83,14 +83,14 @@ describe('module-canvas layout helpers', () => {
     const els = makeShapes();
     // Horizontal: first.x=10 (w=100), last.x=410 (w=100) => totalSpan=500, sumW=280, gap=110
     // b should move to 10 + 100 + 110 = 220
-    const horiz = distributeCanvasElements(els, ['a', 'b', 'c'], 'horizontal');
+    const horiz = distributeBoardElements(els, ['a', 'b', 'c'], 'horizontal');
     expect(horiz.a!.x).toBe(10);
     expect(horiz.b!.x).toBe(220);
     expect(horiz.c!.x).toBe(410);
 
     // Vertical: first.y=20 (h=60), last.y=200 (h=80) => totalSpan=260, sumH=180, gap=40
     // b should move to 20 + 60 + 40 = 120
-    const vert = distributeCanvasElements(els, ['a', 'b', 'c'], 'vertical');
+    const vert = distributeBoardElements(els, ['a', 'b', 'c'], 'vertical');
     expect(vert.a!.y).toBe(20);
     expect(vert.b!.y).toBe(120);
     expect(vert.c!.y).toBe(200);
@@ -98,14 +98,14 @@ describe('module-canvas layout helpers', () => {
 
   it('returns original object when fewer than required movable elements are selected', () => {
     const els = makeShapes();
-    expect(alignCanvasElements(els, ['a'], 'left')).toBe(els);
-    expect(distributeCanvasElements(els, ['a', 'b'], 'horizontal')).toBe(els);
+    expect(alignBoardElements(els, ['a'], 'left')).toBe(els);
+    expect(distributeBoardElements(els, ['a', 'b'], 'horizontal')).toBe(els);
   });
 
   it('estimates adaptive connector label width for CJK and ASCII text', () => {
-    expect(estimateCanvasLabelWidth('ok')).toBe(64);
-    expect(estimateCanvasLabelWidth('异步事件队列同步分发流程')).toBeGreaterThan(140);
-    expect(estimateCanvasLabelWidth('这是一段非常非常长的连线说明文字用于验证最大宽度上限限制')).toBe(260);
+    expect(estimateBoardLabelWidth('ok')).toBe(64);
+    expect(estimateBoardLabelWidth('异步事件队列同步分发流程')).toBeGreaterThan(140);
+    expect(estimateBoardLabelWidth('这是一段非常非常长的连线说明文字用于验证最大宽度上限限制')).toBe(260);
   });
 
   it('collects and clones internal connectors with remapped bindings while ignoring external ones', () => {

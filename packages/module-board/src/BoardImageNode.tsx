@@ -6,7 +6,7 @@ import {
   Text as KonvaText,
 } from 'react-konva';
 import { extractAssetSubPathFromRef } from '@sedge/core';
-import type { CanvasElement } from './types';
+import type { BoardElement } from './types';
 const MAX_IMAGE_CACHE_SIZE = 64;
 const loadedImageCache = new Map<string, HTMLImageElement>();
 
@@ -28,7 +28,7 @@ function setCachedAssetImage(key: string, img: HTMLImageElement): void {
   loadedImageCache.set(key, img);
 }
 
-function useCanvasAssetImage(
+function useBoardAssetImage(
   assetPath: string,
   resolveAssetUrl?: (assetSubPath: string) => Promise<string | null>
 ): { image: HTMLImageElement | null; failed: boolean } {
@@ -91,15 +91,15 @@ function useCanvasAssetImage(
   return { image, failed };
 }
 
-interface CanvasImageNodeProps {
-  element: Extract<CanvasElement, { type: 'image' }>;
+interface BoardImageNodeProps {
+  element: Extract<BoardElement, { type: 'image' }>;
   resolveAssetUrl?: (assetSubPath: string) => Promise<string | null>;
   isDark: boolean;
 }
 
-export const CanvasImageNode: React.FC<CanvasImageNodeProps> = React.memo(
+export const BoardImageNode: React.FC<BoardImageNodeProps> = React.memo(
   ({ element, resolveAssetUrl, isDark }) => {
-    const { image: img, failed } = useCanvasAssetImage(element.assetPath, resolveAssetUrl);
+    const { image: img, failed } = useBoardAssetImage(element.assetPath, resolveAssetUrl);
     if (img) {
       return (
         <KonvaImage
@@ -141,4 +141,4 @@ export const CanvasImageNode: React.FC<CanvasImageNodeProps> = React.memo(
     );
   }
 );
-CanvasImageNode.displayName = 'CanvasImageNode';
+BoardImageNode.displayName = 'BoardImageNode';

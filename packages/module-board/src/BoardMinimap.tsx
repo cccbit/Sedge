@@ -1,9 +1,9 @@
 import React, { useMemo, useRef } from 'react';
-import type { CanvasElement, CanvasViewport } from './types';
+import type { BoardElement, BoardViewport } from './types';
 
-export interface CanvasMinimapProps {
-  readonly elements: Record<string, CanvasElement>;
-  readonly viewport: CanvasViewport;
+export interface BoardMinimapProps {
+  readonly elements: Record<string, BoardElement>;
+  readonly viewport: BoardViewport;
   readonly stageWidth: number;
   readonly stageHeight: number;
   readonly isDark: boolean;
@@ -14,7 +14,7 @@ const MAP_W = 184;
 const MAP_H = 124;
 const MAP_PAD = 10;
 
-export const CanvasMinimap: React.FC<CanvasMinimapProps> = React.memo(({
+export const BoardMinimap: React.FC<BoardMinimapProps> = React.memo(({
   elements,
   viewport,
   stageWidth,
@@ -32,7 +32,7 @@ export const CanvasMinimap: React.FC<CanvasMinimapProps> = React.memo(({
 
   // 元素过滤与元素总包围盒仅在 elements 变化时重算，平移/缩放时保持 O(1)
   const { items, elMinX, elMinY, elMaxX, elMaxY } = useMemo(() => {
-    const filtered: CanvasElement[] = [];
+    const filtered: BoardElement[] = [];
     let minXVal = Infinity;
     let minYVal = Infinity;
     let maxXVal = -Infinity;
@@ -165,4 +165,4 @@ export const CanvasMinimap: React.FC<CanvasMinimapProps> = React.memo(({
     </div>
   );
 });
-CanvasMinimap.displayName = 'CanvasMinimap';
+BoardMinimap.displayName = 'BoardMinimap';

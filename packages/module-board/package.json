@@ -1,5 +1,5 @@
 {
-  "name": "@sedge/module-canvas",
+  "name": "@sedge/module-board",
   "version": "0.1.0",
   "private": true,
   "type": "module",

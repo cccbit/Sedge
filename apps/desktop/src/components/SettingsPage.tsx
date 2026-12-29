@@ -57,7 +57,7 @@ import {
   type DocPageWidthId,
   type DocTitleStyleId,
   type DocOutlinePositionId,
-  type CanvasToolbarPositionId,
+  type BoardToolbarPositionId,
   type StartupOpenModeId,
   type CloseBehaviorId,
   type UiTypographySettings,
@@ -76,7 +76,7 @@ export {
   type DocPageWidthId,
   type DocTitleStyleId,
   type DocOutlinePositionId,
-  type CanvasToolbarPositionId,
+  type BoardToolbarPositionId,
   type StartupOpenModeId,
   type CloseBehaviorId,
   type UiTypographySettings,
@@ -1123,12 +1123,12 @@ export function SettingsPage({
                   description="设置白板画布中主工具栏的停靠位置，可选择左侧纵向悬浮或底部横向悬浮。"
                 >
                   <SegmentedControl
-                    value={uiTypo.canvasToolbarPosition ?? 'bottom'}
+                    value={uiTypo.boardToolbarPosition ?? 'left'}
                     options={[
-                      { value: 'left' as CanvasToolbarPositionId, label: '左侧' },
-                      { value: 'bottom' as CanvasToolbarPositionId, label: '底部' },
+                      { value: 'left' as BoardToolbarPositionId, label: '左侧' },
+                      { value: 'bottom' as BoardToolbarPositionId, label: '底部' },
                     ]}
-                    onChange={(canvasToolbarPosition) => updateUiTypo({ canvasToolbarPosition })}
+                    onChange={(boardToolbarPosition) => updateUiTypo({ boardToolbarPosition })}
                   />
                 </SettingsRow>
               </SettingsCard>

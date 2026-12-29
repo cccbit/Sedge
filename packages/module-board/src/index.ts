@@ -12,4 +12,4 @@ export * from './history';
 export * from './semantic';
 export * from './mindmap';
 export * from './table';
-export * from './CanvasEditor';
+export * from './BoardEditor';

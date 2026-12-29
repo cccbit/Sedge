@@ -1,11 +1,11 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Pipette, Plus, X } from 'lucide-react';
 import {
-  applyAlphaToCanvasColor,
-  formatCanvasColor,
+  applyAlphaToBoardColor,
+  formatBoardColor,
   hsvToRgb,
   normalizeCustomHexColor,
-  parseCanvasColor,
+  parseBoardColor,
   rgbToHex,
   rgbToHsv,
 } from './editor-utils';
@@ -76,7 +76,7 @@ export const CustomColorSection: React.FC<CustomColorSectionProps> = ({
   const inputFocusedRef = useRef(false);
   const latestHexRef = useRef<string>(rgbToHex(DEFAULT_RGB.r, DEFAULT_RGB.g, DEFAULT_RGB.b));
 
-  const parsedActive = parseCanvasColor(activeColor);
+  const parsedActive = parseBoardColor(activeColor);
   const hasActiveFill = Boolean(parsedActive);
   const currentAlpha = parsedActive ? parsedActive.a : 1;
   const activeHex = parsedActive ? rgbToHex(parsedActive.r, parsedActive.g, parsedActive.b) : null;
@@ -119,7 +119,7 @@ export const CustomColorSection: React.FC<CustomColorSectionProps> = ({
   // 打开侧边取色面板时同步当前颜色并计算左/右弹出方向，避免超出视口
   useLayoutEffect(() => {
     if (!isPickerOpen) return;
-    const seed = parseCanvasColor(activeColor) ?? DEFAULT_RGB;
+    const seed = parseBoardColor(activeColor) ?? DEFAULT_RGB;
     const nextHsv = rgbToHsv(seed.r, seed.g, seed.b);
     const nextHex = rgbToHex(seed.r, seed.g, seed.b);
     setHsv(nextHsv);
@@ -140,7 +140,7 @@ export const CustomColorSection: React.FC<CustomColorSectionProps> = ({
     latestHexRef.current = hex;
     setHexDraft(hex);
     setRgbDraft({ r: String(r), g: String(g), b: String(b) });
-    const formatted = formatCanvasColor(r, g, b, hasActiveFill ? currentAlpha : 1);
+    const formatted = formatBoardColor(r, g, b, hasActiveFill ? currentAlpha : 1);
     onApplyColor(formatted, false);
     if (commit) {
       onCommitCustomColor(hex);
@@ -238,7 +238,7 @@ export const CustomColorSection: React.FC<CustomColorSectionProps> = ({
     if (rect.width <= 0) return;
     const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
     const stepped = Math.round(ratio * 100) / 100;
-    const nextColor = applyAlphaToCanvasColor(activeColor, stepped);
+    const nextColor = applyAlphaToBoardColor(activeColor, stepped);
     onApplyColor(nextColor, false);
   };
 
@@ -277,7 +277,7 @@ export const CustomColorSection: React.FC<CustomColorSectionProps> = ({
     try {
       const eyeDropper = new EyeDropperCtor();
       const result = await eyeDropper.open();
-      const parsed = parseCanvasColor(result.sRGBHex);
+      const parsed = parseBoardColor(result.sRGBHex);
       if (parsed) {
         setHsv(rgbToHsv(parsed.r, parsed.g, parsed.b));
         applyFromRgb(parsed.r, parsed.g, parsed.b, true);
@@ -295,12 +295,12 @@ export const CustomColorSection: React.FC<CustomColorSectionProps> = ({
     setHexDraft(val);
     const normalized = normalizeCustomHexColor(val);
     if (!normalized) return;
-    const parsed = parseCanvasColor(normalized);
+    const parsed = parseBoardColor(normalized);
     if (!parsed) return;
     setHsv(rgbToHsv(parsed.r, parsed.g, parsed.b));
     setRgbDraft({ r: String(parsed.r), g: String(parsed.g), b: String(parsed.b) });
     latestHexRef.current = normalized;
-    onApplyColor(formatCanvasColor(parsed.r, parsed.g, parsed.b, hasActiveFill ? currentAlpha : 1), false);
+    onApplyColor(formatBoardColor(parsed.r, parsed.g, parsed.b, hasActiveFill ? currentAlpha : 1), false);
     onCommitCustomColor(normalized);
   };
 
@@ -317,7 +317,7 @@ export const CustomColorSection: React.FC<CustomColorSectionProps> = ({
     const hex = rgbToHex(r, g, b);
     latestHexRef.current = hex;
     setHexDraft(hex);
-    onApplyColor(formatCanvasColor(r, g, b, hasActiveFill ? currentAlpha : 1), false);
+    onApplyColor(formatBoardColor(r, g, b, hasActiveFill ? currentAlpha : 1), false);
     onCommitCustomColor(hex);
   };
 
@@ -350,7 +350,7 @@ export const CustomColorSection: React.FC<CustomColorSectionProps> = ({
                   type="button"
                   title={hex}
                   onClick={() => {
-                    const nextColor = applyAlphaToCanvasColor(
+                    const nextColor = applyAlphaToBoardColor(
                       hex,
                       hasActiveFill ? currentAlpha : 1
                     );

@@ -18,8 +18,8 @@ const LazyMarkdownEditor = lazy(() =>
 const LazyRichDocumentEditor = lazy(() =>
   import('@sedge/module-document').then((m) => ({ default: m.RichDocumentEditor }))
 );
-const LazyCanvasEditor = lazy(() =>
-  import('@sedge/module-canvas').then((m) => ({ default: m.CanvasEditor }))
+const LazyBoardEditor = lazy(() =>
+  import('@sedge/module-board').then((m) => ({ default: m.BoardEditor }))
 );
 const LazyMindmapEditor = lazy(() =>
   import('@sedge/module-mindmap').then((m) => ({ default: m.MindmapEditor }))
@@ -28,7 +28,7 @@ const LazyDatabaseEditor = lazy(() =>
   import('@sedge/module-database').then((m) => ({ default: m.DatabaseEditor }))
 );
 
-const ALL_KINDS: ContentKind[] = ['document', 'markdown', 'canvas', 'mindmap', 'database'];
+const ALL_KINDS: ContentKind[] = ['document', 'markdown', 'board', 'mindmap', 'database'];
 
 function flattenDocs(nodes: readonly WorkspaceNode[], out: WorkspaceNode[] = []): WorkspaceNode[] {
   for (const n of nodes) {
@@ -411,8 +411,8 @@ export function App() {
                 onUploadAsset={uploadAsset}
                 resolveAssetUrl={resolveAssetUrl}
               />
-            ) : activeKind === 'canvas' ? (
-              <LazyCanvasEditor
+            ) : activeKind === 'board' ? (
+              <LazyBoardEditor
                 relativePath={activePath}
                 rawContent={activeContent}
                 contentRevision={contentRevision}

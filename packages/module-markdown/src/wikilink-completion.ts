@@ -6,7 +6,7 @@ const KIND_BADGE: Record<LinkSuggestionItem['contentKind'], string> = {
   markdown: 'Markdown',
   document: 'Sedge文档',
   database: '数据库',
-  canvas: '画板',
+  board: '白板',
   mindmap: '导图',
 };
 

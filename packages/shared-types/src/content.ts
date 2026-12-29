@@ -2,7 +2,7 @@ export type ContentKind =
   | 'markdown'
   | 'document'
   | 'database'
-  | 'canvas'
+  | 'board'
   | 'mindmap';
 
 export interface ContentKindMeta {
@@ -43,8 +43,8 @@ export const CONTENT_KIND_META: Record<ContentKind, ContentKindMeta> = {
     supportsDocumentTheme: false,
     description: '支持表格、看板、画册的多视图结构化数据集',
   },
-  canvas: {
-    kind: 'canvas',
+  board: {
+    kind: 'board',
     label: '白板',
     shortLabel: '白板',
     extension: '.board.json',

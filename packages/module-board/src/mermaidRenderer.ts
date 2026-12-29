@@ -1,4 +1,4 @@
-import type { CanvasElement, CanvasMermaidStyleMode } from './types';
+import type { BoardElement, BoardMermaidStyleMode } from './types';
 
 export interface MermaidTemplateItem {
   readonly id: string;
@@ -183,7 +183,7 @@ export function clearMermaidRenderCache(): void {
 
 function getCacheKey(
   code: string,
-  styleMode: CanvasMermaidStyleMode,
+  styleMode: BoardMermaidStyleMode,
   isDark: boolean,
   fontFamily: string
 ): string {
@@ -202,7 +202,7 @@ export function resolveMermaidFontFamily(): string {
 
 export function getCachedMermaidRender(
   code: string,
-  styleMode: CanvasMermaidStyleMode,
+  styleMode: BoardMermaidStyleMode,
   isDark: boolean,
   fontFamily = resolveMermaidFontFamily()
 ): MermaidRenderResult | null {
@@ -210,7 +210,7 @@ export function getCachedMermaidRender(
 }
 
 function buildMermaidConfig(
-  styleMode: CanvasMermaidStyleMode,
+  styleMode: BoardMermaidStyleMode,
   isDark: boolean,
   fontFamily: string
 ): Record<string, unknown> {
@@ -450,7 +450,7 @@ function normalizeAndPadSvg(
     }
   }
 
-  // 注入统一字体栈，保证离线 SVG 与 Canvas 光栅化字体一致
+  // 注入统一字体栈，保证离线 SVG 与 Board 光栅化字体一致
   const styleEl = doc.createElementNS('http://www.w3.org/2000/svg', 'style');
   styleEl.textContent = `svg, text, tspan { font-family: ${fontFamily}; }`;
   svgEl.insertBefore(styleEl, svgEl.firstChild);
@@ -836,7 +836,7 @@ function buildBoardMindmapSvg(
 
 async function renderMermaidInternal(
   code: string,
-  styleMode: CanvasMermaidStyleMode,
+  styleMode: BoardMermaidStyleMode,
   isDark: boolean,
   fontFamily: string
 ): Promise<MermaidRenderResult> {
@@ -912,7 +912,7 @@ async function renderMermaidInternal(
 /** 渲染并缓存 Mermaid 图表（内部通过串行队列隔离全局主题配置，杜绝多块并发串色） */
 export function renderMermaidDiagram(
   code: string,
-  styleMode: CanvasMermaidStyleMode,
+  styleMode: BoardMermaidStyleMode,
   isDark: boolean,
   fontFamily = resolveMermaidFontFamily()
 ): Promise<MermaidRenderResult> {
@@ -942,7 +942,7 @@ export function renderMermaidDiagram(
 
 /** 导出前预热白板中所有 Mermaid 图元的缓存（确保 SVG/PNG/PDF 导出不漏图） */
 export async function prewarmMermaidElements(
-  elements: Record<string, CanvasElement>,
+  elements: Record<string, BoardElement>,
   isDark: boolean,
   fontFamily = resolveMermaidFontFamily()
 ): Promise<void> {

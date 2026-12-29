@@ -1,4 +1,4 @@
-import type { CanvasTextStyleRun } from './types';
+import type { BoardTextStyleRun } from './types';
 
 export type InlineStyleAttr = 'bold' | 'italic' | 'underline' | 'strikethrough';
 
@@ -27,7 +27,7 @@ function sameResolvedStyle(a: ResolvedInlineStyle, b: ResolvedInlineStyle): bool
 export function resolveTextStyleSegments(
   textLen: number,
   base: ResolvedInlineStyle,
-  runs?: readonly CanvasTextStyleRun[]
+  runs?: readonly BoardTextStyleRun[]
 ): ResolvedStyleSegment[] {
   if (textLen <= 0) return [];
   if (!runs || runs.length === 0) {
@@ -74,15 +74,15 @@ export function resolveTextStyleSegments(
   return segments;
 }
 
-/** 将已解析的样式片段压回紧凑的 CanvasTextStyleRun[]（仅保留与 base 不同的差异项） */
+/** 将已解析的样式片段压回紧凑的 BoardTextStyleRun[]（仅保留与 base 不同的差异项） */
 export function compactStyleSegments(
   segments: readonly ResolvedStyleSegment[],
   base: ResolvedInlineStyle
-): CanvasTextStyleRun[] | undefined {
-  const runs: CanvasTextStyleRun[] = [];
+): BoardTextStyleRun[] | undefined {
+  const runs: BoardTextStyleRun[] = [];
   for (const seg of segments) {
     if (seg.start >= seg.end) continue;
-    const diff: CanvasTextStyleRun = { start: seg.start, end: seg.end };
+    const diff: BoardTextStyleRun = { start: seg.start, end: seg.end };
     let hasDiff = false;
     if (seg.bold !== base.bold) {
       diff.bold = seg.bold;
@@ -122,7 +122,7 @@ export function compactStyleSegments(
 export function isInlineStyleActiveInRange(
   textLen: number,
   base: ResolvedInlineStyle,
-  runs: readonly CanvasTextStyleRun[] | undefined,
+  runs: readonly BoardTextStyleRun[] | undefined,
   rangeStart: number,
   rangeEnd: number,
   attr: InlineStyleAttr
@@ -151,11 +151,11 @@ export function isInlineStyleActiveInRange(
 export function toggleInlineStyleInRange(
   textLen: number,
   base: ResolvedInlineStyle,
-  runs: readonly CanvasTextStyleRun[] | undefined,
+  runs: readonly BoardTextStyleRun[] | undefined,
   rangeStart: number,
   rangeEnd: number,
   attr: InlineStyleAttr
-): CanvasTextStyleRun[] | undefined {
+): BoardTextStyleRun[] | undefined {
   const s = Math.max(0, Math.min(textLen, rangeStart));
   const e = Math.max(s, Math.min(textLen, rangeEnd));
   if (s >= e) return runs ? runs.map((r) => ({ ...r })) : undefined;
@@ -189,13 +189,13 @@ export function toggleInlineStyleInRange(
 
 /** 清除全部 inlineStyles 中某个属性的覆盖（用于整块切换样式时统一状态） */
 export function stripInlineStyleAttr(
-  runs: readonly CanvasTextStyleRun[] | undefined,
+  runs: readonly BoardTextStyleRun[] | undefined,
   attr: InlineStyleAttr
-): CanvasTextStyleRun[] | undefined {
+): BoardTextStyleRun[] | undefined {
   if (!runs || runs.length === 0) return undefined;
-  const next: CanvasTextStyleRun[] = [];
+  const next: BoardTextStyleRun[] = [];
   for (const r of runs) {
-    const copy: CanvasTextStyleRun = { ...r };
+    const copy: BoardTextStyleRun = { ...r };
     delete copy[attr];
     if (
       copy.bold !== undefined ||
@@ -213,8 +213,8 @@ export function stripInlineStyleAttr(
 export function remapInlineStylesByDiff(
   oldText: string,
   newText: string,
-  runs?: readonly CanvasTextStyleRun[]
-): CanvasTextStyleRun[] | undefined {
+  runs?: readonly BoardTextStyleRun[]
+): BoardTextStyleRun[] | undefined {
   if (!runs || runs.length === 0) return undefined;
   if (oldText === newText) return runs.map((r) => ({ ...r }));
   if (newText.length === 0) return undefined;
@@ -242,7 +242,7 @@ export function remapInlineStylesByDiff(
   const delta = newLen - oldLen;
   const isPureInsert = oldChangeStart === oldChangeEnd && delta > 0;
 
-  const next: CanvasTextStyleRun[] = [];
+  const next: BoardTextStyleRun[] = [];
   for (const r of runs) {
     let s = r.start;
     let e = r.end;
@@ -296,8 +296,8 @@ export function remapInlineStylesByDiff(
 export function remapInlineStylesByLines(
   oldText: string,
   newText: string,
-  runs?: readonly CanvasTextStyleRun[]
-): CanvasTextStyleRun[] | undefined {
+  runs?: readonly BoardTextStyleRun[]
+): BoardTextStyleRun[] | undefined {
   if (!runs || runs.length === 0) return undefined;
   const oldLines = oldText.split('\n');
   const newLines = newText.split('\n');
@@ -342,7 +342,7 @@ export function remapInlineStylesByLines(
     return newText.length;
   };
 
-  const next: CanvasTextStyleRun[] = [];
+  const next: BoardTextStyleRun[] = [];
   for (const r of runs) {
     const s = mapPos(r.start);
     const e = mapPos(r.end);
@@ -366,11 +366,11 @@ export interface DrawRichTextOptions {
   readonly align: 'left' | 'center' | 'right';
   readonly verticalAlign: 'top' | 'middle' | 'bottom';
   readonly baseStyle: ResolvedInlineStyle;
-  readonly inlineStyles?: readonly CanvasTextStyleRun[];
+  readonly inlineStyles?: readonly BoardTextStyleRun[];
   readonly backgroundColor?: string;
 }
 
-/** 在 Canvas 2D 上下文绘制支持局部粗体/斜体/下划线/删除线、文本背景高亮、自动折行与对齐的富文本 */
+/** 在 Board 2D 上下文绘制支持局部粗体/斜体/下划线/删除线、文本背景高亮、自动折行与对齐的富文本 */
 export function drawRichTextOnCanvas(
   nativeCtx: CanvasRenderingContext2D,
   opts: DrawRichTextOptions
@@ -552,7 +552,7 @@ export interface RenderRichSvgOptions {
   readonly anchor: 'start' | 'middle' | 'end';
   readonly fontFamily?: string;
   readonly baseStyle: ResolvedInlineStyle;
-  readonly inlineStyles?: readonly CanvasTextStyleRun[];
+  readonly inlineStyles?: readonly BoardTextStyleRun[];
 }
 
 /** 将带局部行内样式的文本渲染为 SVG <text><tspan>...</tspan></text> 序列 */

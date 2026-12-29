@@ -1,6 +1,6 @@
-import type { CanvasPathElement, CanvasPoint } from './types';
+import type { BoardPathElement, BoardPoint } from './types';
 
-function perpendicularDistance(pt: CanvasPoint, lineStart: CanvasPoint, lineEnd: CanvasPoint): number {
+function perpendicularDistance(pt: BoardPoint, lineStart: BoardPoint, lineEnd: BoardPoint): number {
   const dx = lineEnd.x - lineStart.x;
   const dy = lineEnd.y - lineStart.y;
   const lenSq = dx * dx + dy * dy;
@@ -16,7 +16,7 @@ function perpendicularDistance(pt: CanvasPoint, lineStart: CanvasPoint, lineEnd:
 /**
  * Ramer-Douglas-Peucker 折线抽稀算法，压缩自由画笔采样点数量同时保持曲线平滑。
  */
-export function simplifyPolyline(points: readonly CanvasPoint[], epsilon = 1.6): CanvasPoint[] {
+export function simplifyPolyline(points: readonly BoardPoint[], epsilon = 1.6): BoardPoint[] {
   if (points.length <= 2) return [...points];
   let maxDist = 0;
   let splitIndex = 0;
@@ -51,7 +51,7 @@ export interface NormalizedStroke {
  * 将世界坐标点集归一化为相对于外接矩形左上角 (x, y) 的局部扁平数组。
  */
 export function normalizeStrokePoints(
-  worldPoints: readonly CanvasPoint[],
+  worldPoints: readonly BoardPoint[],
   padding = 4
 ): NormalizedStroke | null {
   if (worldPoints.length < 2) return null;
@@ -79,12 +79,12 @@ export function normalizeStrokePoints(
   return { x: originX, y: originY, width, height, points: flat };
 }
 
-function toWorldPoints(el: CanvasPathElement): CanvasPoint[] {
+function toWorldPoints(el: BoardPathElement): BoardPoint[] {
   const deg = el.rotation ?? 0;
   const rad = (deg * Math.PI) / 180;
   const cos = Math.cos(rad);
   const sin = Math.sin(rad);
-  const out: CanvasPoint[] = [];
+  const out: BoardPoint[] = [];
   for (let i = 0; i + 1 < el.points.length; i += 2) {
     const lx = el.points[i]!;
     const ly = el.points[i + 1]!;
@@ -101,8 +101,8 @@ function toWorldPoints(el: CanvasPathElement): CanvasPoint[] {
 }
 
 function segmentIntersectsCircle(
-  a: CanvasPoint,
-  b: CanvasPoint,
+  a: BoardPoint,
+  b: BoardPoint,
   cx: number,
   cy: number,
   r: number
@@ -114,12 +114,12 @@ function segmentIntersectsCircle(
  * 局部橡皮擦：对单条自由画笔路径执行圆形擦除，并将剩余片段拆分为 0、1 或多条独立的归一化路径。
  */
 export function eraseStrokeWithCircle(
-  el: CanvasPathElement,
+  el: BoardPathElement,
   cx: number,
   cy: number,
   radius: number,
   createId: (prefix: string) => string
-): { changed: boolean; replacements: CanvasPathElement[] } {
+): { changed: boolean; replacements: BoardPathElement[] } {
   if (el.locked) return { changed: false, replacements: [el] };
 
   const effectiveR = radius + el.strokeWidth / 2;
@@ -147,8 +147,8 @@ export function eraseStrokeWithCircle(
   }
 
   // 将处于擦除圆内或被擦除圆穿过的段打断
-  const segments: CanvasPoint[][] = [];
-  let current: CanvasPoint[] = [];
+  const segments: BoardPoint[][] = [];
+  let current: BoardPoint[] = [];
   let hitAny = false;
 
   for (let i = 0; i < pts.length; i += 1) {
@@ -175,7 +175,7 @@ export function eraseStrokeWithCircle(
     return { changed: false, replacements: [el] };
   }
 
-  const replacements: CanvasPathElement[] = [];
+  const replacements: BoardPathElement[] = [];
   segments.forEach((seg, idx) => {
     const normalized = normalizeStrokePoints(seg);
     if (!normalized) return;

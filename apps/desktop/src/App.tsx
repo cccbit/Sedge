@@ -106,7 +106,7 @@ import {
   loadUiTypographySettings,
 } from './components/SettingsPage';
 
-const ALL_KINDS: ContentKind[] = ['document', 'markdown', 'database', 'canvas', 'mindmap'];
+const ALL_KINDS: ContentKind[] = ['document', 'markdown', 'database', 'board', 'mindmap'];
 
 export function App() {
   const [searchOpen, setSearchOpen] = useState(false);
@@ -840,7 +840,7 @@ export function App() {
       const kind: ContentKind = lower.endsWith('.doc.json')
         ? 'document'
         : lower.endsWith('.board.json')
-          ? 'canvas'
+          ? 'board'
           : lower.endsWith('.mindmap.json')
             ? 'mindmap'
             : 'markdown';
@@ -879,7 +879,7 @@ export function App() {
       try {
         const parsed = JSON.parse(text) as { format?: string };
         if (parsed.format === 'sedge-richtext') kind = 'document';
-        else if (parsed.format === 'sedge-canvas') kind = 'canvas';
+        else if (parsed.format === 'sedge-board') kind = 'board';
         else if (parsed.format === 'sedge-mindmap') kind = 'mindmap';
       } catch {
         // 非 JSON 或格式异常，降级为 Markdown 代码块

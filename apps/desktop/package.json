@@ -14,7 +14,7 @@
   },
   "dependencies": {
     "@sedge/core": "workspace:*",
-    "@sedge/module-canvas": "workspace:*",
+    "@sedge/module-board": "workspace:*",
     "@sedge/module-database": "workspace:*",
     "@sedge/module-document": "workspace:*",
     "@sedge/module-markdown": "workspace:*",

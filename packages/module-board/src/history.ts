@@ -1,16 +1,16 @@
-import type { CanvasDocumentV1, CanvasElement, CanvasElementPatch, CanvasHistoryEntry } from './types';
+import type { BoardDocumentV1, BoardElement, BoardElementPatch, BoardHistoryEntry } from './types';
 
-function cloneElement(el: CanvasElement | null): CanvasElement | null {
+function cloneElement(el: BoardElement | null): BoardElement | null {
   if (!el) return null;
   return structuredClone(el);
 }
 
-function cloneGroups(groups: CanvasDocumentV1['groups'] | undefined): CanvasDocumentV1['groups'] | undefined {
+function cloneGroups(groups: BoardDocumentV1['groups'] | undefined): BoardDocumentV1['groups'] | undefined {
   if (!groups) return undefined;
   return structuredClone(groups);
 }
 
-interface StoredHistoryEntry extends CanvasHistoryEntry {
+interface StoredHistoryEntry extends BoardHistoryEntry {
   timestamp: number;
 }
 
@@ -19,7 +19,7 @@ interface StoredHistoryEntry extends CanvasHistoryEntry {
  * 连续拖拽或变形在 pointerup 时合并为单条原子补丁记录，避免全量深拷贝内存膨胀；
  * 同时支持短时间窗口内的同类微调（如方向键微调、连续调色/调字号）自动合并。
  */
-export class CanvasHistoryStack {
+export class BoardHistoryStack {
   private undoStack: StoredHistoryEntry[] = [];
   private redoStack: StoredHistoryEntry[] = [];
 
@@ -45,12 +45,12 @@ export class CanvasHistoryStack {
     return { undo: this.undoStack.length, redo: this.redoStack.length };
   }
 
-  push(entry: CanvasHistoryEntry, now = Date.now()): void {
+  push(entry: BoardHistoryEntry, now = Date.now()): void {
     if (entry.patches.length === 0 && !entry.groupsBefore && !entry.groupsAfter) {
       return;
     }
 
-    const safePatches: CanvasElementPatch[] = entry.patches.map((p) => ({
+    const safePatches: BoardElementPatch[] = entry.patches.map((p) => ({
       elementId: p.elementId,
       before: cloneElement(p.before),
       after: cloneElement(p.after),
@@ -100,7 +100,7 @@ export class CanvasHistoryStack {
     this.redoStack = [];
   }
 
-  undo(doc: CanvasDocumentV1): CanvasDocumentV1 | null {
+  undo(doc: BoardDocumentV1): BoardDocumentV1 | null {
     const entry = this.undoStack.pop();
     if (!entry) return null;
 
@@ -122,7 +122,7 @@ export class CanvasHistoryStack {
     };
   }
 
-  redo(doc: CanvasDocumentV1): CanvasDocumentV1 | null {
+  redo(doc: BoardDocumentV1): BoardDocumentV1 | null {
     const entry = this.redoStack.pop();
     if (!entry) return null;
 
@@ -145,11 +145,11 @@ export class CanvasHistoryStack {
 }
 
 export function buildPatchesFromDiff(
-  beforeMap: Record<string, CanvasElement>,
-  afterMap: Record<string, CanvasElement>,
+  beforeMap: Record<string, BoardElement>,
+  afterMap: Record<string, BoardElement>,
   touchedIds: Iterable<string>
-): CanvasElementPatch[] {
-  const patches: CanvasElementPatch[] = [];
+): BoardElementPatch[] {
+  const patches: BoardElementPatch[] = [];
   const seen = new Set<string>();
   for (const id of touchedIds) {
     if (seen.has(id)) continue;

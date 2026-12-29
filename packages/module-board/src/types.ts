@@ -1,15 +1,15 @@
-export const CURRENT_CANVAS_SCHEMA_VERSION = 1;
+export const CURRENT_BOARD_SCHEMA_VERSION = 1;
 
-export type CanvasGridMode = 'dots' | 'lines' | 'none';
+export type BoardGridMode = 'dots' | 'lines' | 'none';
 
-export interface CanvasViewport {
+export interface BoardViewport {
   x: number;
   y: number;
   zoom: number;
-  gridMode: CanvasGridMode;
+  gridMode: BoardGridMode;
 }
 
-export type CanvasShapeVariant =
+export type BoardShapeVariant =
   // 基础图形（20）
   | 'rect'
   | 'rounded-rect'
@@ -113,12 +113,12 @@ export interface ConnectorBinding {
   anchor: AnchorSide;
 }
 
-export interface CanvasPoint {
+export interface BoardPoint {
   x: number;
   y: number;
 }
 
-export interface CanvasElementBase {
+export interface BoardElementBase {
   id: string;
   x: number;
   y: number;
@@ -131,7 +131,7 @@ export interface CanvasElementBase {
   locked?: boolean;
 }
 
-export interface CanvasTextStyleRun {
+export interface BoardTextStyleRun {
   /** 样式区间起点（含，基于 text 的字符索引） */
   start: number;
   /** 样式区间终点（不含，基于 text 的字符索引） */
@@ -142,7 +142,7 @@ export interface CanvasTextStyleRun {
   strikethrough?: boolean;
 }
 
-export interface CanvasRichTextProps {
+export interface BoardRichTextProps {
   fontWeight?: 'normal' | 'medium' | 'semibold' | 'bold';
   /** 可选文本背景色（未设置或 'transparent' 表示无背景） */
   backgroundColor?: string;
@@ -150,13 +150,13 @@ export interface CanvasRichTextProps {
   underline?: boolean;
   strikethrough?: boolean;
   /** 可选局部行内样式区间（基于 text 字符索引） */
-  inlineStyles?: CanvasTextStyleRun[];
+  inlineStyles?: BoardTextStyleRun[];
   blockType?: 'plain' | 'quote';
   linkUrl?: string;
   align?: 'left' | 'center' | 'right';
 }
 
-export interface CanvasTextElement extends CanvasElementBase, CanvasRichTextProps {
+export interface BoardTextElement extends BoardElementBase, BoardRichTextProps {
   type: 'text';
   text: string;
   fontSize: number;
@@ -167,7 +167,7 @@ export interface CanvasTextElement extends CanvasElementBase, CanvasRichTextProp
   fixedWidth?: boolean;
 }
 
-export interface CanvasStickyElement extends CanvasElementBase, CanvasRichTextProps {
+export interface BoardStickyElement extends BoardElementBase, BoardRichTextProps {
   type: 'sticky';
   text: string;
   fill: string;
@@ -175,9 +175,9 @@ export interface CanvasStickyElement extends CanvasElementBase, CanvasRichTextPr
   fontSize: number;
 }
 
-export interface CanvasShapeElement extends CanvasElementBase, CanvasRichTextProps {
+export interface BoardShapeElement extends BoardElementBase, BoardRichTextProps {
   type: 'shape';
-  shape: CanvasShapeVariant;
+  shape: BoardShapeVariant;
   text: string;
   fill: string;
   stroke: string;
@@ -186,12 +186,12 @@ export interface CanvasShapeElement extends CanvasElementBase, CanvasRichTextPro
   color: string;
   fontSize: number;
   /** 对话气泡（callout / callout-oval）尖角尖端相对元素左上角的局部坐标 */
-  tailTip?: CanvasPoint;
+  tailTip?: BoardPoint;
   /** 圆环弧（moon）内半径与外半径的比值，范围 0.15 ~ 0.9 */
   ringInnerRatio?: number;
 }
 
-export interface CanvasConnectorElement extends CanvasElementBase {
+export interface BoardConnectorElement extends BoardElementBase {
   type: 'connector';
   label?: string;
   routing: ConnectorRouting;
@@ -200,14 +200,14 @@ export interface CanvasConnectorElement extends CanvasElementBase {
   dash?: number[];
   startArrow: ConnectorArrowHead;
   endArrow: ConnectorArrowHead;
-  startPoint: CanvasPoint;
-  endPoint: CanvasPoint;
+  startPoint: BoardPoint;
+  endPoint: BoardPoint;
   startBinding?: ConnectorBinding;
   endBinding?: ConnectorBinding;
   /** 折线中段手动偏移量（沿垂直于中段的方向，像素） */
   elbowOffset?: number;
   /** 曲线中点手动偏移量（相对于起止中点的世界坐标偏移，用于调节曲度） */
-  curveMidOffset?: CanvasPoint;
+  curveMidOffset?: BoardPoint;
   /** 标签文字样式（可选） */
   labelFontSize?: number;
   labelColor?: string;
@@ -216,7 +216,7 @@ export interface CanvasConnectorElement extends CanvasElementBase {
   labelItalic?: boolean;
   labelUnderline?: boolean;
   labelStrikethrough?: boolean;
-  labelInlineStyles?: CanvasTextStyleRun[];
+  labelInlineStyles?: BoardTextStyleRun[];
   labelBlockType?: 'plain' | 'quote';
   labelLinkUrl?: string;
   labelAlign?: 'left' | 'center' | 'right';
@@ -224,7 +224,7 @@ export interface CanvasConnectorElement extends CanvasElementBase {
   labelOrientation?: 'horizontal' | 'aligned';
 }
 
-export interface CanvasImageElement extends CanvasElementBase {
+export interface BoardImageElement extends BoardElementBase {
   type: 'image';
   /** 仅保存相对于文档的 assets/ 相对路径，绝不内联 Base64 */
   assetPath: string;
@@ -232,7 +232,7 @@ export interface CanvasImageElement extends CanvasElementBase {
   caption?: string;
 }
 
-export interface CanvasSectionElement extends CanvasElementBase {
+export interface BoardSectionElement extends BoardElementBase {
   type: 'section';
   title: string;
   fill: string;
@@ -243,7 +243,7 @@ export interface CanvasSectionElement extends CanvasElementBase {
   dash?: number[];
 }
 
-export interface CanvasDocRefElement extends CanvasElementBase {
+export interface BoardDocRefElement extends BoardElementBase {
   type: 'doc-ref';
   targetPath: string;
   title: string;
@@ -251,7 +251,7 @@ export interface CanvasDocRefElement extends CanvasElementBase {
   summary?: string;
 }
 
-export interface CanvasPathElement extends CanvasElementBase {
+export interface BoardPathElement extends BoardElementBase {
   type: 'path';
   /** 相对于 (x, y) 的扁平坐标数组 [x1, y1, x2, y2, ...] */
   points: number[];
@@ -261,13 +261,13 @@ export interface CanvasPathElement extends CanvasElementBase {
   mode: 'pen' | 'highlighter';
 }
 
-export type CanvasMermaidStyleMode = 'board' | 'classic';
+export type BoardMermaidStyleMode = 'board' | 'classic';
 
-export interface CanvasMermaidElement extends CanvasElementBase {
+export interface BoardMermaidElement extends BoardElementBase {
   type: 'mermaid';
   code: string;
   /** board = 画板样式（默认），classic = 经典样式 */
-  styleMode: CanvasMermaidStyleMode;
+  styleMode: BoardMermaidStyleMode;
   /** 最近一次渲染的自然宽高，用于二次编辑代码后保持用户的缩放倍率 */
   naturalWidth?: number;
   naturalHeight?: number;
@@ -284,7 +284,7 @@ export type MindmapLayoutType =
   | 'timeline-h'
   | 'timeline-v';
 
-export interface MindmapNodeData extends CanvasRichTextProps {
+export interface MindmapNodeData extends BoardRichTextProps {
   id: string;
   text: string;
   children: MindmapNodeData[];
@@ -295,13 +295,13 @@ export interface MindmapNodeData extends CanvasRichTextProps {
   fontSize?: number;
 }
 
-export interface CanvasMindmapElement extends CanvasElementBase {
+export interface BoardMindmapElement extends BoardElementBase {
   type: 'mindmap';
   layout: MindmapLayoutType;
   root: MindmapNodeData;
 }
 
-export interface CanvasTableCell extends CanvasRichTextProps {
+export interface BoardTableCell extends BoardRichTextProps {
   text: string;
   /** 可选单元格背景填充色 */
   fill?: string;
@@ -317,14 +317,14 @@ export interface CanvasTableCell extends CanvasRichTextProps {
   mergedInto?: { row: number; col: number };
 }
 
-export interface CanvasTableElement extends CanvasElementBase {
+export interface BoardTableElement extends BoardElementBase {
   type: 'table';
   /** 各列宽度（世界坐标），长度即列数 */
   colWidths: number[];
   /** 各行高度（世界坐标），长度即行数 */
   rowHeights: number[];
   /** 二维单元格矩阵 cells[row][col] */
-  cells: CanvasTableCell[][];
+  cells: BoardTableCell[][];
   /** 是否显示表格顶部标题胶囊（样式同分区） */
   showTitle?: boolean;
   /** 表格标题文字 */
@@ -343,42 +343,42 @@ export interface CanvasTableElement extends CanvasElementBase {
   fontSize: number;
 }
 
-export type CanvasElement =
-  | CanvasTextElement
-  | CanvasStickyElement
-  | CanvasShapeElement
-  | CanvasConnectorElement
-  | CanvasImageElement
-  | CanvasSectionElement
-  | CanvasDocRefElement
-  | CanvasPathElement
-  | CanvasMermaidElement
-  | CanvasMindmapElement
-  | CanvasTableElement;
+export type BoardElement =
+  | BoardTextElement
+  | BoardStickyElement
+  | BoardShapeElement
+  | BoardConnectorElement
+  | BoardImageElement
+  | BoardSectionElement
+  | BoardDocRefElement
+  | BoardPathElement
+  | BoardMermaidElement
+  | BoardMindmapElement
+  | BoardTableElement;
 
-export interface CanvasGroup {
+export interface BoardGroup {
   id: string;
   memberIds: string[];
 }
 
-export interface CanvasDocumentV1 {
-  format: 'sedge-canvas';
+export interface BoardDocumentV1 {
+  format: 'sedge-board';
   schemaVersion: number;
   title: string;
   icon?: string;
   updatedAt: string;
-  viewport: CanvasViewport;
-  elements: Record<string, CanvasElement>;
-  groups: Record<string, CanvasGroup>;
+  viewport: BoardViewport;
+  elements: Record<string, BoardElement>;
+  groups: Record<string, BoardGroup>;
 }
 
-export interface ParsedCanvasResult {
-  document: CanvasDocumentV1;
+export interface ParsedBoardResult {
+  document: BoardDocumentV1;
   readOnly: boolean;
   readOnlyReason?: string;
 }
 
-export type CanvasToolMode =
+export type BoardToolMode =
   | 'select'
   | 'pan'
   | 'text'
@@ -392,15 +392,15 @@ export type CanvasToolMode =
   | 'highlighter'
   | 'eraser';
 
-export interface CanvasElementPatch {
+export interface BoardElementPatch {
   elementId: string;
-  before: CanvasElement | null;
-  after: CanvasElement | null;
+  before: BoardElement | null;
+  after: BoardElement | null;
 }
 
-export interface CanvasHistoryEntry {
+export interface BoardHistoryEntry {
   label: string;
-  patches: CanvasElementPatch[];
-  groupsBefore?: Record<string, CanvasGroup>;
-  groupsAfter?: Record<string, CanvasGroup>;
+  patches: BoardElementPatch[];
+  groupsBefore?: Record<string, BoardGroup>;
+  groupsAfter?: Record<string, BoardGroup>;
 }

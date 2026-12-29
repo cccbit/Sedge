@@ -30,7 +30,7 @@ export function normalizeRelativePath(input: string): string {
 export function inferContentKindFromPath(relativePath: string): ContentKind | null {
   const lower = relativePath.toLowerCase();
   if (lower.endsWith('.doc.json')) return 'document';
-  if (lower.endsWith('.board.json')) return 'canvas';
+  if (lower.endsWith('.board.json')) return 'board';
   if (lower.endsWith('.mindmap.json')) return 'mindmap';
   if (lower.endsWith('.table')) return 'database';
   if (lower.endsWith('.md')) return 'markdown';
@@ -146,10 +146,10 @@ export function createInitialContentForKind(kind: ContentKind, title: string): s
         null,
         2
       );
-    case 'canvas':
+    case 'board':
       return JSON.stringify(
         {
-          format: 'sedge-canvas',
+          format: 'sedge-board',
           schemaVersion: 1,
           title,
           updatedAt: now,

@@ -1,18 +1,18 @@
 import type {
   AnchorSide,
-  CanvasConnectorElement,
-  CanvasElement,
-  CanvasPoint,
+  BoardConnectorElement,
+  BoardElement,
+  BoardPoint,
 } from './types';
 
 export interface ResolvedConnectorGeometry {
-  start: CanvasPoint;
-  end: CanvasPoint;
+  start: BoardPoint;
+  end: BoardPoint;
   /** 供 Konva Line / Arrow 渲染的扁平坐标数组 [x1, y1, x2, y2, ...] */
   points: number[];
   /** 是否启用 Konva 贝塞尔曲线张力 */
   tension: number;
-  labelPosition: CanvasPoint;
+  labelPosition: BoardPoint;
   /** 连线中点处可读切线角度（度，范围 (-90, 90]，永不倒置） */
   labelAngle: number;
   /** 折线拐角圆角半径（圆角折线为 8，直角折线为 0） */
@@ -22,11 +22,11 @@ export interface ResolvedConnectorGeometry {
     x: number;
     y: number;
     axis: 'x' | 'y';
-    segStart: CanvasPoint;
-    segEnd: CanvasPoint;
+    segStart: BoardPoint;
+    segEnd: BoardPoint;
   };
   /** 曲线中点可拖拽曲度控制点 */
-  curveHandle?: CanvasPoint;
+  curveHandle?: BoardPoint;
 }
 
 function normalizeReadableAngleDeg(dx: number, dy: number): number {
@@ -38,9 +38,9 @@ function normalizeReadableAngleDeg(dx: number, dy: number): number {
 }
 
 export function getElementAnchorPoint(
-  el: CanvasElement,
+  el: BoardElement,
   side: Exclude<AnchorSide, 'auto'>
-): CanvasPoint {
+): BoardPoint {
   let lx = el.width / 2;
   let ly = el.height / 2;
   switch (side) {
@@ -75,8 +75,8 @@ export function getElementAnchorPoint(
 }
 
 export function pickBestAnchorSide(
-  el: CanvasElement,
-  targetPoint: CanvasPoint
+  el: BoardElement,
+  targetPoint: BoardPoint
 ): Exclude<AnchorSide, 'auto'> {
   const center = getElementCenter(el);
   const dx = targetPoint.x - center.x;
@@ -102,7 +102,7 @@ export function pickBestAnchorSide(
   return localDy >= 0 ? 'bottom' : 'top';
 }
 
-function getElementCenter(el: CanvasElement): CanvasPoint {
+function getElementCenter(el: BoardElement): BoardPoint {
   const deg = el.rotation ?? 0;
   const lx = el.width / 2;
   const ly = el.height / 2;
@@ -121,8 +121,8 @@ function getElementCenter(el: CanvasElement): CanvasPoint {
  * 拖动、缩放被绑定的图形或便签时调用，实现自动吸附与实时跟随。
  */
 export function resolveConnectorGeometry(
-  connector: CanvasConnectorElement,
-  elements: Record<string, CanvasElement>
+  connector: BoardConnectorElement,
+  elements: Record<string, BoardElement>
 ): ResolvedConnectorGeometry {
   const startTarget = connector.startBinding
     ? elements[connector.startBinding.elementId]
@@ -172,9 +172,9 @@ export function resolveConnectorGeometry(
     const dx = end.x - start.x;
     const dy = end.y - start.y;
 
-    let c1: CanvasPoint;
-    let c2: CanvasPoint;
-    let curveMid: CanvasPoint;
+    let c1: BoardPoint;
+    let c2: BoardPoint;
+    let curveMid: BoardPoint;
 
     if (connector.curveMidOffset) {
       // 由用户拖拽中点 M 精确反推过点 M 的二次贝塞尔控制点，再升阶为等价三次贝塞尔
@@ -227,7 +227,7 @@ export function resolveConnectorGeometry(
   // Orthogonal 正交折线路由（orthogonal 为圆角折线，orthogonal-sharp 为直角折线）
   const pad = 24;
   const elbowOffset = connector.elbowOffset ?? 0;
-  const pts: CanvasPoint[] = [start];
+  const pts: BoardPoint[] = [start];
   const horizontalStart =
     startSide === 'left' ||
     startSide === 'right' ||
@@ -295,7 +295,7 @@ export function resolveConnectorGeometry(
   };
 }
 
-/** 在 Canvas 2D 上下文绘制带可选圆角的折线路径（radius <= 0 时绘制直角折线） */
+/** 在 Board 2D 上下文绘制带可选圆角的折线路径（radius <= 0 时绘制直角折线） */
 export function drawRoundedPolylinePath(
   ctx: CanvasRenderingContext2D,
   points: readonly number[],
@@ -377,7 +377,7 @@ export function buildRoundedPolylineSvgPath(
  */
 export function findBoundConnectorIds(
   elementIds: ReadonlySet<string>,
-  elements: Record<string, CanvasElement>
+  elements: Record<string, BoardElement>
 ): string[] {
   const result: string[] = [];
   for (const el of Object.values(elements)) {
@@ -392,7 +392,7 @@ export function findBoundConnectorIds(
 }
 
 export const CONNECTOR_ARROW_HEAD_OPTIONS: ReadonlyArray<{
-  readonly id: CanvasConnectorElement['endArrow'];
+  readonly id: BoardConnectorElement['endArrow'];
   readonly label: string;
 }> = [
   { id: 'none', label: '无箭头' },
@@ -444,10 +444,10 @@ export function getConnectorEndpointAngles(points: readonly number[]): {
   };
 }
 
-/** 在 Canvas 2D 上下文绘制连线端点箭头（x, y 为端点坐标，angle 为指向外侧的弧度） */
+/** 在 Board 2D 上下文绘制连线端点箭头（x, y 为端点坐标，angle 为指向外侧的弧度） */
 export function drawConnectorArrowHead(
   ctx: CanvasRenderingContext2D,
-  kind: CanvasConnectorElement['endArrow'],
+  kind: BoardConnectorElement['endArrow'],
   x: number,
   y: number,
   angle: number,

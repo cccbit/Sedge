@@ -1244,7 +1244,7 @@ function DocRefNodeView({ node, editor, extension, getPos, deleteNode, selected 
   const targetPath = String(node.attrs.targetPath ?? '');
   const label = String(node.attrs.label ?? targetPath);
   const contentKind = resolveEmbedContentKind(node.attrs.contentKind, targetPath);
-  const embedHeight = Number(node.attrs.embedHeight ?? 0) || (contentKind === 'canvas' || contentKind === 'mindmap' ? 420 : 380);
+  const embedHeight = Number(node.attrs.embedHeight ?? 0) || (contentKind === 'board' || contentKind === 'mindmap' ? 420 : 380);
   const onOpenLink = (extension.options as DocRefNodeOptions).onOpenLink;
 
   const [hovered, setHovered] = useState(false);
@@ -1521,7 +1521,7 @@ export function EmbedKindIcon({ kind, className }: { kind: ContentKind; classNam
           <line x1="4" y1="15" x2="20" y2="15" />
         </svg>
       );
-    case 'canvas':
+    case 'board':
       return (
         <svg
           viewBox="0 0 24 24"
@@ -1589,7 +1589,7 @@ function resolveEmbedContentKind(rawKind: unknown, targetPath: string): ContentK
     rawKind === 'document' ||
     rawKind === 'markdown' ||
     rawKind === 'database' ||
-    rawKind === 'canvas' ||
+    rawKind === 'board' ||
     rawKind === 'mindmap'
   ) {
     return rawKind;
@@ -1609,7 +1609,7 @@ function DocumentEmbedNodeView({ node, editor, extension, getPos, deleteNode, up
   const contentKind = resolveEmbedContentKind(node.attrs.contentKind, targetPath);
   const kindMeta = CONTENT_KIND_META[contentKind];
   const viewMode = resolveEmbedViewMode(node.attrs.viewMode);
-  const defaultHeight = contentKind === 'canvas' || contentKind === 'mindmap' ? 420 : 380;
+  const defaultHeight = contentKind === 'board' || contentKind === 'mindmap' ? 420 : 380;
   const savedHeight = Number(node.attrs.height ?? defaultHeight);
   const label = String(
     node.attrs.label ?? (targetPath.split('/').pop() || kindMeta?.shortLabel || '文档')

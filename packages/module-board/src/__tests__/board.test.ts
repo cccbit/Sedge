@@ -1,28 +1,28 @@
 import { describe, expect, it } from 'vitest';
 import { findBoundConnectorIds, pickBestAnchorSide, resolveConnectorGeometry } from '../connector';
 import { computeSmartGuides } from '../guides';
-import { CanvasHistoryStack, buildPatchesFromDiff } from '../history';
+import { BoardHistoryStack, buildPatchesFromDiff } from '../history';
 import {
   createConnectorElement,
   createDocRefElement,
-  createEmptyCanvasDocument,
+  createEmptyBoardDocument,
   createSectionElement,
   createShapeElement,
   createStickyElement,
-  deleteCanvasElements,
+  deleteBoardElements,
   findElementsInsideSection,
-  groupCanvasElements,
-  parseCanvasDocument,
-  serializeCanvasDocument,
-  ungroupCanvasElements,
+  groupBoardElements,
+  parseBoardDocument,
+  serializeBoardDocument,
+  ungroupBoardElements,
 } from '../model';
-import { extractCanvasSemanticView } from '../semantic';
-import { CanvasSpatialIndex, getElementBounds } from '../spatial-index';
+import { extractBoardSemanticView } from '../semantic';
+import { BoardSpatialIndex, getElementBounds } from '../spatial-index';
 
-describe('module-canvas domain engine', () => {
+describe('module-board domain engine', () => {
   it('parses Phase 1 seed canvas JSON cleanly and enforces forward-compat read-only mode', () => {
     const seed = JSON.stringify({
-      format: 'sedge-canvas',
+      format: 'sedge-board',
       schemaVersion: 1,
       title: '系统模块拓扑图',
       viewport: { x: 0, y: 0, zoom: 1, gridMode: 'dots' },
@@ -34,11 +34,11 @@ describe('module-canvas domain engine', () => {
       groups: {},
     });
 
-    const parsed = parseCanvasDocument(seed);
+    const parsed = parseBoardDocument(seed);
     expect(parsed.readOnly).toBe(false);
     expect(Object.keys(parsed.document.elements)).toHaveLength(3);
 
-    const future = parseCanvasDocument(JSON.stringify({ format: 'sedge-canvas', schemaVersion: 99, title: '未来版本', elements: {} }));
+    const future = parseBoardDocument(JSON.stringify({ format: 'sedge-board', schemaVersion: 99, title: '未来版本', elements: {} }));
     expect(future.readOnly).toBe(true);
     expect(future.readOnlyReason).toContain('v99');
   });
@@ -69,9 +69,9 @@ describe('module-canvas domain engine', () => {
   });
 
   it('supports patch-based undo/redo without full-document deep copies', () => {
-    let doc = createEmptyCanvasDocument('测试画板');
+    let doc = createEmptyBoardDocument('测试画板');
     const sticky = createStickyElement(50, 50, 1, '初始便签');
-    const history = new CanvasHistoryStack();
+    const history = new BoardHistoryStack();
 
     const beforeAdd = { ...doc.elements };
     const afterAdd = { ...doc.elements, [sticky.id]: sticky };
@@ -102,10 +102,10 @@ describe('module-canvas domain engine', () => {
   });
 
   it('coalesces rapid consecutive micro-edits on the same element within window', () => {
-    let doc = createEmptyCanvasDocument('合并测试');
+    let doc = createEmptyBoardDocument('合并测试');
     const s = createShapeElement(100, 100, 1, 'rect', 'Box');
     doc.elements[s.id] = s;
-    const history = new CanvasHistoryStack(150, 400);
+    const history = new BoardHistoryStack(150, 400);
 
     const step1 = { ...s, x: 101 };
     history.push(
@@ -154,7 +154,7 @@ describe('module-canvas domain engine', () => {
       elements[el.id] = el;
     }
 
-    const spatial = new CanvasSpatialIndex();
+    const spatial = new BoardSpatialIndex();
     spatial.rebuild(elements);
     const visible = spatial.queryViewport({ minX: 0, minY: 0, maxX: 900, maxY: 600 }, 50);
     expect(visible.size).toBeGreaterThan(0);
@@ -171,7 +171,7 @@ describe('module-canvas domain engine', () => {
   });
 
   it('extracts structured semantic relation triples, section memberships, and doc-ref links', () => {
-    const doc = createEmptyCanvasDocument('订单流程画板');
+    const doc = createEmptyBoardDocument('订单流程画板');
     const sec = createSectionElement(40, 40, 1, '核心交易域');
     const a = createShapeElement(80, 100, 2, 'rounded-rect', '提交订单');
     const b = createShapeElement(320, 100, 3, 'rounded-rect', '触发补货预警');
@@ -188,9 +188,9 @@ describe('module-canvas domain engine', () => {
 
     expect(findElementsInsideSection(sec, doc.elements)).toContain(a.id);
 
-    const semantic = extractCanvasSemanticView(
+    const semantic = extractBoardSemanticView(
       '流程/订单.board.json',
-      serializeCanvasDocument(doc)
+      serializeBoardDocument(doc)
     );
     expect(semantic.relations).toEqual([
       { fromLabel: '提交订单', relationLabel: '库存不足', toLabel: '触发补货预警' },
@@ -200,7 +200,7 @@ describe('module-canvas domain engine', () => {
   });
 
   it('keeps groups and connector bindings consistent on delete, regroup, ungroup, and parse', () => {
-    let doc = createEmptyCanvasDocument('分组一致性测试');
+    let doc = createEmptyBoardDocument('分组一致性测试');
     const a = createShapeElement(0, 0, 1, 'rect', 'A');
     const b = createShapeElement(200, 0, 2, 'rect', 'B');
     const c = createShapeElement(400, 0, 3, 'rect', 'C');
@@ -214,13 +214,13 @@ describe('module-canvas domain engine', () => {
     doc.elements = { [a.id]: a, [b.id]: b, [c.id]: c, [conn.id]: conn };
 
     // A + B 成组 g1
-    doc = groupCanvasElements(doc, [a.id, b.id], 'g1');
+    doc = groupBoardElements(doc, [a.id, b.id], 'g1');
     expect(doc.groups.g1?.memberIds).toEqual([a.id, b.id]);
     expect(doc.elements[a.id]?.groupId).toBe('g1');
     expect(doc.elements[b.id]?.groupId).toBe('g1');
 
     // 将 B + C 重编为 g2：g1 仅剩 A 应自动解散并清除 A.groupId
-    doc = groupCanvasElements(doc, [b.id, c.id], 'g2');
+    doc = groupBoardElements(doc, [b.id, c.id], 'g2');
     expect(doc.groups.g1).toBeUndefined();
     expect(doc.elements[a.id]?.groupId).toBeUndefined();
     expect(doc.groups.g2?.memberIds).toEqual([b.id, c.id]);
@@ -228,14 +228,14 @@ describe('module-canvas domain engine', () => {
     expect(doc.elements[c.id]?.groupId).toBe('g2');
 
     // 仅选中 B 执行解组：C 也必须同步清除 groupId
-    doc = ungroupCanvasElements(doc, [b.id]);
+    doc = ungroupBoardElements(doc, [b.id]);
     expect(doc.groups.g2).toBeUndefined();
     expect(doc.elements[b.id]?.groupId).toBeUndefined();
     expect(doc.elements[c.id]?.groupId).toBeUndefined();
 
     // 重新成组 A + B 后删除 A：应解绑 conn 且自动解散分组
-    doc = groupCanvasElements(doc, [a.id, b.id], 'g3');
-    doc = deleteCanvasElements(doc, new Set([a.id]));
+    doc = groupBoardElements(doc, [a.id, b.id], 'g3');
+    doc = deleteBoardElements(doc, new Set([a.id]));
     expect(doc.elements[a.id]).toBeUndefined();
     expect(doc.groups.g3).toBeUndefined();
     expect(doc.elements[b.id]?.groupId).toBeUndefined();
@@ -245,7 +245,7 @@ describe('module-canvas domain engine', () => {
 
     // 解析脏数据：悬空 groupId 与单成员组均应被清理
     const dirtyJson = JSON.stringify({
-      format: 'sedge-canvas',
+      format: 'sedge-board',
       schemaVersion: 1,
       title: '脏分组测试',
       elements: {
@@ -256,7 +256,7 @@ describe('module-canvas domain engine', () => {
         solo_grp: { id: 'solo_grp', memberIds: ['e2', 'not_exist'] },
       },
     });
-    const parsed = parseCanvasDocument(dirtyJson);
+    const parsed = parseBoardDocument(dirtyJson);
     expect(parsed.document.groups).toEqual({});
     expect(parsed.document.elements.e1?.groupId).toBeUndefined();
     expect(parsed.document.elements.e2?.groupId).toBeUndefined();
@@ -280,7 +280,7 @@ describe('module-canvas domain engine', () => {
 
     // 3. 反序列化清洗非法 dash 与非法 connector binding
     const badJson = JSON.stringify({
-      format: 'sedge-canvas',
+      format: 'sedge-board',
       schemaVersion: 1,
       elements: {
         c1: {
@@ -297,7 +297,7 @@ describe('module-canvas domain engine', () => {
       },
       groups: {},
     });
-    const parsed = parseCanvasDocument(badJson);
+    const parsed = parseBoardDocument(badJson);
     const conn = parsed.document.elements.c1;
     expect(conn?.type).toBe('connector');
     if (conn?.type === 'connector') {
@@ -308,13 +308,13 @@ describe('module-canvas domain engine', () => {
     }
 
     // 4. 同名分区语义提取自动去重不覆盖
-    const doc = createEmptyCanvasDocument('同名分区');
+    const doc = createEmptyBoardDocument('同名分区');
     const sec1 = createSectionElement(0, 0, 1, '默认分区');
     const sec2 = createSectionElement(500, 0, 2, '默认分区');
     const s1 = createShapeElement(40, 40, 3, 'rect', '节点一');
     const s2 = createShapeElement(540, 40, 4, 'rect', '节点二');
     doc.elements = { [sec1.id]: sec1, [sec2.id]: sec2, [s1.id]: s1, [s2.id]: s2 };
-    const sem = extractCanvasSemanticView('dup.board.json', serializeCanvasDocument(doc));
+    const sem = extractBoardSemanticView('dup.board.json', serializeBoardDocument(doc));
     const memberships = sem.metadata?.sectionMemberships as Record<string, string[]>;
     expect(memberships['默认分区']).toEqual(['节点一']);
     expect(memberships['默认分区 (2)']).toEqual(['节点二']);

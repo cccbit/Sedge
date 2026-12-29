@@ -11,9 +11,9 @@ import {
   type InlineStyleAttr,
   type ResolvedInlineStyle,
 } from './rich-text';
-import type { CanvasTextStyleRun } from './types';
+import type { BoardTextStyleRun } from './types';
 
-export interface ParsedCanvasLine {
+export interface ParsedBoardLine {
   readonly kind: 'plain' | 'ordered' | 'unordered';
   readonly indent: string;
   readonly prefix: string;
@@ -27,7 +27,7 @@ export interface LineOffsetPoint {
   readonly offset: number;
 }
 
-export interface CanvasRichTextEditorHandle {
+export interface BoardRichTextEditorHandle {
   focus: () => void;
   hasSelection: () => boolean;
   getSelectedText: () => string;
@@ -37,23 +37,23 @@ export interface CanvasRichTextEditorHandle {
   measureContentHeight: () => number;
 }
 
-export interface CanvasRichTextSelection {
+export interface BoardRichTextSelection {
   readonly start: number;
   readonly end: number;
   readonly startLine: number;
   readonly endLine: number;
 }
 
-export interface CanvasRichTextEditorProps {
+export interface BoardRichTextEditorProps {
   readonly value: string;
   readonly baseInlineStyle?: ResolvedInlineStyle;
-  readonly inlineStyles?: readonly CanvasTextStyleRun[];
+  readonly inlineStyles?: readonly BoardTextStyleRun[];
   readonly textBackgroundColor?: string;
   readonly selectAllOnFocus?: boolean;
   readonly style?: React.CSSProperties;
   readonly className?: string;
   readonly onChange: (nextValue: string) => void;
-  readonly onSelectionChange?: (selection: CanvasRichTextSelection) => void;
+  readonly onSelectionChange?: (selection: BoardRichTextSelection) => void;
   readonly onToggleInlineStyle?: (attr: InlineStyleAttr) => void;
   readonly onBlur?: () => void;
   readonly onCancel?: () => void;
@@ -63,7 +63,7 @@ export interface CanvasRichTextEditorProps {
 }
 
 /** 解析单行文本，拆出有序/无序列表前缀与正文 */
-export function parseCanvasTextLine(rawLine: string): ParsedCanvasLine {
+export function parseBoardTextLine(rawLine: string): ParsedBoardLine {
   const ordMatch = rawLine.match(/^(\s*)(\d+)\.\s(.*)$/);
   if (ordMatch) {
     const indent = ordMatch[1] ?? '';
@@ -98,20 +98,20 @@ export function parseCanvasTextLine(rawLine: string): ParsedCanvasLine {
   };
 }
 
-export function parseCanvasTextLines(raw: string): ParsedCanvasLine[] {
-  return raw.split('\n').map(parseCanvasTextLine);
+export function parseBoardTextLines(raw: string): ParsedBoardLine[] {
+  return raw.split('\n').map(parseBoardTextLine);
 }
 
-export function serializeCanvasTextLines(lines: readonly ParsedCanvasLine[]): string {
+export function serializeBoardTextLines(lines: readonly ParsedBoardLine[]): string {
   return lines.map((l) => `${l.prefix}${l.content}`).join('\n');
 }
 
 /** 将指定行之后的连续同级有序列表项顺延重排 */
 export function renumberOrderedLines(
-  lines: ParsedCanvasLine[],
+  lines: ParsedBoardLine[],
   startLineIdx: number,
   firstNum: number
-): ParsedCanvasLine[] {
+): ParsedBoardLine[] {
   const next = lines.slice();
   let cur = firstNum;
   for (let i = startLineIdx; i < next.length; i += 1) {
@@ -129,10 +129,10 @@ export function renumberOrderedLines(
 
 /** 删除指定行坐标范围内的正文，并顺延重排受影响的有序列表 */
 export function deleteLineRange(
-  lines: ParsedCanvasLine[],
+  lines: ParsedBoardLine[],
   start: LineOffsetPoint,
   end: LineOffsetPoint
-): { lines: ParsedCanvasLine[]; caret: LineOffsetPoint } {
+): { lines: ParsedBoardLine[]; caret: LineOffsetPoint } {
   const sLine = Math.max(0, Math.min(lines.length - 1, start.line));
   const eLine = Math.max(sLine, Math.min(lines.length - 1, end.line));
   const first = lines[sLine]!;
@@ -168,11 +168,11 @@ export function deleteLineRange(
 
 /** 在指定行坐标范围插入纯文本（支持多行） */
 export function insertTextAtLineRange(
-  lines: ParsedCanvasLine[],
+  lines: ParsedBoardLine[],
   start: LineOffsetPoint,
   end: LineOffsetPoint,
   rawInsert: string
-): { lines: ParsedCanvasLine[]; caret: LineOffsetPoint } {
+): { lines: ParsedBoardLine[]; caret: LineOffsetPoint } {
   const { lines: baseLines, caret } = deleteLineRange(lines, start, end);
   const normalized = rawInsert.replace(/\r\n?/g, '\n');
   const parts = normalized.split('\n');
@@ -185,7 +185,7 @@ export function insertTextAtLineRange(
     const nextContent = before + inserted + after;
     const nextLines = baseLines.slice();
     if (curLine.kind === 'plain') {
-      const reparsed = parseCanvasTextLine(nextContent);
+      const reparsed = parseBoardTextLine(nextContent);
       nextLines[caret.line] = reparsed;
       const newOffset = Math.max(
         0,
@@ -204,13 +204,13 @@ export function insertTextAtLineRange(
   const middleParts = parts.slice(1, -1);
   const lastPart = parts[parts.length - 1] ?? '';
 
-  const updatedFirst: ParsedCanvasLine =
+  const updatedFirst: ParsedBoardLine =
     curLine.kind === 'plain'
-      ? parseCanvasTextLine(before + firstPart)
+      ? parseBoardTextLine(before + firstPart)
       : { ...curLine, content: before + firstPart };
 
-  const parsedMiddle = middleParts.map(parseCanvasTextLine);
-  const parsedLastBase = parseCanvasTextLine(lastPart + after);
+  const parsedMiddle = middleParts.map(parseBoardTextLine);
+  const parsedLastBase = parseBoardTextLine(lastPart + after);
   const lastCaretOffset = Math.max(0, lastPart.length - parsedLastBase.prefix.length);
 
   const nextLines = [
@@ -232,11 +232,11 @@ export function insertTextAtLineRange(
 
 /** 处理 Enter 键（自动续编或退出有序/无序列表） */
 export function applyEnterKey(
-  lines: ParsedCanvasLine[],
+  lines: ParsedBoardLine[],
   start: LineOffsetPoint,
   end: LineOffsetPoint,
   plainNewline = false
-): { lines: ParsedCanvasLine[]; caret: LineOffsetPoint } {
+): { lines: ParsedBoardLine[]; caret: LineOffsetPoint } {
   const isCollapsed = start.line === end.line && start.offset === end.offset;
   const { lines: baseLines, caret } = isCollapsed
     ? { lines: lines.slice(), caret: start }
@@ -260,7 +260,7 @@ export function applyEnterKey(
       nextLines = renumberOrderedLines(nextLines, caret.line + 1, curNum);
       return { lines: nextLines, caret: { line: caret.line, offset: 0 } };
     }
-    const newLine: ParsedCanvasLine = {
+    const newLine: ParsedBoardLine = {
       kind: 'ordered',
       indent: cur.indent,
       prefix: `${cur.indent}${curNum + 1}. `,
@@ -290,7 +290,7 @@ export function applyEnterKey(
       };
       return { lines: nextLines, caret: { line: caret.line, offset: 0 } };
     }
-    const newLine: ParsedCanvasLine = {
+    const newLine: ParsedBoardLine = {
       kind: 'unordered',
       indent: cur.indent,
       prefix: `${cur.indent}${bullet} `,
@@ -317,10 +317,10 @@ export function applyEnterKey(
 
 /** 处理 Backspace 键：行首整组移除列表前缀，跨行/行首合并 */
 export function applyBackspaceKey(
-  lines: ParsedCanvasLine[],
+  lines: ParsedBoardLine[],
   start: LineOffsetPoint,
   end: LineOffsetPoint
-): { lines: ParsedCanvasLine[]; caret: LineOffsetPoint } | null {
+): { lines: ParsedBoardLine[]; caret: LineOffsetPoint } | null {
   const isCollapsed = start.line === end.line && start.offset === end.offset;
   if (!isCollapsed) {
     return deleteLineRange(lines, start, end);
@@ -359,10 +359,10 @@ export function applyBackspaceKey(
 
 /** 处理 Delete 键：行尾合并下一行并重排有序列表 */
 export function applyDeleteKey(
-  lines: ParsedCanvasLine[],
+  lines: ParsedBoardLine[],
   start: LineOffsetPoint,
   end: LineOffsetPoint
-): { lines: ParsedCanvasLine[]; caret: LineOffsetPoint } | null {
+): { lines: ParsedBoardLine[]; caret: LineOffsetPoint } | null {
   const isCollapsed = start.line === end.line && start.offset === end.offset;
   if (!isCollapsed) {
     return deleteLineRange(lines, start, end);
@@ -411,12 +411,12 @@ function extractLineNodeText(lineEl: Node): string {
   return text;
 }
 
-/** 将 DOM 内容读取为 ParsedCanvasLine[]，并标记结构是否需要规范化 */
+/** 将 DOM 内容读取为 ParsedBoardLine[]，并标记结构是否需要规范化 */
 function readLinesFromDom(root: HTMLDivElement): {
-  lines: ParsedCanvasLine[];
+  lines: ParsedBoardLine[];
   needsNormalize: boolean;
 } {
-  const result: ParsedCanvasLine[] = [];
+  const result: ParsedBoardLine[] = [];
   let needsNormalize = false;
 
   if (root.childNodes.length === 0) {
@@ -432,19 +432,19 @@ function readLinesFromDom(root: HTMLDivElement): {
       const div = node as HTMLDivElement;
       const prefixAttr = div.getAttribute('data-list-prefix') ?? '';
       const rawContent = extractLineNodeText(div);
-      if (div.getAttribute('data-canvas-line') !== 'true') {
+      if (div.getAttribute('data-board-line') !== 'true') {
         needsNormalize = true;
       }
       if (rawContent.includes('\n')) {
         needsNormalize = true;
         const subLines = rawContent.split('\n');
         subLines.forEach((sub, idx) => {
-          result.push(parseCanvasTextLine(idx === 0 ? `${prefixAttr}${sub}` : sub));
+          result.push(parseBoardTextLine(idx === 0 ? `${prefixAttr}${sub}` : sub));
         });
       } else if (prefixAttr) {
-        result.push(parseCanvasTextLine(`${prefixAttr}${rawContent}`));
+        result.push(parseBoardTextLine(`${prefixAttr}${rawContent}`));
       } else {
-        const parsed = parseCanvasTextLine(rawContent);
+        const parsed = parseBoardTextLine(rawContent);
         if (parsed.prefix) {
           needsNormalize = true;
         }
@@ -453,7 +453,7 @@ function readLinesFromDom(root: HTMLDivElement): {
     } else if (node.nodeType === Node.TEXT_NODE) {
       needsNormalize = true;
       const raw = (node.nodeValue ?? '').replace(/\u00A0/g, ' ');
-      raw.split('\n').forEach((sub) => result.push(parseCanvasTextLine(sub)));
+      raw.split('\n').forEach((sub) => result.push(parseBoardTextLine(sub)));
     } else if (node.nodeType === Node.ELEMENT_NODE) {
       needsNormalize = true;
       const tag = (node as HTMLElement).tagName;
@@ -461,7 +461,7 @@ function readLinesFromDom(root: HTMLDivElement): {
         result.push({ kind: 'plain', indent: '', prefix: '', content: '' });
       } else {
         const raw = extractLineNodeText(node);
-        raw.split('\n').forEach((sub) => result.push(parseCanvasTextLine(sub)));
+        raw.split('\n').forEach((sub) => result.push(parseBoardTextLine(sub)));
       }
     }
   }
@@ -475,7 +475,7 @@ function readLinesFromDom(root: HTMLDivElement): {
 }
 
 /** 将行坐标转换为整段 el.text 中的字符索引 */
-function linePointToGlobalOffset(lines: readonly ParsedCanvasLine[], pt: LineOffsetPoint): number {
+function linePointToGlobalOffset(lines: readonly ParsedBoardLine[], pt: LineOffsetPoint): number {
   const safeLine = Math.max(0, Math.min(lines.length - 1, pt.line));
   let acc = 0;
   for (let i = 0; i < safeLine; i += 1) {
@@ -493,12 +493,12 @@ const DEFAULT_BASE_INLINE_STYLE: ResolvedInlineStyle = {
   strikethrough: false,
 };
 
-/** 将 ParsedCanvasLine[] 与局部行内样式渲染到 contentEditable 根容器（前缀通过 data-list-prefix + ::before 显示，完全不可选中） */
+/** 将 ParsedBoardLine[] 与局部行内样式渲染到 contentEditable 根容器（前缀通过 data-list-prefix + ::before 显示，完全不可选中） */
 function renderLinesToDom(
   root: HTMLDivElement,
-  lines: readonly ParsedCanvasLine[],
+  lines: readonly ParsedBoardLine[],
   baseStyle: ResolvedInlineStyle = DEFAULT_BASE_INLINE_STYLE,
-  inlineStyles?: readonly CanvasTextStyleRun[],
+  inlineStyles?: readonly BoardTextStyleRun[],
   textBackgroundColor?: string
 ): void {
   const frag = document.createDocumentFragment();
@@ -507,7 +507,7 @@ function renderLinesToDom(
       ? lines
       : [{ kind: 'plain' as const, indent: '', prefix: '', content: '' }];
 
-  const fullText = serializeCanvasTextLines(safeLines);
+  const fullText = serializeBoardTextLines(safeLines);
   const segments = resolveTextStyleSegments(fullText.length, baseStyle, inlineStyles);
   const hasBg = Boolean(textBackgroundColor && textBackgroundColor !== 'transparent');
 
@@ -515,7 +515,7 @@ function renderLinesToDom(
   for (let i = 0; i < safeLines.length; i += 1) {
     const line = safeLines[i]!;
     const div = document.createElement('div');
-    div.setAttribute('data-canvas-line', 'true');
+    div.setAttribute('data-board-line', 'true');
     if (line.prefix) {
       div.setAttribute('data-list-prefix', line.prefix);
     }
@@ -675,8 +675,8 @@ function setEditorSelection(
   sel.addRange(range);
 }
 
-export const CanvasRichTextEditor = forwardRef<CanvasRichTextEditorHandle, CanvasRichTextEditorProps>(
-  function CanvasRichTextEditor(
+export const BoardRichTextEditor = forwardRef<BoardRichTextEditorHandle, BoardRichTextEditorProps>(
+  function BoardRichTextEditor(
     {
       value,
       baseInlineStyle = DEFAULT_BASE_INLINE_STYLE,
@@ -720,12 +720,12 @@ export const CanvasRichTextEditor = forwardRef<CanvasRichTextEditorHandle, Canva
     const emitSelection = useCallback(
       (
         sel: { start: LineOffsetPoint; end: LineOffsetPoint } | null,
-        linesOverride?: readonly ParsedCanvasLine[]
+        linesOverride?: readonly ParsedBoardLine[]
       ) => {
         if (!sel) return;
         lastSelectionRef.current = sel;
         const root = rootRef.current;
-        const lines = linesOverride ?? (root ? readLinesFromDom(root).lines : parseCanvasTextLines(value));
+        const lines = linesOverride ?? (root ? readLinesFromDom(root).lines : parseBoardTextLines(value));
         const globalStart = linePointToGlobalOffset(lines, sel.start);
         const globalEnd = linePointToGlobalOffset(lines, sel.end);
         onSelectionChange?.({
@@ -740,7 +740,7 @@ export const CanvasRichTextEditor = forwardRef<CanvasRichTextEditorHandle, Canva
 
     const applyLinesAndSelection = useCallback(
       (
-        nextLines: ParsedCanvasLine[],
+        nextLines: ParsedBoardLine[],
         caretStart: LineOffsetPoint,
         caretEnd: LineOffsetPoint = caretStart
       ) => {
@@ -755,7 +755,7 @@ export const CanvasRichTextEditor = forwardRef<CanvasRichTextEditorHandle, Canva
         );
         setEditorSelection(root, caretStart, caretEnd);
         emitSelection({ start: caretStart, end: caretEnd }, nextLines);
-        const nextVal = serializeCanvasTextLines(nextLines);
+        const nextVal = serializeBoardTextLines(nextLines);
         lastEmittedValueRef.current = nextVal;
         onChange(nextVal);
       },
@@ -766,7 +766,7 @@ export const CanvasRichTextEditor = forwardRef<CanvasRichTextEditorHandle, Canva
     useLayoutEffect(() => {
       const root = rootRef.current;
       if (!root) return;
-      const lines = parseCanvasTextLines(value);
+      const lines = parseBoardTextLines(value);
       renderLinesToDom(root, lines, baseInlineStyle, inlineStyles, textBackgroundColor);
       lastEmittedValueRef.current = value;
       lastStyleSigRef.current = styleSig;
@@ -793,7 +793,7 @@ export const CanvasRichTextEditor = forwardRef<CanvasRichTextEditorHandle, Canva
       if (!root) return;
       if (lastEmittedValueRef.current === value && lastStyleSigRef.current === styleSig) return;
       const prevSel = getEditorSelection(root) ?? lastSelectionRef.current;
-      const lines = parseCanvasTextLines(value);
+      const lines = parseBoardTextLines(value);
       renderLinesToDom(root, lines, baseInlineStyle, inlineStyles, textBackgroundColor);
       lastEmittedValueRef.current = value;
       lastStyleSigRef.current = styleSig;
@@ -886,7 +886,7 @@ export const CanvasRichTextEditor = forwardRef<CanvasRichTextEditorHandle, Canva
       const root = rootRef.current;
       if (!root) return;
       const { lines, needsNormalize } = readLinesFromDom(root);
-      const nextVal = serializeCanvasTextLines(lines);
+      const nextVal = serializeBoardTextLines(lines);
 
       if (!isComposingRef.current && needsNormalize) {
         const sel = getEditorSelection(root);
@@ -1050,7 +1050,7 @@ export const CanvasRichTextEditor = forwardRef<CanvasRichTextEditorHandle, Canva
           overflowWrap: 'anywhere',
           wordBreak: 'break-all',
         }}
-        className={`sedge-canvas-text-editor selectable-text ${className ?? ''}`}
+        className={`sedge-board-text-editor selectable-text ${className ?? ''}`}
       />
     );
   }

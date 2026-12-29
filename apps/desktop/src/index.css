@@ -3,6 +3,6 @@
 @source "../../../packages/editor-shared/src";
 @source "../../../packages/module-markdown/src";
 @source "../../../packages/module-document/src";
-@source "../../../packages/module-canvas/src";
+@source "../../../packages/module-board/src";
 @source "../../../packages/module-mindmap/src";
 @source "../../../packages/module-database/src";

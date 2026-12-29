@@ -2,11 +2,11 @@ import { deflateRawSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import {
   convertCenterRotationToTopLeft,
-  parseDrawioToCanvasElements,
+  parseDrawioToBoardElements,
   stripDrawioHtml,
 } from '../import-drawio';
 import { createShapeElement } from '../model';
-import type { CanvasConnectorElement, CanvasSectionElement, CanvasShapeElement, CanvasTextElement } from '../types';
+import type { BoardConnectorElement, BoardSectionElement, BoardShapeElement, BoardTextElement } from '../types';
 
 describe('draw.io importer', () => {
   it('cleans draw.io HTML labels cleanly', () => {
@@ -55,7 +55,7 @@ describe('draw.io importer', () => {
   </diagram>
 </mxfile>`;
 
-    const result = await parseDrawioToCanvasElements(xml);
+    const result = await parseDrawioToBoardElements(xml);
     expect(result.stats).toEqual({
       pages: 1,
       shapes: 3,
@@ -66,14 +66,14 @@ describe('draw.io importer', () => {
     });
 
     const elements = Object.values(result.elements);
-    const sec = elements.find((e) => e.type === 'section') as CanvasSectionElement;
+    const sec = elements.find((e) => e.type === 'section') as BoardSectionElement;
     expect(sec.title).toBe('后端服务');
     expect(sec.x).toBe(40);
     expect(sec.y).toBe(40);
 
     const startNode = elements.find(
       (e) => e.type === 'shape' && e.text === '开始'
-    ) as CanvasShapeElement;
+    ) as BoardShapeElement;
     expect(startNode.shape).toBe('pill');
     // 子节点坐标应叠加父泳道坐标 (40+20, 40+60)
     expect(startNode.x).toBe(60);
@@ -81,15 +81,15 @@ describe('draw.io importer', () => {
 
     const decNode = elements.find(
       (e) => e.type === 'shape' && e.text === '校验通过？'
-    ) as CanvasShapeElement;
+    ) as BoardShapeElement;
     expect(decNode.shape).toBe('diamond');
 
     const dbNode = elements.find(
       (e) => e.type === 'shape' && e.text === 'PostgreSQL'
-    ) as CanvasShapeElement;
+    ) as BoardShapeElement;
     expect(dbNode.shape).toBe('cylinder');
 
-    const txtNode = elements.find((e) => e.type === 'text') as CanvasTextElement;
+    const txtNode = elements.find((e) => e.type === 'text') as BoardTextElement;
     expect(txtNode.text).toBe('说明文字');
     expect(txtNode.fontWeight).toBe('bold');
     expect(txtNode.align).toBe('center');
@@ -97,7 +97,7 @@ describe('draw.io importer', () => {
 
     const edge1 = elements.find(
       (e) => e.type === 'connector' && e.label === '提交'
-    ) as CanvasConnectorElement;
+    ) as BoardConnectorElement;
     expect(edge1.routing).toBe('orthogonal');
     expect(edge1.dash).toEqual([6, 4]);
     expect(edge1.startBinding?.elementId).toBe(startNode.id);
@@ -107,7 +107,7 @@ describe('draw.io importer', () => {
 
     const edge2 = elements.find(
       (e) => e.type === 'connector' && e.label === '写入'
-    ) as CanvasConnectorElement;
+    ) as BoardConnectorElement;
     expect(edge2.routing).toBe('curve');
     expect(edge2.endArrow).toBe('arrow');
     expect(edge2.startArrow).toBe('none');
@@ -119,9 +119,9 @@ describe('draw.io importer', () => {
     const compressed = deflateRawSync(Buffer.from(encoded, 'utf8')).toString('base64');
     const xml = `<mxfile><diagram name="Page-1">${compressed}</diagram></mxfile>`;
 
-    const result = await parseDrawioToCanvasElements(xml);
+    const result = await parseDrawioToBoardElements(xml);
     expect(result.stats.shapes).toBe(1);
-    const shape = Object.values(result.elements)[0] as CanvasShapeElement;
+    const shape = Object.values(result.elements)[0] as BoardShapeElement;
     expect(shape.shape).toBe('ellipse');
     expect(shape.text).toBe('压缩节点');
   });
@@ -130,10 +130,10 @@ describe('draw.io importer', () => {
     const existing = createShapeElement(100, 100, 1, 'rect', '已有元素');
     const xml = `<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="a" value="新节点" style="rounded=1;" vertex="1" parent="1"><mxGeometry x="0" y="0" width="140" height="60" as="geometry"/></mxCell></root></mxGraphModel>`;
 
-    const result = await parseDrawioToCanvasElements(xml, {
+    const result = await parseDrawioToBoardElements(xml, {
       existingElements: { [existing.id]: existing },
     });
-    const imported = Object.values(result.elements)[0] as CanvasShapeElement;
+    const imported = Object.values(result.elements)[0] as BoardShapeElement;
     expect(imported.shape).toBe('rounded-rect');
     expect(imported.x).toBe(existing.x + existing.width + 120);
     expect(imported.y).toBe(existing.y);
@@ -150,21 +150,21 @@ describe('draw.io importer', () => {
       </diagram>
     </mxfile>`;
 
-    const result = await parseDrawioToCanvasElements(xml);
+    const result = await parseDrawioToBoardElements(xml);
     expect(result.stats.pages).toBe(2);
     expect(result.stats.sections).toBe(2);
     expect(result.stats.shapes).toBe(2);
 
     const sections = Object.values(result.elements).filter(
       (e) => e.type === 'section'
-    ) as CanvasSectionElement[];
+    ) as BoardSectionElement[];
     expect(sections.map((s) => s.title)).toEqual(['第一页', '第二页']);
     expect(sections[1]!.x).toBeGreaterThan(sections[0]!.x + sections[0]!.width);
   });
 
   it('throws clear errors for empty or invalid content', async () => {
-    await expect(parseDrawioToCanvasElements('')).rejects.toThrow('空');
-    await expect(parseDrawioToCanvasElements('<root><foo/></root>')).rejects.toThrow('mxfile');
+    await expect(parseDrawioToBoardElements('')).rejects.toThrow('空');
+    await expect(parseDrawioToBoardElements('<root><foo/></root>')).rejects.toThrow('mxfile');
   });
 
   it('converts center rotation to top-left origin, maps manual_operation, and handles malformed entities & broken pages', async () => {
@@ -185,12 +185,12 @@ describe('draw.io importer', () => {
       <diagram name="损坏页">!!!invalid_base64_and_deflate!!!</diagram>
     </mxfile>`;
 
-    const result = await parseDrawioToCanvasElements(xml);
+    const result = await parseDrawioToBoardElements(xml);
     expect(result.stats.pages).toBe(1);
     expect(result.stats.shapes).toBe(1);
     expect(result.warnings.some((w) => w.includes('第 2 页'))).toBe(true);
 
-    const shape = Object.values(result.elements)[0] as CanvasShapeElement;
+    const shape = Object.values(result.elements)[0] as BoardShapeElement;
     expect(shape.shape).toBe('trapezoid-inv');
     expect(shape.rotation).toBe(90);
     expect(shape.x).toBe(80);

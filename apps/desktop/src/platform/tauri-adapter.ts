@@ -226,7 +226,7 @@ export async function exportMindmapWithDialog(
   });
 }
 
-export async function exportCanvasSvgWithDialog(
+export async function exportBoardSvgWithDialog(
   defaultFileName: string,
   content: string,
   onSaveStarted?: (selectedPath: string) => void
@@ -244,7 +244,7 @@ export async function exportCanvasSvgWithDialog(
   });
 }
 
-export async function exportCanvasBinaryWithDialog(
+export async function exportBoardBinaryWithDialog(
   defaultFileName: string,
   ext: 'png' | 'pdf',
   bytesBase64: string,

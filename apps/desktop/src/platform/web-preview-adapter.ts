@@ -220,7 +220,7 @@ function buildSeedVault(): StoredVault {
                   content: [
                     {
                       type: 'text',
-                      text: "interface SedgeNote {\n  title: string;\n  kind: 'markdown' | 'document' | 'canvas' | 'mindmap' | 'database';\n  tags: string[];\n}",
+                      text: "interface SedgeNote {\n  title: string;\n  kind: 'markdown' | 'document' | 'board' | 'mindmap' | 'database';\n  tags: string[];\n}",
                     },
                   ],
                 },
@@ -621,7 +621,7 @@ export function createWebPreviewPlatformAdapter(): PlatformAdapter {
         const kindLabels: Record<ContentKind, string> = {
           markdown: 'markdown 笔记',
           document: 'sedge文档 富文本 文档',
-          canvas: '无限画板 画板 白板',
+          board: '无限画板 画板 白板',
           mindmap: '思维导图 导图',
           database: '数据库 表格',
         };

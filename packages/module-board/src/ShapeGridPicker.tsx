@@ -6,10 +6,10 @@ import {
   getShapeDefinition,
   type ShapeCategoryId,
 } from './shapes';
-import type { CanvasShapeVariant } from './types';
+import type { BoardShapeVariant } from './types';
 
 export interface ShapeGlyphProps {
-  readonly variant: CanvasShapeVariant;
+  readonly variant: BoardShapeVariant;
   readonly className?: string;
   readonly strokeWidth?: number;
 }
@@ -60,10 +60,10 @@ export const ShapeGlyph: React.FC<ShapeGlyphProps> = ({
 };
 
 export interface ShapeGridPickerProps {
-  readonly activeVariant: CanvasShapeVariant;
-  readonly onSelect: (variant: CanvasShapeVariant) => void;
+  readonly activeVariant: BoardShapeVariant;
+  readonly onSelect: (variant: BoardShapeVariant) => void;
   readonly onItemPointerDown?: (
-    variant: CanvasShapeVariant,
+    variant: BoardShapeVariant,
     e: React.PointerEvent<HTMLButtonElement>
   ) => void;
   readonly columns?: 4 | 5;

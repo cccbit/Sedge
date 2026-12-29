@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { exportCanvasToSvg } from '../export';
+import { exportBoardToSvg } from '../export';
 import {
-  createEmptyCanvasDocument,
+  createEmptyBoardDocument,
   createTableElement,
-  parseCanvasDocument,
-  serializeCanvasDocument,
+  parseBoardDocument,
+  serializeBoardDocument,
 } from '../model';
-import { extractCanvasSemanticView } from '../semantic';
+import { extractBoardSemanticView } from '../semantic';
 import {
   canMergeTableRange,
   canSplitTableRange,
@@ -28,7 +28,7 @@ import {
   updateTableCellRange,
 } from '../table';
 
-describe('CanvasTableElement domain & rendering pipeline', () => {
+describe('BoardTableElement domain & rendering pipeline', () => {
   it('creates a 3x3 table and supports row/col insert, delete, resize and hit testing', () => {
     let tbl = createTableElement(100, 80, 1);
     expect(tbl.rowHeights).toHaveLength(3);
@@ -79,7 +79,7 @@ describe('CanvasTableElement domain & rendering pipeline', () => {
   });
 
   it('persists rich cell styles, extracts semantic text and exports SVG cleanly', () => {
-    const doc = createEmptyCanvasDocument('表格测试');
+    const doc = createEmptyBoardDocument('表格测试');
     let tbl = createTableElement(40, 40, 1, 2, 2);
     tbl = updateTableCell(tbl, 0, 0, {
       text: '1. 项目名称',
@@ -92,8 +92,8 @@ describe('CanvasTableElement domain & rendering pipeline', () => {
     tbl = updateTableCell(tbl, 1, 0, { text: 'Sedge 白板' });
     doc.elements[tbl.id] = tbl;
 
-    const json = serializeCanvasDocument(doc);
-    const parsed = parseCanvasDocument(json).document;
+    const json = serializeBoardDocument(doc);
+    const parsed = parseBoardDocument(json).document;
     const rt = parsed.elements[tbl.id];
     expect(rt?.type).toBe('table');
     if (rt?.type === 'table') {
@@ -104,11 +104,11 @@ describe('CanvasTableElement domain & rendering pipeline', () => {
       ]);
     }
 
-    const semantic = extractCanvasSemanticView('test.canvas', json);
+    const semantic = extractBoardSemanticView('test.board.json', json);
     expect(semantic.plainText).toContain('项目名称');
     expect(semantic.plainText).toContain('Sedge 白板');
 
-    const svg = exportCanvasToSvg(parsed, { isDark: false });
+    const svg = exportBoardToSvg(parsed, { isDark: false });
     expect(svg).toContain('#EFF6FF');
     expect(svg).toContain('font-weight="700"');
     expect(svg).toContain('text-decoration="underline"');
@@ -179,14 +179,14 @@ describe('CanvasTableElement domain & rendering pipeline', () => {
     expect(canSplitTableRange(tbl, range)).toBe(true);
 
     // 序列化往返 + SVG 导出
-    const doc = createEmptyCanvasDocument('合并测试');
+    const doc = createEmptyBoardDocument('合并测试');
     doc.elements[tbl.id] = tbl;
-    const roundtrip = parseCanvasDocument(serializeCanvasDocument(doc)).document;
+    const roundtrip = parseBoardDocument(serializeBoardDocument(doc)).document;
     const rt = roundtrip.elements[tbl.id];
     expect(rt?.type === 'table' && rt.showTitle).toBe(true);
     expect(rt?.type === 'table' && rt.title).toBe('季度排期表');
     expect(rt?.type === 'table' && rt.borderDash).toEqual([6, 4]);
-    const svg = exportCanvasToSvg(roundtrip, { isDark: false });
+    const svg = exportBoardToSvg(roundtrip, { isDark: false });
     expect(svg).toContain('季度排期表');
     expect(svg).toContain('stroke-dasharray="6 4"');
 

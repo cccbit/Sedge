@@ -76,7 +76,7 @@ pub fn infer_content_kind(rel_path: &str) -> Option<String> {
     if lower.ends_with(".doc.json") {
         Some("document".to_string())
     } else if lower.ends_with(".board.json") {
-        Some("canvas".to_string())
+        Some("board".to_string())
     } else if lower.ends_with(".mindmap.json") {
         Some("mindmap".to_string())
     } else if lower.ends_with(".table") {
@@ -102,7 +102,7 @@ pub fn extension_for_kind(kind: &str) -> Result<&'static str, String> {
     match kind {
         "markdown" => Ok(".md"),
         "document" => Ok(".doc.json"),
-        "canvas" => Ok(".board.json"),
+        "board" => Ok(".board.json"),
         "mindmap" => Ok(".mindmap.json"),
         "database" => Ok(".table"),
         _ => Err(format!("不支持的内容类型: {}", kind)),
@@ -439,7 +439,7 @@ fn seed_welcome_notes(root_path: &Path) -> Result<(), String> {
                     "content": [
                         {
                             "type": "text",
-                            "text": "interface SedgeNote {\n  title: string;\n  kind: 'markdown' | 'document' | 'canvas' | 'mindmap' | 'database';\n  tags: string[];\n}"
+                            "text": "interface SedgeNote {\n  title: string;\n  kind: 'markdown' | 'document' | 'board' | 'mindmap' | 'database';\n  tags: string[];\n}"
                         }
                     ]
                 },
@@ -1691,7 +1691,7 @@ pub fn move_to_trash(root_path: &Path, relative_path: &str) -> Result<TrashItem,
     fs::rename(&source, &dest).map_err(|e| format!("删除失败: {}", e))?;
 
     let icon = match content_kind.as_deref() {
-        Some("document" | "canvas" | "mindmap") => read_doc_icon_from_file(&dest),
+        Some("document" | "board" | "mindmap") => read_doc_icon_from_file(&dest),
         Some("markdown") => read_markdown_icon_from_file(&dest),
         Some("database") => read_database_icon_from_dir(&dest),
         _ => None,
@@ -1793,7 +1793,7 @@ pub fn list_trash(root_path: &Path) -> Result<Vec<TrashItem>, String> {
         if item.icon.is_none() {
             if let Ok(safe_id) = validate_single_segment_id(&item.trash_id) {
                 match item.content_kind.as_deref() {
-                    Some("document" | "canvas" | "mindmap") => {
+                    Some("document" | "board" | "mindmap") => {
                         item.icon = read_doc_icon_from_file(&root.join(safe_id));
                     }
                     Some("markdown") => {
@@ -1978,8 +1978,8 @@ fn default_content_for_kind(kind: &str, title: &str) -> String {
             }
         }))
         .unwrap_or_default(),
-        "canvas" => serde_json::to_string_pretty(&serde_json::json!({
-            "format": "sedge-canvas",
+        "board" => serde_json::to_string_pretty(&serde_json::json!({
+            "format": "sedge-board",
             "schemaVersion": 1,
             "title": title,
             "updatedAt": ts,

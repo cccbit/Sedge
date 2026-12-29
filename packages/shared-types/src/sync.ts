@@ -81,7 +81,7 @@ export interface DatabaseFieldConflict {
 export type SyncConflictResolutionKind =
   | 'markdown-conflict-copy'
   | 'document-conflict-copy'
-  | 'canvas-conflict-copy'
+  | 'board-conflict-copy'
   | 'mindmap-conflict-copy'
   | 'database-schema-conflict-copy'
   | 'database-field-conflicts'

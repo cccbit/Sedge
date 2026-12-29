@@ -5,7 +5,7 @@ import { runSchemaMigration } from '../migration/runner';
 describe('cross-version schema migration regression suite', () => {
   const formats = [
     { format: 'sedge-richtext', label: '.doc.json' },
-    { format: 'sedge-canvas', label: '.board.json' },
+    { format: 'sedge-board', label: '.board.json' },
     { format: 'sedge-mindmap', label: '.mindmap.json' },
     { format: 'sedge-database', label: '.table/schema.json' },
     { format: 'sedge-doc-theme', label: '.theme.json' },
@@ -85,7 +85,7 @@ describe('cross-version schema migration regression suite', () => {
     ];
 
     expect(() =>
-      runSchemaMigration({ format: 'sedge-canvas', schemaVersion: 1 }, 3, brokenSteps)
+      runSchemaMigration({ format: 'sedge-board', schemaVersion: 1 }, 3, brokenSteps)
     ).toThrow(/v2/);
   });
 });

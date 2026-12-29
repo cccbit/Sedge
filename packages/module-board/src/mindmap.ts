@@ -1,8 +1,8 @@
 import { renderRichSvgTextLines } from './rich-text';
 import type {
-  CanvasMindmapElement,
-  CanvasRichTextProps,
-  CanvasTextStyleRun,
+  BoardMindmapElement,
+  BoardRichTextProps,
+  BoardTextStyleRun,
   MindmapLayoutType,
   MindmapNodeData,
 } from './types';
@@ -137,7 +137,7 @@ export function updateMindmapNodeText(
 }
 
 export type MindmapNodeStylePatch = Partial<
-  CanvasRichTextProps & {
+  BoardRichTextProps & {
     text: string;
     color?: string;
     fontSize?: number;
@@ -308,7 +308,7 @@ export interface MindmapPositionedNode {
   readonly italic?: boolean;
   readonly underline?: boolean;
   readonly strikethrough?: boolean;
-  readonly inlineStyles?: CanvasTextStyleRun[];
+  readonly inlineStyles?: BoardTextStyleRun[];
   readonly blockType?: 'plain' | 'quote';
   readonly linkUrl?: string;
   readonly align: 'left' | 'center' | 'right';
@@ -863,7 +863,7 @@ function escapeXml(text: string): string {
 
 /** 导出 SVG 矢量片段 */
 export function renderMindmapToSvgGroup(
-  el: CanvasMindmapElement,
+  el: BoardMindmapElement,
   isDark: boolean,
   fontFamily = 'system-ui, -apple-system, sans-serif'
 ): string {

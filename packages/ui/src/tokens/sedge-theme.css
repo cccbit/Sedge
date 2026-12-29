@@ -127,7 +127,7 @@ textarea,
 }
 
 /* 白板文本编辑态：有序/无序列表前缀通过伪元素渲染，完全不可选中 */
-.sedge-canvas-text-editor > div[data-list-prefix]::before {
+.sedge-board-text-editor > div[data-list-prefix]::before {
   content: attr(data-list-prefix);
   white-space: pre;
   user-select: none;

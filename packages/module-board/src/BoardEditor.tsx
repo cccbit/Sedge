@@ -63,23 +63,23 @@ import {
   resolveConnectorGeometry,
 } from './connector';
 import {
-  CanvasExportDialog,
-  type CanvasExportModalKind,
-  type CanvasImageExportPrefs,
-  type CanvasPdfExportPrefs,
-} from './CanvasExportDialog';
+  BoardExportDialog,
+  type BoardExportModalKind,
+  type BoardImageExportPrefs,
+  type BoardPdfExportPrefs,
+} from './BoardExportDialog';
 import {
   base64ToBlob,
-  computeCanvasExportBounds,
+  computeBoardExportBounds,
   dataUrlToBase64,
-  embedCanvasDataInPngBase64,
+  embedBoardDataInPngBase64,
   encodeJpegToSinglePagePdfBase64,
-  exportCanvasToSvg,
+  exportBoardToSvg,
   resolveExportEffectiveIsDark,
-  type CanvasExportBackground,
-  type CanvasExportScope,
+  type BoardExportBackground,
+  type BoardExportScope,
 } from './export';
-import { parseDrawioToCanvasElements } from './import-drawio';
+import { parseDrawioToBoardElements } from './import-drawio';
 import { ShapeGlyph, ShapeGridPicker } from './ShapeGridPicker';
 import {
   getCalloutTailTip,
@@ -90,22 +90,22 @@ import {
   isLifelineShape,
 } from './shapes';
 import { computeSmartGuides, type AlignmentGuideLine } from './guides';
-import { CanvasHistoryStack, buildPatchesFromDiff } from './history';
+import { BoardHistoryStack, buildPatchesFromDiff } from './history';
 import {
-  alignCanvasElements,
+  alignBoardElements,
   cloneClipboardPayload,
   collectClipboardPayload,
-  distributeCanvasElements,
-  estimateCanvasLabelWidth,
+  distributeBoardElements,
+  estimateBoardLabelWidth,
   type AlignDirection,
-  type CanvasClipboardPayload,
+  type BoardClipboardPayload,
   type DistributeAxis,
 } from './layout';
 import {
   SECTION_PRESETS,
   SHAPE_PRESETS,
   STICKY_PRESETS,
-  createCanvasId,
+  createBoardId,
   createConnectorElement,
   createDocRefElement,
   createImageElement,
@@ -117,35 +117,35 @@ import {
   createStickyElement,
   createTableElement,
   createTextElement,
-  deleteCanvasElements,
+  deleteBoardElements,
   findElementsInsideSection,
   getMinZIndex,
   getNextZIndex,
-  groupCanvasElements,
+  groupBoardElements,
   isAdaptiveDefaultColor,
-  parseCanvasDocument,
-  resolveAdaptiveCanvasColor,
-  serializeCanvasDocument,
-  ungroupCanvasElements,
+  parseBoardDocument,
+  resolveAdaptiveBoardColor,
+  serializeBoardDocument,
+  ungroupBoardElements,
 } from './model';
 import {
   eraseStrokeWithCircle,
   normalizeStrokePoints,
   simplifyPolyline,
 } from './path';
-import { CanvasSpatialIndex, getElementBounds } from './spatial-index';
-import { CanvasMinimap } from './CanvasMinimap';
+import { BoardSpatialIndex, getElementBounds } from './spatial-index';
+import { BoardMinimap } from './BoardMinimap';
 import {
-  CanvasBrushDock,
-  CanvasContextMenu,
-  CanvasSelectionBar,
-  type CanvasContextMenuState,
-} from './CanvasToolbar';
+  BoardBrushDock,
+  BoardContextMenu,
+  BoardSelectionBar,
+  type BoardContextMenuState,
+} from './BoardToolbar';
 import {
-  CanvasRichTextEditor,
-  type CanvasRichTextEditorHandle,
-} from './CanvasRichTextEditor';
-import { CanvasTableNode } from './CanvasTableNode';
+  BoardRichTextEditor,
+  type BoardRichTextEditorHandle,
+} from './BoardRichTextEditor';
+import { BoardTableNode } from './BoardTableNode';
 import {
   deleteTableCol,
   deleteTableRow,
@@ -170,57 +170,57 @@ import {
   type InlineStyleAttr,
 } from './rich-text';
 import {
-  CANVAS_IMAGE_EXPORT_PREFS_KEY,
-  CANVAS_PDF_EXPORT_PREFS_KEY,
-  CANVAS_QUICK_CREATE_STORAGE_KEY,
-  CANVAS_TOOL_DEFAULTS_STORAGE_KEY,
+  BOARD_IMAGE_EXPORT_PREFS_KEY,
+  BOARD_PDF_EXPORT_PREFS_KEY,
+  BOARD_QUICK_CREATE_STORAGE_KEY,
+  BOARD_TOOL_DEFAULTS_STORAGE_KEY,
   getElementRotatedCorners,
   getElementVisualCenter,
   getRotateCursorCss,
-  loadCanvasImageExportPrefs,
-  loadCanvasPdfExportPrefs,
-  loadCanvasQuickCreateOpen,
-  loadCanvasToolDefaults,
+  loadBoardImageExportPrefs,
+  loadBoardPdfExportPrefs,
+  loadBoardQuickCreateOpen,
+  loadBoardToolDefaults,
   normalizeAngleDeg,
-  openCanvasLinkUrl,
+  openBoardLinkUrl,
   positionFromCenterAndRotation,
   type BrushToolId,
-  type PersistedCanvasToolDefaults,
+  type PersistedBoardToolDefaults,
 } from './editor-utils';
 import type {
   AnchorSide,
-  CanvasConnectorElement,
-  CanvasDocumentV1,
-  CanvasElement,
-  CanvasGridMode,
-  CanvasTableCell,
-  CanvasTableElement,
-  CanvasTextElement,
-  CanvasTextStyleRun,
-  CanvasPathElement,
-  CanvasPoint,
-  CanvasShapeVariant,
-  CanvasToolMode,
+  BoardConnectorElement,
+  BoardDocumentV1,
+  BoardElement,
+  BoardGridMode,
+  BoardTableCell,
+  BoardTableElement,
+  BoardTextElement,
+  BoardTextStyleRun,
+  BoardPathElement,
+  BoardPoint,
+  BoardShapeVariant,
+  BoardToolMode,
   ConnectorRouting,
 } from './types';
 
-export interface CanvasDocSuggestion {
+export interface BoardDocSuggestion {
   readonly relativePath: string;
   readonly title: string;
   readonly contentKind?: string;
 }
 
-export interface CanvasToolbarState {
+export interface BoardToolbarState {
   readonly canUndo: boolean;
   readonly canRedo: boolean;
   readonly hasSelection: boolean;
   readonly readOnly: boolean;
   readonly minimapOpen: boolean;
   readonly quickCreateOpen: boolean;
-  readonly gridMode: CanvasGridMode;
+  readonly gridMode: BoardGridMode;
 }
 
-export interface CanvasActionRequest {
+export interface BoardActionRequest {
   readonly type:
     | 'undo'
     | 'redo'
@@ -239,12 +239,12 @@ export interface CanvasActionRequest {
   readonly token: number;
 }
 
-export interface CanvasEditorProps {
+export interface BoardEditorProps {
   readonly relativePath: string;
   readonly rawContent: string;
   readonly contentRevision: number;
   readonly colorScheme: 'light' | 'dark';
-  readonly linkSuggestions?: readonly CanvasDocSuggestion[];
+  readonly linkSuggestions?: readonly BoardDocSuggestion[];
   readonly onChange: (nextJson: string) => void;
   readonly onOpenLink?: (targetPath: string) => void;
   readonly onUploadAsset?: (file: {
@@ -272,9 +272,9 @@ export interface CanvasEditorProps {
   /** 由宿主顶部状态栏接管撤销/重做与导出入口时隐藏画板内右上角浮条 */
   readonly hideTopRightToolbar?: boolean;
   /** 来自宿主顶部状态栏的撤销/重做/导出动作指令 */
-  readonly toolbarActionRequest?: CanvasActionRequest | null;
+  readonly toolbarActionRequest?: BoardActionRequest | null;
   /** 向宿主顶部状态栏同步撤销/重做/选中/只读状态 */
-  readonly onToolbarStateChange?: (state: CanvasToolbarState) => void;
+  readonly onToolbarStateChange?: (state: BoardToolbarState) => void;
 }
 
 interface TextEditOverlayState {
@@ -306,8 +306,8 @@ interface TextEditOverlayState {
   italic?: boolean;
   underline?: boolean;
   strikethrough?: boolean;
-  inlineStyles?: CanvasTextStyleRun[];
-  initialInlineStyles?: CanvasTextStyleRun[];
+  inlineStyles?: BoardTextStyleRun[];
+  initialInlineStyles?: BoardTextStyleRun[];
   backgroundColor?: string;
   rotation?: number;
   /** 单行就地编辑态（分区标题 / 连线标签），支持动态宽度与 Enter 确认 */
@@ -333,8 +333,8 @@ interface MarqueeBox {
 
 interface DraftConnectorState {
   startBinding?: { elementId: string; anchor: AnchorSide };
-  startPoint: CanvasPoint;
-  currentPoint: CanvasPoint;
+  startPoint: BoardPoint;
+  currentPoint: BoardPoint;
   hoverTargetId?: string;
   hoverTargetAnchor?: Exclude<AnchorSide, 'auto'>;
   fromNodeAnchor?: boolean;
@@ -345,13 +345,13 @@ interface DraftConnectorState {
 interface RebindConnectorState {
   connectorId: string;
   end: 'start' | 'end';
-  currentPoint: CanvasPoint;
+  currentPoint: BoardPoint;
   hoverTargetId?: string;
   hoverTargetAnchor?: Exclude<AnchorSide, 'auto'>;
 }
 
 interface DraftCreateState {
-  tool: Exclude<CanvasToolMode, 'select' | 'pan' | 'connector'>;
+  tool: Exclude<BoardToolMode, 'select' | 'pan' | 'connector'>;
   startX: number;
   startY: number;
   currentX: number;
@@ -360,7 +360,7 @@ interface DraftCreateState {
 
 interface DraftStrokeState {
   mode: 'pen' | 'highlighter';
-  points: CanvasPoint[];
+  points: BoardPoint[];
   stroke: string;
   strokeWidth: number;
   opacity: number;
@@ -368,13 +368,13 @@ interface DraftStrokeState {
 
 interface QuickConnectMenuState {
   startBinding: { elementId: string; anchor: AnchorSide };
-  startPoint: CanvasPoint;
-  worldPoint: CanvasPoint;
+  startPoint: BoardPoint;
+  worldPoint: BoardPoint;
   screenX: number;
   screenY: number;
 }
 
-const DEFAULT_CANVAS_FONT_FAMILY =
+const DEFAULT_BOARD_FONT_FAMILY =
   'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei UI", "PingFang SC", sans-serif';
 
 const DEFAULT_PLACEHOLDER_TEXTS = new Set([
@@ -391,9 +391,9 @@ const DEFAULT_PLACEHOLDER_TEXTS = new Set([
   '节点',
 ]);
 
-import { CanvasImageNode } from './CanvasImageNode';
-import { CanvasMermaidNode } from './CanvasMermaidNode';
-import { CanvasMindmapNode } from './CanvasMindmapNode';
+import { BoardImageNode } from './BoardImageNode';
+import { BoardMermaidNode } from './BoardMermaidNode';
+import { BoardMindmapNode } from './BoardMindmapNode';
 import { MermaidEditorModal } from './MermaidEditorModal';
 import { MindmapLayoutPicker } from './MindmapLayoutPicker';
 import { prewarmMermaidElements } from './mermaidRenderer';
@@ -412,14 +412,14 @@ import {
   type MindmapNodeStylePatch,
 } from './mindmap';
 import type {
-  CanvasMermaidElement,
-  CanvasMermaidStyleMode,
-  CanvasMindmapElement,
+  BoardMermaidElement,
+  BoardMermaidStyleMode,
+  BoardMindmapElement,
   MindmapLayoutType,
   MindmapNodeData,
 } from './types';
 
-export const CanvasEditor: React.FC<CanvasEditorProps> = ({
+export const BoardEditor: React.FC<BoardEditorProps> = ({
   relativePath,
   rawContent,
   contentRevision,
@@ -432,7 +432,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
   onOpenAssetPicker,
   onCreateDocument,
   onSaveExport,
-  toolbarPosition = 'bottom',
+  toolbarPosition = 'left',
   locked = false,
   hideTopRightToolbar = false,
   toolbarActionRequest,
@@ -453,20 +453,20 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
   const quickCopyTimerRef = useRef<number | null>(null);
   const exportCopiedTimerRef = useRef<number | null>(null);
   const rotateCleanupRef = useRef<(() => void) | null>(null);
-  const clipboardRef = useRef<CanvasClipboardPayload>({ nodes: [], connectors: [] });
+  const clipboardRef = useRef<BoardClipboardPayload>({ nodes: [], connectors: [] });
 
-  const [exportModalKind, setExportModalKind] = useState<CanvasExportModalKind | null>(null);
+  const [exportModalKind, setExportModalKind] = useState<BoardExportModalKind | null>(null);
   const [mermaidModal, setMermaidModal] = useState<{
     mode: 'create' | 'edit';
     elementId?: string;
     initialCode?: string;
-    initialStyleMode?: CanvasMermaidStyleMode;
+    initialStyleMode?: BoardMermaidStyleMode;
   } | null>(null);
-  const [imageExportPrefs, setImageExportPrefs] = useState<CanvasImageExportPrefs>(() =>
-    loadCanvasImageExportPrefs()
+  const [imageExportPrefs, setImageExportPrefs] = useState<BoardImageExportPrefs>(() =>
+    loadBoardImageExportPrefs()
   );
-  const [pdfExportPrefs, setPdfExportPrefs] = useState<CanvasPdfExportPrefs>(() =>
-    loadCanvasPdfExportPrefs()
+  const [pdfExportPrefs, setPdfExportPrefs] = useState<BoardPdfExportPrefs>(() =>
+    loadBoardPdfExportPrefs()
   );
   const [exportPreviewUrl, setExportPreviewUrl] = useState<string | null>(null);
   const [exportPreviewMeta, setExportPreviewMeta] = useState<string>('');
@@ -476,21 +476,21 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
   const [exportCopied, setExportCopied] = useState<boolean>(false);
   const [quickCopyNotice, setQuickCopyNotice] = useState<string | null>(null);
   const transformerRef = useRef<Konva.Transformer | null>(null);
-  const historyRef = useRef<CanvasHistoryStack>(new CanvasHistoryStack(150));
+  const historyRef = useRef<BoardHistoryStack>(new BoardHistoryStack(150));
   const lastEmittedRef = useRef<string>('');
   const lastPathRef = useRef<string>(relativePath);
 
-  const initialParsed = useMemo(() => parseCanvasDocument(rawContent), []);
+  const initialParsed = useMemo(() => parseBoardDocument(rawContent), []);
   const [stageSize, setStageSize] = useState({ width: 960, height: 640 });
   const [mainDockWidth, setMainDockWidth] = useState(496);
-  const [doc, setDoc] = useState<CanvasDocumentV1>(() => initialParsed.document);
-  const docRef = useRef<CanvasDocumentV1>(doc);
+  const [doc, setDoc] = useState<BoardDocumentV1>(() => initialParsed.document);
+  const docRef = useRef<BoardDocumentV1>(doc);
   docRef.current = doc;
   const [parseReadOnlyReason, setParseReadOnlyReason] = useState<string | undefined>(
     () => initialParsed.readOnlyReason
   );
   const readOnlyReason = locked ? '当前白板已锁定（只读模式）' : parseReadOnlyReason;
-  const [tool, setTool] = useState<CanvasToolMode>('select');
+  const [tool, setTool] = useState<BoardToolMode>('select');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [hoveredElementId, setHoveredElementId] = useState<string | null>(null);
   const hoverClearTimerRef = useRef<number | null>(null);
@@ -520,18 +520,18 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     y: number;
     url: string;
   } | null>(null);
-  const calloutTailBeforeRef = useRef<CanvasElement | null>(null);
-  const ringRatioBeforeRef = useRef<CanvasElement | null>(null);
-  const lifelineBeforeRef = useRef<CanvasElement | null>(null);
+  const calloutTailBeforeRef = useRef<BoardElement | null>(null);
+  const ringRatioBeforeRef = useRef<BoardElement | null>(null);
+  const lifelineBeforeRef = useRef<BoardElement | null>(null);
   const textTransformAnchorRef = useRef<string>('');
   const transformSnapshotRef = useRef<{
-    elementsBefore: Record<string, CanvasElement>;
+    elementsBefore: Record<string, BoardElement>;
     touchedIds: Set<string>;
   } | null>(null);
   const rotateDragRef = useRef<{
     center: { x: number; y: number };
     startPointerAngleDeg: number;
-    elementsBefore: Record<string, CanvasElement>;
+    elementsBefore: Record<string, BoardElement>;
     items: Array<{
       id: string;
       width: number;
@@ -550,16 +550,16 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
         connectorId: string;
         kind: 'elbow';
         axis: 'x' | 'y';
-        startWorld: CanvasPoint;
+        startWorld: BoardPoint;
         baseOffset: number;
         currentOffset: number;
       }
     | {
         connectorId: string;
         kind: 'curve';
-        startWorld: CanvasPoint;
-        baseOffset: CanvasPoint;
-        currentOffset: CanvasPoint;
+        startWorld: BoardPoint;
+        baseOffset: BoardPoint;
+        currentOffset: BoardPoint;
       }
     | null
   >(null);
@@ -574,7 +574,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     payload:
       | { kind: 'text' }
       | { kind: 'sticky' }
-      | { kind: 'shape'; variant: CanvasShapeVariant }
+      | { kind: 'shape'; variant: BoardShapeVariant }
       | { kind: 'line'; routing: ConnectorRouting; plainLine: boolean }
       | { kind: 'section' }
       | { kind: 'table' }
@@ -595,7 +595,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
       payload:
         | { kind: 'text' }
         | { kind: 'sticky' }
-        | { kind: 'shape'; variant: CanvasShapeVariant }
+        | { kind: 'shape'; variant: BoardShapeVariant }
         | { kind: 'line'; routing: ConnectorRouting; plainLine: boolean }
         | { kind: 'section' }
         | { kind: 'table' }
@@ -615,9 +615,9 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     },
     [readOnlyReason]
   );
-  const initialToolDefaultsRef = useRef<PersistedCanvasToolDefaults | null>(null);
+  const initialToolDefaultsRef = useRef<PersistedBoardToolDefaults | null>(null);
   if (!initialToolDefaultsRef.current) {
-    initialToolDefaultsRef.current = loadCanvasToolDefaults();
+    initialToolDefaultsRef.current = loadBoardToolDefaults();
   }
   const initialToolDefaults = initialToolDefaultsRef.current;
 
@@ -625,8 +625,8 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
   const [penColor, setPenColor] = useState<string>(initialToolDefaults.penColor);
   const [highlighterColor, setHighlighterColor] = useState<string>(initialToolDefaults.highlighterColor);
   const [penWidth, setPenWidth] = useState<number>(initialToolDefaults.penWidth);
-  const [eraserCursor, setEraserCursor] = useState<CanvasPoint | null>(null);
-  const [activeShapeVariant, setActiveShapeVariant] = useState<CanvasShapeVariant>(
+  const [eraserCursor, setEraserCursor] = useState<BoardPoint | null>(null);
+  const [activeShapeVariant, setActiveShapeVariant] = useState<BoardShapeVariant>(
     initialToolDefaults.shapeVariant
   );
   const [activeConnectorRouting, setActiveConnectorRouting] = useState<ConnectorRouting>(
@@ -656,7 +656,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
   const [quickConnectMenu, setQuickConnectMenu] = useState<QuickConnectMenuState | null>(null);
   const [minimapOpen, setMinimapOpen] = useState(false);
   const [quickCreateOpen, setQuickCreateOpen] = useState<boolean>(() =>
-    loadCanvasQuickCreateOpen()
+    loadBoardQuickCreateOpen()
   );
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [zoomMenuOpen, setZoomMenuOpen] = useState(false);
@@ -690,7 +690,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     []
   );
   const [textContextMenu, setTextContextMenu] = useState<TextEditContextMenuState | null>(null);
-  const [contextMenu, setContextMenu] = useState<CanvasContextMenuState | null>(null);
+  const [contextMenu, setContextMenu] = useState<BoardContextMenuState | null>(null);
   const [docRefMenuOpen, setDocRefMenuOpen] = useState(false);
   const dockHoverCloseTimerRef = useRef<number | null>(null);
   const zoomHoverCloseTimerRef = useRef<number | null>(null);
@@ -726,7 +726,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
   useEffect(() => {
     if (typeof window === 'undefined') return;
     try {
-      const payload: PersistedCanvasToolDefaults = {
+      const payload: PersistedBoardToolDefaults = {
         shapeVariant: activeShapeVariant,
         connectorRouting: activeConnectorRouting,
         connectorPlainLine: activeConnectorPlainLine,
@@ -735,7 +735,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
         highlighterColor,
         penWidth,
       };
-      window.localStorage.setItem(CANVAS_TOOL_DEFAULTS_STORAGE_KEY, JSON.stringify(payload));
+      window.localStorage.setItem(BOARD_TOOL_DEFAULTS_STORAGE_KEY, JSON.stringify(payload));
     } catch {
       // 忽略隐私模式或配额限制
     }
@@ -801,27 +801,27 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
   const [spacePressed, setSpacePressed] = useState(false);
   const [shiftPressed, setShiftPressed] = useState(false);
   const [historyTick, setHistoryTick] = useState(0);
-  const openTextEditorRef = useRef<((el: CanvasElement, initialChar?: string) => void) | null>(null);
+  const openTextEditorRef = useRef<((el: BoardElement, initialChar?: string) => void) | null>(null);
   const textEditInputRef = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
-  const richTextEditRef = useRef<CanvasRichTextEditorHandle | null>(null);
+  const richTextEditRef = useRef<BoardRichTextEditorHandle | null>(null);
 
   // 拖拽事务快照：pointerdown 记录起点，pointerup 合并单条原子补丁
   const dragSnapshotRef = useRef<{
-    elementsBefore: Record<string, CanvasElement>;
+    elementsBefore: Record<string, BoardElement>;
     movingIds: string[];
-    startPointer?: CanvasPoint;
+    startPointer?: BoardPoint;
     initialPositions: Record<string, { x: number; y: number }>;
   } | null>(null);
 
   // 橡皮擦单次按压事务快照：松手时合并为单条原子 Undo 记录
   const eraserSnapshotRef = useRef<{
-    elementsBefore: Record<string, CanvasElement>;
+    elementsBefore: Record<string, BoardElement>;
     touchedIds: Set<string>;
   } | null>(null);
 
   const isPanningRef = useRef(false);
-  const panLastPosRef = useRef<CanvasPoint | null>(null);
-  const rightPanRef = useRef<{ start: CanvasPoint; moved: boolean } | null>(null);
+  const panLastPosRef = useRef<BoardPoint | null>(null);
+  const rightPanRef = useRef<{ start: BoardPoint; moved: boolean } | null>(null);
   const suppressNextContextMenuRef = useRef(false);
 
   // 切换文档或卸载前，若存在未提交的内联文本编辑，先以旧文档上下文自动提交防丢字
@@ -839,7 +839,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     const pathChanged = lastPathRef.current !== relativePath;
     lastPathRef.current = relativePath;
     if (!pathChanged && rawContent === lastEmittedRef.current) return;
-    const parsed = parseCanvasDocument(rawContent);
+    const parsed = parseBoardDocument(rawContent);
     docRef.current = parsed.document;
     setDoc(parsed.document);
     setParseReadOnlyReason(parsed.readOnlyReason);
@@ -869,18 +869,18 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
 
   // 同步 Sedge 全局 --font-ui 字体栈，并在设置页切换字体时实时响应更新
   const readUiFontFamily = () => {
-    if (typeof window === 'undefined') return DEFAULT_CANVAS_FONT_FAMILY;
+    if (typeof window === 'undefined') return DEFAULT_BOARD_FONT_FAMILY;
     const computed = getComputedStyle(document.documentElement)
       .getPropertyValue('--font-ui')
       .trim();
-    return computed || DEFAULT_CANVAS_FONT_FAMILY;
+    return computed || DEFAULT_BOARD_FONT_FAMILY;
   };
-  const [canvasFontFamily, setCanvasFontFamily] = useState<string>(readUiFontFamily);
+  const [boardFontFamily, setBoardFontFamily] = useState<string>(readUiFontFamily);
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const syncFont = () => {
       const next = readUiFontFamily();
-      setCanvasFontFamily((prev) => (prev === next ? prev : next));
+      setBoardFontFamily((prev) => (prev === next ? prev : next));
     };
     syncFont();
     const mo = new MutationObserver(syncFont);
@@ -971,7 +971,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
   }, []);
 
   // 同步构建 rbush 空间索引；拖拽/旋转/控点调整期间暂停全量重建，避免每帧卡顿（松手后自动更新）
-  const spatialIndexRef = useRef<CanvasSpatialIndex | null>(null);
+  const spatialIndexRef = useRef<BoardSpatialIndex | null>(null);
   const isRotating = rotateIndicator !== null;
   const spatialIndex = useMemo(() => {
     const suspended =
@@ -983,15 +983,15 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     if (suspended && spatialIndexRef.current) {
       return spatialIndexRef.current;
     }
-    const idx = new CanvasSpatialIndex();
+    const idx = new BoardSpatialIndex();
     idx.rebuild(doc.elements);
     spatialIndexRef.current = idx;
     return idx;
   }, [doc.elements, draggingIds.size, isRotating]);
 
   const emitDocChange = useCallback(
-    (nextDoc: CanvasDocumentV1) => {
-      const serialized = serializeCanvasDocument(nextDoc);
+    (nextDoc: BoardDocumentV1) => {
+      const serialized = serializeBoardDocument(nextDoc);
       lastEmittedRef.current = serialized;
       onChange(serialized);
     },
@@ -1021,7 +1021,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
       const nextIcon = detail.icon?.trim() || undefined;
       const prev = docRef.current;
       if ((prev.icon || undefined) === nextIcon) return;
-      const next: CanvasDocumentV1 = { ...prev };
+      const next: BoardDocumentV1 = { ...prev };
       if (nextIcon) {
         next.icon = nextIcon;
       } else {
@@ -1040,7 +1040,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
   const commitElementsChange = useCallback(
     (
       label: string,
-      updater: (prev: CanvasDocumentV1) => CanvasDocumentV1,
+      updater: (prev: BoardDocumentV1) => BoardDocumentV1,
       touchedIds?: Iterable<string>,
       recordHistory = true
     ) => {
@@ -1099,7 +1099,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
   }, [readOnlyReason]);
 
   const openEditMermaidModal = useCallback(
-    (el: CanvasMermaidElement) => {
+    (el: BoardMermaidElement) => {
       if (readOnlyReason) return;
       setMermaidModal({
         mode: 'edit',
@@ -1114,7 +1114,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
   const handleConfirmMermaidModal = useCallback(
     (payload: {
       code: string;
-      styleMode: CanvasMermaidStyleMode;
+      styleMode: BoardMermaidStyleMode;
       naturalWidth: number;
       naturalHeight: number;
     }) => {
@@ -1193,11 +1193,11 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
   }, [selectedIds]);
 
   const openMindmapNodeEditor = useCallback(
-    (el: CanvasMindmapElement, nodeId: string, initialChar?: string) => {
+    (el: BoardMindmapElement, nodeId: string, initialChar?: string) => {
       if (readOnlyReason || el.locked) return;
       const targetNode = findMindmapNode(el.root, nodeId);
       if (!targetNode) return;
-      const computed = computeMindmapLayout(el.root, el.layout, canvasFontFamily, isDark);
+      const computed = computeMindmapLayout(el.root, el.layout, boardFontFamily, isDark);
       const posNode = computed.nodes.find((n) => n.id === nodeId);
       if (!posNode) return;
       const palette = getMindmapPalette(isDark);
@@ -1227,7 +1227,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
       setContextMenu(null);
       const quoteIndent = posNode.blockType === 'quote' ? 10 : 0;
       const resolvedNodeColor = posNode.color
-        ? resolveAdaptiveCanvasColor(posNode.color, isDark)
+        ? resolveAdaptiveBoardColor(posNode.color, isDark)
         : posNode.linkUrl
           ? isDark
             ? '#60A5FA'
@@ -1272,7 +1272,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
         zoom,
       });
     },
-    [canvasFontFamily, isDark, readOnlyReason]
+    [boardFontFamily, isDark, readOnlyReason]
   );
 
   const applyMindmapMutation = useCallback(
@@ -1280,7 +1280,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
       elementId: string,
       label: string,
       mutate: (
-        el: CanvasMindmapElement
+        el: BoardMindmapElement
       ) => { root: MindmapNodeData; layout?: MindmapLayoutType; selectNodeId?: string; editNewNode?: boolean } | null
     ) => {
       if (readOnlyReason) return;
@@ -1289,8 +1289,8 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
       const result = mutate(existing);
       if (!result) return;
       const nextLayout = result.layout ?? existing.layout;
-      const oldComputed = computeMindmapLayout(existing.root, existing.layout, canvasFontFamily, isDark);
-      const newComputed = computeMindmapLayout(result.root, nextLayout, canvasFontFamily, isDark);
+      const oldComputed = computeMindmapLayout(existing.root, existing.layout, boardFontFamily, isDark);
+      const newComputed = computeMindmapLayout(result.root, nextLayout, boardFontFamily, isDark);
       const oldRootPos = oldComputed.nodes.find((n) => n.id === existing.root.id);
       const newRootPos = newComputed.nodes.find((n) => n.id === result.root.id);
       const nextX =
@@ -1301,7 +1301,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
         oldRootPos && newRootPos
           ? Math.round(existing.y + oldRootPos.y - newRootPos.y)
           : existing.y;
-      const updatedEl: CanvasMindmapElement = {
+      const updatedEl: BoardMindmapElement = {
         ...existing,
         x: nextX,
         y: nextY,
@@ -1326,15 +1326,15 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
         }
       }
     },
-    [canvasFontFamily, commitElementsChange, isDark, openMindmapNodeEditor, readOnlyReason]
+    [boardFontFamily, commitElementsChange, isDark, openMindmapNodeEditor, readOnlyReason]
   );
 
   const openTableTitleEditor = useCallback(
-    (el: CanvasTableElement) => {
+    (el: BoardTableElement) => {
       if (readOnlyReason || el.locked) return;
       const { x: vx, y: vy, zoom } = docRef.current.viewport;
       const rawTitle = el.title || '表格';
-      const labelWidthWorld = Math.max(46, estimateCanvasLabelWidth(rawTitle, 12) + 16);
+      const labelWidthWorld = Math.max(46, estimateBoardLabelWidth(rawTitle, 12) + 16);
       setTextContextMenu(null);
       setContextMenu(null);
       setTextEdit({
@@ -1365,7 +1365,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
   );
 
   const openTableCellEditor = useCallback(
-    (el: CanvasTableElement, row: number, col: number, initialChar?: string) => {
+    (el: BoardTableElement, row: number, col: number, initialChar?: string) => {
       if (readOnlyReason || el.locked) return;
       const spanRect = getTableCellSpanRect(el, row, col);
       const safeRow = spanRect.row;
@@ -1383,7 +1383,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
           ? isDark
             ? '#60A5FA'
             : '#3B63D1'
-          : resolveAdaptiveCanvasColor(rawColor, isDark);
+          : resolveAdaptiveBoardColor(rawColor, isDark);
       const rawWeight = cell.fontWeight ?? 'normal';
       const fontWeight: TextEditOverlayState['fontWeight'] =
         rawWeight === 'medium' ? 500 : rawWeight === 'semibold' ? 600 : rawWeight;
@@ -1438,7 +1438,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     const centerX = (stageSize.width / 2 - vp.x) / vp.zoom;
     const centerY = (stageSize.height / 2 - vp.y) / vp.zoom;
     const draft = createTableElement(0, 0, getNextZIndex(docRef.current.elements), 3, 3);
-    const placed: CanvasTableElement = {
+    const placed: BoardTableElement = {
       ...draft,
       x: Math.round(centerX - draft.width / 2),
       y: Math.round(centerY - draft.height / 2),
@@ -1469,7 +1469,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     (
       tableId: string,
       label: string,
-      updater: (cur: CanvasTableElement) => CanvasTableElement,
+      updater: (cur: BoardTableElement) => BoardTableElement,
       nextRange?: TableCellRange
     ) => {
       if (readOnlyReason) return;
@@ -1492,7 +1492,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
   );
 
   const handleUpdateTableCell = useCallback(
-    (tableId: string, row: number, col: number, patch: Partial<CanvasTableCell>) => {
+    (tableId: string, row: number, col: number, patch: Partial<BoardTableCell>) => {
       if (readOnlyReason) return;
       if (
         textEdit &&
@@ -1531,7 +1531,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
             value: nextValue,
             fontSize: patch.fontSize ? patch.fontSize * z : prev.fontSize,
             fontWeight: fw,
-            color: patch.color ? resolveAdaptiveCanvasColor(patch.color, isDark) : prev.color,
+            color: patch.color ? resolveAdaptiveBoardColor(patch.color, isDark) : prev.color,
             align: patch.align ?? prev.align,
             italic: 'italic' in patch ? Boolean(patch.italic) : prev.italic,
             underline: 'underline' in patch ? Boolean(patch.underline) : prev.underline,
@@ -1563,10 +1563,10 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
         y: 0,
         zIndex: getNextZIndex(docRef.current.elements),
         layout,
-        fontFamily: canvasFontFamily,
+        fontFamily: boardFontFamily,
         isDark,
       });
-      const created: CanvasMindmapElement = {
+      const created: BoardMindmapElement = {
         ...draft,
         x: Math.round(centerX - draft.width / 2),
         y: Math.round(centerY - draft.height / 2),
@@ -1580,7 +1580,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
       setSelectedMindmapNode({ elementId: created.id, nodeId: created.root.id });
       setTool('select');
     },
-    [canvasFontFamily, commitElementsChange, isDark, readOnlyReason, stageSize.height, stageSize.width]
+    [boardFontFamily, commitElementsChange, isDark, readOnlyReason, stageSize.height, stageSize.width]
   );
 
   const handleAddMindmapChild = useCallback(
@@ -1611,7 +1611,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
         if (existing.locked) return;
         setSelectedMindmapNode(null);
         commitElementsChange('删除思维导图', (prev) =>
-          deleteCanvasElements(prev, new Set([elementId]))
+          deleteBoardElements(prev, new Set([elementId]))
         );
         setSelectedIds([]);
         return;
@@ -1648,7 +1648,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
   // 监听左侧工作空间文件树拖拽释放到当前画板：在落点插入文档引用卡
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const onCanvasDropDoc = (e: Event) => {
+    const onBoardDropDoc = (e: Event) => {
       if (readOnlyReason) return;
       const detail = (
         e as CustomEvent<{
@@ -1691,9 +1691,9 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
       );
       setSelectedIds([refEl.id]);
     };
-    window.addEventListener('sedge:canvas-drop-doc', onCanvasDropDoc);
+    window.addEventListener('sedge:board-drop-doc', onBoardDropDoc);
     return () => {
-      window.removeEventListener('sedge:canvas-drop-doc', onCanvasDropDoc);
+      window.removeEventListener('sedge:board-drop-doc', onBoardDropDoc);
     };
   }, [commitElementsChange, readOnlyReason]);
 
@@ -1730,7 +1730,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     if (toDelete.size === 0) return;
     commitElementsChange(
       '删除元素',
-      (prev) => deleteCanvasElements(prev, toDelete),
+      (prev) => deleteBoardElements(prev, toDelete),
       undefined,
       true
     );
@@ -1738,7 +1738,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
   }, [commitElementsChange, readOnlyReason, selectedIds]);
 
   const pasteClipboardPayload = useCallback(
-    (payload: CanvasClipboardPayload) => {
+    (payload: BoardClipboardPayload) => {
       if (readOnlyReason) return;
       if (payload.nodes.length === 0 && payload.connectors.length === 0) return;
       let newIds: string[] = [];
@@ -1746,11 +1746,11 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
         const result = cloneClipboardPayload(
           payload,
           getNextZIndex(prev.elements),
-          createCanvasId,
+          createBoardId,
           24
         );
         if (result.elements.length === 0) return prev;
-        const nextElements: Record<string, CanvasElement> = { ...prev.elements };
+        const nextElements: Record<string, BoardElement> = { ...prev.elements };
         for (const el of result.elements) {
           nextElements[el.id] = el;
         }
@@ -1767,7 +1767,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
   );
 
   const uploadAndInsertImages = useCallback(
-    async (files: File[], worldAnchor: CanvasPoint) => {
+    async (files: File[], worldAnchor: BoardPoint) => {
       if (readOnlyReason || !onUploadAsset || files.length === 0) return;
       const createdIds: string[] = [];
       for (let i = 0; i < files.length; i += 1) {
@@ -1823,11 +1823,11 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     }, 2200);
   }, []);
 
-  const updateImageExportPrefs = useCallback((patch: Partial<CanvasImageExportPrefs>) => {
+  const updateImageExportPrefs = useCallback((patch: Partial<BoardImageExportPrefs>) => {
     setImageExportPrefs((prev) => {
       const next = { ...prev, ...patch };
       try {
-        localStorage.setItem(CANVAS_IMAGE_EXPORT_PREFS_KEY, JSON.stringify(next));
+        localStorage.setItem(BOARD_IMAGE_EXPORT_PREFS_KEY, JSON.stringify(next));
       } catch {
         // ignore storage quota errors
       }
@@ -1835,11 +1835,11 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     });
   }, []);
 
-  const updatePdfExportPrefs = useCallback((patch: Partial<CanvasPdfExportPrefs>) => {
+  const updatePdfExportPrefs = useCallback((patch: Partial<BoardPdfExportPrefs>) => {
     setPdfExportPrefs((prev) => {
       const next = { ...prev, ...patch };
       try {
-        localStorage.setItem(CANVAS_PDF_EXPORT_PREFS_KEY, JSON.stringify(next));
+        localStorage.setItem(BOARD_PDF_EXPORT_PREFS_KEY, JSON.stringify(next));
       } catch {
         // ignore storage quota errors
       }
@@ -1852,8 +1852,8 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
    */
   const renderExportCompositeCanvas = useCallback(
     (opts: {
-      scope: CanvasExportScope;
-      background: CanvasExportBackground;
+      scope: BoardExportScope;
+      background: BoardExportBackground;
       includeGrid: boolean;
       scale: number;
       padding: number;
@@ -1862,7 +1862,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
       const layer = sceneLayerRef.current;
       if (!layer) return null;
       const currentDoc = docRef.current;
-      const bounds = computeCanvasExportBounds(
+      const bounds = computeBoardExportBounds(
         currentDoc,
         opts.scope,
         selectedIds,
@@ -1985,8 +1985,8 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
 
   // 打开导出弹窗时自动同步默认范围（有选中默认选中区域，否则全部内容）
   const openExportModal = useCallback(
-    (kind: CanvasExportModalKind) => {
-      const defaultScope: CanvasExportScope = selectedIds.length > 0 ? 'selection' : 'all';
+    (kind: BoardExportModalKind) => {
+      const defaultScope: BoardExportScope = selectedIds.length > 0 ? 'selection' : 'all';
       if (kind === 'image') {
         setImageExportPrefs((prev) => ({
           ...prev,
@@ -2005,7 +2005,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
   );
 
   const collectSvgImageDataUrls = useCallback(
-    async (elements: Record<string, CanvasElement>): Promise<Record<string, string>> => {
+    async (elements: Record<string, BoardElement>): Promise<Record<string, string>> => {
       const out: Record<string, string> = {};
       if (!resolveAssetUrl) return out;
       const assetPaths = new Set<string>();
@@ -2068,7 +2068,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
               collectSvgImageDataUrls(currentDoc.elements),
             ]);
             if (cancelled) return;
-            const svg = exportCanvasToSvg(currentDoc, {
+            const svg = exportBoardToSvg(currentDoc, {
               scope: imageExportPrefs.scope,
               selectedIds,
               background: imageExportPrefs.background,
@@ -2077,7 +2077,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
               viewportSize: stageSize,
               imageDataUrls,
             });
-          const bounds = computeCanvasExportBounds(
+          const bounds = computeBoardExportBounds(
             currentDoc,
             imageExportPrefs.scope,
             selectedIds,
@@ -2098,7 +2098,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
           const scale = isPdf ? pdfExportPrefs.scale : imageExportPrefs.scale;
           const padding = isPdf ? pdfExportPrefs.padding : imageExportPrefs.padding;
 
-          const bounds = computeCanvasExportBounds(currentDoc, scope, selectedIds, padding, stageSize);
+          const bounds = computeBoardExportBounds(currentDoc, scope, selectedIds, padding, stageSize);
           const targetW = Math.round(bounds.width * scale);
           const targetH = Math.round(bounds.height * scale);
           const oversized = targetW > 8192 || targetH > 8192;
@@ -2152,8 +2152,8 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     stageSize,
   ]);
 
-  const copyCanvasPngToClipboard = useCallback(
-    async (scope: CanvasExportScope, background: CanvasExportBackground, includeGrid: boolean, scale: number, padding: number) => {
+  const copyBoardPngToClipboard = useCallback(
+    async (scope: BoardExportScope, background: BoardExportBackground, includeGrid: boolean, scale: number, padding: number) => {
       const rendered = renderExportCompositeCanvas({
         scope,
         background,
@@ -2179,8 +2179,8 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
 
   const handleQuickCopyToClipboard = useCallback(async () => {
     try {
-      const scope: CanvasExportScope = selectedIds.length > 0 ? 'selection' : 'all';
-      const ok = await copyCanvasPngToClipboard(
+      const scope: BoardExportScope = selectedIds.length > 0 ? 'selection' : 'all';
+      const ok = await copyBoardPngToClipboard(
         scope,
         imageExportPrefs.background,
         imageExportPrefs.includeGrid,
@@ -2193,7 +2193,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     } catch {
       showQuickCopyNotice('复制失败，请检查剪贴板权限');
     }
-  }, [copyCanvasPngToClipboard, imageExportPrefs, selectedIds.length, showQuickCopyNotice]);
+  }, [copyBoardPngToClipboard, imageExportPrefs, selectedIds.length, showQuickCopyNotice]);
 
   const handleDialogCopyToClipboard = useCallback(async () => {
     if (exportModalKind !== 'image') return;
@@ -2206,7 +2206,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
           prewarmMermaidElements(currentDoc.elements, exportIsDark),
           collectSvgImageDataUrls(currentDoc.elements),
         ]);
-        const svg = exportCanvasToSvg(currentDoc, {
+        const svg = exportBoardToSvg(currentDoc, {
           scope: imageExportPrefs.scope,
           selectedIds,
           background: imageExportPrefs.background,
@@ -2215,14 +2215,14 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
           viewportSize: stageSize,
           imageDataUrls,
           embedSceneJson: imageExportPrefs.embedSceneData
-            ? serializeCanvasDocument(currentDoc)
+            ? serializeBoardDocument(currentDoc)
             : undefined,
         });
         await navigator.clipboard.writeText(svg);
         setExportCopied(true);
         showQuickCopyNotice('已复制 SVG 代码到剪贴板');
       } else {
-        const ok = await copyCanvasPngToClipboard(
+        const ok = await copyBoardPngToClipboard(
           imageExportPrefs.scope,
           imageExportPrefs.background,
           imageExportPrefs.includeGrid,
@@ -2247,7 +2247,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
       setExportBusy(false);
     }
   }, [
-    copyCanvasPngToClipboard,
+    copyBoardPngToClipboard,
     exportModalKind,
     imageExportPrefs,
     isDark,
@@ -2271,10 +2271,10 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     setExportBusy(true);
     try {
       const currentDoc = docRef.current;
-      const baseName = currentDoc.title || 'canvas';
+      const baseName = currentDoc.title || 'board';
       const embeddedSceneJson =
         exportModalKind === 'image' && imageExportPrefs.embedSceneData
-          ? serializeCanvasDocument(currentDoc)
+          ? serializeBoardDocument(currentDoc)
           : undefined;
 
       if (exportModalKind === 'image' && imageExportPrefs.format === 'svg') {
@@ -2283,7 +2283,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
           prewarmMermaidElements(currentDoc.elements, exportIsDark),
           collectSvgImageDataUrls(currentDoc.elements),
         ]);
-        const svg = exportCanvasToSvg(currentDoc, {
+        const svg = exportBoardToSvg(currentDoc, {
           scope: imageExportPrefs.scope,
           selectedIds,
           background: imageExportPrefs.background,
@@ -2316,7 +2316,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
         const dataUrl = rendered.canvas.toDataURL('image/png');
         const rawPngBase64 = dataUrlToBase64(dataUrl);
         const pngBase64 = embeddedSceneJson
-          ? embedCanvasDataInPngBase64(rawPngBase64, embeddedSceneJson)
+          ? embedBoardDataInPngBase64(rawPngBase64, embeddedSceneJson)
           : rawPngBase64;
         const fileName = `${baseName}${imageExportPrefs.scope === 'selection' ? '-selection' : ''}.png`;
         setExportModalKind(null);
@@ -2376,7 +2376,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     setQuickCreateOpen((prev) => {
       const next = !prev;
       try {
-        localStorage.setItem(CANVAS_QUICK_CREATE_STORAGE_KEY, next ? '1' : '0');
+        localStorage.setItem(BOARD_QUICK_CREATE_STORAGE_KEY, next ? '1' : '0');
       } catch {
         // 忽略存储异常
       }
@@ -2427,7 +2427,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
 
       try {
         const rawText = await file.text();
-        const result = await parseDrawioToCanvasElements(rawText, {
+        const result = await parseDrawioToBoardElements(rawText, {
           existingElements: docRef.current.elements,
           isDark: colorScheme === 'dark',
         });
@@ -2525,7 +2525,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
       toolbarActionRequest.type === 'grid-none'
     ) {
       if (readOnlyReason) return;
-      const nextGridMode: CanvasGridMode =
+      const nextGridMode: BoardGridMode =
         toolbarActionRequest.type === 'grid-dots'
           ? 'dots'
           : toolbarActionRequest.type === 'grid-lines'
@@ -2533,7 +2533,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
             : 'none';
       const prev = docRef.current;
       if (prev.viewport.gridMode !== nextGridMode) {
-        const nextDoc: CanvasDocumentV1 = {
+        const nextDoc: BoardDocumentV1 = {
           ...prev,
           viewport: { ...prev.viewport, gridMode: nextGridMode },
           updatedAt: new Date().toISOString(),
@@ -2555,17 +2555,17 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     updateImageExportPrefs,
   ]);
 
-  const applyEraseAtPoint = useCallback((worldPt: CanvasPoint) => {
+  const applyEraseAtPoint = useCallback((worldPt: BoardPoint) => {
     const snap = eraserSnapshotRef.current;
     if (!snap || readOnlyReason) return;
     const radius = 14 / Math.max(0.4, docRef.current.viewport.zoom);
     const currentElements = docRef.current.elements;
     let mutated = false;
-    const nextElements: Record<string, CanvasElement> = { ...currentElements };
+    const nextElements: Record<string, BoardElement> = { ...currentElements };
 
     for (const el of Object.values(currentElements)) {
       if (el.type !== 'path' || el.locked) continue;
-      const res = eraseStrokeWithCircle(el, worldPt.x, worldPt.y, radius, createCanvasId);
+      const res = eraseStrokeWithCircle(el, worldPt.x, worldPt.y, radius, createBoardId);
       if (!res.changed) continue;
       mutated = true;
       snap.touchedIds.add(el.id);
@@ -2577,7 +2577,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     }
 
     if (mutated) {
-      const nextDoc: CanvasDocumentV1 = { ...docRef.current, elements: nextElements };
+      const nextDoc: BoardDocumentV1 = { ...docRef.current, elements: nextElements };
       docRef.current = nextDoc;
       setDoc(nextDoc);
     }
@@ -2907,7 +2907,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
         const step = e.shiftKey ? 10 : 1;
         const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0;
         const dy = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0;
-        const nextElements: Record<string, CanvasElement> = { ...docRef.current.elements };
+        const nextElements: Record<string, BoardElement> = { ...docRef.current.elements };
         let moved = false;
         for (const id of selectedIds) {
           const el = nextElements[id];
@@ -3061,7 +3061,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
 
   // 屏幕坐标转世界坐标
   const screenToWorld = useCallback(
-    (pt: CanvasPoint): CanvasPoint => ({
+    (pt: BoardPoint): BoardPoint => ({
       x: (pt.x - doc.viewport.x) / doc.viewport.zoom,
       y: (pt.y - doc.viewport.y) / doc.viewport.zoom,
     }),
@@ -3083,13 +3083,13 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
 
   // 统一承载视口裁剪后的可见图元，避免选中/拖拽时跨 Layer 卸载重挂导致 Konva 拖拽中断
   const visibleElements = useMemo(() => {
-    const list: CanvasElement[] = [];
+    const list: BoardElement[] = [];
     for (const el of Object.values(doc.elements)) {
       if (visibleElementIds.has(el.id)) list.push(el);
     }
     list.sort((a, b) => {
       // 分区始终位于底层，连线位于上层，同级按 zIndex
-      const rank = (el: CanvasElement) => (el.type === 'section' ? 0 : el.type === 'connector' ? 2 : 1);
+      const rank = (el: BoardElement) => (el.type === 'section' ? 0 : el.type === 'connector' ? 2 : 1);
       const rDiff = rank(a) - rank(b);
       return rDiff !== 0 ? rDiff : a.zIndex - b.zIndex;
     });
@@ -3198,7 +3198,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     }
   };
 
-  const findElementAtPoint = (pt: CanvasPoint): CanvasElement | null => {
+  const findElementAtPoint = (pt: BoardPoint): BoardElement | null => {
     const candidates = Object.values(doc.elements)
       .filter((el) => el.type !== 'connector' && el.type !== 'section' && !el.locked)
       .sort((a, b) => b.zIndex - a.zIndex);
@@ -3602,7 +3602,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
         (prev) => {
           const cur = prev.elements[connectorId];
           if (!cur || cur.type !== 'connector' || cur.locked) return prev;
-          const nextConn: CanvasConnectorElement = { ...cur };
+          const nextConn: BoardConnectorElement = { ...cur };
           if (end === 'start') {
             nextConn.startPoint = currentPoint;
             nextConn.startBinding = hoverTargetId
@@ -3690,11 +3690,11 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
       const dragH = Math.abs(draftCreate.currentY - draftCreate.startY);
       const isDragSized = dragW >= 24 && dragH >= 24;
       const nextZ = getNextZIndex(doc.elements);
-      let created: CanvasElement | null = null;
+      let created: BoardElement | null = null;
       const cx = draftCreate.startX;
       const cy = draftCreate.startY;
 
-      const defaultLabelForShape = (variant: CanvasShapeVariant): string => {
+      const defaultLabelForShape = (variant: BoardShapeVariant): string => {
         return getShapeDefinition(variant).defaultText;
       };
 
@@ -3781,7 +3781,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     }
   };
 
-  const handleSelectElement = (el: CanvasElement, shiftKey: boolean) => {
+  const handleSelectElement = (el: BoardElement, shiftKey: boolean) => {
     if (tool !== 'select') return;
     // 若元素属于某个 Group，自动选中整组成员
     const groupMembers =
@@ -3803,7 +3803,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     }
   };
 
-  const handleElementDragStart = (el: CanvasElement) => {
+  const handleElementDragStart = (el: BoardElement) => {
     if (readOnlyReason || el.locked) return;
     const currentDoc = docRef.current;
     const baseSelection = selectedIds.includes(el.id)
@@ -3843,7 +3843,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     setDraggingIds(new Set(movingIds));
   };
 
-  const handleElementDragMove = (el: CanvasElement, e: Konva.KonvaEventObject<DragEvent>) => {
+  const handleElementDragMove = (el: BoardElement, e: Konva.KonvaEventObject<DragEvent>) => {
     const snap = dragSnapshotRef.current;
     if (!snap) return;
 
@@ -3851,7 +3851,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     const rawY = e.target.y();
 
     const exclude = new Set(snap.movingIds);
-    const visibleCandidates: CanvasElement[] = [];
+    const visibleCandidates: BoardElement[] = [];
     for (const id of visibleElementIds) {
       if (exclude.has(id)) continue;
       const cand = doc.elements[id];
@@ -3931,7 +3931,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     const rotatable = selectedIds
       .map((id) => docRef.current.elements[id])
       .filter(
-        (el): el is CanvasElement =>
+        (el): el is BoardElement =>
           el != null && !el.locked && el.type !== 'connector' && el.type !== 'section'
       );
     if (rotatable.length === 0) return;
@@ -3999,7 +3999,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
       const rotatable = selectedIds
         .map((id) => docRef.current.elements[id])
         .filter(
-          (el): el is CanvasElement =>
+          (el): el is BoardElement =>
             el != null && !el.locked && el.type !== 'connector' && el.type !== 'section'
         );
       if (rotatable.length === 0) return;
@@ -4122,7 +4122,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
           };
         }
 
-        const nextDoc: CanvasDocumentV1 = { ...current, elements: nextElements };
+        const nextDoc: BoardDocumentV1 = { ...current, elements: nextElements };
         docRef.current = nextDoc;
         setDoc(nextDoc);
         st.container().style.cursor = getRotateCursorCss(cursorAngleDeg + deltaDeg);
@@ -4187,7 +4187,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     [emitDocChange, readOnlyReason, selectedIds]
   );
 
-  const handleTransformEnd = (el: CanvasElement, e: Konva.KonvaEventObject<Event>) => {
+  const handleTransformEnd = (el: BoardElement, e: Konva.KonvaEventObject<Event>) => {
     if (readOnlyReason) return;
     const node = e.target;
     const scaleX = node.scaleX();
@@ -4224,7 +4224,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     const nextY = Math.round(node.y());
     const nextRotation = Math.round(node.rotation());
 
-    const applyFinalTransform = (prev: CanvasDocumentV1): CanvasDocumentV1 => {
+    const applyFinalTransform = (prev: BoardDocumentV1): BoardDocumentV1 => {
       const cur = prev.elements[el.id];
       if (!cur) return prev;
       if (cur.type === 'path') {
@@ -4233,7 +4233,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
         const scaledPoints = cur.points.map((v, idx) =>
           Math.round(v * (idx % 2 === 0 ? sx : sy) * 10) / 10
         );
-        const nextPath: CanvasPathElement = {
+        const nextPath: BoardPathElement = {
           ...cur,
           x: nextX,
           y: nextY,
@@ -4364,7 +4364,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
         const scale = Math.max(0.05, (Math.abs(scaleX) + Math.abs(scaleY)) / 2);
         if (Math.abs(scale - 1) >= 0.01) {
           const nextRoot = scaleMindmapFontSizes(cur.root, scale);
-          const computed = computeMindmapLayout(nextRoot, cur.layout, canvasFontFamily, isDark);
+          const computed = computeMindmapLayout(nextRoot, cur.layout, boardFontFamily, isDark);
           return {
             ...prev,
             elements: {
@@ -4446,7 +4446,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     if (typeof document !== 'undefined') {
       const c = document.createElement('canvas');
       ctx = c.getContext('2d');
-      if (ctx) { ctx.font = `${cssWeight} ${size}px ${canvasFontFamily}`; }
+      if (ctx) { ctx.font = `${cssWeight} ${size}px ${boardFontFamily}`; }
     }
     const measureLine = (str: string): number => {
       if (!str) return 0;
@@ -4518,7 +4518,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
   };
 
   // 双击 / Enter / 直接输入进入透明无缝就地编辑态（中文 IME 安全，视觉直接贴合元素本身）
-  const openTextEditor = (el: CanvasElement, initialChar?: string) => {
+  const openTextEditor = (el: BoardElement, initialChar?: string) => {
     if (readOnlyReason) return;
     if (el.type === 'doc-ref') {
       if (!initialChar && el.targetPath) onOpenLink?.(el.targetPath);
@@ -4551,7 +4551,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
       const geom = resolveConnectorGeometry(el, docRef.current.elements);
       const baseLabel = el.label ?? '';
       const value = initialChar ? `${baseLabel}${initialChar}` : baseLabel;
-      const labelW = Math.max(64, estimateCanvasLabelWidth(value || '标签', 12) + 16);
+      const labelW = Math.max(64, estimateBoardLabelWidth(value || '标签', 12) + 16);
       const centerX = geom.labelPosition.x * zoom + vx;
       const screenW = labelW * zoom;
       setTextEdit({
@@ -4587,7 +4587,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
             ? initialChar
             : `${rawTitle}${initialChar}`
           : rawTitle;
-      const labelWidthWorld = Math.max(54, estimateCanvasLabelWidth(value || '分区', 13) + 14);
+      const labelWidthWorld = Math.max(54, estimateBoardLabelWidth(value || '分区', 13) + 14);
       setTextEdit({
         elementId: el.id,
         elementType: 'section',
@@ -4650,7 +4650,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
           ? isDark
             ? '#60A5FA'
             : '#3B63D1'
-          : resolveAdaptiveCanvasColor(el.color, isDark);
+          : resolveAdaptiveBoardColor(el.color, isDark);
       if (geom.externalBottomLabel) {
         const labelW = Math.max(el.width, 120);
         const offsetX = (el.width - labelW) / 2;
@@ -4877,7 +4877,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
       const nextZ = getNextZIndex(docRef.current.elements);
       const payload = cur.payload;
 
-      let created: CanvasElement | null = null;
+      let created: BoardElement | null = null;
       let commitLabel = '新增元素';
 
       if (payload.kind === 'text') {
@@ -4946,7 +4946,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
           y: 0,
           zIndex: nextZ,
           layout: payload.layout,
-          fontFamily: canvasFontFamily,
+          fontFamily: boardFontFamily,
           isDark,
         });
         created = {
@@ -4999,14 +4999,14 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
       window.removeEventListener('pointercancel', handleCancel);
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [Boolean(dockDrag), canvasFontFamily, commitElementsChange, isDark]);
+  }, [Boolean(dockDrag), boardFontFamily, commitElementsChange, isDark]);
 
   // 飞书画板式：从锚点单击或拖到空白处快速生成相连节点
   const spawnConnectedNode = (
     sourceId: string,
     side: AnchorSide,
     kind: 'same' | 'rounded-rect' | 'ellipse' | 'diamond' | 'sticky' | 'text' | 'free-line',
-    targetWorldPoint?: CanvasPoint
+    targetWorldPoint?: BoardPoint
   ) => {
     if (readOnlyReason) return;
     const currentDoc = docRef.current;
@@ -5039,7 +5039,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     }
 
     const nextZ = getNextZIndex(currentDoc.elements);
-    let newNode: CanvasElement;
+    let newNode: BoardElement;
     if (kind === 'sticky' || (kind === 'same' && sourceEl.type === 'sticky')) {
       newNode = createStickyElement(
         0,
@@ -5155,7 +5155,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
       (prev) => {
         const cur = prev.elements[elementId];
         if (!cur) return prev;
-        let updated: CanvasElement = cur;
+        let updated: BoardElement = cur;
         if (cur.type === 'section') {
           updated = { ...cur, title: value };
         } else if (cur.type === 'connector') {
@@ -5181,8 +5181,8 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
             text: value.trim() || '主题',
             inlineStyles,
           });
-          const oldComputed = computeMindmapLayout(cur.root, cur.layout, canvasFontFamily, isDark);
-          const newComputed = computeMindmapLayout(nextRoot, cur.layout, canvasFontFamily, isDark);
+          const oldComputed = computeMindmapLayout(cur.root, cur.layout, boardFontFamily, isDark);
+          const newComputed = computeMindmapLayout(nextRoot, cur.layout, boardFontFamily, isDark);
           const oldRootPos = oldComputed.nodes.find((n) => n.id === cur.root.id);
           const newRootPos = newComputed.nodes.find((n) => n.id === nextRoot.id);
           updated = {
@@ -5235,19 +5235,19 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
       if (!prev) return null;
       if (prev.elementType === 'section' || prev.tableTitle) {
         const nextW = prev.tableTitle
-          ? Math.max(46, estimateCanvasLabelWidth(nextVal || '表格', 12) + 16) * prev.zoom
-          : Math.max(54, estimateCanvasLabelWidth(nextVal || '分区', 13) + 14) * prev.zoom;
+          ? Math.max(46, estimateBoardLabelWidth(nextVal || '表格', 12) + 16) * prev.zoom
+          : Math.max(54, estimateBoardLabelWidth(nextVal || '分区', 13) + 14) * prev.zoom;
         return { ...prev, value: nextVal, width: nextW };
       }
       if (prev.elementType === 'connector') {
-        const nextW = Math.max(64, estimateCanvasLabelWidth(nextVal || '标签', 12) + 16) * prev.zoom;
+        const nextW = Math.max(64, estimateBoardLabelWidth(nextVal || '标签', 12) + 16) * prev.zoom;
         const centerX = prev.centerX ?? prev.x + prev.width / 2;
         return { ...prev, value: nextVal, width: nextW, x: centerX - nextW / 2 };
       }
       if (prev.elementType === 'mindmap') {
         const worldFontSize = Math.max(12, prev.fontSize / prev.zoom);
         const lines = (nextVal || '主题').split('\n');
-        const maxLineW = Math.max(...lines.map((l) => estimateCanvasLabelWidth(l || '主题', worldFontSize)));
+        const maxLineW = Math.max(...lines.map((l) => estimateBoardLabelWidth(l || '主题', worldFontSize)));
         const nextW = Math.max(64, maxLineW + 32) * prev.zoom;
         const nextH = Math.max(
           prev.height,
@@ -5423,13 +5423,13 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
   // 成组 / 解组
   const handleGroupSelected = () => {
     if (selectedIds.length < 2 || readOnlyReason) return;
-    const gid = createCanvasId('grp');
-    commitElementsChange('成组', (prev) => groupCanvasElements(prev, selectedIds, gid));
+    const gid = createBoardId('grp');
+    commitElementsChange('成组', (prev) => groupBoardElements(prev, selectedIds, gid));
   };
 
   const handleUngroupSelected = () => {
     if (selectedIds.length === 0 || readOnlyReason) return;
-    commitElementsChange('解组', (prev) => ungroupCanvasElements(prev, selectedIds));
+    commitElementsChange('解组', (prev) => ungroupBoardElements(prev, selectedIds));
   };
 
   const handleReorderZ = (direction: 'front' | 'back' | 'forward' | 'backward') => {
@@ -5558,7 +5558,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     await uploadAndInsertImages(files, dropWorld);
   };
 
-  const handleInsertDocRef = (suggestion: CanvasDocSuggestion) => {
+  const handleInsertDocRef = (suggestion: BoardDocSuggestion) => {
     const center = screenToWorld({ x: stageSize.width / 2, y: stageSize.height / 2 });
     const refEl = createDocRefElement(
       center.x - 115,
@@ -5697,7 +5697,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     () =>
       selectedIds
         .map((id) => doc.elements[id])
-        .filter((el): el is CanvasElement => Boolean(el)),
+        .filter((el): el is BoardElement => Boolean(el)),
     [doc.elements, selectedIds]
   );
 
@@ -5760,7 +5760,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
 
   const hasSelectedGroup = selectedElements.some((el) => Boolean(el.groupId));
 
-  const handleUpdateSelectedElements = (patch: Partial<CanvasElement>) => {
+  const handleUpdateSelectedElements = (patch: Partial<BoardElement>) => {
     if (selectedIds.length === 0 || readOnlyReason) return;
     if (textEdit && selectedIds.includes(textEdit.elementId)) {
       const curEl = docRef.current.elements[textEdit.elementId];
@@ -5775,7 +5775,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
         italic?: boolean;
         underline?: boolean;
         strikethrough?: boolean;
-        inlineStyles?: CanvasTextStyleRun[];
+        inlineStyles?: BoardTextStyleRun[];
         linkUrl?: string;
       }>;
       if (typeof nextPatch.text === 'string') {
@@ -5801,7 +5801,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
               ? isDark
                 ? '#CBD5E1'
                 : '#475569'
-              : resolveAdaptiveCanvasColor(merged.color, isDark);
+              : resolveAdaptiveBoardColor(merged.color, isDark);
         const fw =
           merged.fontWeight === 'medium'
             ? 500
@@ -5810,7 +5810,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
               : (merged.fontWeight ?? 'normal');
 
         if (curEl.type === 'text') {
-          const textMerged = merged as CanvasTextElement;
+          const textMerged = merged as BoardTextElement;
           const measured = measureTextBoxWorldSize(
             nextValue,
             textMerged.fontSize || 15,
@@ -5875,7 +5875,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
         for (const id of selectedIds) {
           const cur = nextElements[id];
           if (!cur || cur.locked) continue;
-          let nextEl = { ...cur, ...patch } as CanvasElement;
+          let nextEl = { ...cur, ...patch } as BoardElement;
           if (
             nextEl.type === 'text' &&
             ('fontSize' in patch || 'fontWeight' in patch || 'blockType' in patch || 'text' in patch)
@@ -5935,7 +5935,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
           value: nextValue,
           fontSize: patch.fontSize ? patch.fontSize * z : prev.fontSize,
           fontWeight: fw,
-          color: patch.color ? resolveAdaptiveCanvasColor(patch.color, isDark) : prev.color,
+          color: patch.color ? resolveAdaptiveBoardColor(patch.color, isDark) : prev.color,
           align: patch.align ?? prev.align,
           italic: 'italic' in patch ? Boolean(patch.italic) : prev.italic,
           underline: 'underline' in patch ? Boolean(patch.underline) : prev.underline,
@@ -5953,8 +5953,8 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
         const cur = prev.elements[mmId];
         if (!cur || cur.type !== 'mindmap' || cur.locked) return prev;
         const nextRoot = updateMindmapNodeProps(cur.root, nodeId, patch);
-        const oldComputed = computeMindmapLayout(cur.root, cur.layout, canvasFontFamily, isDark);
-        const newComputed = computeMindmapLayout(nextRoot, cur.layout, canvasFontFamily, isDark);
+        const oldComputed = computeMindmapLayout(cur.root, cur.layout, boardFontFamily, isDark);
+        const newComputed = computeMindmapLayout(nextRoot, cur.layout, boardFontFamily, isDark);
         const oldRootPos = oldComputed.nodes.find((n) => n.id === cur.root.id);
         const newRootPos = newComputed.nodes.find((n) => n.id === nextRoot.id);
         return {
@@ -6046,7 +6046,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
       '对齐元素',
       (prev) => ({
         ...prev,
-        elements: alignCanvasElements(prev.elements, selectedIds, direction),
+        elements: alignBoardElements(prev.elements, selectedIds, direction),
       }),
       selectedIds
     );
@@ -6058,7 +6058,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
       '等距分布',
       (prev) => ({
         ...prev,
-        elements: distributeCanvasElements(prev.elements, selectedIds, axis),
+        elements: distributeBoardElements(prev.elements, selectedIds, axis),
       }),
       selectedIds
     );
@@ -6094,10 +6094,10 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
 
   const handleCycleGrid = () => {
     if (readOnlyReason) return;
-    const order: CanvasGridMode[] = ['dots', 'lines', 'none'];
+    const order: BoardGridMode[] = ['dots', 'lines', 'none'];
     const current = docRef.current;
     const next = order[(order.indexOf(current.viewport.gridMode) + 1) % order.length]!;
-    const updated: CanvasDocumentV1 = {
+    const updated: BoardDocumentV1 = {
       ...current,
       viewport: { ...current.viewport, gridMode: next },
     };
@@ -6107,7 +6107,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
   };
 
   // 渲染单个图元
-  const openElementContextMenu = (el: CanvasElement, e: Konva.KonvaEventObject<PointerEvent>) => {
+  const openElementContextMenu = (el: BoardElement, e: Konva.KonvaEventObject<PointerEvent>) => {
     e.evt.preventDefault();
     e.cancelBubble = true;
     if (suppressNextContextMenuRef.current) {
@@ -6127,7 +6127,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     });
   };
 
-  const renderElementNode = (el: CanvasElement) => {
+  const renderElementNode = (el: BoardElement) => {
     const isSelected = selectedIds.includes(el.id);
 
     if (el.type === 'connector') {
@@ -6170,7 +6170,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
         isEditingConnector || el.label
           ? Math.max(
               isEditingConnector ? 64 : 0,
-              estimateCanvasLabelWidth(activeConnectorLabel || '标签', 12) +
+              estimateBoardLabelWidth(activeConnectorLabel || '标签', 12) +
                 (isEditingConnector ? 16 : 0)
             )
           : 0;
@@ -6188,7 +6188,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
         isEditingConnector || el.label
           ? Math.max(
               isEditingConnector ? 64 : 0,
-              estimateCanvasLabelWidth(activeConnectorLabel || '标签', labelFontSize) +
+              estimateBoardLabelWidth(activeConnectorLabel || '标签', labelFontSize) +
                 (isEditingConnector ? 16 : 0)
             )
           : 0;
@@ -6394,7 +6394,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
               el.labelBackgroundColor && el.labelBackgroundColor !== 'transparent'
             );
             const labelFill = el.labelColor
-              ? resolveAdaptiveCanvasColor(el.labelColor, isDark)
+              ? resolveAdaptiveBoardColor(el.labelColor, isDark)
               : isDark
                 ? '#E2E8F0'
                 : '#334155';
@@ -6433,7 +6433,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
                     fontSize={labelFontSize}
                     fontStyle={labelFontStyle}
                     textDecoration={labelDecoration}
-                    fontFamily={canvasFontFamily}
+                    fontFamily={boardFontFamily}
                     fill={labelFill}
                   />
                 )}
@@ -6510,7 +6510,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
           (e.evt.ctrlKey || e.evt.metaKey) &&
           draggingIds.size === 0
         ) {
-          openCanvasLinkUrl(linkUrlOfEl);
+          openBoardLinkUrl(linkUrlOfEl);
           return;
         }
         handleSelectElement(el, e.evt.shiftKey);
@@ -6529,7 +6529,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     if (el.type === 'section') {
       const isEditingTitle = textEdit?.elementId === el.id;
       const labelText = isEditingTitle ? textEdit.value : (el.title || '分区');
-      const labelW = Math.max(54, estimateCanvasLabelWidth(labelText || '分区', 13) + 14);
+      const labelW = Math.max(54, estimateBoardLabelWidth(labelText || '分区', 13) + 14);
       const baseStrokeWidth = el.strokeWidth ?? 1.25;
       const hasBorder = baseStrokeWidth > 0;
       return (
@@ -6592,7 +6592,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
                 height={28}
                 text={labelText}
                 fontSize={13}
-                fontFamily={canvasFontFamily}
+                fontFamily={boardFontFamily}
                 fontStyle="500"
                 fill={isDark ? '#E2E8F0' : '#475569'}
                 verticalAlign="middle"
@@ -6652,7 +6652,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
                   height: Math.max(12, displayHeight - 28),
                   fontSize: el.fontSize,
                   lineHeight: el.fontSize * 1.45,
-                  fontFamily: canvasFontFamily,
+                  fontFamily: boardFontFamily,
                   color: stickyFillColor,
                   align: el.align ?? 'left',
                   verticalAlign: 'top',
@@ -6695,7 +6695,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
       if (el.strikethrough) decos.push('line-through');
       const textDecoration = decos.join(' ');
       const lineH = el.fontSize * 1.4;
-      const resolvedFill = resolveAdaptiveCanvasColor(el.color, isDark);
+      const resolvedFill = resolveAdaptiveBoardColor(el.color, isDark);
       const textFill =
         el.linkUrl && isAdaptiveDefaultColor(el.color)
           ? isDark
@@ -6741,7 +6741,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
                   height: Math.max(12, displayHeight - 6),
                   fontSize: el.fontSize,
                   lineHeight: lineH,
-                  fontFamily: canvasFontFamily,
+                  fontFamily: boardFontFamily,
                   color: textFill,
                   align: el.align,
                   verticalAlign: 'middle',
@@ -6764,7 +6764,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
                   sceneFunc={(ctx, shapeNode) => {
                     const nativeCtx = ctx._context;
                     nativeCtx.save();
-                    nativeCtx.font = `${isBold ? 'bold ' : ''}${el.italic ? 'italic ' : ''}${el.fontSize}px ${canvasFontFamily}`;
+                    nativeCtx.font = `${isBold ? 'bold ' : ''}${el.italic ? 'italic ' : ''}${el.fontSize}px ${boardFontFamily}`;
                     nativeCtx.fillStyle = el.backgroundColor!;
                     const siblingText = shapeNode.getParent()?.findOne('Text') as
                       | (Konva.Text & { textArr?: Array<{ text: string; width: number }> })
@@ -6823,7 +6823,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
                   height={Math.max(12, displayHeight - 6)}
                   text={el.text}
                   fontSize={el.fontSize}
-                  fontFamily={canvasFontFamily}
+                  fontFamily={boardFontFamily}
                   fontStyle={fontStyleStr}
                   textDecoration={textDecoration}
                   fill={textFill}
@@ -6842,7 +6842,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     if (el.type === 'image') {
       return (
         <Group key={el.id} {...commonGroupProps}>
-          <CanvasImageNode element={el} resolveAssetUrl={resolveAssetUrl} isDark={isDark} />
+          <BoardImageNode element={el} resolveAssetUrl={resolveAssetUrl} isDark={isDark} />
           {isSelected && (
             <Rect
               width={el.width}
@@ -6860,7 +6860,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     if (el.type === 'mermaid') {
       return (
         <Group key={el.id} {...commonGroupProps}>
-          <CanvasMermaidNode element={el} isDark={isDark} fontFamily={canvasFontFamily} />
+          <BoardMermaidNode element={el} isDark={isDark} fontFamily={boardFontFamily} />
           {isSelected && (
             <Rect
               width={el.width}
@@ -6881,14 +6881,14 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
         textEdit.elementId === el.id &&
         Boolean(textEdit.tableTitle);
       const tableTitleText = isEditingTableTitle ? textEdit!.value : (el.title || '表格');
-      const tableLabelW = Math.max(46, estimateCanvasLabelWidth(tableTitleText || '表格', 12) + 16);
+      const tableLabelW = Math.max(46, estimateBoardLabelWidth(tableTitleText || '表格', 12) + 16);
       return (
         <React.Fragment key={el.id}>
           <Group {...commonGroupProps}>
-            <CanvasTableNode
+            <BoardTableNode
               element={el}
               isDark={isDark}
-              fontFamily={canvasFontFamily}
+              fontFamily={boardFontFamily}
               selectionColor={selectionColor}
               isSelected={isSelected}
               selectedRange={
@@ -7016,7 +7016,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
                   height={24}
                   text={tableTitleText}
                   fontSize={12}
-                  fontFamily={canvasFontFamily}
+                  fontFamily={boardFontFamily}
                   fontStyle="500"
                   fill={isDark ? '#E2E8F0' : '#475569'}
                   verticalAlign="middle"
@@ -7031,10 +7031,10 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     if (el.type === 'mindmap') {
       return (
         <Group key={el.id} {...commonGroupProps}>
-          <CanvasMindmapNode
+          <BoardMindmapNode
             element={el}
             isDark={isDark}
-            fontFamily={canvasFontFamily}
+            fontFamily={boardFontFamily}
             selectionColor={selectionColor}
             isSelected={isSelected}
             selectedNodeId={
@@ -7081,14 +7081,14 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
             shadowOffsetY={2}
           />
           <Rect x={12} y={12} width={28} height={28} fill="#DBEAFE" cornerRadius={6} />
-          <KonvaText x={19} y={18} text="↗" fontSize={14} fontFamily={canvasFontFamily} fill={selectionColor} fontStyle="bold" />
+          <KonvaText x={19} y={18} text="↗" fontSize={14} fontFamily={boardFontFamily} fill={selectionColor} fontStyle="bold" />
           <KonvaText
             x={48}
             y={13}
             width={el.width - 60}
             text={el.title}
             fontSize={14}
-            fontFamily={canvasFontFamily}
+            fontFamily={boardFontFamily}
             fontStyle="600"
             fill={isDark ? '#F1F5F9' : '#0F172A'}
             ellipsis
@@ -7100,7 +7100,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
             width={el.width - 60}
             text={el.targetPath}
             fontSize={12}
-            fontFamily={canvasFontFamily}
+            fontFamily={boardFontFamily}
             fill={isDark ? '#94A3B8' : '#64748B'}
             ellipsis
             wrap="none"
@@ -7113,7 +7113,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
               height={Math.max(16, el.height - 74)}
               text={el.summary}
               fontSize={12}
-              fontFamily={canvasFontFamily}
+              fontFamily={boardFontFamily}
               lineHeight={1.35}
               fill={isDark ? '#CBD5E1' : '#475569'}
               ellipsis
@@ -7124,7 +7124,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
             y={el.height - 22}
             text="双击打开关联文档"
             fontSize={12}
-            fontFamily={canvasFontFamily}
+            fontFamily={boardFontFamily}
             fill="#3B82F6"
           />
         </Group>
@@ -7143,7 +7143,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
             points={el.points}
             stroke={
               el.mode === 'pen'
-                ? resolveAdaptiveCanvasColor(el.stroke, isDark)
+                ? resolveAdaptiveBoardColor(el.stroke, isDark)
                 : el.stroke
             }
             strokeWidth={el.strokeWidth}
@@ -7220,7 +7220,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
                     height: Math.max(20, el.fontSize * 1.6),
                     fontSize: el.fontSize,
                     lineHeight: el.fontSize * 1.35,
-                    fontFamily: canvasFontFamily,
+                    fontFamily: boardFontFamily,
                     color: shapeTextColor,
                     align: shapeAlign,
                     verticalAlign: 'top',
@@ -7261,7 +7261,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
                     height: Math.max(16, el.height - pad.top - pad.bottom),
                     fontSize: el.fontSize,
                     lineHeight: el.fontSize * 1.35,
-                    fontFamily: canvasFontFamily,
+                    fontFamily: boardFontFamily,
                     color: shapeTextColor,
                     align: shapeAlign,
                     verticalAlign: 'middle',
@@ -7285,14 +7285,14 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
 
   // 共享图形几何渲染：正式图元与拉框实时预览完全复用统一注册表，确保与 SVG 导出像素级一致
   function renderShapeGeometry(params: {
-    shape: CanvasShapeVariant;
+    shape: BoardShapeVariant;
     width: number;
     height: number;
     fill: string;
     stroke: string;
     strokeWidth: number;
     dash?: number[];
-    tailTip?: CanvasPoint;
+    tailTip?: BoardPoint;
     ringInnerRatio?: number;
   }) {
     const { shape, width, height, fill, stroke, strokeWidth, dash, tailTip, ringInnerRatio } = params;
@@ -7376,7 +7376,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
   return (
     <div
       ref={containerRef}
-      data-sedge-canvas-dropzone="true"
+      data-sedge-board-dropzone="true"
       onDragOver={(e) => e.preventDefault()}
       onDrop={(e) => void handleDropFile(e)}
       className="relative flex h-full w-full flex-1 overflow-hidden bg-[var(--bg-app)] select-none"
@@ -7399,7 +7399,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
         !rotateIndicator &&
         !marquee &&
         !draftCreate && (
-          <CanvasSelectionBar
+          <BoardSelectionBar
             selectedElements={
               textEdit &&
               selectedElements.length === 1 &&
@@ -7493,7 +7493,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
             onRotate90={handleRotateSelected90}
             onEditMermaid={
               selectedElements.length === 1 && selectedElements[0]?.type === 'mermaid'
-                ? () => openEditMermaidModal(selectedElements[0] as CanvasMermaidElement)
+                ? () => openEditMermaidModal(selectedElements[0] as BoardMermaidElement)
                 : undefined
             }
             selectedMindmapNodeId={
@@ -7506,7 +7506,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
             onUpdateMindmapNode={
               selectedElements.length === 1 && selectedElements[0]?.type === 'mindmap'
                 ? (patch) => {
-                    const mm = selectedElements[0] as CanvasMindmapElement;
+                    const mm = selectedElements[0] as BoardMindmapElement;
                     const nodeId =
                       selectedMindmapNode?.elementId === mm.id
                         ? selectedMindmapNode.nodeId
@@ -7523,7 +7523,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
             onAddMindmapChild={
               selectedElements.length === 1 && selectedElements[0]?.type === 'mindmap'
                 ? () => {
-                    const mm = selectedElements[0] as CanvasMindmapElement;
+                    const mm = selectedElements[0] as BoardMindmapElement;
                     const nodeId =
                       selectedMindmapNode?.elementId === mm.id
                         ? selectedMindmapNode.nodeId
@@ -7535,7 +7535,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
             onAddMindmapSibling={
               selectedElements.length === 1 && selectedElements[0]?.type === 'mindmap'
                 ? () => {
-                    const mm = selectedElements[0] as CanvasMindmapElement;
+                    const mm = selectedElements[0] as BoardMindmapElement;
                     const nodeId =
                       selectedMindmapNode?.elementId === mm.id
                         ? selectedMindmapNode.nodeId
@@ -7547,7 +7547,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
             onDeleteMindmapNode={
               selectedElements.length === 1 && selectedElements[0]?.type === 'mindmap'
                 ? () => {
-                    const mm = selectedElements[0] as CanvasMindmapElement;
+                    const mm = selectedElements[0] as BoardMindmapElement;
                     const nodeId =
                       selectedMindmapNode?.elementId === mm.id
                         ? selectedMindmapNode.nodeId
@@ -7583,7 +7583,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
             onToggleTableTitle={
               selectedElements.length === 1 && selectedElements[0]?.type === 'table'
                 ? () => {
-                    const tbl = selectedElements[0] as CanvasTableElement;
+                    const tbl = selectedElements[0] as BoardTableElement;
                     const nextShow = !tbl.showTitle;
                     mutateTable(tbl.id, nextShow ? '显示表格标题' : '隐藏表格标题', (cur) => ({
                       ...cur,
@@ -7598,7 +7598,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
               selectedElements[0]?.type === 'table' &&
               selectedTableCell?.elementId === selectedElements[0].id
                 ? () => {
-                    const tbl = selectedElements[0] as CanvasTableElement;
+                    const tbl = selectedElements[0] as BoardTableElement;
                     const res = mergeTableCells(tbl, selectedTableCell);
                     mutateTable(tbl.id, '合并单元格', () => res.table, res.mergedRange);
                   }
@@ -7609,7 +7609,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
               selectedElements[0]?.type === 'table' &&
               selectedTableCell?.elementId === selectedElements[0].id
                 ? () => {
-                    const tbl = selectedElements[0] as CanvasTableElement;
+                    const tbl = selectedElements[0] as BoardTableElement;
                     const res = splitTableCells(tbl, selectedTableCell);
                     mutateTable(tbl.id, '拆分单元格', () => res.table, res.splitRange);
                   }
@@ -7618,7 +7618,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
             onUpdateTableCell={
               selectedElements.length === 1 && selectedElements[0]?.type === 'table'
                 ? (patch) => {
-                    const tbl = selectedElements[0] as CanvasTableElement;
+                    const tbl = selectedElements[0] as BoardTableElement;
                     const isEditingThisCell =
                       textEdit?.elementType === 'table' && textEdit.elementId === tbl.id;
                     if (!isEditingThisCell && selectedTableCell?.elementId !== tbl.id) {
@@ -7658,7 +7658,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
             onInsertTableRow={
               selectedElements.length === 1 && selectedElements[0]?.type === 'table'
                 ? (position) => {
-                    const tbl = selectedElements[0] as CanvasTableElement;
+                    const tbl = selectedElements[0] as BoardTableElement;
                     const r =
                       selectedTableCell?.elementId === tbl.id ? selectedTableCell.startRow : 0;
                     const c =
@@ -7676,7 +7676,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
             onDeleteTableRow={
               selectedElements.length === 1 && selectedElements[0]?.type === 'table'
                 ? () => {
-                    const tbl = selectedElements[0] as CanvasTableElement;
+                    const tbl = selectedElements[0] as BoardTableElement;
                     const r =
                       selectedTableCell?.elementId === tbl.id ? selectedTableCell.startRow : 0;
                     const c =
@@ -7694,7 +7694,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
             onInsertTableCol={
               selectedElements.length === 1 && selectedElements[0]?.type === 'table'
                 ? (position) => {
-                    const tbl = selectedElements[0] as CanvasTableElement;
+                    const tbl = selectedElements[0] as BoardTableElement;
                     const r =
                       selectedTableCell?.elementId === tbl.id ? selectedTableCell.startRow : 0;
                     const c =
@@ -7712,7 +7712,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
             onDeleteTableCol={
               selectedElements.length === 1 && selectedElements[0]?.type === 'table'
                 ? () => {
-                    const tbl = selectedElements[0] as CanvasTableElement;
+                    const tbl = selectedElements[0] as BoardTableElement;
                     const r =
                       selectedTableCell?.elementId === tbl.id ? selectedTableCell.startRow : 0;
                     const c =
@@ -8041,7 +8041,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
             !selectedElements[0]!.locked &&
             isCalloutShape(selectedElements[0]!.shape) &&
             (() => {
-              const host = selectedElements[0] as Extract<CanvasElement, { type: 'shape' }>;
+              const host = selectedElements[0] as Extract<BoardElement, { type: 'shape' }>;
               const tip = getCalloutTailTip(host.shape, host.width, host.height, host.tailTip);
               const handleR = 5.5 / doc.viewport.zoom;
               const hitR = 14 / doc.viewport.zoom;
@@ -8106,8 +8106,8 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
                       calloutTailBeforeRef.current = null;
                       const cur = docRef.current.elements[host.id];
                       if (!cur || cur.type !== 'shape') return;
-                      const afterEl: Extract<CanvasElement, { type: 'shape' }> = { ...cur, tailTip: nextTip };
-                      const nextDoc: CanvasDocumentV1 = {
+                      const afterEl: Extract<BoardElement, { type: 'shape' }> = { ...cur, tailTip: nextTip };
+                      const nextDoc: BoardDocumentV1 = {
                         ...docRef.current,
                         elements: { ...docRef.current.elements, [host.id]: afterEl },
                         updatedAt: new Date().toISOString(),
@@ -8136,7 +8136,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
             !selectedElements[0]!.locked &&
             selectedElements[0]!.shape === 'moon' &&
             (() => {
-              const host = selectedElements[0] as Extract<CanvasElement, { type: 'shape' }>;
+              const host = selectedElements[0] as Extract<BoardElement, { type: 'shape' }>;
               const outerR = Math.max(2, Math.min(host.width, host.height) / 2);
               const cx = host.width / 2;
               const cy = host.height / 2;
@@ -8205,11 +8205,11 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
                       ringRatioBeforeRef.current = null;
                       const cur = docRef.current.elements[host.id];
                       if (!cur || cur.type !== 'shape') return;
-                      const afterEl: Extract<CanvasElement, { type: 'shape' }> = {
+                      const afterEl: Extract<BoardElement, { type: 'shape' }> = {
                         ...cur,
                         ringInnerRatio: nextRatio,
                       };
-                      const nextDoc: CanvasDocumentV1 = {
+                      const nextDoc: BoardDocumentV1 = {
                         ...docRef.current,
                         elements: { ...docRef.current.elements, [host.id]: afterEl },
                         updatedAt: new Date().toISOString(),
@@ -8238,7 +8238,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
             !selectedElements[0]!.locked &&
             isLifelineShape(selectedElements[0]!.shape) &&
             (() => {
-              const host = selectedElements[0] as Extract<CanvasElement, { type: 'shape' }>;
+              const host = selectedElements[0] as Extract<BoardElement, { type: 'shape' }>;
               const hx = host.width / 2;
               const hy = host.height;
               const minH = 92;
@@ -8299,11 +8299,11 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
                       lifelineBeforeRef.current = null;
                       const cur = docRef.current.elements[host.id];
                       if (!cur || cur.type !== 'shape') return;
-                      const afterEl: Extract<CanvasElement, { type: 'shape' }> = {
+                      const afterEl: Extract<BoardElement, { type: 'shape' }> = {
                         ...cur,
                         height: nextH,
                       };
-                      const nextDoc: CanvasDocumentV1 = {
+                      const nextDoc: BoardDocumentV1 = {
                         ...docRef.current,
                         elements: { ...docRef.current.elements, [host.id]: afterEl },
                         updatedAt: new Date().toISOString(),
@@ -8331,8 +8331,8 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
             selectedElements[0]?.type === 'connector' &&
             !selectedElements[0].locked &&
             (() => {
-              const conn = selectedElements[0] as CanvasConnectorElement;
-              const effectiveConn: CanvasConnectorElement =
+              const conn = selectedElements[0] as BoardConnectorElement;
+              const effectiveConn: BoardConnectorElement =
                 rebindConnector && rebindConnector.connectorId === conn.id
                   ? rebindConnector.end === 'start'
                     ? {
@@ -8356,7 +8356,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
                           : undefined,
                       }
                   : conn;
-              const effectiveConnWithCtrl: CanvasConnectorElement =
+              const effectiveConnWithCtrl: BoardConnectorElement =
                 dragConnectorControl && dragConnectorControl.connectorId === conn.id
                   ? dragConnectorControl.kind === 'elbow'
                     ? { ...effectiveConn, elbowOffset: dragConnectorControl.currentOffset }
@@ -8373,7 +8373,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
               const hasLabel = Boolean(conn.label?.trim());
               const pillLong = 14 / doc.viewport.zoom;
               const pillShort = 5 / doc.viewport.zoom;
-              const elbowPillPositions: CanvasPoint[] = (() => {
+              const elbowPillPositions: BoardPoint[] = (() => {
                 if (!elbowHandle) return [];
                 const segLen = Math.hypot(
                   elbowHandle.segEnd.x - elbowHandle.segStart.x,
@@ -8649,7 +8649,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
               STICKY_PRESETS[Object.keys(doc.elements).length % STICKY_PRESETS.length]!;
             const shapePreset = SHAPE_PRESETS[0]!;
             const sectionPreset = SECTION_PRESETS[0]!;
-            const previewVariant: CanvasShapeVariant =
+            const previewVariant: BoardShapeVariant =
               draftCreate.tool === 'shape-ellipse'
                 ? 'ellipse'
                 : draftCreate.tool === 'shape-diamond'
@@ -8689,7 +8689,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
                           height={28}
                           text="新分区"
                           fontSize={13}
-                          fontFamily={canvasFontFamily}
+                          fontFamily={boardFontFamily}
                           fontStyle="500"
                           fill={isDark ? '#E2E8F0' : '#475569'}
                           verticalAlign="middle"
@@ -8723,7 +8723,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
                           height={Math.max(12, ph - 12)}
                           text="输入文本…"
                           fontSize={15}
-                          fontFamily={canvasFontFamily}
+                          fontFamily={boardFontFamily}
                           fill={isDark ? 'rgba(241, 245, 249, 0.45)' : 'rgba(30, 41, 59, 0.4)'}
                           lineHeight={1.45}
                         />
@@ -8800,7 +8800,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
               stroke={
                 draftStroke.mode === 'highlighter'
                   ? draftStroke.stroke
-                  : resolveAdaptiveCanvasColor(draftStroke.stroke, isDark)
+                  : resolveAdaptiveBoardColor(draftStroke.stroke, isDark)
               }
               strokeWidth={draftStroke.strokeWidth}
               opacity={draftStroke.opacity}
@@ -9013,7 +9013,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
                 const finalH = curMeasured.height;
                 node.width(finalW);
                 node.height(finalH);
-                const nextDoc: CanvasDocumentV1 = {
+                const nextDoc: BoardDocumentV1 = {
                   ...docRef.current,
                   elements: {
                     ...docRef.current.elements,
@@ -9041,7 +9041,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
                     : rawH;
                 node.width(nextW);
                 node.height(nextH);
-                const nextDoc: CanvasDocumentV1 = {
+                const nextDoc: BoardDocumentV1 = {
                   ...docRef.current,
                   elements: {
                     ...docRef.current.elements,
@@ -9179,7 +9179,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
         textEdit.elementType === 'table' ? (
         (() => {
           const richEditorNode = (
-            <CanvasRichTextEditor
+            <BoardRichTextEditor
               key={`${textEdit.elementId}:${textEdit.mindmapNodeId ?? ''}:${textEdit.tableCell ? `${textEdit.tableCell.row}_${textEdit.tableCell.col}` : ''}`}
               ref={richTextEditRef}
               value={textEdit.value}
@@ -9444,7 +9444,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
 
       {/* 右键上下文菜单 */}
       {!readOnlyReason && (
-        <CanvasContextMenu
+        <BoardContextMenu
           menu={contextMenu}
           containerWidth={stageSize.width}
           containerHeight={stageSize.height}
@@ -9469,7 +9469,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
 
       {/* 画笔 / 荧光笔 / 橡皮擦底部胶囊工具条 */}
       {!readOnlyReason && (tool === 'pen' || tool === 'highlighter' || tool === 'eraser') && (
-        <CanvasBrushDock
+        <BoardBrushDock
           activeTool={tool}
           penColor={penColor}
           highlighterColor={highlighterColor}
@@ -10293,7 +10293,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
 
       {/* 可折叠画布小地图 */}
       {minimapOpen && (
-        <CanvasMinimap
+        <BoardMinimap
           elements={doc.elements}
           viewport={doc.viewport}
           stageWidth={stageSize.width}
@@ -10516,13 +10516,13 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
         initialCode={mermaidModal?.initialCode}
         initialStyleMode={mermaidModal?.initialStyleMode ?? 'board'}
         isDark={isDark}
-        fontFamily={canvasFontFamily}
+        fontFamily={boardFontFamily}
         onClose={() => setMermaidModal(null)}
         onConfirm={handleConfirmMermaidModal}
       />
 
       {/* 导出图片 / PDF 设置弹窗（样式对标文档导出 Markdown 弹窗） */}
-      <CanvasExportDialog
+      <BoardExportDialog
         open={exportModalKind !== null}
         kind={exportModalKind ?? 'image'}
         hasSelection={selectedIds.length > 0}

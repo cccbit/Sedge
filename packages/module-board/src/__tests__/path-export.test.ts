@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { exportCanvasToSvg, resolveExportEffectiveIsDark } from '../export';
+import { exportBoardToSvg, resolveExportEffectiveIsDark } from '../export';
 import {
-  createCanvasId,
+  createBoardId,
   createConnectorElement,
-  createEmptyCanvasDocument,
+  createEmptyBoardDocument,
   createImageElement,
   createMindmapElement,
   createPathElement,
@@ -15,7 +15,7 @@ import {
   simplifyPolyline,
 } from '../path';
 
-describe('module-canvas path utilities', () => {
+describe('module-board path utilities', () => {
   it('simplifies collinear points while retaining sharp corners', () => {
     const pts = [
       { x: 0, y: 0 },
@@ -58,12 +58,12 @@ describe('module-canvas path utilities', () => {
       mode: 'pen',
     });
 
-    const far = eraseStrokeWithCircle(stroke, 100, 200, 12, createCanvasId);
+    const far = eraseStrokeWithCircle(stroke, 100, 200, 12, createBoardId);
     expect(far.changed).toBe(false);
     expect(far.replacements).toHaveLength(1);
     expect(far.replacements[0]!.id).toBe(stroke.id);
 
-    const locked = eraseStrokeWithCircle({ ...stroke, locked: true }, 100, 10, 20, createCanvasId);
+    const locked = eraseStrokeWithCircle({ ...stroke, locked: true }, 100, 10, 20, createBoardId);
     expect(locked.changed).toBe(false);
     expect(locked.replacements).toHaveLength(1);
   });
@@ -87,7 +87,7 @@ describe('module-canvas path utilities', () => {
     stroke.groupId = 'grp_demo';
 
     // Erase around world (110, 30) which is the middle of [10..210]
-    const res = eraseStrokeWithCircle(stroke, 110, 30, 18, createCanvasId);
+    const res = eraseStrokeWithCircle(stroke, 110, 30, 18, createBoardId);
     expect(res.changed).toBe(true);
     expect(res.replacements).toHaveLength(2);
     expect(res.replacements[0]!.id).toBe(stroke.id);
@@ -110,15 +110,15 @@ describe('module-canvas path utilities', () => {
       mode: 'pen',
     });
 
-    const res = eraseStrokeWithCircle(stroke, 56, 56, 30, createCanvasId);
+    const res = eraseStrokeWithCircle(stroke, 56, 56, 30, createBoardId);
     expect(res.changed).toBe(true);
     expect(res.replacements).toHaveLength(0);
   });
 });
 
-describe('module-canvas SVG export', () => {
+describe('module-board SVG export', () => {
   it('exports shapes, connectors, and paths with XML escaping', () => {
-    const doc = createEmptyCanvasDocument('Test Board');
+    const doc = createEmptyBoardDocument('Test Board');
     const s1 = createShapeElement(20, 20, 1, 'rounded-rect', 'A & B <1>');
     const s2 = createShapeElement(320, 20, 2, 'ellipse', 'End');
     const s3 = createShapeElement(20, 260, 5, 'triangle', 'Merge');
@@ -150,7 +150,7 @@ describe('module-canvas SVG export', () => {
     doc.elements[conn.id] = conn;
     doc.elements[path.id] = path;
 
-    const svg = exportCanvasToSvg(doc, undefined, false);
+    const svg = exportBoardToSvg(doc, undefined, false);
     expect(svg).toContain('<svg xmlns="http://www.w3.org/2000/svg"');
     expect(svg).toContain('A &amp; B &lt;1&gt;');
     expect(svg).toContain('flow &gt; 0');
@@ -165,19 +165,19 @@ describe('module-canvas SVG export', () => {
 
     // 直角折线（orthogonal-sharp）导出为 <polyline>
     doc.elements[conn.id] = { ...conn, routing: 'orthogonal-sharp' };
-    const sharpSvg = exportCanvasToSvg(doc, undefined, false);
+    const sharpSvg = exportBoardToSvg(doc, undefined, false);
     expect(sharpSvg).toContain('<polyline');
 
     // Selection-only export excludes unselected elements
-    const partialSvg = exportCanvasToSvg(doc, [s2.id], true);
+    const partialSvg = exportBoardToSvg(doc, [s2.id], true);
     expect(partialSvg).toContain('End');
     expect(partialSvg).not.toContain('A &amp; B');
     expect(partialSvg).toContain('#0F172A');
   });
 
   it('returns a valid empty SVG canvas when document has no elements', () => {
-    const doc = createEmptyCanvasDocument('Empty');
-    const svg = exportCanvasToSvg(doc);
+    const doc = createEmptyBoardDocument('Empty');
+    const svg = exportBoardToSvg(doc);
     expect(svg).toContain('<svg xmlns="http://www.w3.org/2000/svg"');
     expect(svg).toContain('viewBox="0 0 320 180"');
   });
@@ -187,7 +187,7 @@ describe('module-canvas SVG export', () => {
     expect(resolveExportEffectiveIsDark('white', true)).toBe(false);
     expect(resolveExportEffectiveIsDark('transparent', true)).toBe(true);
 
-    const doc = createEmptyCanvasDocument('Rich Export');
+    const doc = createEmptyBoardDocument('Rich Export');
     const imgWithUrl = createImageElement(20, 20, 1, 'assets/logo.png', 'logo.png');
     const imgFallback = createImageElement(340, 20, 2, 'assets/missing.png', 'missing.png');
     const curveConn = createConnectorElement({
@@ -204,7 +204,7 @@ describe('module-canvas SVG export', () => {
     doc.elements[curveConn.id] = curveConn;
     doc.elements[mm.id] = mm;
 
-    const svg = exportCanvasToSvg(doc, {
+    const svg = exportBoardToSvg(doc, {
       background: 'white',
       imageDataUrls: {
         'assets/logo.png': 'data:image/png;base64,AAAA',

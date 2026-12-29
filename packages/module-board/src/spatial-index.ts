@@ -1,6 +1,6 @@
 import RBush from 'rbush';
 import { resolveConnectorGeometry } from './connector';
-import type { CanvasElement } from './types';
+import type { BoardElement } from './types';
 
 export interface SpatialItem {
   minX: number;
@@ -18,8 +18,8 @@ export interface ViewportRect {
 }
 
 export function getElementBounds(
-  el: CanvasElement,
-  allElements: Record<string, CanvasElement>
+  el: BoardElement,
+  allElements: Record<string, BoardElement>
 ): SpatialItem {
   if (el.type === 'connector') {
     const geom = resolveConnectorGeometry(el, allElements);
@@ -101,10 +101,10 @@ export function getElementBounds(
  * 基于 rbush R-Tree 的画板空间索引与视口裁剪器。
  * 保障数千对象画板平移缩放时仅挂载屏幕视口范围内的可见图元。
  */
-export class CanvasSpatialIndex {
+export class BoardSpatialIndex {
   private readonly tree = new RBush<SpatialItem>();
 
-  rebuild(elements: Record<string, CanvasElement>): void {
+  rebuild(elements: Record<string, BoardElement>): void {
     this.tree.clear();
     const items: SpatialItem[] = [];
     for (const el of Object.values(elements)) {

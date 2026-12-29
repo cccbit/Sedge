@@ -1,12 +1,12 @@
-import type { CanvasImageExportPrefs, CanvasPdfExportPrefs } from './CanvasExportDialog';
+import type { BoardImageExportPrefs, BoardPdfExportPrefs } from './BoardExportDialog';
 import { HIGHLIGHTER_COLOR_PRESETS, PEN_COLOR_PRESETS } from './model';
 import { VALID_SHAPE_VARIANT_SET } from './shapes';
-import type { CanvasShapeVariant, ConnectorRouting } from './types';
+import type { BoardShapeVariant, ConnectorRouting } from './types';
 
 export type BrushToolId = 'pen' | 'highlighter' | 'eraser';
 
-export interface PersistedCanvasToolDefaults {
-  shapeVariant: CanvasShapeVariant;
+export interface PersistedBoardToolDefaults {
+  shapeVariant: BoardShapeVariant;
   connectorRouting: ConnectorRouting;
   connectorPlainLine?: boolean;
   brushTool: BrushToolId;
@@ -15,12 +15,12 @@ export interface PersistedCanvasToolDefaults {
   penWidth: number;
 }
 
-export const CANVAS_TOOL_DEFAULTS_STORAGE_KEY = 'sedge:canvas:tool-defaults:v1';
-export const CANVAS_IMAGE_EXPORT_PREFS_KEY = 'sedge:canvas:export-image-prefs:v1';
-export const CANVAS_PDF_EXPORT_PREFS_KEY = 'sedge:canvas:export-pdf-prefs:v1';
-export const CANVAS_QUICK_CREATE_STORAGE_KEY = 'sedge:canvas:quick-create-open:v1';
-export const CANVAS_CUSTOM_COLORS_STORAGE_KEY = 'sedge:canvas:custom-colors:v1';
-export const MAX_CANVAS_CUSTOM_COLORS = 14;
+export const BOARD_TOOL_DEFAULTS_STORAGE_KEY = 'sedge:board:tool-defaults:v1';
+export const BOARD_IMAGE_EXPORT_PREFS_KEY = 'sedge:board:export-image-prefs:v1';
+export const BOARD_PDF_EXPORT_PREFS_KEY = 'sedge:board:export-pdf-prefs:v1';
+export const BOARD_QUICK_CREATE_STORAGE_KEY = 'sedge:board:quick-create-open:v1';
+export const BOARD_CUSTOM_COLORS_STORAGE_KEY = 'sedge:board:custom-colors:v1';
+export const MAX_BOARD_CUSTOM_COLORS = 14;
 
 const VALID_CONNECTOR_ROUTINGS = new Set<ConnectorRouting>([
   'orthogonal',
@@ -30,8 +30,8 @@ const VALID_CONNECTOR_ROUTINGS = new Set<ConnectorRouting>([
 ]);
 const VALID_BRUSH_TOOLS = new Set<BrushToolId>(['pen', 'highlighter', 'eraser']);
 
-export function loadCanvasToolDefaults(): PersistedCanvasToolDefaults {
-  const fallback: PersistedCanvasToolDefaults = {
+export function loadBoardToolDefaults(): PersistedBoardToolDefaults {
+  const fallback: PersistedBoardToolDefaults = {
     shapeVariant: 'rounded-rect',
     connectorRouting: 'orthogonal',
     brushTool: 'pen',
@@ -41,9 +41,9 @@ export function loadCanvasToolDefaults(): PersistedCanvasToolDefaults {
   };
   if (typeof window === 'undefined') return fallback;
   try {
-    const raw = window.localStorage.getItem(CANVAS_TOOL_DEFAULTS_STORAGE_KEY);
+    const raw = window.localStorage.getItem(BOARD_TOOL_DEFAULTS_STORAGE_KEY);
     if (!raw) return fallback;
-    const parsed = JSON.parse(raw) as Partial<PersistedCanvasToolDefaults>;
+    const parsed = JSON.parse(raw) as Partial<PersistedBoardToolDefaults>;
     return {
       shapeVariant:
         parsed.shapeVariant && VALID_SHAPE_VARIANT_SET.has(parsed.shapeVariant)
@@ -74,9 +74,9 @@ export function loadCanvasToolDefaults(): PersistedCanvasToolDefaults {
   }
 }
 
-export function loadCanvasQuickCreateOpen(): boolean {
+export function loadBoardQuickCreateOpen(): boolean {
   try {
-    const raw = localStorage.getItem(CANVAS_QUICK_CREATE_STORAGE_KEY);
+    const raw = localStorage.getItem(BOARD_QUICK_CREATE_STORAGE_KEY);
     if (raw === '0' || raw === 'false') return false;
     return true;
   } catch {
@@ -84,8 +84,8 @@ export function loadCanvasQuickCreateOpen(): boolean {
   }
 }
 
-export function loadCanvasImageExportPrefs(): CanvasImageExportPrefs {
-  const fallback: CanvasImageExportPrefs = {
+export function loadBoardImageExportPrefs(): BoardImageExportPrefs {
+  const fallback: BoardImageExportPrefs = {
     format: 'png',
     scope: 'all',
     background: 'white',
@@ -95,9 +95,9 @@ export function loadCanvasImageExportPrefs(): CanvasImageExportPrefs {
     padding: 32,
   };
   try {
-    const raw = localStorage.getItem(CANVAS_IMAGE_EXPORT_PREFS_KEY);
+    const raw = localStorage.getItem(BOARD_IMAGE_EXPORT_PREFS_KEY);
     if (!raw) return fallback;
-    const p = JSON.parse(raw) as Partial<CanvasImageExportPrefs>;
+    const p = JSON.parse(raw) as Partial<BoardImageExportPrefs>;
     const rawBg = p.background as string | undefined;
     return {
       format: p.format === 'svg' ? 'svg' : 'png',
@@ -118,8 +118,8 @@ export function loadCanvasImageExportPrefs(): CanvasImageExportPrefs {
   }
 }
 
-export function loadCanvasPdfExportPrefs(): CanvasPdfExportPrefs {
-  const fallback: CanvasPdfExportPrefs = {
+export function loadBoardPdfExportPrefs(): BoardPdfExportPrefs {
+  const fallback: BoardPdfExportPrefs = {
     scope: 'all',
     pageSize: 'fit',
     background: 'white',
@@ -128,9 +128,9 @@ export function loadCanvasPdfExportPrefs(): CanvasPdfExportPrefs {
     padding: 32,
   };
   try {
-    const raw = localStorage.getItem(CANVAS_PDF_EXPORT_PREFS_KEY);
+    const raw = localStorage.getItem(BOARD_PDF_EXPORT_PREFS_KEY);
     if (!raw) return fallback;
-    const p = JSON.parse(raw) as Partial<CanvasPdfExportPrefs>;
+    const p = JSON.parse(raw) as Partial<BoardPdfExportPrefs>;
     const rawBg = p.background as string | undefined;
     return {
       scope: p.scope === 'selection' || p.scope === 'viewport' ? p.scope : 'all',
@@ -212,7 +212,7 @@ export function getRotateCursorCss(angleDeg: number): string {
   return `url("data:image/svg+xml,${encodeURIComponent(svg)}") 12 12, grab`;
 }
 
-export interface CanvasLinkValidationResult {
+export interface BoardLinkValidationResult {
   readonly valid: boolean;
   readonly normalizedUrl?: string;
   readonly error?: string;
@@ -245,7 +245,7 @@ function isValidHostname(hostname: string): boolean {
 }
 
 /** 校验白板文本超链接规则（支持 http/https/mailto/tel 与省略协议的合法域名，拒绝危险协议与非法格式） */
-export function validateCanvasLinkUrl(raw: string): CanvasLinkValidationResult {
+export function validateBoardLinkUrl(raw: string): BoardLinkValidationResult {
   const trimmed = raw.trim();
   if (!trimmed) {
     return { valid: false, error: '请输入链接地址' };
@@ -304,8 +304,8 @@ export function validateCanvasLinkUrl(raw: string): CanvasLinkValidationResult {
 }
 
 /** 规范化并打开白板超链接（桌面端通过 Tauri open_external_url 调起系统浏览器，Web 端回退 window.open） */
-export function openCanvasLinkUrl(raw: string): boolean {
-  const checked = validateCanvasLinkUrl(raw);
+export function openBoardLinkUrl(raw: string): boolean {
+  const checked = validateBoardLinkUrl(raw);
   if (!checked.valid || !checked.normalizedUrl) return false;
   const url = /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(checked.normalizedUrl)
     ? checked.normalizedUrl
@@ -351,10 +351,10 @@ export function normalizeCustomHexColor(input: string): string | null {
 }
 
 /** 读取本地持久化的白板自定义颜色列表 */
-export function loadCanvasCustomColors(): string[] {
+export function loadBoardCustomColors(): string[] {
   if (typeof window === 'undefined') return [];
   try {
-    const raw = window.localStorage.getItem(CANVAS_CUSTOM_COLORS_STORAGE_KEY);
+    const raw = window.localStorage.getItem(BOARD_CUSTOM_COLORS_STORAGE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
@@ -366,7 +366,7 @@ export function loadCanvasCustomColors(): string[] {
       if (normalized && !seen.has(normalized)) {
         seen.add(normalized);
         result.push(normalized);
-        if (result.length >= MAX_CANVAS_CUSTOM_COLORS) break;
+        if (result.length >= MAX_BOARD_CUSTOM_COLORS) break;
       }
     }
     return result;
@@ -376,34 +376,34 @@ export function loadCanvasCustomColors(): string[] {
 }
 
 /** 持久化白板自定义颜色列表 */
-export function saveCanvasCustomColors(colors: readonly string[]): void {
+export function saveBoardCustomColors(colors: readonly string[]): void {
   if (typeof window === 'undefined') return;
   try {
-    window.localStorage.setItem(CANVAS_CUSTOM_COLORS_STORAGE_KEY, JSON.stringify(colors));
+    window.localStorage.setItem(BOARD_CUSTOM_COLORS_STORAGE_KEY, JSON.stringify(colors));
   } catch {
     // 忽略 localStorage 不可用或配额异常
   }
 }
 
 /** 向自定义颜色列表追加一个颜色（自动去重并限制上限） */
-export function addCanvasCustomColor(colors: readonly string[], rawColor: string): string[] {
+export function addBoardCustomColor(colors: readonly string[], rawColor: string): string[] {
   const normalized = normalizeCustomHexColor(rawColor);
   if (!normalized) return [...colors];
   const filtered = colors.filter((c) => c.toUpperCase() !== normalized);
   const next = [...filtered, normalized];
-  if (next.length > MAX_CANVAS_CUSTOM_COLORS) {
-    return next.slice(next.length - MAX_CANVAS_CUSTOM_COLORS);
+  if (next.length > MAX_BOARD_CUSTOM_COLORS) {
+    return next.slice(next.length - MAX_BOARD_CUSTOM_COLORS);
   }
   return next;
 }
 
 /** 从自定义颜色列表中删除指定颜色 */
-export function removeCanvasCustomColor(colors: readonly string[], targetColor: string): string[] {
+export function removeBoardCustomColor(colors: readonly string[], targetColor: string): string[] {
   const target = targetColor.trim().toUpperCase();
   return colors.filter((c) => c.toUpperCase() !== target);
 }
 
-export interface ParsedCanvasRgba {
+export interface ParsedBoardRgba {
   readonly r: number;
   readonly g: number;
   readonly b: number;
@@ -411,7 +411,7 @@ export interface ParsedCanvasRgba {
 }
 
 /** 解析 #RGB / #RRGGBB / #RRGGBBAA / rgb() / rgba() 颜色为 RGBA；transparent 或非法返回 null */
-export function parseCanvasColor(color?: string | null): ParsedCanvasRgba | null {
+export function parseBoardColor(color?: string | null): ParsedBoardRgba | null {
   if (!color) return null;
   const trimmed = color.trim();
   if (!trimmed || trimmed.toLowerCase() === 'transparent') return null;
@@ -468,7 +468,7 @@ export function rgbToHex(r: number, g: number, b: number): string {
 }
 
 /** 将 RGBA 格式化为颜色字符串：不透明度为 1 时输出 #RRGGBB，否则输出 rgba(r, g, b, a) */
-export function formatCanvasColor(r: number, g: number, b: number, a = 1): string {
+export function formatBoardColor(r: number, g: number, b: number, a = 1): string {
   const cr = Math.min(255, Math.max(0, Math.round(r)));
   const cg = Math.min(255, Math.max(0, Math.round(g)));
   const cb = Math.min(255, Math.max(0, Math.round(b)));
@@ -478,10 +478,10 @@ export function formatCanvasColor(r: number, g: number, b: number, a = 1): strin
 }
 
 /** 为已有颜色应用不透明度（0..1）；若原色为 transparent 则保持 transparent */
-export function applyAlphaToCanvasColor(color: string, alpha: number): string {
-  const parsed = parseCanvasColor(color);
+export function applyAlphaToBoardColor(color: string, alpha: number): string {
+  const parsed = parseBoardColor(color);
   if (!parsed) return 'transparent';
-  return formatCanvasColor(parsed.r, parsed.g, parsed.b, alpha);
+  return formatBoardColor(parsed.r, parsed.g, parsed.b, alpha);
 }
 
 /** RGB (0-255) 转 HSV (h: 0-360, s: 0-100, v: 0-100) */

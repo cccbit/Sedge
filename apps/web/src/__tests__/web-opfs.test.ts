@@ -14,7 +14,7 @@ describe('Web OPFS PlatformAdapter, hybrid Chinese search & ZIP roundtrip', () =
       initialContent: '# 架构\n本地优先知识库与画板协作',
     });
     await webA.createDocument(rootA, { parentFolderPath: '', name: '会议纪要', contentKind: 'document' });
-    await webA.createDocument(rootA, { parentFolderPath: '', name: '系统拓扑', contentKind: 'canvas' });
+    await webA.createDocument(rootA, { parentFolderPath: '', name: '系统拓扑', contentKind: 'board' });
     await webA.createDocument(rootA, { parentFolderPath: '', name: '知识树', contentKind: 'mindmap' });
     await webA.createDocument(rootA, { parentFolderPath: '', name: '任务库', contentKind: 'database' });
 

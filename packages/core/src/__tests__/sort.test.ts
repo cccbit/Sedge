@@ -29,7 +29,7 @@ function makeFolder(name: string, parent = '', updatedAtMs = 1000, createdAtMs =
 
 function makeDoc(
   name: string,
-  kind: 'document' | 'markdown' | 'database' | 'canvas' | 'mindmap' = 'document',
+  kind: 'document' | 'markdown' | 'database' | 'board' | 'mindmap' = 'document',
   parent = '',
   updatedAtMs = 1000,
   createdAtMs = 1000
@@ -38,7 +38,7 @@ function makeDoc(
     document: '.doc.json',
     markdown: '.md',
     database: '.table',
-    canvas: '.board.json',
+    board: '.board.json',
     mindmap: '.mindmap.json',
   };
   const fileName = `${name}${extMap[kind]}`;

@@ -1,4 +1,4 @@
-import type { CanvasElement } from './types';
+import type { BoardElement } from './types';
 
 export interface AlignmentGuideLine {
   orientation: 'vertical' | 'horizontal';
@@ -15,7 +15,7 @@ export interface SnapResult {
 
 const SNAP_THRESHOLD = 6;
 
-function getRotatedRectBounds(el: CanvasElement): {
+function getRotatedRectBounds(el: BoardElement): {
   minX: number;
   minY: number;
   maxX: number;
@@ -55,7 +55,7 @@ function getRotatedRectBounds(el: CanvasElement): {
 export function computeSmartGuides(
   movingRect: { x: number; y: number; width: number; height: number },
   excludeIds: ReadonlySet<string>,
-  candidates: readonly CanvasElement[],
+  candidates: readonly BoardElement[],
   threshold = SNAP_THRESHOLD
 ): SnapResult {
   const guides: AlignmentGuideLine[] = [];

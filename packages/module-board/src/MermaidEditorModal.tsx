@@ -11,7 +11,7 @@ import {
   Plus,
   Workflow,
 } from 'lucide-react';
-import type { CanvasMermaidStyleMode } from './types';
+import type { BoardMermaidStyleMode } from './types';
 import {
   MERMAID_TEMPLATES,
   renderMermaidDiagram,
@@ -23,13 +23,13 @@ export interface MermaidEditorModalProps {
   readonly open: boolean;
   readonly mode: 'create' | 'edit';
   readonly initialCode?: string;
-  readonly initialStyleMode?: CanvasMermaidStyleMode;
+  readonly initialStyleMode?: BoardMermaidStyleMode;
   readonly isDark: boolean;
   readonly fontFamily: string;
   readonly onClose: () => void;
   readonly onConfirm: (payload: {
     code: string;
-    styleMode: CanvasMermaidStyleMode;
+    styleMode: BoardMermaidStyleMode;
     naturalWidth: number;
     naturalHeight: number;
   }) => void;
@@ -172,7 +172,7 @@ export const MermaidEditorModal: React.FC<MermaidEditorModalProps> = ({
 }) => {
   const defaultCode = initialCode && initialCode.trim() ? initialCode : MERMAID_TEMPLATES[0]!.code;
   const [code, setCode] = useState<string>(defaultCode);
-  const [styleMode, setStyleMode] = useState<CanvasMermaidStyleMode>(initialStyleMode);
+  const [styleMode, setStyleMode] = useState<BoardMermaidStyleMode>(initialStyleMode);
   const [templateMenuOpen, setTemplateMenuOpen] = useState(false);
   const [pendingTemplate, setPendingTemplate] = useState<MermaidTemplateItem | null>(null);
   const [helpOpen, setHelpOpen] = useState(false);

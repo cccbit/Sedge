@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { exportCanvasToSvg } from '../export';
-import { parseDrawioToCanvasElements } from '../import-drawio';
-import { createEmptyCanvasDocument, createShapeElement, parseCanvasDocument, serializeCanvasDocument } from '../model';
+import { exportBoardToSvg } from '../export';
+import { parseDrawioToBoardElements } from '../import-drawio';
+import { createEmptyBoardDocument, createShapeElement, parseBoardDocument, serializeBoardDocument } from '../model';
 import { SHAPE_DEFINITIONS, getShapeDefinition, isValidShapeVariant } from '../shapes';
-import type { CanvasShapeElement } from '../types';
+import type { BoardShapeElement } from '../types';
 
 describe('shape registry', () => {
   it('defines all unique shapes across 10 categories with valid SVG paths and non-NaN geometry', () => {
@@ -38,7 +38,7 @@ describe('shape registry', () => {
   });
 
   it('round-trips all 74 shape variants through serialization and SVG export', () => {
-    const doc = createEmptyCanvasDocument('全部图形');
+    const doc = createEmptyBoardDocument('全部图形');
     SHAPE_DEFINITIONS.forEach((def, idx) => {
       const col = idx % 8;
       const row = Math.floor(idx / 8);
@@ -46,11 +46,11 @@ describe('shape registry', () => {
       doc.elements[el.id] = el;
     });
 
-    const parsed = parseCanvasDocument(serializeCanvasDocument(doc));
+    const parsed = parseBoardDocument(serializeBoardDocument(doc));
     expect(parsed.readOnly).toBe(false);
     expect(Object.keys(parsed.document.elements)).toHaveLength(74);
 
-    const svg = exportCanvasToSvg(parsed.document);
+    const svg = exportBoardToSvg(parsed.document);
     expect(svg).toContain('<svg');
     expect(svg).toContain('</svg>');
     expect(svg).not.toContain('NaN');
@@ -74,11 +74,11 @@ describe('shape registry', () => {
       <mxCell id="s10" value="双向" style="shape=doubleArrow;" vertex="1" parent="1"><mxGeometry x="1200" y="0" width="120" height="60" as="geometry"/></mxCell>
     </root></mxGraphModel>`;
 
-    const result = await parseDrawioToCanvasElements(xml);
+    const result = await parseDrawioToBoardElements(xml);
     const byText = (t: string) =>
       (Object.values(result.elements).find(
         (e) => e.type === 'shape' && e.text === t
-      ) as CanvasShapeElement).shape;
+      ) as BoardShapeElement).shape;
 
     expect(byText('AWS')).toBe('cloud');
     expect(byText('报告')).toBe('document');

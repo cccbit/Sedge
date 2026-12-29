@@ -1,17 +1,17 @@
 import React, { useMemo, useState } from 'react';
 import { Circle, Group, Path, Rect, Shape as KonvaShape, Text as KonvaText } from 'react-konva';
-import { openCanvasLinkUrl } from './editor-utils';
+import { openBoardLinkUrl } from './editor-utils';
 import {
   computeMindmapLayout,
   getMindmapPalette,
   type MindmapPositionedNode,
 } from './mindmap';
-import { isAdaptiveDefaultColor, resolveAdaptiveCanvasColor } from './model';
+import { isAdaptiveDefaultColor, resolveAdaptiveBoardColor } from './model';
 import { drawRichTextOnCanvas } from './rich-text';
-import type { CanvasMindmapElement, MindmapLayoutType } from './types';
+import type { BoardMindmapElement, MindmapLayoutType } from './types';
 
-export interface CanvasMindmapNodeProps {
-  readonly element: CanvasMindmapElement;
+export interface BoardMindmapNodeProps {
+  readonly element: BoardMindmapElement;
   readonly isDark: boolean;
   readonly fontFamily: string;
   readonly selectionColor: string;
@@ -44,7 +44,7 @@ function getActionDirection(
   return 'right';
 }
 
-export const CanvasMindmapNode: React.FC<CanvasMindmapNodeProps> = React.memo(({
+export const BoardMindmapNode: React.FC<BoardMindmapNodeProps> = React.memo(({
   element,
   isDark,
   fontFamily,
@@ -175,7 +175,7 @@ export const CanvasMindmapNode: React.FC<CanvasMindmapNodeProps> = React.memo(({
             onClick={(e) => {
               e.cancelBubble = true;
               if (node.linkUrl && (e.evt.ctrlKey || e.evt.metaKey)) {
-                openCanvasLinkUrl(node.linkUrl);
+                openBoardLinkUrl(node.linkUrl);
                 return;
               }
               onSelectNode(node.id, e.evt.shiftKey);
@@ -216,7 +216,7 @@ export const CanvasMindmapNode: React.FC<CanvasMindmapNodeProps> = React.memo(({
             {/* 节点文本（支持局部粗体/斜体/下划线/删除线、背景高亮、对齐与自定义配色） */}
             {!isEditingThis && (() => {
               const resolvedFill = node.color
-                ? resolveAdaptiveCanvasColor(node.color, isDark)
+                ? resolveAdaptiveBoardColor(node.color, isDark)
                 : node.linkUrl
                   ? isDark
                     ? '#60A5FA'
@@ -281,7 +281,7 @@ export const CanvasMindmapNode: React.FC<CanvasMindmapNodeProps> = React.memo(({
                   fontFamily={fontFamily}
                   fill={
                     node.color && isAdaptiveDefaultColor(node.color)
-                      ? resolveAdaptiveCanvasColor(node.color, isDark)
+                      ? resolveAdaptiveBoardColor(node.color, isDark)
                       : resolvedFill
                   }
                   align={node.align}
@@ -370,4 +370,4 @@ export const CanvasMindmapNode: React.FC<CanvasMindmapNodeProps> = React.memo(({
     </Group>
   );
 });
-CanvasMindmapNode.displayName = 'CanvasMindmapNode';
+BoardMindmapNode.displayName = 'BoardMindmapNode';

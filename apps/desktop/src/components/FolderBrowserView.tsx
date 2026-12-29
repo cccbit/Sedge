@@ -65,7 +65,7 @@ const FOLDER_SORT_PRESETS: ReadonlyArray<{
 
 const VIEW_MODE_STORAGE_KEY = 'sedge_folder_view_mode_v1';
 const SHOW_CONTENT_STORAGE_KEY = 'sedge_folder_show_content_v1';
-const ALL_KINDS: ContentKind[] = ['document', 'markdown', 'database', 'canvas', 'mindmap'];
+const ALL_KINDS: ContentKind[] = ['document', 'markdown', 'database', 'board', 'mindmap'];
 const CARD_MIN_WIDTH = 196;
 const CARD_GAP = 20;
 const MASONRY_HEIGHTS = [196, 308, 240, 340, 212, 280] as const;
@@ -78,7 +78,7 @@ type DocumentPreviewData =
   | { readonly kind: 'text'; readonly text: string }
   | { readonly kind: 'table'; readonly columns: string[]; readonly rows: string[][] }
   | { readonly kind: 'mindmap'; readonly lines: Array<{ depth: number; text: string }> }
-  | { readonly kind: 'canvas'; readonly texts: string[] };
+  | { readonly kind: 'board'; readonly texts: string[] };
 
 const previewCache = new Map<string, DocumentPreviewData>();
 
@@ -304,7 +304,7 @@ function extractDocumentPreview(
     }
   }
 
-  if (kind === 'canvas') {
+  if (kind === 'board') {
     try {
       const parsed = JSON.parse(raw) as {
         elements?:
@@ -331,7 +331,7 @@ function extractDocumentPreview(
         }
         if (texts.length >= 12) break;
       }
-      return { kind: 'canvas', texts };
+      return { kind: 'board', texts };
     } catch {
       return { kind: 'text', text: '' };
     }
@@ -727,7 +727,7 @@ export const FolderBrowserView: React.FC<FolderBrowserViewProps> = ({
         </div>
       );
     }
-    if (preview.kind === 'canvas') {
+    if (preview.kind === 'board') {
       if (preview.texts.length === 0) {
         return <p className="text-[11.5px] text-[var(--fg-muted)]/70">暂无画板文本…</p>;
       }

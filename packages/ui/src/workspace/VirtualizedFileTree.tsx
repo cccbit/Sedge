@@ -171,7 +171,7 @@ export interface VirtualizedFileTreeProps {
   }) => React.ReactNode;
 }
 
-const ALL_KINDS: ContentKind[] = ['document', 'markdown', 'database', 'canvas', 'mindmap'];
+const ALL_KINDS: ContentKind[] = ['document', 'markdown', 'database', 'board', 'mindmap'];
 const LONG_PRESS_MS = 180;
 const DRAG_MOVE_THRESHOLD_PX = 6;
 
@@ -611,9 +611,9 @@ export function VirtualizedFileTree({
       // 当拖拽的是文件且未命中目录树内目标，检查是否释放在白板画布区域内
       if (!target && s.node.nodeType !== 'folder' && typeof dropClientX === 'number' && typeof dropClientY === 'number') {
         const hitEl = document.elementFromPoint(dropClientX, dropClientY);
-        if (hitEl?.closest('[data-sedge-canvas-dropzone="true"]')) {
+        if (hitEl?.closest('[data-sedge-board-dropzone="true"]')) {
           window.dispatchEvent(
-            new CustomEvent('sedge:canvas-drop-doc', {
+            new CustomEvent('sedge:board-drop-doc', {
               detail: {
                 relativePath: s.node.relativePath,
                 title: s.node.name,

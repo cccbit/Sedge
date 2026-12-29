@@ -10,7 +10,7 @@ import {
 const MOCK_FILES: Record<string, string> = {
   '架构/设计原则.md': '# 架构设计原则\n本地优先 #架构\n参考 [[架构/拓扑图]]',
   '架构/拓扑图.board.json': JSON.stringify({
-    format: 'sedge-canvas',
+    format: 'sedge-board',
     schemaVersion: 1,
     title: '拓扑图',
     elements: {
@@ -72,7 +72,7 @@ const MOCK_TREE: WorkspaceNode[] = [
         name: '拓扑图',
         fileName: '拓扑图.board.json',
         nodeType: 'document',
-        contentKind: 'canvas',
+        contentKind: 'board',
         sizeBytes: 200,
         updatedAtMs: 1,
         createdAtMs: 1,
@@ -140,7 +140,7 @@ describe('WorkspaceDataAPIService & DataAccessGuard', () => {
     ).rejects.toThrow('外部云端 AI');
   });
 
-  it('enforces deniedPathPrefixes across list, read, and search while serving canvas & mindmap semantics', async () => {
+  it('enforces deniedPathPrefixes across list, read, and search while serving board & mindmap semantics', async () => {
     const guard = new DataAccessGuard({
       enabled: true,
       accessMode: 'read-only',
@@ -161,14 +161,14 @@ describe('WorkspaceDataAPIService & DataAccessGuard', () => {
       api.readSemanticDocument('私人日记/2026-12.md', { callerId: 'mcp-1', channel: 'mcp' })
     ).rejects.toThrow('禁止访问范围');
 
-    const canvasView = await api.readSemanticDocument('架构/拓扑图.board.json', {
+    const boardView = await api.readSemanticDocument('架构/拓扑图.board.json', {
       callerId: 'mcp-1',
       channel: 'mcp',
     });
-    expect(canvasView.relations).toEqual([
+    expect(boardView.relations).toEqual([
       { fromLabel: '前端编辑器', relationLabel: 'IPC调用', toLabel: 'Rust 索引库' },
     ]);
-    expect(canvasView.links).toContain('架构/设计原则.md');
+    expect(boardView.links).toContain('架构/设计原则.md');
 
     const mindmapView = await api.readSemanticDocument('架构/知识导图.mindmap.json', {
       callerId: 'mcp-1',

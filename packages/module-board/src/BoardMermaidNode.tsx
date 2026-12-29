@@ -1,19 +1,19 @@
 import React, { useEffect, useState } from 'react';
 import { Group, Image as KonvaImage, Rect, Text as KonvaText } from 'react-konva';
-import type { CanvasMermaidElement } from './types';
+import type { BoardMermaidElement } from './types';
 import {
   getCachedMermaidRender,
   renderMermaidDiagram,
   type MermaidRenderResult,
 } from './mermaidRenderer';
 
-export interface CanvasMermaidNodeProps {
-  readonly element: CanvasMermaidElement;
+export interface BoardMermaidNodeProps {
+  readonly element: BoardMermaidElement;
   readonly isDark: boolean;
   readonly fontFamily: string;
 }
 
-export const CanvasMermaidNode: React.FC<CanvasMermaidNodeProps> = React.memo(({
+export const BoardMermaidNode: React.FC<BoardMermaidNodeProps> = React.memo(({
   element,
   isDark,
   fontFamily,
@@ -90,4 +90,4 @@ export const CanvasMermaidNode: React.FC<CanvasMermaidNodeProps> = React.memo(({
     </Group>
   );
 });
-CanvasMermaidNode.displayName = 'CanvasMermaidNode';
+BoardMermaidNode.displayName = 'BoardMermaidNode';

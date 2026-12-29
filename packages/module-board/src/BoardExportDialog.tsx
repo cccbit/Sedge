@@ -2,39 +2,39 @@ import React, { useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, Copy, HelpCircle, Loader2, X } from 'lucide-react';
 import type {
-  CanvasExportBackground,
-  CanvasExportImageFormat,
-  CanvasExportScope,
-  CanvasPdfPageSize,
+  BoardExportBackground,
+  BoardExportImageFormat,
+  BoardExportScope,
+  BoardPdfPageSize,
 } from './export';
 
-export type CanvasExportModalKind = 'image' | 'pdf';
+export type BoardExportModalKind = 'image' | 'pdf';
 
-export interface CanvasImageExportPrefs {
-  format: CanvasExportImageFormat;
-  scope: CanvasExportScope;
-  background: CanvasExportBackground;
+export interface BoardImageExportPrefs {
+  format: BoardExportImageFormat;
+  scope: BoardExportScope;
+  background: BoardExportBackground;
   includeGrid: boolean;
   embedSceneData: boolean;
   scale: 1 | 2 | 3 | 4;
   padding: 0 | 16 | 32 | 64;
 }
 
-export interface CanvasPdfExportPrefs {
-  scope: CanvasExportScope;
-  pageSize: CanvasPdfPageSize;
+export interface BoardPdfExportPrefs {
+  scope: BoardExportScope;
+  pageSize: BoardPdfPageSize;
   background: 'white' | 'dark';
   includeGrid: boolean;
   scale: 1 | 2 | 3;
   padding: 0 | 16 | 32 | 64;
 }
 
-export interface CanvasExportDialogProps {
+export interface BoardExportDialogProps {
   readonly open: boolean;
-  readonly kind: CanvasExportModalKind;
+  readonly kind: BoardExportModalKind;
   readonly hasSelection: boolean;
-  readonly imagePrefs: CanvasImageExportPrefs;
-  readonly pdfPrefs: CanvasPdfExportPrefs;
+  readonly imagePrefs: BoardImageExportPrefs;
+  readonly pdfPrefs: BoardPdfExportPrefs;
   readonly previewUrl: string | null;
   readonly previewMeta: string;
   readonly previewIsTransparent: boolean;
@@ -42,8 +42,8 @@ export interface CanvasExportDialogProps {
   readonly busy: boolean;
   readonly copied: boolean;
   readonly oversizedWarning?: boolean;
-  readonly onChangeImagePrefs: (patch: Partial<CanvasImageExportPrefs>) => void;
-  readonly onChangePdfPrefs: (patch: Partial<CanvasPdfExportPrefs>) => void;
+  readonly onChangeImagePrefs: (patch: Partial<BoardImageExportPrefs>) => void;
+  readonly onChangePdfPrefs: (patch: Partial<BoardPdfExportPrefs>) => void;
   readonly onClose: () => void;
   readonly onCopy: () => void;
   readonly onConfirmExport: () => void;
@@ -118,7 +118,7 @@ const CHECKERBOARD_STYLE: React.CSSProperties = {
   backgroundPosition: '0 0, 0 7px, 7px -7px, -7px 0',
 };
 
-export function CanvasExportDialog({
+export function BoardExportDialog({
   open,
   kind,
   hasSelection,
@@ -136,7 +136,7 @@ export function CanvasExportDialog({
   onClose,
   onCopy,
   onConfirmExport,
-}: CanvasExportDialogProps) {
+}: BoardExportDialogProps) {
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {

@@ -10,10 +10,10 @@ import { Kbd } from '../primitives/Kbd';
 import { Dialog, DialogContent } from '../primitives/Overlay';
 import { ContentKindIcon } from './ContentKindIcon';
 
-const ALL_KINDS: ContentKind[] = ['document', 'markdown', 'database', 'canvas', 'mindmap'];
+const ALL_KINDS: ContentKind[] = ['document', 'markdown', 'database', 'board', 'mindmap'];
 
 function stripInternalExtension(relativePath: string): string {
-  return relativePath.replace(/\.(doc\.json|canvas\.json|mindmap\.json|table|md)$/i, '');
+  return relativePath.replace(/\.(doc\.json|board\.json|mindmap\.json|table|md)$/i, '');
 }
 
 function getParentFolder(relativePath: string): string {
