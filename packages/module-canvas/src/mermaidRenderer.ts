@@ -135,13 +135,51 @@ const DEFAULT_UI_FONT =
 
 const SVG_PADDING = 8;
 
-/** (code + styleMode + isDark + font) -> 已完成渲染的缓存 */
+const MAX_RENDER_CACHE_SIZE = 64;
+
+/** (code + styleMode + isDark + font) -> 已完成渲染的 LRU 缓存 */
 const renderCache = new Map<string, MermaidRenderResult>();
 /** 进行中的渲染去重表 */
 const inflightMap = new Map<string, Promise<MermaidRenderResult>>();
 /** 串行渲染队列，防止 mermaid.initialize() 全局单例并发串色 */
 let serialQueue: Promise<unknown> = Promise.resolve();
 let renderSeq = 1;
+let sharedMeasureCtx: CanvasRenderingContext2D | null | undefined;
+
+function getSharedMeasureCtx(): CanvasRenderingContext2D | null {
+  if (sharedMeasureCtx !== undefined) return sharedMeasureCtx;
+  if (typeof document === 'undefined') {
+    sharedMeasureCtx = null;
+    return null;
+  }
+  sharedMeasureCtx = document.createElement('canvas').getContext('2d');
+  return sharedMeasureCtx;
+}
+
+function getFromRenderCache(key: string): MermaidRenderResult | null {
+  const hit = renderCache.get(key);
+  if (!hit) return null;
+  // LRU：命中后刷新为最新条目
+  renderCache.delete(key);
+  renderCache.set(key, hit);
+  return hit;
+}
+
+function setInRenderCache(key: string, value: MermaidRenderResult): void {
+  if (renderCache.has(key)) {
+    renderCache.delete(key);
+  } else if (renderCache.size >= MAX_RENDER_CACHE_SIZE) {
+    const oldestKey = renderCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      renderCache.delete(oldestKey);
+    }
+  }
+  renderCache.set(key, value);
+}
+
+export function clearMermaidRenderCache(): void {
+  renderCache.clear();
+}
 
 function getCacheKey(
   code: string,
@@ -168,7 +206,7 @@ export function getCachedMermaidRender(
   isDark: boolean,
   fontFamily = resolveMermaidFontFamily()
 ): MermaidRenderResult | null {
-  return renderCache.get(getCacheKey(code, styleMode, isDark, fontFamily)) ?? null;
+  return getFromRenderCache(getCacheKey(code, styleMode, isDark, fontFamily));
 }
 
 function buildMermaidConfig(
@@ -587,13 +625,10 @@ function parseMindmapTree(code: string): MindmapTreeNode | null {
 }
 
 function measureTextWidth(text: string, fontSize: number, fontWeight: string, fontFamily: string): number {
-  if (typeof document !== 'undefined') {
-    const canvas = document.createElement('canvas');
-    const ctx = canvas.getContext('2d');
-    if (ctx) {
-      ctx.font = `${fontWeight} ${fontSize}px ${fontFamily}`;
-      return ctx.measureText(text).width;
-    }
+  const ctx = getSharedMeasureCtx();
+  if (ctx) {
+    ctx.font = `${fontWeight} ${fontSize}px ${fontFamily}`;
+    return ctx.measureText(text).width;
   }
   // 兜底估算：中文字符按 1em，其余按 0.58em
   let width = 0;
@@ -882,7 +917,7 @@ export function renderMermaidDiagram(
   fontFamily = resolveMermaidFontFamily()
 ): Promise<MermaidRenderResult> {
   const key = getCacheKey(code, styleMode, isDark, fontFamily);
-  const cached = renderCache.get(key);
+  const cached = getFromRenderCache(key);
   if (cached) return Promise.resolve(cached);
 
   const inflight = inflightMap.get(key);
@@ -892,7 +927,7 @@ export function renderMermaidDiagram(
     .catch(() => undefined)
     .then(async () => {
       const result = await renderMermaidInternal(code, styleMode, isDark, fontFamily);
-      renderCache.set(key, result);
+      setInRenderCache(key, result);
       return result;
     });
 

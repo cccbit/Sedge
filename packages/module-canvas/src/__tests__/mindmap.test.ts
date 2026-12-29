@@ -103,4 +103,61 @@ describe('module-canvas mindmap engine', () => {
     expect(svg).toContain('中心主题');
     expect(svg).toContain('<path');
   });
+
+  it('prevents multi-level children from overlapping in timeline-h and timeline-v layouts', () => {
+    const root = {
+      id: 'r',
+      text: '里程碑',
+      children: [
+        {
+          id: 'b1',
+          text: '阶段 1',
+          children: [
+            { id: 'b1_1', text: '任务 1A', children: [] },
+            { id: 'b1_2', text: '任务 1B', children: [] },
+            { id: 'b1_3', text: '任务 1C', children: [] },
+            { id: 'b1_4', text: '任务 1D', children: [] },
+          ],
+        },
+        {
+          id: 'b2',
+          text: '阶段 2',
+          children: [
+            { id: 'b2_1', text: '任务 2A', children: [] },
+            { id: 'b2_2', text: '任务 2B', children: [] },
+            { id: 'b2_3', text: '任务 2C', children: [] },
+          ],
+        },
+      ],
+    };
+
+    // timeline-h: b1 在主轴上方，其全部子节点下边界不应越过主轴；b2 在主轴下方，其上边界不应越过主轴
+    const hLayout = computeMindmapLayout(root, 'timeline-h', 'sans-serif', false);
+    const hRoot = hLayout.nodes.find((n) => n.id === 'r')!;
+    const hAxisY = hRoot.y + hRoot.h / 2;
+    for (const id of ['b1_1', 'b1_2', 'b1_3', 'b1_4']) {
+      const n = hLayout.nodes.find((x) => x.id === id)!;
+      expect(n.y + n.h).toBeLessThan(hAxisY);
+    }
+    for (const id of ['b2_1', 'b2_2', 'b2_3']) {
+      const n = hLayout.nodes.find((x) => x.id === id)!;
+      expect(n.y).toBeGreaterThan(hAxisY);
+    }
+
+    // timeline-v: b1 子树最底端必须位于 b2 子树最顶端之上，无垂直重叠
+    const vLayout = computeMindmapLayout(root, 'timeline-v', 'sans-serif', false);
+    const b1Bottom = Math.max(
+      ...['b1', 'b1_1', 'b1_2', 'b1_3', 'b1_4'].map((id) => {
+        const n = vLayout.nodes.find((x) => x.id === id)!;
+        return n.y + n.h;
+      })
+    );
+    const b2Top = Math.min(
+      ...['b2', 'b2_1', 'b2_2', 'b2_3'].map((id) => {
+        const n = vLayout.nodes.find((x) => x.id === id)!;
+        return n.y;
+      })
+    );
+    expect(b1Bottom).toBeLessThan(b2Top);
+  });
 });

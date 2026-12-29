@@ -10,6 +10,7 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  CirclePlus,
   Columns2,
   Copy,
   CopyPlus,
@@ -777,6 +778,7 @@ export function StageViewer({
     type:
       | 'undo'
       | 'redo'
+      | 'import-drawio'
       | 'open-export-image'
       | 'open-export-pdf'
       | 'copy-image-clipboard'
@@ -784,6 +786,7 @@ export function StageViewer({
       | 'export-selection-png'
       | 'export-svg'
       | 'toggle-minimap'
+      | 'toggle-quick-create'
       | 'grid-dots'
       | 'grid-lines'
       | 'grid-none';
@@ -795,6 +798,7 @@ export function StageViewer({
     hasSelection: boolean;
     readOnly: boolean;
     minimapOpen: boolean;
+    quickCreateOpen: boolean;
     gridMode: 'dots' | 'lines' | 'none';
   }>({
     canUndo: false,
@@ -802,6 +806,7 @@ export function StageViewer({
     hasSelection: false,
     readOnly: false,
     minimapOpen: false,
+    quickCreateOpen: true,
     gridMode: 'dots',
   });
   const [convertDialogState, setConvertDialogState] = useState<{
@@ -1952,6 +1957,48 @@ export function StageViewer({
                       </span>
                     </button>
 
+                    {/* 快捷创建开关（Shift+Q） */}
+                    <div
+                      className="group/quick-create relative"
+                      onMouseEnter={() => setPageMenuView('main')}
+                    >
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setCanvasActionRequest((prev) => ({
+                            type: 'toggle-quick-create',
+                            token: (prev?.token ?? 0) + 1,
+                          }))
+                        }
+                        className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                      >
+                        <span className="flex items-center gap-2">
+                          <CirclePlus className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                          <span>快捷创建</span>
+                        </span>
+                        <span className="flex items-center gap-2">
+                          <span className="text-[11px] text-[var(--fg-muted)]">Shift+Q</span>
+                          <span
+                            aria-hidden="true"
+                            className={`relative inline-flex h-[18px] w-[32px] shrink-0 items-center rounded-full transition-colors ${
+                              canvasToolbarState.quickCreateOpen
+                                ? 'bg-[var(--accent)]'
+                                : 'bg-[var(--border-strong,var(--bg-muted))]'
+                            }`}
+                          >
+                            <span
+                              className={`inline-block h-[14px] w-[14px] transform rounded-full bg-white shadow-xs transition-transform ${
+                                canvasToolbarState.quickCreateOpen ? 'translate-x-[16px]' : 'translate-x-[2px]'
+                              }`}
+                            />
+                          </span>
+                        </span>
+                      </button>
+                      <div className="pointer-events-none invisible absolute right-full top-1/2 z-50 mr-2 w-[196px] -translate-y-1/2 rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] px-2.5 py-2 text-[11px] leading-[1.45] text-[var(--fg-secondary)] opacity-0 shadow-xl transition-opacity duration-150 group-hover/quick-create:visible group-hover/quick-create:opacity-100">
+                        显示或隐藏图形周围的快捷创建入口
+                      </div>
+                    </div>
+
                     {/* 背景网格设置（独立侧出二级面板） */}
                     <div
                       className="relative"
@@ -2015,6 +2062,30 @@ export function StageViewer({
                           </div>
                         </div>
                       )}
+                    </div>
+
+                    <div
+                      className="group/import-drawio relative"
+                      onMouseEnter={() => setPageMenuView('main')}
+                    >
+                      <button
+                        type="button"
+                        disabled={isPageLocked}
+                        onClick={() => {
+                          setCanvasActionRequest((prev) => ({
+                            type: 'import-drawio',
+                            token: (prev?.token ?? 0) + 1,
+                          }));
+                          closePageMenu();
+                        }}
+                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
+                      >
+                        <Upload className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                        <span>导入 Draw.io…</span>
+                      </button>
+                      <div className="pointer-events-none invisible absolute right-full top-1/2 z-50 mr-2 w-[224px] -translate-y-1/2 rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] px-2.5 py-2 text-[11px] leading-[1.45] text-[var(--fg-secondary)] opacity-0 shadow-xl transition-opacity duration-150 group-hover/import-drawio:visible group-hover/import-drawio:opacity-100">
+                        支持导入 .drawio / .xml / .drawio.svg 文件；已尽可能兼容常见图形与连线，导入后的图形可能与源文件不完全一致。
+                      </div>
                     </div>
 
                     <div

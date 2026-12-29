@@ -5,6 +5,7 @@ import type {
 } from '@sedge/shared-types';
 import { collectMindmapText } from './mindmap';
 import { findElementsInsideSection, parseCanvasDocument } from './model';
+import { collectTableText } from './table';
 import type { CanvasElement } from './types';
 
 function getElementReadableLabel(el: CanvasElement | undefined): string {
@@ -26,6 +27,8 @@ function getElementReadableLabel(el: CanvasElement | undefined): string {
       return el.code.trim();
     case 'mindmap':
       return collectMindmapText(el.root).join(' / ');
+    case 'table':
+      return collectTableText(el).join(' / ');
     case 'path':
       return '';
   }
@@ -67,13 +70,21 @@ export function extractCanvasSemanticView(
       }
       const memberIds = findElementsInsideSection(el, elements);
       if (memberIds.length > 0) {
-        sectionMemberships[label || el.id] = memberIds
+        const baseKey = label || el.id;
+        let uniqueKey = baseKey;
+        let suffix = 2;
+        while (Object.prototype.hasOwnProperty.call(sectionMemberships, uniqueKey)) {
+          uniqueKey = `${baseKey} (${suffix})`;
+          suffix += 1;
+        }
+        sectionMemberships[uniqueKey] = memberIds
           .map((id) => getElementReadableLabel(elements[id]))
           .filter(Boolean);
       }
     } else if (el.type === 'doc-ref') {
       if (el.targetPath) links.add(el.targetPath);
       if (label) textParts.push(`[文档引用] ${label} (${el.targetPath})`);
+      if (el.summary?.trim()) textParts.push(el.summary.trim());
     } else if (el.type === 'connector') {
       const fromEl = el.startBinding ? elements[el.startBinding.elementId] : undefined;
       const toEl = el.endBinding ? elements[el.endBinding.elementId] : undefined;

@@ -126,6 +126,15 @@ textarea,
   user-select: text;
 }
 
+/* 白板文本编辑态：有序/无序列表前缀通过伪元素渲染，完全不可选中 */
+.sedge-canvas-text-editor > div[data-list-prefix]::before {
+  content: attr(data-list-prefix);
+  white-space: pre;
+  user-select: none;
+  -webkit-user-select: none;
+  pointer-events: none;
+}
+
 /* 全局文本选中高亮：跟随界面高亮色设置（含行内代码） */
 ::selection {
   background-color: color-mix(in srgb, var(--accent) 18%, transparent);
@@ -349,6 +358,11 @@ textarea,
 .sedge-scroll::-webkit-scrollbar {
   width: 5px;
   height: 5px;
+}
+.sedge-scroll::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
 }
 .sedge-scroll::-webkit-scrollbar-thumb {
   background: transparent;

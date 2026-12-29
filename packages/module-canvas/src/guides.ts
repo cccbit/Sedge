@@ -15,6 +15,40 @@ export interface SnapResult {
 
 const SNAP_THRESHOLD = 6;
 
+function getRotatedRectBounds(el: CanvasElement): {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+} {
+  const deg = el.rotation ?? 0;
+  if (!deg) {
+    return { minX: el.x, minY: el.y, maxX: el.x + el.width, maxY: el.y + el.height };
+  }
+  const rad = (deg * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const corners = [
+    { x: 0, y: 0 },
+    { x: el.width, y: 0 },
+    { x: el.width, y: el.height },
+    { x: 0, y: el.height },
+  ];
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const c of corners) {
+    const wx = el.x + c.x * cos - c.y * sin;
+    const wy = el.y + c.x * sin + c.y * cos;
+    if (wx < minX) minX = wx;
+    if (wy < minY) minY = wy;
+    if (wx > maxX) maxX = wx;
+    if (wy > maxY) maxY = wy;
+  }
+  return { minX, minY, maxX, maxY };
+}
+
 /**
  * 智能边缘与中心线对齐磁吸计算器
  */
@@ -43,12 +77,13 @@ export function computeSmartGuides(
   for (const el of candidates) {
     if (excludeIds.has(el.id) || el.type === 'connector') continue;
 
-    const cLeft = el.x;
-    const cCenterX = el.x + el.width / 2;
-    const cRight = el.x + el.width;
-    const cTop = el.y;
-    const cCenterY = el.y + el.height / 2;
-    const cBottom = el.y + el.height;
+    const bounds = getRotatedRectBounds(el);
+    const cLeft = bounds.minX;
+    const cCenterX = (bounds.minX + bounds.maxX) / 2;
+    const cRight = bounds.maxX;
+    const cTop = bounds.minY;
+    const cCenterY = (bounds.minY + bounds.maxY) / 2;
+    const cBottom = bounds.maxY;
 
     const vPairs: Array<[number, number, number]> = [
       [mLeft, cLeft, cLeft],

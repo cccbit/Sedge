@@ -5,6 +5,10 @@ import { MINDMAP_LAYOUT_GROUPS } from './mindmap';
 export interface MindmapLayoutPickerProps {
   readonly value?: MindmapLayoutType;
   readonly onSelect: (layout: MindmapLayoutType) => void;
+  readonly onItemPointerDown?: (
+    layout: MindmapLayoutType,
+    e: React.PointerEvent<HTMLButtonElement>
+  ) => void;
   readonly className?: string;
 }
 
@@ -114,41 +118,45 @@ const LayoutThumbnail: React.FC<{ layout: MindmapLayoutType }> = ({ layout }) =>
 export const MindmapLayoutPicker: React.FC<MindmapLayoutPickerProps> = ({
   value,
   onSelect,
+  onItemPointerDown,
   className = '',
 }) => {
   return (
     <div
-      className={`max-h-[390px] w-[238px] overflow-y-auto rounded-2xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-3 shadow-[var(--shadow-lg)] ${className}`}
+      className={`overflow-hidden rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] shadow-[var(--shadow-lg)] ${className}`}
       onMouseDown={(e) => e.stopPropagation()}
     >
-      <div className="flex flex-col gap-3">
-        {MINDMAP_LAYOUT_GROUPS.map((group) => (
-          <div key={group.title}>
-            <div className="mb-1.5 px-0.5 text-[12.5px] font-medium text-[var(--fg-secondary)]">
-              {group.title}
+      <div className="sedge-scroll max-h-[380px] w-[244px] overflow-y-auto overscroll-contain py-2.5 pl-3 pr-2 [&::-webkit-scrollbar]:w-[5px] [&::-webkit-scrollbar-button]:hidden [&::-webkit-scrollbar-track]:my-2 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-transparent hover:[&::-webkit-scrollbar-thumb]:bg-[color-mix(in_srgb,var(--scrollbar-thumb)_60%,transparent)] [&::-webkit-scrollbar-thumb:hover]:bg-[var(--scrollbar-thumb)]">
+        <div className="flex flex-col gap-3">
+          {MINDMAP_LAYOUT_GROUPS.map((group) => (
+            <div key={group.title}>
+              <div className="mb-1.5 px-0.5 text-[12.5px] font-medium text-[var(--fg-secondary)]">
+                {group.title}
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                {group.items.map((item) => {
+                  const active = value === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      title={item.label}
+                      onPointerDown={(e) => onItemPointerDown?.(item.id, e)}
+                      onClick={() => onSelect(item.id)}
+                      className={`flex h-[68px] items-center justify-center rounded-xl border transition-colors cursor-pointer ${
+                        active
+                          ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
+                          : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)]'
+                      }`}
+                    >
+                      <LayoutThumbnail layout={item.id} />
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-            <div className="grid grid-cols-2 gap-2">
-              {group.items.map((item) => {
-                const active = value === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    title={item.label}
-                    onClick={() => onSelect(item.id)}
-                    className={`flex h-[68px] items-center justify-center rounded-xl border transition-colors cursor-pointer ${
-                      active
-                        ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
-                        : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)]'
-                    }`}
-                  >
-                    <LayoutThumbnail layout={item.id} />
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        ))}
+          ))}
+        </div>
       </div>
     </div>
   );

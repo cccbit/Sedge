@@ -32,26 +32,32 @@ import {
   Highlighter,
   Image as ImageIcon,
   Lock,
+  Maximize2,
   MousePointer2,
+  MousePointerClick,
   Pencil,
   Pill,
-  Pin,
-  PinOff,
   RectangleHorizontal,
   Redo2,
+  Scan,
   Scissors,
   Spline,
   Square,
   StickyNote,
+  Table2,
   Triangle,
   Type,
   Undo2,
+  Upload,
   Workflow,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
 import { computeAssetRelativePath } from '@sedge/core';
 import {
+  drawConnectorArrowHead,
+  drawRoundedPolylinePath,
+  getConnectorEndpointAngles,
   getElementAnchorPoint,
   pickBestAnchorSide,
   resolveConnectorGeometry,
@@ -69,9 +75,20 @@ import {
   embedCanvasDataInPngBase64,
   encodeJpegToSinglePagePdfBase64,
   exportCanvasToSvg,
+  resolveExportEffectiveIsDark,
   type CanvasExportBackground,
   type CanvasExportScope,
 } from './export';
+import { parseDrawioToCanvasElements } from './import-drawio';
+import { ShapeGlyph, ShapeGridPicker } from './ShapeGridPicker';
+import {
+  getCalloutTailTip,
+  getRingArcHandlePoint,
+  getRingArcInnerRatio,
+  getShapeDefinition,
+  isCalloutShape,
+  isLifelineShape,
+} from './shapes';
 import { computeSmartGuides, type AlignmentGuideLine } from './guides';
 import { CanvasHistoryStack, buildPatchesFromDiff } from './history';
 import {
@@ -85,8 +102,6 @@ import {
   type DistributeAxis,
 } from './layout';
 import {
-  HIGHLIGHTER_COLOR_PRESETS,
-  PEN_COLOR_PRESETS,
   SECTION_PRESETS,
   SHAPE_PRESETS,
   STICKY_PRESETS,
@@ -100,14 +115,18 @@ import {
   createSectionElement,
   createShapeElement,
   createStickyElement,
+  createTableElement,
   createTextElement,
+  deleteCanvasElements,
   findElementsInsideSection,
   getMinZIndex,
   getNextZIndex,
+  groupCanvasElements,
   isAdaptiveDefaultColor,
   parseCanvasDocument,
   resolveAdaptiveCanvasColor,
   serializeCanvasDocument,
+  ungroupCanvasElements,
 } from './model';
 import {
   eraseStrokeWithCircle,
@@ -122,153 +141,68 @@ import {
   CanvasSelectionBar,
   type CanvasContextMenuState,
 } from './CanvasToolbar';
+import {
+  CanvasRichTextEditor,
+  type CanvasRichTextEditorHandle,
+} from './CanvasRichTextEditor';
+import { CanvasTableNode } from './CanvasTableNode';
+import {
+  deleteTableCol,
+  deleteTableRow,
+  getTableCellSpanRect,
+  insertTableCol,
+  insertTableRow,
+  mergeTableCells,
+  moveTableCol,
+  moveTableRow,
+  resizeTableCol,
+  resizeTableRow,
+  scaleTableElement,
+  splitTableCells,
+  updateTableCell,
+  updateTableCellRange,
+  type TableCellRange,
+} from './table';
+import {
+  drawRichTextOnCanvas,
+  remapInlineStylesByDiff,
+  toggleInlineStyleInRange,
+  type InlineStyleAttr,
+} from './rich-text';
+import {
+  CANVAS_IMAGE_EXPORT_PREFS_KEY,
+  CANVAS_PDF_EXPORT_PREFS_KEY,
+  CANVAS_QUICK_CREATE_STORAGE_KEY,
+  CANVAS_TOOL_DEFAULTS_STORAGE_KEY,
+  getElementRotatedCorners,
+  getElementVisualCenter,
+  getRotateCursorCss,
+  loadCanvasImageExportPrefs,
+  loadCanvasPdfExportPrefs,
+  loadCanvasQuickCreateOpen,
+  loadCanvasToolDefaults,
+  normalizeAngleDeg,
+  openCanvasLinkUrl,
+  positionFromCenterAndRotation,
+  type BrushToolId,
+  type PersistedCanvasToolDefaults,
+} from './editor-utils';
 import type {
   AnchorSide,
   CanvasConnectorElement,
   CanvasDocumentV1,
   CanvasElement,
   CanvasGridMode,
+  CanvasTableCell,
+  CanvasTableElement,
+  CanvasTextElement,
+  CanvasTextStyleRun,
   CanvasPathElement,
   CanvasPoint,
   CanvasShapeVariant,
   CanvasToolMode,
   ConnectorRouting,
 } from './types';
-
-type BrushToolId = 'pen' | 'highlighter' | 'eraser';
-
-interface PersistedCanvasToolDefaults {
-  shapeVariant: CanvasShapeVariant;
-  connectorRouting: ConnectorRouting;
-  brushTool: BrushToolId;
-  penColor: string;
-  highlighterColor: string;
-  penWidth: number;
-}
-
-const CANVAS_TOOL_DEFAULTS_STORAGE_KEY = 'sedge:canvas:tool-defaults:v1';
-
-const VALID_SHAPE_VARIANTS = new Set<CanvasShapeVariant>([
-  'rect',
-  'rounded-rect',
-  'ellipse',
-  'diamond',
-  'parallelogram',
-  'triangle',
-  'pill',
-  'cylinder',
-]);
-
-const VALID_CONNECTOR_ROUTINGS = new Set<ConnectorRouting>(['orthogonal', 'curve', 'straight']);
-const VALID_BRUSH_TOOLS = new Set<BrushToolId>(['pen', 'highlighter', 'eraser']);
-
-function loadCanvasToolDefaults(): PersistedCanvasToolDefaults {
-  const fallback: PersistedCanvasToolDefaults = {
-    shapeVariant: 'rounded-rect',
-    connectorRouting: 'orthogonal',
-    brushTool: 'pen',
-    penColor: PEN_COLOR_PRESETS[0]!.stroke,
-    highlighterColor: HIGHLIGHTER_COLOR_PRESETS[0]!.stroke,
-    penWidth: 3,
-  };
-  if (typeof window === 'undefined') return fallback;
-  try {
-    const raw = window.localStorage.getItem(CANVAS_TOOL_DEFAULTS_STORAGE_KEY);
-    if (!raw) return fallback;
-    const parsed = JSON.parse(raw) as Partial<PersistedCanvasToolDefaults>;
-    return {
-      shapeVariant:
-        parsed.shapeVariant && VALID_SHAPE_VARIANTS.has(parsed.shapeVariant)
-          ? parsed.shapeVariant
-          : fallback.shapeVariant,
-      connectorRouting:
-        parsed.connectorRouting && VALID_CONNECTOR_ROUTINGS.has(parsed.connectorRouting)
-          ? parsed.connectorRouting
-          : fallback.connectorRouting,
-      brushTool:
-        parsed.brushTool && VALID_BRUSH_TOOLS.has(parsed.brushTool)
-          ? parsed.brushTool
-          : fallback.brushTool,
-      penColor: typeof parsed.penColor === 'string' && parsed.penColor ? parsed.penColor : fallback.penColor,
-      highlighterColor:
-        typeof parsed.highlighterColor === 'string' && parsed.highlighterColor
-          ? parsed.highlighterColor
-          : fallback.highlighterColor,
-      penWidth:
-        typeof parsed.penWidth === 'number' && Number.isFinite(parsed.penWidth) && parsed.penWidth > 0
-          ? parsed.penWidth
-          : fallback.penWidth,
-    };
-  } catch {
-    return fallback;
-  }
-}
-
-function normalizeAngleDeg(deg: number): number {
-  return ((deg % 360) + 360) % 360;
-}
-
-function getElementVisualCenter(el: {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-  rotation?: number;
-}): { x: number; y: number } {
-  const rad = ((el.rotation ?? 0) * Math.PI) / 180;
-  const cos = Math.cos(rad);
-  const sin = Math.sin(rad);
-  const hw = el.width / 2;
-  const hh = el.height / 2;
-  return {
-    x: el.x + hw * cos - hh * sin,
-    y: el.y + hw * sin + hh * cos,
-  };
-}
-
-function getElementRotatedCorners(el: {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-  rotation?: number;
-}): Array<{ x: number; y: number }> {
-  const rad = ((el.rotation ?? 0) * Math.PI) / 180;
-  const cos = Math.cos(rad);
-  const sin = Math.sin(rad);
-  const w = el.width;
-  const h = el.height;
-  return [
-    { x: el.x, y: el.y },
-    { x: el.x + w * cos, y: el.y + w * sin },
-    { x: el.x + w * cos - h * sin, y: el.y + w * sin + h * cos },
-    { x: el.x - h * sin, y: el.y + h * cos },
-  ];
-}
-
-function positionFromCenterAndRotation(
-  cx: number,
-  cy: number,
-  width: number,
-  height: number,
-  rotationDeg: number
-): { x: number; y: number } {
-  const rad = (rotationDeg * Math.PI) / 180;
-  const cos = Math.cos(rad);
-  const sin = Math.sin(rad);
-  const hw = width / 2;
-  const hh = height / 2;
-  return {
-    x: cx - hw * cos + hh * sin,
-    y: cy - hw * sin - hh * cos,
-  };
-}
-
-function getRotateCursorCss(angleDeg: number): string {
-  const rot = Math.round(angleDeg);
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><g transform="rotate(${rot} 12 12)"><path d="M6.5 11.5 A6.5 6.5 0 0 1 13 5" fill="none" stroke="#ffffff" stroke-width="4" stroke-linecap="round"/><path d="M4.2 10.2 L6.5 13.8 L9.1 10.6 M12.2 2.7 L15.6 5.1 L12.4 7.7" fill="none" stroke="#ffffff" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M6.5 11.5 A6.5 6.5 0 0 1 13 5" fill="none" stroke="#1e293b" stroke-width="2" stroke-linecap="round"/><path d="M4.2 10.2 L6.5 13.8 L9.1 10.6 M12.2 2.7 L15.6 5.1 L12.4 7.7" fill="none" stroke="#1e293b" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></g></svg>`;
-  return `url("data:image/svg+xml,${encodeURIComponent(svg)}") 12 12, grab`;
-}
 
 export interface CanvasDocSuggestion {
   readonly relativePath: string;
@@ -282,74 +216,15 @@ export interface CanvasToolbarState {
   readonly hasSelection: boolean;
   readonly readOnly: boolean;
   readonly minimapOpen: boolean;
+  readonly quickCreateOpen: boolean;
   readonly gridMode: CanvasGridMode;
-}
-
-const CANVAS_IMAGE_EXPORT_PREFS_KEY = 'sedge:canvas:export-image-prefs:v1';
-const CANVAS_PDF_EXPORT_PREFS_KEY = 'sedge:canvas:export-pdf-prefs:v1';
-
-function loadCanvasImageExportPrefs(): CanvasImageExportPrefs {
-  const fallback: CanvasImageExportPrefs = {
-    format: 'png',
-    scope: 'all',
-    background: 'white',
-    includeGrid: false,
-    embedSceneData: false,
-    scale: 2,
-    padding: 32,
-  };
-  try {
-    const raw = localStorage.getItem(CANVAS_IMAGE_EXPORT_PREFS_KEY);
-    if (!raw) return fallback;
-    const p = JSON.parse(raw) as Partial<CanvasImageExportPrefs>;
-    const rawBg = p.background as string | undefined;
-    return {
-      format: p.format === 'svg' ? 'svg' : 'png',
-      scope: p.scope === 'selection' || p.scope === 'viewport' ? p.scope : 'all',
-      background:
-        rawBg === 'transparent' ? 'transparent' : rawBg === 'dark' || rawBg === 'theme' ? 'dark' : 'white',
-      includeGrid: Boolean(p.includeGrid),
-      embedSceneData: Boolean(p.embedSceneData),
-      scale: p.scale === 1 || p.scale === 3 || p.scale === 4 ? p.scale : 2,
-      padding: p.padding === 0 || p.padding === 16 || p.padding === 64 ? p.padding : 32,
-    };
-  } catch {
-    return fallback;
-  }
-}
-
-function loadCanvasPdfExportPrefs(): CanvasPdfExportPrefs {
-  const fallback: CanvasPdfExportPrefs = {
-    scope: 'all',
-    pageSize: 'fit',
-    background: 'white',
-    includeGrid: false,
-    scale: 2,
-    padding: 32,
-  };
-  try {
-    const raw = localStorage.getItem(CANVAS_PDF_EXPORT_PREFS_KEY);
-    if (!raw) return fallback;
-    const p = JSON.parse(raw) as Partial<CanvasPdfExportPrefs>;
-    const rawBg = p.background as string | undefined;
-    return {
-      scope: p.scope === 'selection' || p.scope === 'viewport' ? p.scope : 'all',
-      pageSize:
-        p.pageSize === 'a4-landscape' || p.pageSize === 'a4-portrait' ? p.pageSize : 'fit',
-      background: rawBg === 'dark' || rawBg === 'theme' ? 'dark' : 'white',
-      includeGrid: Boolean(p.includeGrid),
-      scale: p.scale === 1 || p.scale === 3 ? p.scale : 2,
-      padding: p.padding === 0 || p.padding === 16 || p.padding === 64 ? p.padding : 32,
-    };
-  } catch {
-    return fallback;
-  }
 }
 
 export interface CanvasActionRequest {
   readonly type:
     | 'undo'
     | 'redo'
+    | 'import-drawio'
     | 'open-export-image'
     | 'open-export-pdf'
     | 'copy-image-clipboard'
@@ -357,6 +232,7 @@ export interface CanvasActionRequest {
     | 'export-selection-png'
     | 'export-svg'
     | 'toggle-minimap'
+    | 'toggle-quick-create'
     | 'grid-dots'
     | 'grid-lines'
     | 'grid-none';
@@ -403,8 +279,10 @@ export interface CanvasEditorProps {
 
 interface TextEditOverlayState {
   elementId: string;
-  elementType: 'section' | 'connector' | 'sticky' | 'text' | 'shape' | 'mindmap';
+  elementType: 'section' | 'connector' | 'sticky' | 'text' | 'shape' | 'mindmap' | 'table';
   mindmapNodeId?: string;
+  tableCell?: { row: number; col: number };
+  tableTitle?: boolean;
   value: string;
   initialValue: string;
   x: number;
@@ -425,6 +303,12 @@ interface TextEditOverlayState {
   align: 'left' | 'center' | 'right';
   verticalCenter?: boolean;
   fontWeight?: 'normal' | 'bold' | 500 | 600;
+  italic?: boolean;
+  underline?: boolean;
+  strikethrough?: boolean;
+  inlineStyles?: CanvasTextStyleRun[];
+  initialInlineStyles?: CanvasTextStyleRun[];
+  backgroundColor?: string;
   rotation?: number;
   /** 单行就地编辑态（分区标题 / 连线标签），支持动态宽度与 Enter 确认 */
   singleLine?: boolean;
@@ -454,6 +338,8 @@ interface DraftConnectorState {
   hoverTargetId?: string;
   hoverTargetAnchor?: Exclude<AnchorSide, 'auto'>;
   fromNodeAnchor?: boolean;
+  /** 纯直线模式：不吸附锚点、默认无箭头 */
+  isPlainLine?: boolean;
 }
 
 interface RebindConnectorState {
@@ -519,8 +405,11 @@ import {
   findMindmapNode,
   findMindmapParent,
   getMindmapPalette,
+  scaleMindmapFontSizes,
   toggleMindmapNodeCollapse,
+  updateMindmapNodeProps,
   updateMindmapNodeText,
+  type MindmapNodeStylePatch,
 } from './mindmap';
 import type {
   CanvasMermaidElement,
@@ -562,6 +451,8 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
   const stageRef = useRef<Konva.Stage | null>(null);
   const sceneLayerRef = useRef<Konva.Layer | null>(null);
   const quickCopyTimerRef = useRef<number | null>(null);
+  const exportCopiedTimerRef = useRef<number | null>(null);
+  const rotateCleanupRef = useRef<(() => void) | null>(null);
   const clipboardRef = useRef<CanvasClipboardPayload>({ nodes: [], connectors: [] });
 
   const [exportModalKind, setExportModalKind] = useState<CanvasExportModalKind | null>(null);
@@ -600,11 +491,43 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
   );
   const readOnlyReason = locked ? '当前白板已锁定（只读模式）' : parseReadOnlyReason;
   const [tool, setTool] = useState<CanvasToolMode>('select');
-  const [toolLocked, setToolLocked] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [hoveredElementId, setHoveredElementId] = useState<string | null>(null);
+  const hoverClearTimerRef = useRef<number | null>(null);
+  const cancelHoverClear = useCallback(() => {
+    if (hoverClearTimerRef.current !== null) {
+      window.clearTimeout(hoverClearTimerRef.current);
+      hoverClearTimerRef.current = null;
+    }
+  }, []);
+  const scheduleHoverClear = useCallback(
+    (elementId: string) => {
+      cancelHoverClear();
+      hoverClearTimerRef.current = window.setTimeout(() => {
+        setHoveredElementId((prev) => (prev === elementId ? null : prev));
+        hoverClearTimerRef.current = null;
+      }, 220);
+    },
+    [cancelHoverClear]
+  );
+  useEffect(() => () => cancelHoverClear(), [cancelHoverClear]);
   const [draggingIds, setDraggingIds] = useState<Set<string>>(() => new Set());
   const [rotateIndicator, setRotateIndicator] = useState<{ x: number; y: number; angle: number } | null>(null);
+  const [openLinkToken, setOpenLinkToken] = useState(0);
+  const [hoveredLinkTip, setHoveredLinkTip] = useState<{
+    elementId: string;
+    x: number;
+    y: number;
+    url: string;
+  } | null>(null);
+  const calloutTailBeforeRef = useRef<CanvasElement | null>(null);
+  const ringRatioBeforeRef = useRef<CanvasElement | null>(null);
+  const lifelineBeforeRef = useRef<CanvasElement | null>(null);
+  const textTransformAnchorRef = useRef<string>('');
+  const transformSnapshotRef = useRef<{
+    elementsBefore: Record<string, CanvasElement>;
+    touchedIds: Set<string>;
+  } | null>(null);
   const rotateDragRef = useRef<{
     center: { x: number; y: number };
     startPointerAngleDeg: number;
@@ -622,7 +545,76 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
   const [marquee, setMarquee] = useState<MarqueeBox | null>(null);
   const [draftConnector, setDraftConnector] = useState<DraftConnectorState | null>(null);
   const [rebindConnector, setRebindConnector] = useState<RebindConnectorState | null>(null);
+  const [dragConnectorControl, setDragConnectorControl] = useState<
+    | {
+        connectorId: string;
+        kind: 'elbow';
+        axis: 'x' | 'y';
+        startWorld: CanvasPoint;
+        baseOffset: number;
+        currentOffset: number;
+      }
+    | {
+        connectorId: string;
+        kind: 'curve';
+        startWorld: CanvasPoint;
+        baseOffset: CanvasPoint;
+        currentOffset: CanvasPoint;
+      }
+    | null
+  >(null);
+  const [connectorDragOffset, setConnectorDragOffset] = useState<{
+    id: string;
+    dx: number;
+    dy: number;
+  } | null>(null);
+  const [hoveredConnectorId, setHoveredConnectorId] = useState<string | null>(null);
   const [draftCreate, setDraftCreate] = useState<DraftCreateState | null>(null);
+  const [dockDrag, setDockDrag] = useState<{
+    payload:
+      | { kind: 'text' }
+      | { kind: 'sticky' }
+      | { kind: 'shape'; variant: CanvasShapeVariant }
+      | { kind: 'line'; routing: ConnectorRouting; plainLine: boolean }
+      | { kind: 'section' }
+      | { kind: 'table' }
+      | { kind: 'mindmap'; layout: MindmapLayoutType };
+    startClientX: number;
+    startClientY: number;
+    clientX: number;
+    clientY: number;
+    active: boolean;
+    overCancelZone: boolean;
+  } | null>(null);
+  const suppressNextDockClickRef = useRef(false);
+  const dockDragRef = useRef(dockDrag);
+  dockDragRef.current = dockDrag;
+
+  const startDockDrag = useCallback(
+    (
+      payload:
+        | { kind: 'text' }
+        | { kind: 'sticky' }
+        | { kind: 'shape'; variant: CanvasShapeVariant }
+        | { kind: 'line'; routing: ConnectorRouting; plainLine: boolean }
+        | { kind: 'section' }
+        | { kind: 'table' }
+        | { kind: 'mindmap'; layout: MindmapLayoutType },
+      e: React.PointerEvent<HTMLElement>
+    ) => {
+      if (readOnlyReason || e.button !== 0) return;
+      setDockDrag({
+        payload,
+        startClientX: e.clientX,
+        startClientY: e.clientY,
+        clientX: e.clientX,
+        clientY: e.clientY,
+        active: false,
+        overCancelZone: true,
+      });
+    },
+    [readOnlyReason]
+  );
   const initialToolDefaultsRef = useRef<PersistedCanvasToolDefaults | null>(null);
   if (!initialToolDefaultsRef.current) {
     initialToolDefaultsRef.current = loadCanvasToolDefaults();
@@ -640,6 +632,9 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
   const [activeConnectorRouting, setActiveConnectorRouting] = useState<ConnectorRouting>(
     initialToolDefaults.connectorRouting
   );
+  const [activeConnectorPlainLine, setActiveConnectorPlainLine] = useState<boolean>(
+    Boolean(initialToolDefaults.connectorPlainLine)
+  );
   const [lastBrushTool, setLastBrushTool] = useState<BrushToolId>(initialToolDefaults.brushTool);
   const [shapeMenuOpen, setShapeMenuOpen] = useState(false);
   const [connectorMenuOpen, setConnectorMenuOpen] = useState(false);
@@ -651,15 +646,81 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     elementId: string;
     nodeId: string;
   } | null>(null);
+  const [selectedTableCell, setSelectedTableCell] = useState<{
+    elementId: string;
+    startRow: number;
+    startCol: number;
+    endRow: number;
+    endCol: number;
+  } | null>(null);
   const [quickConnectMenu, setQuickConnectMenu] = useState<QuickConnectMenuState | null>(null);
   const [minimapOpen, setMinimapOpen] = useState(false);
+  const [quickCreateOpen, setQuickCreateOpen] = useState<boolean>(() =>
+    loadCanvasQuickCreateOpen()
+  );
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [zoomMenuOpen, setZoomMenuOpen] = useState(false);
   const [textEdit, setTextEdit] = useState<TextEditOverlayState | null>(null);
+  const textEditRef = useRef<TextEditOverlayState | null>(null);
+  textEditRef.current = textEdit;
+  const commitTextEditRef = useRef<() => void>(() => {});
+  const [textEditLineRange, setTextEditLineRange] = useState<{
+    startLine: number;
+    endLine: number;
+  } | null>(null);
+  const [textEditSelection, setTextEditSelection] = useState<{
+    start: number;
+    end: number;
+  } | null>(null);
+  const syncTextEditLineRange = useCallback(
+    (el: HTMLTextAreaElement | HTMLInputElement | null) => {
+      if (!el) return;
+      const val = el.value;
+      const selStart = el.selectionStart ?? 0;
+      const selEnd = el.selectionEnd ?? selStart;
+      const startLine = val.slice(0, selStart).split('\n').length - 1;
+      const endPos = selEnd > selStart && val[selEnd - 1] === '\n' ? selEnd - 1 : selEnd;
+      const endLine = Math.max(startLine, val.slice(0, endPos).split('\n').length - 1);
+      setTextEditLineRange((prev) =>
+        prev && prev.startLine === startLine && prev.endLine === endLine
+          ? prev
+          : { startLine, endLine }
+      );
+    },
+    []
+  );
   const [textContextMenu, setTextContextMenu] = useState<TextEditContextMenuState | null>(null);
   const [contextMenu, setContextMenu] = useState<CanvasContextMenuState | null>(null);
   const [docRefMenuOpen, setDocRefMenuOpen] = useState(false);
   const dockHoverCloseTimerRef = useRef<number | null>(null);
+  const zoomHoverCloseTimerRef = useRef<number | null>(null);
+  const drawioInputRef = useRef<HTMLInputElement | null>(null);
+
+  const openZoomMenuByHover = useCallback(() => {
+    if (zoomHoverCloseTimerRef.current !== null) {
+      window.clearTimeout(zoomHoverCloseTimerRef.current);
+      zoomHoverCloseTimerRef.current = null;
+    }
+    setZoomMenuOpen(true);
+  }, []);
+
+  const scheduleZoomMenuClose = useCallback(() => {
+    if (zoomHoverCloseTimerRef.current !== null) {
+      window.clearTimeout(zoomHoverCloseTimerRef.current);
+    }
+    zoomHoverCloseTimerRef.current = window.setTimeout(() => {
+      setZoomMenuOpen(false);
+      zoomHoverCloseTimerRef.current = null;
+    }, 160);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (zoomHoverCloseTimerRef.current !== null) {
+        window.clearTimeout(zoomHoverCloseTimerRef.current);
+      }
+    };
+  }, []);
 
   // 持久化工具栏上一次使用的默认子工具与画笔样式
   useEffect(() => {
@@ -668,6 +729,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
       const payload: PersistedCanvasToolDefaults = {
         shapeVariant: activeShapeVariant,
         connectorRouting: activeConnectorRouting,
+        connectorPlainLine: activeConnectorPlainLine,
         brushTool: lastBrushTool,
         penColor,
         highlighterColor,
@@ -677,7 +739,15 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     } catch {
       // 忽略隐私模式或配额限制
     }
-  }, [activeShapeVariant, activeConnectorRouting, lastBrushTool, penColor, highlighterColor, penWidth]);
+  }, [
+    activeShapeVariant,
+    activeConnectorRouting,
+    activeConnectorPlainLine,
+    lastBrushTool,
+    penColor,
+    highlighterColor,
+    penWidth,
+  ]);
 
   const cancelDockMenuClose = useCallback(() => {
     if (dockHoverCloseTimerRef.current !== null) {
@@ -733,6 +803,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
   const [historyTick, setHistoryTick] = useState(0);
   const openTextEditorRef = useRef<((el: CanvasElement, initialChar?: string) => void) | null>(null);
   const textEditInputRef = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
+  const richTextEditRef = useRef<CanvasRichTextEditorHandle | null>(null);
 
   // 拖拽事务快照：pointerdown 记录起点，pointerup 合并单条原子补丁
   const dragSnapshotRef = useRef<{
@@ -750,6 +821,18 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
 
   const isPanningRef = useRef(false);
   const panLastPosRef = useRef<CanvasPoint | null>(null);
+  const rightPanRef = useRef<{ start: CanvasPoint; moved: boolean } | null>(null);
+  const suppressNextContextMenuRef = useRef(false);
+
+  // 切换文档或卸载前，若存在未提交的内联文本编辑，先以旧文档上下文自动提交防丢字
+  useEffect(() => {
+    return () => {
+      const pending = textEditRef.current;
+      if (pending && pending.value !== pending.initialValue) {
+        commitTextEditRef.current();
+      }
+    };
+  }, [relativePath]);
 
   // 当切换文档或外部强制重载（contentRevision 变化）时重新解析文档并清空独立历史栈
   useEffect(() => {
@@ -871,17 +954,40 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     return () => ro.disconnect();
   }, [devicePixelRatio]);
 
-  // 同步构建 rbush 空间索引；拖拽期间暂停全量重建，避免每帧卡顿（dragEnd 后自动更新）
+  // 组件卸载时兜底清理全局定时器与未释放的旋转窗口监听
+  useEffect(() => {
+    return () => {
+      if (quickCopyTimerRef.current) {
+        window.clearTimeout(quickCopyTimerRef.current);
+        quickCopyTimerRef.current = null;
+      }
+      if (exportCopiedTimerRef.current) {
+        window.clearTimeout(exportCopiedTimerRef.current);
+        exportCopiedTimerRef.current = null;
+      }
+      rotateCleanupRef.current?.();
+      rotateCleanupRef.current = null;
+    };
+  }, []);
+
+  // 同步构建 rbush 空间索引；拖拽/旋转/控点调整期间暂停全量重建，避免每帧卡顿（松手后自动更新）
   const spatialIndexRef = useRef<CanvasSpatialIndex | null>(null);
+  const isRotating = rotateIndicator !== null;
   const spatialIndex = useMemo(() => {
-    if (draggingIds.size > 0 && spatialIndexRef.current) {
+    const suspended =
+      draggingIds.size > 0 ||
+      isRotating ||
+      calloutTailBeforeRef.current !== null ||
+      ringRatioBeforeRef.current !== null ||
+      lifelineBeforeRef.current !== null;
+    if (suspended && spatialIndexRef.current) {
       return spatialIndexRef.current;
     }
     const idx = new CanvasSpatialIndex();
     idx.rebuild(doc.elements);
     spatialIndexRef.current = idx;
     return idx;
-  }, [doc.elements, draggingIds.size]);
+  }, [doc.elements, draggingIds.size, isRotating]);
 
   const emitDocChange = useCallback(
     (nextDoc: CanvasDocumentV1) => {
@@ -982,11 +1088,9 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
       );
       setSelectedIds([created.id]);
       setSectionMenuOpen(false);
-      if (!toolLocked) {
-        setTool('select');
-      }
+      setTool('select');
     },
-    [commitElementsChange, stageSize.height, stageSize.width, toolLocked]
+    [commitElementsChange, stageSize.height, stageSize.width]
   );
 
   const openCreateMermaidModal = useCallback(() => {
@@ -1072,13 +1176,11 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
           [created.id]
         );
         setSelectedIds([created.id]);
-        if (!toolLocked) {
-          setTool('select');
-        }
+        setTool('select');
       }
       setMermaidModal(null);
     },
-    [commitElementsChange, mermaidModal, readOnlyReason, stageSize.height, stageSize.width, toolLocked]
+    [commitElementsChange, mermaidModal, readOnlyReason, stageSize.height, stageSize.width]
   );
 
   // 当选中元素变化时清理不匹配的思维导图子节点选中态
@@ -1123,6 +1225,22 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
       const centerX = (el.x + posNode.x + posNode.w / 2) * zoom + vx;
       setTextContextMenu(null);
       setContextMenu(null);
+      const quoteIndent = posNode.blockType === 'quote' ? 10 : 0;
+      const resolvedNodeColor = posNode.color
+        ? resolveAdaptiveCanvasColor(posNode.color, isDark)
+        : posNode.linkUrl
+          ? isDark
+            ? '#60A5FA'
+            : '#3B63D1'
+          : textColor;
+      const nodeWeight: TextEditOverlayState['fontWeight'] =
+        posNode.fontWeight === '700' || posNode.fontWeight === 'bold'
+          ? 'bold'
+          : posNode.fontWeight === '600'
+            ? 600
+            : posNode.fontWeight === '500'
+              ? 500
+              : 'normal';
       setTextEdit({
         elementId: el.id,
         elementType: 'mindmap',
@@ -1136,14 +1254,20 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
         height: posNode.h * zoom,
         fontSize: posNode.fontSize * zoom,
         lineHeight: posNode.lineHeight / posNode.fontSize,
-        paddingTop: 0,
-        paddingRight: 8 * zoom,
-        paddingBottom: 0,
-        paddingLeft: 8 * zoom,
-        color: textColor,
-        align: 'center',
-        fontWeight: posNode.depth === 0 ? 600 : posNode.depth === 1 ? 500 : 'normal',
-        singleLine: true,
+        paddingTop: posNode.py * zoom,
+        paddingRight: posNode.px * zoom,
+        paddingBottom: posNode.py * zoom,
+        paddingLeft: (posNode.px + quoteIndent) * zoom,
+        color: resolvedNodeColor,
+        align: posNode.align,
+        verticalCenter: true,
+        fontWeight: nodeWeight,
+        italic: Boolean(posNode.italic),
+        underline: Boolean(posNode.underline),
+        strikethrough: Boolean(posNode.strikethrough),
+        inlineStyles: posNode.inlineStyles,
+        initialInlineStyles: posNode.inlineStyles,
+        backgroundColor: posNode.backgroundColor,
         selectAllOnFocus: initialChar === undefined,
         zoom,
       });
@@ -1205,6 +1329,227 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     [canvasFontFamily, commitElementsChange, isDark, openMindmapNodeEditor, readOnlyReason]
   );
 
+  const openTableTitleEditor = useCallback(
+    (el: CanvasTableElement) => {
+      if (readOnlyReason || el.locked) return;
+      const { x: vx, y: vy, zoom } = docRef.current.viewport;
+      const rawTitle = el.title || '表格';
+      const labelWidthWorld = Math.max(46, estimateCanvasLabelWidth(rawTitle, 12) + 16);
+      setTextContextMenu(null);
+      setContextMenu(null);
+      setTextEdit({
+        elementId: el.id,
+        elementType: 'table',
+        tableTitle: true,
+        value: rawTitle,
+        initialValue: el.title ?? '',
+        x: el.x * zoom + vx,
+        y: (el.y - 40) * zoom + vy,
+        width: labelWidthWorld * zoom,
+        height: 24 * zoom,
+        fontSize: 12 * zoom,
+        lineHeight: 1.2,
+        paddingTop: 0,
+        paddingRight: 8 * zoom,
+        paddingBottom: 0,
+        paddingLeft: 8 * zoom,
+        color: isDark ? '#E2E8F0' : '#475569',
+        align: 'left',
+        fontWeight: 500,
+        singleLine: true,
+        selectAllOnFocus: true,
+        zoom,
+      });
+    },
+    [isDark, readOnlyReason]
+  );
+
+  const openTableCellEditor = useCallback(
+    (el: CanvasTableElement, row: number, col: number, initialChar?: string) => {
+      if (readOnlyReason || el.locked) return;
+      const spanRect = getTableCellSpanRect(el, row, col);
+      const safeRow = spanRect.row;
+      const safeCol = spanRect.col;
+      const cell = el.cells[safeRow]?.[safeCol];
+      if (!cell) return;
+      const { x: vx, y: vy, zoom } = docRef.current.viewport;
+      const rawText = cell.text;
+      const value = initialChar !== undefined ? `${rawText}${initialChar}` : rawText;
+      const cellFontSize = cell.fontSize ?? el.fontSize;
+      const quoteIndent = cell.blockType === 'quote' ? 10 : 0;
+      const rawColor = cell.color ?? el.color;
+      const editColor =
+        cell.linkUrl && isAdaptiveDefaultColor(rawColor)
+          ? isDark
+            ? '#60A5FA'
+            : '#3B63D1'
+          : resolveAdaptiveCanvasColor(rawColor, isDark);
+      const rawWeight = cell.fontWeight ?? 'normal';
+      const fontWeight: TextEditOverlayState['fontWeight'] =
+        rawWeight === 'medium' ? 500 : rawWeight === 'semibold' ? 600 : rawWeight;
+      const rSpan = Math.max(1, cell.rowSpan ?? 1);
+      const cSpan = Math.max(1, cell.colSpan ?? 1);
+      setTextContextMenu(null);
+      setContextMenu(null);
+      setSelectedIds([el.id]);
+      setSelectedTableCell({
+        elementId: el.id,
+        startRow: safeRow,
+        startCol: safeCol,
+        endRow: safeRow + rSpan - 1,
+        endCol: safeCol + cSpan - 1,
+      });
+      setTextEdit({
+        elementId: el.id,
+        elementType: 'table',
+        tableCell: { row: safeRow, col: safeCol },
+        value,
+        initialValue: rawText,
+        x: (el.x + spanRect.x) * zoom + vx,
+        y: (el.y + spanRect.y) * zoom + vy,
+        width: spanRect.width * zoom,
+        height: spanRect.height * zoom,
+        minHeight: spanRect.height * zoom,
+        fontSize: cellFontSize * zoom,
+        lineHeight: 1.4,
+        paddingTop: 8 * zoom,
+        paddingRight: 10 * zoom,
+        paddingBottom: 8 * zoom,
+        paddingLeft: (10 + quoteIndent) * zoom,
+        color: editColor,
+        align: cell.align ?? 'left',
+        fontWeight,
+        italic: Boolean(cell.italic),
+        underline: Boolean(cell.underline),
+        strikethrough: Boolean(cell.strikethrough),
+        inlineStyles: cell.inlineStyles,
+        initialInlineStyles: cell.inlineStyles,
+        backgroundColor: cell.backgroundColor,
+        selectAllOnFocus: false,
+        zoom,
+      });
+    },
+    [isDark, readOnlyReason]
+  );
+
+  const handleInsertTable = useCallback(() => {
+    if (readOnlyReason) return;
+    const vp = docRef.current.viewport;
+    const centerX = (stageSize.width / 2 - vp.x) / vp.zoom;
+    const centerY = (stageSize.height / 2 - vp.y) / vp.zoom;
+    const draft = createTableElement(0, 0, getNextZIndex(docRef.current.elements), 3, 3);
+    const placed: CanvasTableElement = {
+      ...draft,
+      x: Math.round(centerX - draft.width / 2),
+      y: Math.round(centerY - draft.height / 2),
+    };
+    commitElementsChange(
+      '新增表格',
+      (prev) => ({ ...prev, elements: { ...prev.elements, [placed.id]: placed } }),
+      [placed.id]
+    );
+    setTool('select');
+    setSelectedIds([placed.id]);
+    setSelectedTableCell({
+      elementId: placed.id,
+      startRow: 0,
+      startCol: 0,
+      endRow: 0,
+      endCol: 0,
+    });
+    setShapeMenuOpen(false);
+    setConnectorMenuOpen(false);
+    setBrushMenuOpen(false);
+    setSectionMenuOpen(false);
+    setMindmapMenuOpen(false);
+    setDocRefMenuOpen(false);
+  }, [commitElementsChange, readOnlyReason, stageSize.height, stageSize.width]);
+
+  const mutateTable = useCallback(
+    (
+      tableId: string,
+      label: string,
+      updater: (cur: CanvasTableElement) => CanvasTableElement,
+      nextRange?: TableCellRange
+    ) => {
+      if (readOnlyReason) return;
+      commitElementsChange(
+        label,
+        (prev) => {
+          const cur = prev.elements[tableId];
+          if (!cur || cur.type !== 'table' || cur.locked) return prev;
+          const nextEl = updater(cur);
+          if (nextEl === cur) return prev;
+          return { ...prev, elements: { ...prev.elements, [tableId]: nextEl } };
+        },
+        [tableId]
+      );
+      if (nextRange) {
+        setSelectedTableCell({ elementId: tableId, ...nextRange });
+      }
+    },
+    [commitElementsChange, readOnlyReason]
+  );
+
+  const handleUpdateTableCell = useCallback(
+    (tableId: string, row: number, col: number, patch: Partial<CanvasTableCell>) => {
+      if (readOnlyReason) return;
+      if (
+        textEdit &&
+        textEdit.elementType === 'table' &&
+        textEdit.elementId === tableId &&
+        textEdit.tableCell?.row === row &&
+        textEdit.tableCell?.col === col
+      ) {
+        const nextValue = typeof patch.text === 'string' ? patch.text : textEdit.value;
+        const nextInlineStyles =
+          'inlineStyles' in patch
+            ? patch.inlineStyles
+            : typeof patch.text === 'string' && textEdit.inlineStyles
+              ? remapInlineStylesByDiff(textEdit.value, patch.text, textEdit.inlineStyles)
+              : textEdit.inlineStyles;
+        setTextEdit((prev) => {
+          if (
+            !prev ||
+            prev.elementId !== tableId ||
+            prev.tableCell?.row !== row ||
+            prev.tableCell?.col !== col
+          ) {
+            return prev;
+          }
+          const z = prev.zoom;
+          const fw =
+            patch.fontWeight === 'medium'
+              ? 500
+              : patch.fontWeight === 'semibold'
+                ? 600
+                : patch.fontWeight ?? prev.fontWeight;
+          const quoteIndent =
+            'blockType' in patch ? (patch.blockType === 'quote' ? 10 : 0) : null;
+          return {
+            ...prev,
+            value: nextValue,
+            fontSize: patch.fontSize ? patch.fontSize * z : prev.fontSize,
+            fontWeight: fw,
+            color: patch.color ? resolveAdaptiveCanvasColor(patch.color, isDark) : prev.color,
+            align: patch.align ?? prev.align,
+            italic: 'italic' in patch ? Boolean(patch.italic) : prev.italic,
+            underline: 'underline' in patch ? Boolean(patch.underline) : prev.underline,
+            strikethrough:
+              'strikethrough' in patch ? Boolean(patch.strikethrough) : prev.strikethrough,
+            inlineStyles: nextInlineStyles,
+            backgroundColor:
+              'backgroundColor' in patch ? patch.backgroundColor : prev.backgroundColor,
+            paddingLeft:
+              quoteIndent !== null ? (10 + quoteIndent) * z : prev.paddingLeft,
+          };
+        });
+      }
+      mutateTable(tableId, '更新单元格样式', (cur) => updateTableCell(cur, row, col, patch));
+    },
+    [isDark, mutateTable, readOnlyReason, textEdit]
+  );
+
   const handleInsertMindmap = useCallback(
     (layout: MindmapLayoutType) => {
       if (readOnlyReason) return;
@@ -1233,11 +1578,9 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
       );
       setSelectedIds([created.id]);
       setSelectedMindmapNode({ elementId: created.id, nodeId: created.root.id });
-      if (!toolLocked) {
-        setTool('select');
-      }
+      setTool('select');
     },
-    [canvasFontFamily, commitElementsChange, isDark, readOnlyReason, stageSize.height, stageSize.width, toolLocked]
+    [canvasFontFamily, commitElementsChange, isDark, readOnlyReason, stageSize.height, stageSize.width]
   );
 
   const handleAddMindmapChild = useCallback(
@@ -1265,15 +1608,10 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
       const existing = docRef.current.elements[elementId];
       if (!existing || existing.type !== 'mindmap') return;
       if (targetNodeId === existing.root.id) {
+        if (existing.locked) return;
         setSelectedMindmapNode(null);
-        commitElementsChange(
-          '删除思维导图',
-          (prev) => {
-            const next = { ...prev.elements };
-            delete next[elementId];
-            return { ...prev, elements: next };
-          },
-          []
+        commitElementsChange('删除思维导图', (prev) =>
+          deleteCanvasElements(prev, new Set([elementId]))
         );
         setSelectedIds([]);
         return;
@@ -1392,52 +1730,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     if (toDelete.size === 0) return;
     commitElementsChange(
       '删除元素',
-      (prev) => {
-        const nextElements = { ...prev.elements };
-        for (const id of toDelete) {
-          delete nextElements[id];
-        }
-        // 解绑指向已删除元素的连线
-        for (const el of Object.values(nextElements)) {
-          if (el.type === 'connector') {
-            let changed = false;
-            const copy = { ...el };
-            if (copy.startBinding && toDelete.has(copy.startBinding.elementId)) {
-              const geom = resolveConnectorGeometry(el, prev.elements);
-              copy.startBinding = undefined;
-              copy.startPoint = geom.start;
-              changed = true;
-            }
-            if (copy.endBinding && toDelete.has(copy.endBinding.elementId)) {
-              const geom = resolveConnectorGeometry(el, prev.elements);
-              copy.endBinding = undefined;
-              copy.endPoint = geom.end;
-              changed = true;
-            }
-            if (changed) nextElements[el.id] = copy;
-          }
-        }
-        // 同步清理已删除元素对应的 groups，并在成员数 <= 1 时自动解组
-        let nextGroups = prev.groups;
-        if (prev.groups) {
-          nextGroups = { ...prev.groups };
-          for (const [groupId, group] of Object.entries(prev.groups)) {
-            const remaining = group.memberIds.filter((id) => !toDelete.has(id) && nextElements[id]);
-            if (remaining.length <= 1) {
-              delete nextGroups[groupId];
-              for (const remId of remaining) {
-                const remEl = nextElements[remId];
-                if (remEl && remEl.groupId === groupId) {
-                  nextElements[remId] = { ...remEl, groupId: undefined };
-                }
-              }
-            } else if (remaining.length !== group.memberIds.length) {
-              nextGroups[groupId] = { ...group, memberIds: remaining };
-            }
-          }
-        }
-        return { ...prev, elements: nextElements, groups: nextGroups };
-      },
+      (prev) => deleteCanvasElements(prev, toDelete),
       undefined,
       true
     );
@@ -1462,7 +1755,11 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
           nextElements[el.id] = el;
         }
         newIds = result.newIds;
-        return { ...prev, elements: nextElements };
+        const nextGroups =
+          Object.keys(result.newGroups).length > 0
+            ? { ...prev.groups, ...result.newGroups }
+            : prev.groups;
+        return { ...prev, elements: nextElements, groups: nextGroups };
       });
       if (newIds.length > 0) setSelectedIds(newIds);
     },
@@ -1707,6 +2004,53 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     [selectedIds.length]
   );
 
+  const collectSvgImageDataUrls = useCallback(
+    async (elements: Record<string, CanvasElement>): Promise<Record<string, string>> => {
+      const out: Record<string, string> = {};
+      if (!resolveAssetUrl) return out;
+      const assetPaths = new Set<string>();
+      for (const el of Object.values(elements)) {
+        if (el.type === 'image' && el.assetPath) {
+          assetPaths.add(el.assetPath);
+        }
+      }
+      if (assetPaths.size === 0) return out;
+
+      await Promise.all(
+        Array.from(assetPaths).map(async (assetPath) => {
+          try {
+            const resolved = await resolveAssetUrl(assetPath);
+            if (!resolved) return;
+            if (resolved.startsWith('data:')) {
+              out[assetPath] = resolved;
+              return;
+            }
+            const resp = await fetch(resolved);
+            if (!resp.ok) {
+              out[assetPath] = resolved;
+              return;
+            }
+            const blob = await resp.blob();
+            const dataUrl = await new Promise<string>((resolve, reject) => {
+              const reader = new FileReader();
+              reader.onloadend = () =>
+                typeof reader.result === 'string'
+                  ? resolve(reader.result)
+                  : reject(new Error('read failed'));
+              reader.onerror = () => reject(new Error('read failed'));
+              reader.readAsDataURL(blob);
+            });
+            out[assetPath] = dataUrl;
+          } catch {
+            // 单张图片解析失败时降级为占位框，不阻断整体 SVG 导出
+          }
+        })
+      );
+      return out;
+    },
+    [resolveAssetUrl]
+  );
+
   // 弹窗打开或参数变更时实时生成缩略预览与输出尺寸提示
   useEffect(() => {
     if (!exportModalKind) return;
@@ -1718,16 +2062,21 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
         try {
           const currentDoc = docRef.current;
           if (exportModalKind === 'image' && imageExportPrefs.format === 'svg') {
-            await prewarmMermaidElements(currentDoc.elements, isDark);
+            const exportIsDark = resolveExportEffectiveIsDark(imageExportPrefs.background, isDark);
+            const [, imageDataUrls] = await Promise.all([
+              prewarmMermaidElements(currentDoc.elements, exportIsDark),
+              collectSvgImageDataUrls(currentDoc.elements),
+            ]);
             if (cancelled) return;
             const svg = exportCanvasToSvg(currentDoc, {
-            scope: imageExportPrefs.scope,
-            selectedIds,
-            background: imageExportPrefs.background,
-            padding: imageExportPrefs.padding,
-            isDark,
-            viewportSize: stageSize,
-          });
+              scope: imageExportPrefs.scope,
+              selectedIds,
+              background: imageExportPrefs.background,
+              padding: imageExportPrefs.padding,
+              isDark: exportIsDark,
+              viewportSize: stageSize,
+              imageDataUrls,
+            });
           const bounds = computeCanvasExportBounds(
             currentDoc,
             imageExportPrefs.scope,
@@ -1852,14 +2201,19 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     try {
       if (imageExportPrefs.format === 'svg') {
         const currentDoc = docRef.current;
-        await prewarmMermaidElements(currentDoc.elements, isDark);
+        const exportIsDark = resolveExportEffectiveIsDark(imageExportPrefs.background, isDark);
+        const [, imageDataUrls] = await Promise.all([
+          prewarmMermaidElements(currentDoc.elements, exportIsDark),
+          collectSvgImageDataUrls(currentDoc.elements),
+        ]);
         const svg = exportCanvasToSvg(currentDoc, {
           scope: imageExportPrefs.scope,
           selectedIds,
           background: imageExportPrefs.background,
           padding: imageExportPrefs.padding,
-          isDark,
+          isDark: exportIsDark,
           viewportSize: stageSize,
+          imageDataUrls,
           embedSceneJson: imageExportPrefs.embedSceneData
             ? serializeCanvasDocument(currentDoc)
             : undefined,
@@ -1880,7 +2234,13 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
           showQuickCopyNotice('已复制图片到剪贴板');
         }
       }
-      window.setTimeout(() => setExportCopied(false), 1800);
+      if (exportCopiedTimerRef.current) {
+        window.clearTimeout(exportCopiedTimerRef.current);
+      }
+      exportCopiedTimerRef.current = window.setTimeout(() => {
+        setExportCopied(false);
+        exportCopiedTimerRef.current = null;
+      }, 1800);
     } catch {
       showQuickCopyNotice('复制失败，请检查剪贴板权限');
     } finally {
@@ -1918,14 +2278,19 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
           : undefined;
 
       if (exportModalKind === 'image' && imageExportPrefs.format === 'svg') {
-        await prewarmMermaidElements(currentDoc.elements, isDark);
+        const exportIsDark = resolveExportEffectiveIsDark(imageExportPrefs.background, isDark);
+        const [, imageDataUrls] = await Promise.all([
+          prewarmMermaidElements(currentDoc.elements, exportIsDark),
+          collectSvgImageDataUrls(currentDoc.elements),
+        ]);
         const svg = exportCanvasToSvg(currentDoc, {
           scope: imageExportPrefs.scope,
           selectedIds,
           background: imageExportPrefs.background,
           padding: imageExportPrefs.padding,
-          isDark,
+          isDark: exportIsDark,
           viewportSize: stageSize,
+          imageDataUrls,
           embedSceneJson: embeddedSceneJson,
         });
         const fileName = `${baseName}${imageExportPrefs.scope === 'selection' ? '-selection' : ''}.svg`;
@@ -2007,7 +2372,20 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     triggerBrowserDownload,
   ]);
 
-  // 向宿主顶部状态栏同步画板撤销/重做/选中/只读/小地图/背景网格状态
+  const toggleQuickCreate = useCallback(() => {
+    setQuickCreateOpen((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(CANVAS_QUICK_CREATE_STORAGE_KEY, next ? '1' : '0');
+      } catch {
+        // 忽略存储异常
+      }
+      showQuickCopyNotice(next ? '已显示快捷创建入口' : '已隐藏快捷创建入口');
+      return next;
+    });
+  }, [showQuickCopyNotice]);
+
+  // 向宿主顶部状态栏同步画板撤销/重做/选中/只读/小地图/快捷创建/背景网格状态
   useEffect(() => {
     onToolbarStateChange?.({
       canUndo: historyRef.current.canUndo,
@@ -2015,6 +2393,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
       hasSelection: selectedIds.length > 0,
       readOnly: Boolean(readOnlyReason),
       minimapOpen,
+      quickCreateOpen,
       gridMode: doc.viewport.gridMode,
     });
   }, [
@@ -2022,12 +2401,95 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     historyTick,
     minimapOpen,
     onToolbarStateChange,
+    quickCreateOpen,
     readOnlyReason,
     relativePath,
     selectedIds.length,
   ]);
 
-  // 响应宿主顶部状态栏发出的撤销/重做/导出/小地图/背景网格动作
+  const triggerDrawioImport = useCallback(() => {
+    if (readOnlyReason) {
+      showQuickCopyNotice('当前白板为只读模式，无法导入');
+      return;
+    }
+    drawioInputRef.current?.click();
+  }, [readOnlyReason, showQuickCopyNotice]);
+
+  const handleDrawioFileChange = useCallback(
+    async (e: React.ChangeEvent<HTMLInputElement>) => {
+      const file = e.target.files?.[0];
+      e.target.value = '';
+      if (!file) return;
+      if (readOnlyReason) {
+        showQuickCopyNotice('当前白板为只读模式，无法导入');
+        return;
+      }
+
+      try {
+        const rawText = await file.text();
+        const result = await parseDrawioToCanvasElements(rawText, {
+          existingElements: docRef.current.elements,
+          isDark: colorScheme === 'dark',
+        });
+
+        // 写入新元素与分组，支持一步 Ctrl+Z 撤销
+        commitElementsChange(
+          '导入 Draw.io',
+          (prev) => ({
+            ...prev,
+            elements: { ...prev.elements, ...result.elements },
+            groups: { ...prev.groups, ...result.groups },
+          }),
+          result.elementIds
+        );
+
+        setSelectedIds(result.elementIds);
+        setTool('select');
+
+        // 将视图居中缩放到刚导入的内容范围
+        let minX = Infinity;
+        let minY = Infinity;
+        let maxX = -Infinity;
+        let maxY = -Infinity;
+        for (const el of Object.values(result.elements)) {
+          if (el.type === 'connector') continue;
+          minX = Math.min(minX, el.x);
+          minY = Math.min(minY, el.y);
+          maxX = Math.max(maxX, el.x + el.width);
+          maxY = Math.max(maxY, el.y + el.height);
+        }
+        if (Number.isFinite(minX) && stageSize.width > 0 && stageSize.height > 0) {
+          const pad = 80;
+          const contentW = Math.max(120, maxX - minX + pad * 2);
+          const contentH = Math.max(120, maxY - minY + pad * 2);
+          const zoom = Math.min(
+            1.1,
+            Math.max(0.25, Math.min(stageSize.width / contentW, stageSize.height / contentH))
+          );
+          const x = (stageSize.width - (maxX - minX) * zoom) / 2 - minX * zoom;
+          const y = (stageSize.height - (maxY - minY) * zoom) / 2 - minY * zoom;
+          setDoc((prev) => ({ ...prev, viewport: { ...prev.viewport, x, y, zoom } }));
+        }
+
+        const totalNodes = result.stats.shapes + result.stats.texts + result.stats.sections;
+        const summary = `已导入 ${totalNodes} 个元素${result.stats.connectors > 0 ? `、${result.stats.connectors} 条连线` : ''}${result.warnings.length > 0 ? '（部分样式已简化）' : ''}`;
+        showQuickCopyNotice(summary);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : '导入 Draw.io 失败';
+        showQuickCopyNotice(message);
+      }
+    },
+    [
+      colorScheme,
+      commitElementsChange,
+      readOnlyReason,
+      showQuickCopyNotice,
+      stageSize.height,
+      stageSize.width,
+    ]
+  );
+
+  // 响应宿主顶部状态栏发出的撤销/重做/导入/导出/小地图/背景网格动作
   const lastHandledActionTokenRef = useRef<number>(0);
   useEffect(() => {
     if (!toolbarActionRequest || toolbarActionRequest.token === lastHandledActionTokenRef.current) {
@@ -2038,6 +2500,8 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
       handleUndo();
     } else if (toolbarActionRequest.type === 'redo') {
       handleRedo();
+    } else if (toolbarActionRequest.type === 'import-drawio') {
+      triggerDrawioImport();
     } else if (toolbarActionRequest.type === 'open-export-image') {
       openExportModal('image');
     } else if (toolbarActionRequest.type === 'open-export-pdf') {
@@ -2053,27 +2517,31 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
       openExportModal('image');
     } else if (toolbarActionRequest.type === 'toggle-minimap') {
       setMinimapOpen((v) => !v);
+    } else if (toolbarActionRequest.type === 'toggle-quick-create') {
+      toggleQuickCreate();
     } else if (
       toolbarActionRequest.type === 'grid-dots' ||
       toolbarActionRequest.type === 'grid-lines' ||
       toolbarActionRequest.type === 'grid-none'
     ) {
+      if (readOnlyReason) return;
       const nextGridMode: CanvasGridMode =
         toolbarActionRequest.type === 'grid-dots'
           ? 'dots'
           : toolbarActionRequest.type === 'grid-lines'
             ? 'lines'
             : 'none';
-      setDoc((prev) => {
-        if (prev.viewport.gridMode === nextGridMode) return prev;
-        const nextDoc = {
+      const prev = docRef.current;
+      if (prev.viewport.gridMode !== nextGridMode) {
+        const nextDoc: CanvasDocumentV1 = {
           ...prev,
           viewport: { ...prev.viewport, gridMode: nextGridMode },
           updatedAt: new Date().toISOString(),
         };
+        docRef.current = nextDoc;
+        setDoc(nextDoc);
         emitDocChange(nextDoc);
-        return nextDoc;
-      });
+      }
     }
   }, [
     emitDocChange,
@@ -2082,6 +2550,8 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     handleUndo,
     openExportModal,
     toolbarActionRequest,
+    toggleQuickCreate,
+    triggerDrawioImport,
     updateImageExportPrefs,
   ]);
 
@@ -2131,7 +2601,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
   // 键盘快捷键（空格临时平移、Undo/Redo、全选、复制/粘贴/创建副本、方向键微调、Delete、Escape）
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (textEdit) return;
+      if (textEdit || mermaidModal || exportModalKind) return;
       const target = e.target as HTMLElement | null;
       if (
         target &&
@@ -2154,6 +2624,98 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
       if (!readOnlyReason && selectedIds.length === 1 && !mod && !e.altKey) {
         const singleEl = docRef.current.elements[selectedIds[0]!];
         if (singleEl && !singleEl.locked) {
+          if (singleEl.type === 'table') {
+            const curRow =
+              selectedTableCell?.elementId === singleEl.id ? selectedTableCell.startRow : 0;
+            const curCol =
+              selectedTableCell?.elementId === singleEl.id ? selectedTableCell.startCol : 0;
+            const rowCount = singleEl.rowHeights.length;
+            const colCount = singleEl.colWidths.length;
+            if (e.key === 'Tab') {
+              e.preventDefault();
+              if (e.shiftKey) {
+                let nr = curRow;
+                let nc = curCol - 1;
+                if (nc < 0) {
+                  nr = Math.max(0, curRow - 1);
+                  nc = curRow > 0 ? colCount - 1 : 0;
+                }
+                setSelectedTableCell({
+                  elementId: singleEl.id,
+                  startRow: nr,
+                  startCol: nc,
+                  endRow: nr,
+                  endCol: nc,
+                });
+              } else {
+                let nr = curRow;
+                let nc = curCol + 1;
+                if (nc >= colCount) {
+                  nc = 0;
+                  nr = curRow + 1;
+                  if (nr >= rowCount) {
+                    mutateTable(
+                      singleEl.id,
+                      '追加表格行',
+                      (cur) => insertTableRow(cur, cur.rowHeights.length),
+                      { startRow: rowCount, startCol: 0, endRow: rowCount, endCol: 0 }
+                    );
+                    return;
+                  }
+                }
+                setSelectedTableCell({
+                  elementId: singleEl.id,
+                  startRow: nr,
+                  startCol: nc,
+                  endRow: nr,
+                  endCol: nc,
+                });
+              }
+              return;
+            }
+            if (e.key === 'Enter' || e.key === 'F2') {
+              e.preventDefault();
+              openTableCellEditor(singleEl, curRow, curCol);
+              return;
+            }
+            if (
+              e.key === 'ArrowUp' ||
+              e.key === 'ArrowDown' ||
+              e.key === 'ArrowLeft' ||
+              e.key === 'ArrowRight'
+            ) {
+              e.preventDefault();
+              const nr =
+                e.key === 'ArrowUp'
+                  ? Math.max(0, curRow - 1)
+                  : e.key === 'ArrowDown'
+                    ? Math.min(rowCount - 1, curRow + 1)
+                    : curRow;
+              const nc =
+                e.key === 'ArrowLeft'
+                  ? Math.max(0, curCol - 1)
+                  : e.key === 'ArrowRight'
+                    ? Math.min(colCount - 1, curCol + 1)
+                    : curCol;
+              setSelectedTableCell({
+                elementId: singleEl.id,
+                startRow: nr,
+                startCol: nc,
+                endRow: nr,
+                endCol: nc,
+              });
+              return;
+            }
+            if (e.key !== ' ' && (e.key.length === 1 || e.key === 'Process')) {
+              if (e.key.length === 1) {
+                e.preventDefault();
+                openTableCellEditor(singleEl, curRow, curCol, e.key);
+              } else {
+                openTableCellEditor(singleEl, curRow, curCol);
+              }
+              return;
+            }
+          }
           if (singleEl.type === 'mindmap') {
             const activeNodeId =
               selectedMindmapNode?.elementId === singleEl.id
@@ -2253,6 +2815,17 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
         }
       }
 
+      if (mod && !e.altKey && key === 'k' && !readOnlyReason) {
+        if (selectedIds.length === 1) {
+          const singleEl = docRef.current.elements[selectedIds[0]!];
+          if (singleEl && singleEl.type === 'text' && !singleEl.locked) {
+            e.preventDefault();
+            setOpenLinkToken((t) => t + 1);
+            return;
+          }
+        }
+      }
+
       if (e.code === 'Space' && !e.repeat) {
         setSpacePressed(true);
       } else if (!mod && !e.altKey && key === 'v') {
@@ -2263,6 +2836,9 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
         setTool('text');
       } else if (!mod && !e.altKey && !readOnlyReason && key === 's') {
         setTool('sticky');
+      } else if (!mod && !e.altKey && e.shiftKey && key === 'q') {
+        e.preventDefault();
+        toggleQuickCreate();
       } else if (!mod && !e.altKey && !readOnlyReason && key === 'r') {
         setActiveShapeVariant('rounded-rect');
         setTool('shape-rect');
@@ -2335,7 +2911,23 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
         let moved = false;
         for (const id of selectedIds) {
           const el = nextElements[id];
-          if (!el || el.locked || el.type === 'connector') continue;
+          if (!el || el.locked) continue;
+          if (el.type === 'connector') {
+            if (el.startBinding || el.endBinding) continue;
+            const nextStart = { x: el.startPoint.x + dx, y: el.startPoint.y + dy };
+            const nextEnd = { x: el.endPoint.x + dx, y: el.endPoint.y + dy };
+            nextElements[id] = {
+              ...el,
+              x: Math.min(nextStart.x, nextEnd.x),
+              y: Math.min(nextStart.y, nextEnd.y),
+              width: Math.max(1, Math.abs(nextEnd.x - nextStart.x)),
+              height: Math.max(1, Math.abs(nextEnd.y - nextStart.y)),
+              startPoint: nextStart,
+              endPoint: nextEnd,
+            };
+            moved = true;
+            continue;
+          }
           nextElements[id] = { ...el, x: el.x + dx, y: el.y + dy };
           moved = true;
         }
@@ -2345,17 +2937,34 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
             elements: nextElements,
           }));
         }
+      } else if (mod && e.key === '0') {
+        e.preventDefault();
+        setDoc((prev) => ({
+          ...prev,
+          viewport: { ...prev.viewport, zoom: 1 },
+        }));
+      } else if (!mod && !e.altKey && e.shiftKey && (e.code === 'Digit1' || e.key === '!')) {
+        e.preventDefault();
+        handleFitView();
+      } else if (!mod && !e.altKey && e.shiftKey && (e.code === 'Digit2' || e.key === '@')) {
+        e.preventDefault();
+        handleFitSelection();
       } else if (e.key === 'Delete' || e.key === 'Backspace') {
         if (selectedIds.length > 0) {
           e.preventDefault();
           handleDeleteSelected();
         }
       } else if (e.key === 'Escape') {
+        if (selectedTableCell && selectedIds.length === 1 && selectedIds[0] === selectedTableCell.elementId) {
+          setSelectedTableCell(null);
+          return;
+        }
         setTool('select');
-        setToolLocked(false);
         setSelectedIds([]);
+        setSelectedTableCell(null);
         setDraftConnector(null);
         setRebindConnector(null);
+        setDragConnectorControl(null);
         setDraftCreate(null);
         setDraftStroke(null);
         setEraserCursor(null);
@@ -2406,11 +3015,13 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
       setShiftPressed(false);
       isPanningRef.current = false;
       panLastPosRef.current = null;
+      rightPanRef.current = null;
       setMarquee(null);
       setDraftCreate(null);
       setDraftStroke(null);
       setEraserCursor(null);
       setRebindConnector(null);
+      setDragConnectorControl(null);
       flushEraserTransaction();
     };
     window.addEventListener('keydown', onKeyDown);
@@ -2443,6 +3054,8 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     stageSize.height,
     stageSize.width,
     textEdit,
+    mermaidModal,
+    exportModalKind,
     uploadAndInsertImages,
   ]);
 
@@ -2512,12 +3125,36 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     for (const id of selectedIds) {
       const el = docRef.current.elements[id];
       if (!el || el.type === 'connector' || el.type === 'mindmap' || el.locked) continue;
+      if (el.type === 'table') {
+        // 表格对象态时 Transformer 精准绑定到单元格主体边界 #table-body-xxx；单元格操作态由选区蓝框接管
+        if (selectedTableCell?.elementId === id) continue;
+        const bodyNode = stage.findOne(`#table-body-${id}`);
+        if (bodyNode) nodes.push(bodyNode);
+        continue;
+      }
       const node = stage.findOne(`#node-${id}`);
       if (node) nodes.push(node);
     }
     tr.nodes(nodes);
+    tr.forceUpdate();
     tr.getLayer()?.batchDraw();
-  }, [selectedIds, selectedTransformKey, readOnlyReason, draggingIds.size]);
+    if (textEdit) {
+      const raf = requestAnimationFrame(() => {
+        tr.forceUpdate();
+        tr.getLayer()?.batchDraw();
+      });
+      return () => cancelAnimationFrame(raf);
+    }
+  }, [
+    selectedIds,
+    selectedTableCell?.elementId,
+    selectedTransformKey,
+    readOnlyReason,
+    draggingIds.size,
+    textEdit?.elementId,
+    textEdit?.width,
+    textEdit?.height,
+  ]);
 
   // Ctrl/Cmd+滚轮（含触控板双指捏合）缩放；普通滚轮/双指滑动平移画布
   const handleWheel = (e: Konva.KonvaEventObject<WheelEvent>) => {
@@ -2612,11 +3249,17 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     setBrushMenuOpen(false);
     setMindmapMenuOpen(false);
     setQuickConnectMenu(null);
-    if (e.evt.button === 2) return;
     const stage = stageRef.current;
     if (!stage) return;
     const pointer = stage.getPointerPosition();
     if (!pointer) return;
+
+    // 右键按下：记录起点以支持右键拖拽平移（拖动超过阈值时抑制右键菜单，单击仍弹菜单）
+    if (e.evt.button === 2) {
+      rightPanRef.current = { start: pointer, moved: false };
+      panLastPosRef.current = pointer;
+      return;
+    }
 
     // 空格或中键或抓手工具：进入平滑拖拽视口
     if (spacePressed || tool === 'pan' || e.evt.button === 1) {
@@ -2651,6 +3294,14 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     }
 
     if (tool === 'connector' && !readOnlyReason) {
+      if (activeConnectorPlainLine) {
+        setDraftConnector({
+          startPoint: worldPt,
+          currentPoint: worldPt,
+          isPlainLine: true,
+        });
+        return;
+      }
       const hit = findElementAtPoint(worldPt);
       const startAnchor = hit ? pickBestAnchorSide(hit, worldPt) : undefined;
       setDraftConnector({
@@ -2697,6 +3348,27 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     const pointer = stage.getPointerPosition();
     if (!pointer) return;
 
+    if (rightPanRef.current && panLastPosRef.current) {
+      const rp = rightPanRef.current;
+      if (!rp.moved && Math.hypot(pointer.x - rp.start.x, pointer.y - rp.start.y) > 3) {
+        rp.moved = true;
+      }
+      if (rp.moved) {
+        const dx = pointer.x - panLastPosRef.current.x;
+        const dy = pointer.y - panLastPosRef.current.y;
+        panLastPosRef.current = pointer;
+        setDoc((prev) => ({
+          ...prev,
+          viewport: {
+            ...prev.viewport,
+            x: prev.viewport.x + dx,
+            y: prev.viewport.y + dy,
+          },
+        }));
+      }
+      return;
+    }
+
     if (isPanningRef.current && panLastPosRef.current) {
       const dx = pointer.x - panLastPosRef.current.x;
       const dy = pointer.y - panLastPosRef.current.y;
@@ -2709,6 +3381,28 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     }
 
     const worldPt = screenToWorld(pointer);
+    if (dragConnectorControl) {
+      if (dragConnectorControl.kind === 'elbow') {
+        const delta =
+          dragConnectorControl.axis === 'x'
+            ? worldPt.x - dragConnectorControl.startWorld.x
+            : worldPt.y - dragConnectorControl.startWorld.y;
+        const nextOffset = Math.round(dragConnectorControl.baseOffset + delta);
+        setDragConnectorControl((prev) =>
+          prev && prev.kind === 'elbow' ? { ...prev, currentOffset: nextOffset } : prev
+        );
+      } else {
+        const nextOffset = {
+          x: Math.round(dragConnectorControl.baseOffset.x + (worldPt.x - dragConnectorControl.startWorld.x)),
+          y: Math.round(dragConnectorControl.baseOffset.y + (worldPt.y - dragConnectorControl.startWorld.y)),
+        };
+        setDragConnectorControl((prev) =>
+          prev && prev.kind === 'curve' ? { ...prev, currentOffset: nextOffset } : prev
+        );
+      }
+      return;
+    }
+
     if (draftStroke) {
       setDraftStroke((prev) => {
         if (!prev) return null;
@@ -2771,6 +3465,19 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
           };
         }
       }
+      if (draftConnector.isPlainLine) {
+        setDraftConnector((prev) =>
+          prev
+            ? {
+                ...prev,
+                currentPoint,
+                hoverTargetId: undefined,
+                hoverTargetAnchor: undefined,
+              }
+            : null
+        );
+        return;
+      }
       const hit = findElementAtPoint(currentPoint);
       const validHit = hit && hit.id !== draftConnector.startBinding?.elementId ? hit : null;
       const hoverTargetAnchor = validHit ? pickBestAnchorSide(validHit, currentPoint) : undefined;
@@ -2811,6 +3518,18 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
   };
 
   const handleStageMouseUp = () => {
+    if (rightPanRef.current) {
+      if (rightPanRef.current.moved) {
+        suppressNextContextMenuRef.current = true;
+        window.setTimeout(() => {
+          suppressNextContextMenuRef.current = false;
+        }, 120);
+      }
+      rightPanRef.current = null;
+      panLastPosRef.current = null;
+      return;
+    }
+
     if (isPanningRef.current) {
       isPanningRef.current = false;
       panLastPosRef.current = null;
@@ -2848,6 +3567,30 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
 
     if (eraserSnapshotRef.current) {
       flushEraserTransaction();
+      return;
+    }
+
+    if (dragConnectorControl && !readOnlyReason) {
+      const ctrl = dragConnectorControl;
+      setDragConnectorControl(null);
+      commitElementsChange(
+        ctrl.kind === 'elbow' ? '调整折线拐点' : '调整曲线曲度',
+        (prev) => {
+          const cur = prev.elements[ctrl.connectorId];
+          if (!cur || cur.type !== 'connector' || cur.locked) return prev;
+          return {
+            ...prev,
+            elements: {
+              ...prev.elements,
+              [ctrl.connectorId]:
+                ctrl.kind === 'elbow'
+                  ? { ...cur, elbowOffset: ctrl.currentOffset }
+                  : { ...cur, curveMidOffset: ctrl.currentOffset },
+            },
+          };
+        },
+        [ctrl.connectorId]
+      );
       return;
     }
 
@@ -2912,26 +3655,29 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
       }
 
       if (dist > 14 || hasValidTarget) {
+        const isPlainLine = Boolean(draftConnector.isPlainLine);
         const newConn = createConnectorElement({
           zIndex: getNextZIndex(doc.elements),
           startPoint: draftConnector.startPoint,
           endPoint: draftConnector.currentPoint,
-          startBinding: draftConnector.startBinding,
+          startBinding: isPlainLine ? undefined : draftConnector.startBinding,
           endBinding:
-            hasValidTarget && hitEnd
+            !isPlainLine && hasValidTarget && hitEnd
               ? { elementId: hitEnd.id, anchor: draftConnector.hoverTargetAnchor ?? 'auto' }
               : undefined,
-          routing: activeConnectorRouting,
+          routing: isPlainLine ? 'straight' : activeConnectorRouting,
+          startArrow: 'none',
+          endArrow: isPlainLine ? 'none' : 'arrow',
         });
         commitElementsChange(
-          '新增连线',
+          isPlainLine ? '新增直线' : '新增连线',
           (prev) => ({ ...prev, elements: { ...prev.elements, [newConn.id]: newConn } }),
           [newConn.id]
         );
         setSelectedIds([newConn.id]);
       }
       setDraftConnector(null);
-      if (!toolLocked && !wasFromNodeAnchor) {
+      if (!wasFromNodeAnchor) {
         setTool('select');
       }
       return;
@@ -2949,22 +3695,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
       const cy = draftCreate.startY;
 
       const defaultLabelForShape = (variant: CanvasShapeVariant): string => {
-        switch (variant) {
-          case 'ellipse':
-            return '状态';
-          case 'diamond':
-            return '判断条件';
-          case 'pill':
-            return '开始 / 结束';
-          case 'cylinder':
-            return '数据库';
-          case 'triangle':
-            return '汇聚';
-          case 'parallelogram':
-            return '输入 / 输出';
-          default:
-            return '模块节点';
-        }
+        return getShapeDefinition(variant).defaultText;
       };
 
       if (draftCreate.tool === 'text') {
@@ -3029,11 +3760,9 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
           [elToAdd.id]
         );
         setSelectedIds([elToAdd.id]);
-        if (!toolLocked) {
-          setTool('select');
-          if (elToAdd.type === 'text' || elToAdd.type === 'sticky' || elToAdd.type === 'shape') {
-            openTextEditor(elToAdd);
-          }
+        setTool('select');
+        if (elToAdd.type === 'text' || elToAdd.type === 'sticky' || elToAdd.type === 'shape') {
+          openTextEditor(elToAdd);
         }
       }
       return;
@@ -3084,11 +3813,16 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
         : [el.id];
     let movingIds = baseSelection;
 
-    // 拖动分区（Section）时，自动携带分区内部包含的全部子元素同步平移
+    // 拖动分区（Section）时，自动携带分区内部包含的全部未锁定子元素同步平移
     if (el.type === 'section') {
       const contained = findElementsInsideSection(el, currentDoc.elements);
       movingIds = Array.from(new Set([...movingIds, ...contained]));
     }
+    movingIds = movingIds.filter((id) => {
+      const item = currentDoc.elements[id];
+      return Boolean(item && !item.locked);
+    });
+    if (movingIds.length === 0) return;
 
     const initialPositions: Record<string, { x: number; y: number }> = {};
     for (const id of movingIds) {
@@ -3117,9 +3851,12 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     const rawY = e.target.y();
 
     const exclude = new Set(snap.movingIds);
-    const visibleCandidates = Object.values(doc.elements).filter(
-      (c) => visibleElementIds.has(c.id) && !exclude.has(c.id)
-    );
+    const visibleCandidates: CanvasElement[] = [];
+    for (const id of visibleElementIds) {
+      if (exclude.has(id)) continue;
+      const cand = doc.elements[id];
+      if (cand) visibleCandidates.push(cand);
+    }
     const guideResult = computeSmartGuides(
       { x: rawX, y: rawY, width: el.width, height: el.height },
       exclude,
@@ -3396,9 +4133,16 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
         setRotateIndicator({ x: sx + 14, y: sy - 28, angle: displayAngle });
       };
 
-      const onWindowMouseUp = () => {
+      const detachRotateListeners = () => {
         window.removeEventListener('mousemove', onWindowMouseMove);
         window.removeEventListener('mouseup', onWindowMouseUp);
+        if (rotateCleanupRef.current === detachRotateListeners) {
+          rotateCleanupRef.current = null;
+        }
+      };
+
+      const onWindowMouseUp = () => {
+        detachRotateListeners();
         const drag = rotateDragRef.current;
         rotateDragRef.current = null;
         setRotateIndicator(null);
@@ -3435,6 +4179,8 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
         }
       };
 
+      rotateCleanupRef.current?.();
+      rotateCleanupRef.current = detachRotateListeners;
       window.addEventListener('mousemove', onWindowMouseMove);
       window.addEventListener('mouseup', onWindowMouseUp);
     },
@@ -3449,40 +4195,73 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     node.scaleX(1);
     node.scaleY(1);
 
-    const nextWidth = Math.max(40, Math.round(el.width * scaleX));
-    const nextHeight = Math.max(28, Math.round(el.height * scaleY));
+    const anchor = textTransformAnchorRef.current;
+    const snap = transformSnapshotRef.current;
+    const isSideAnchor =
+      anchor === 'middle-left' ||
+      anchor === 'middle-right' ||
+      anchor === 'top-center' ||
+      anchor === 'bottom-center';
+    const isCornerAnchor =
+      anchor === 'top-left' ||
+      anchor === 'top-right' ||
+      anchor === 'bottom-left' ||
+      anchor === 'bottom-right';
+
+    const curNow = docRef.current.elements[el.id] ?? el;
+    const baseW =
+      (curNow.type === 'text' || curNow.type === 'sticky' || curNow.type === 'shape') &&
+      node.width() > 0
+        ? node.width()
+        : curNow.width;
+    const baseH =
+      (curNow.type === 'sticky' || curNow.type === 'shape') && node.height() > 0
+        ? node.height()
+        : curNow.height;
+    const nextWidth = Math.max(40, Math.round(baseW * scaleX));
+    const nextHeight = Math.max(28, Math.round(baseH * scaleY));
     const nextX = Math.round(node.x());
     const nextY = Math.round(node.y());
     const nextRotation = Math.round(node.rotation());
 
-    commitElementsChange(
-      '缩放/旋转元素',
-      (prev) => {
-        const cur = prev.elements[el.id];
-        if (!cur) return prev;
-        if (cur.type === 'path') {
-          const sx = cur.width > 0 ? nextWidth / cur.width : scaleX;
-          const sy = cur.height > 0 ? nextHeight / cur.height : scaleY;
-          const scaledPoints = cur.points.map((v, idx) =>
-            Math.round(v * (idx % 2 === 0 ? sx : sy) * 10) / 10
-          );
-          const nextPath: CanvasPathElement = {
-            ...cur,
-            x: nextX,
-            y: nextY,
-            width: nextWidth,
-            height: nextHeight,
-            rotation: nextRotation,
-            points: scaledPoints,
-          };
-          return {
-            ...prev,
-            elements: { ...prev.elements, [el.id]: nextPath },
-          };
-        }
-        if (cur.type === 'text') {
+    const applyFinalTransform = (prev: CanvasDocumentV1): CanvasDocumentV1 => {
+      const cur = prev.elements[el.id];
+      if (!cur) return prev;
+      if (cur.type === 'path') {
+        const sx = cur.width > 0 ? nextWidth / cur.width : scaleX;
+        const sy = cur.height > 0 ? nextHeight / cur.height : scaleY;
+        const scaledPoints = cur.points.map((v, idx) =>
+          Math.round(v * (idx % 2 === 0 ? sx : sy) * 10) / 10
+        );
+        const nextPath: CanvasPathElement = {
+          ...cur,
+          x: nextX,
+          y: nextY,
+          width: nextWidth,
+          height: nextHeight,
+          rotation: nextRotation,
+          points: scaledPoints,
+        };
+        return {
+          ...prev,
+          elements: { ...prev.elements, [el.id]: nextPath },
+        };
+      }
+      if (cur.type === 'text') {
+        const isWidthOnly =
+          anchor === 'middle-left' ||
+          anchor === 'middle-right' ||
+          (Math.abs(scaleY - 1) < 0.01 && Math.abs(scaleX - 1) >= 0.01);
+
+        if (isWidthOnly) {
+          const quoteIndent = cur.blockType === 'quote' ? 12 : 0;
           const fixedW = Math.max(36, nextWidth);
-          const measured = measureTextBoxWorldSize(cur.text, cur.fontSize, cur.fontWeight, fixedW);
+          const measured = measureTextBoxWorldSize(
+            cur.text,
+            cur.fontSize,
+            cur.fontWeight,
+            Math.max(24, fixedW - quoteIndent)
+          );
           return {
             ...prev,
             elements: {
@@ -3491,10 +4270,112 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
                 ...cur,
                 x: nextX,
                 y: nextY,
-                width: measured.width,
+                width: measured.width + quoteIndent,
                 height: measured.height,
                 rotation: nextRotation,
                 fixedWidth: true,
+              },
+            },
+          };
+        }
+
+        const scale = Math.max(0.05, (Math.abs(scaleX) + Math.abs(scaleY)) / 2);
+        const nextFontSize = Math.max(8, Math.min(200, Math.round(cur.fontSize * scale)));
+        const quoteIndent = cur.blockType === 'quote' ? 12 : 0;
+        const nextFixedWidth = cur.fixedWidth
+          ? Math.max(36, Math.round((cur.width - quoteIndent) * scale))
+          : undefined;
+        const measured = measureTextBoxWorldSize(
+          cur.text,
+          nextFontSize,
+          cur.fontWeight,
+          nextFixedWidth
+        );
+        return {
+          ...prev,
+          elements: {
+            ...prev.elements,
+            [el.id]: {
+              ...cur,
+              x: nextX,
+              y: nextY,
+              width: measured.width + quoteIndent,
+              height: measured.height,
+              fontSize: nextFontSize,
+              rotation: nextRotation,
+              fixedWidth: cur.fixedWidth,
+            },
+          },
+        };
+      }
+      if (cur.type === 'sticky' || cur.type === 'shape') {
+        const scale = Math.max(0.05, (Math.abs(scaleX) + Math.abs(scaleY)) / 2);
+        const shouldScaleFont =
+          isCornerAnchor || (!isSideAnchor && Math.abs(scale - 1) >= 0.01);
+        const nextFontSize = shouldScaleFont
+          ? Math.max(8, Math.min(200, Math.round(cur.fontSize * scale)))
+          : cur.fontSize;
+        const finalHeight =
+          cur.type === 'sticky'
+            ? Math.max(
+                nextHeight,
+                estimateMultilineWorldHeight(cur.text, nextWidth, nextFontSize, 'sticky')
+              )
+            : nextHeight;
+        return {
+          ...prev,
+          elements: {
+            ...prev.elements,
+            [el.id]: {
+              ...cur,
+              x: nextX,
+              y: nextY,
+              width: nextWidth,
+              height: finalHeight,
+              fontSize: nextFontSize,
+              rotation: nextRotation,
+            },
+          },
+        };
+      }
+      if (cur.type === 'table') {
+        // table-body 为表格 Group 内局部节点，坐标偏移需叠加回表格世界坐标并归零局部偏移
+        const localDx = Math.round(node.x());
+        const localDy = Math.round(node.y());
+        node.x(0);
+        node.y(0);
+        const scale = Math.max(0.05, (Math.abs(scaleX) + Math.abs(scaleY)) / 2);
+        const shouldScaleFont =
+          isCornerAnchor || (!isSideAnchor && Math.abs(scale - 1) >= 0.01);
+        const scaled = scaleTableElement(cur, Math.abs(scaleX), Math.abs(scaleY), shouldScaleFont);
+        return {
+          ...prev,
+          elements: {
+            ...prev.elements,
+            [el.id]: {
+              ...scaled,
+              x: cur.x + localDx,
+              y: cur.y + localDy,
+            },
+          },
+        };
+      }
+      if (cur.type === 'mindmap') {
+        const scale = Math.max(0.05, (Math.abs(scaleX) + Math.abs(scaleY)) / 2);
+        if (Math.abs(scale - 1) >= 0.01) {
+          const nextRoot = scaleMindmapFontSizes(cur.root, scale);
+          const computed = computeMindmapLayout(nextRoot, cur.layout, canvasFontFamily, isDark);
+          return {
+            ...prev,
+            elements: {
+              ...prev.elements,
+              [el.id]: {
+                ...cur,
+                x: nextX,
+                y: nextY,
+                width: computed.width,
+                height: computed.height,
+                root: nextRoot,
               },
             },
           };
@@ -3507,15 +4388,44 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
               ...cur,
               x: nextX,
               y: nextY,
-              width: nextWidth,
-              height: nextHeight,
-              rotation: nextRotation,
             },
           },
         };
-      },
-      [el.id]
-    );
+      }
+      return {
+        ...prev,
+        elements: {
+          ...prev.elements,
+          [el.id]: {
+            ...cur,
+            x: nextX,
+            y: nextY,
+            width: nextWidth,
+            height: nextHeight,
+            rotation: nextRotation,
+          },
+        },
+      };
+    };
+
+    if (snap && snap.touchedIds.has(el.id)) {
+      const nextDoc = applyFinalTransform(docRef.current);
+      docRef.current = nextDoc;
+      setDoc(nextDoc);
+      const patches = buildPatchesFromDiff(snap.elementsBefore, nextDoc.elements, [el.id]);
+      if (patches.length > 0) {
+        historyRef.current.push({ label: '缩放/旋转元素', patches });
+        setHistoryTick((t) => t + 1);
+        emitDocChange(nextDoc);
+      }
+      snap.touchedIds.delete(el.id);
+      if (snap.touchedIds.size === 0) {
+        transformSnapshotRef.current = null;
+      }
+      return;
+    }
+
+    commitElementsChange('缩放/旋转元素', applyFinalTransform, [el.id]);
   };
 
   // 精确测量文本框（Auto-Width 或固定宽度折行）的紧贴世界坐标宽高
@@ -3618,6 +4528,14 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
       if (!initialChar) openEditMermaidModal(el);
       return;
     }
+    if (el.type === 'table') {
+      const targetRow =
+        selectedTableCell?.elementId === el.id ? selectedTableCell.startRow : 0;
+      const targetCol =
+        selectedTableCell?.elementId === el.id ? selectedTableCell.startCol : 0;
+      openTableCellEditor(el, targetRow, targetCol, initialChar);
+      return;
+    }
     if (el.type === 'mindmap') {
       const targetNodeId =
         selectedMindmapNode?.elementId === el.id ? selectedMindmapNode.nodeId : el.root.id;
@@ -3710,25 +4628,73 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
         ? '#F1F5F9'
         : el.color;
     const align =
-      el.type === 'shape' ? 'center' : el.type === 'text' ? el.align : 'left';
-    const rawWeight = el.type === 'text' ? el.fontWeight : 'normal';
+      el.type === 'shape'
+        ? (el.align ?? 'center')
+        : el.type === 'text'
+          ? el.align
+          : (el.align ?? 'left');
+    const rawWeight = el.fontWeight ?? 'normal';
     const fontWeight: TextEditOverlayState['fontWeight'] =
       rawWeight === 'medium' ? 500 : rawWeight === 'semibold' ? 600 : rawWeight;
 
     if (el.type === 'shape') {
-      const padTopWorld =
-        el.shape === 'cylinder'
-          ? Math.min(24, el.height * 0.24)
-          : el.shape === 'triangle'
-            ? el.height * 0.3
-            : 8;
-      const innerHWorld =
-        el.shape === 'cylinder'
-          ? Math.max(20, el.height - Math.min(32, el.height * 0.34))
-          : el.shape === 'triangle'
-            ? Math.max(20, el.height * 0.62)
-            : Math.max(20, el.height - 16);
-      const padBottomWorld = Math.max(0, el.height - padTopWorld - innerHWorld);
+      const def = getShapeDefinition(el.shape);
+      if (def.disableText) return;
+      const geom = def.buildGeometry(el.width, el.height, {
+        tailTip: el.tailTip,
+        ringInnerRatio: el.ringInnerRatio,
+      });
+      const quoteIndent = el.blockType === 'quote' ? 12 : 0;
+      const shapeEditColor =
+        el.linkUrl && isAdaptiveDefaultColor(el.color)
+          ? isDark
+            ? '#60A5FA'
+            : '#3B63D1'
+          : resolveAdaptiveCanvasColor(el.color, isDark);
+      if (geom.externalBottomLabel) {
+        const labelW = Math.max(el.width, 120);
+        const offsetX = (el.width - labelW) / 2;
+        const offsetY = geom.externalLabelY ?? el.height + 6;
+        const rad = ((el.rotation ?? 0) * Math.PI) / 180;
+        const cos = Math.cos(rad);
+        const sin = Math.sin(rad);
+        const worldX = el.x + offsetX * cos - offsetY * sin;
+        const worldY = el.y + offsetX * sin + offsetY * cos;
+        setTextEdit({
+          elementId: el.id,
+          elementType: 'shape',
+          value,
+          initialValue: rawValue,
+          x: worldX * zoom + vx,
+          y: worldY * zoom + vy,
+          width: labelW * zoom,
+          height: Math.max(24, fontSize * 1.6) * zoom,
+          fontSize: fontSize * zoom,
+          lineHeight: 1.35,
+          paddingTop: 0,
+          paddingRight: 0,
+          paddingBottom: 0,
+          paddingLeft: quoteIndent * zoom,
+          color: shapeEditColor,
+          align,
+          verticalCenter: false,
+          fontWeight,
+          italic: Boolean(el.italic),
+          underline: Boolean(el.underline),
+          strikethrough: Boolean(el.strikethrough),
+          inlineStyles: el.inlineStyles,
+          initialInlineStyles: el.inlineStyles,
+          backgroundColor: el.backgroundColor,
+          rotation: el.rotation ?? 0,
+          selectAllOnFocus: initialChar === undefined && isPlaceholder,
+          zoom,
+        });
+        return;
+      }
+      const pad =
+        el.tailTip && isCalloutShape(el.shape)
+          ? { top: 8, right: 12, bottom: 8, left: 12 }
+          : def.getTextPadding(el.width, el.height);
       setTextEdit({
         elementId: el.id,
         elementType: 'shape',
@@ -3740,14 +4706,20 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
         height: el.height * zoom,
         fontSize: fontSize * zoom,
         lineHeight: 1.35,
-        paddingTop: padTopWorld * zoom,
-        paddingRight: 12 * zoom,
-        paddingBottom: padBottomWorld * zoom,
-        paddingLeft: 12 * zoom,
-        color,
+        paddingTop: pad.top * zoom,
+        paddingRight: pad.right * zoom,
+        paddingBottom: pad.bottom * zoom,
+        paddingLeft: (pad.left + quoteIndent) * zoom,
+        color: shapeEditColor,
         align,
         verticalCenter: true,
         fontWeight,
+        italic: Boolean(el.italic),
+        underline: Boolean(el.underline),
+        strikethrough: Boolean(el.strikethrough),
+        inlineStyles: el.inlineStyles,
+        initialInlineStyles: el.inlineStyles,
+        backgroundColor: el.backgroundColor,
         rotation: el.rotation ?? 0,
         selectAllOnFocus: initialChar === undefined && isPlaceholder,
         zoom,
@@ -3756,11 +4728,22 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     }
 
     if (el.type === 'text') {
+      const quoteIndent = el.blockType === 'quote' ? 12 : 0;
+      const editColor =
+        el.linkUrl && isAdaptiveDefaultColor(el.color)
+          ? isDark
+            ? '#60A5FA'
+            : '#3B63D1'
+          : el.blockType === 'quote' && isAdaptiveDefaultColor(el.color)
+            ? isDark
+              ? '#CBD5E1'
+              : '#475569'
+            : color;
       const measured = measureTextBoxWorldSize(
         value,
         fontSize,
         el.fontWeight,
-        el.fixedWidth ? el.width : undefined
+        el.fixedWidth ? Math.max(24, el.width - quoteIndent) : undefined
       );
       setTextEdit({
         elementId: el.id,
@@ -3769,17 +4752,23 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
         initialValue: rawValue,
         x: el.x * zoom + vx,
         y: el.y * zoom + vy,
-        width: measured.width * zoom,
-        height: measured.height * zoom,
+        width: (el.fixedWidth ? el.width : measured.width + quoteIndent) * zoom,
+        height: Math.max(el.height, measured.height) * zoom,
         fontSize: fontSize * zoom,
         lineHeight: 1.4,
         paddingTop: 3 * zoom,
         paddingRight: 4 * zoom,
         paddingBottom: 3 * zoom,
-        paddingLeft: 4 * zoom,
-        color,
+        paddingLeft: (4 + quoteIndent) * zoom,
+        color: editColor,
         align,
         fontWeight,
+        italic: Boolean(el.italic),
+        underline: Boolean(el.underline),
+        strikethrough: Boolean(el.strikethrough),
+        inlineStyles: el.inlineStyles,
+        initialInlineStyles: el.inlineStyles,
+        backgroundColor: el.backgroundColor,
         rotation: el.rotation ?? 0,
         selectAllOnFocus: initialChar === undefined && isPlaceholder,
         zoom,
@@ -3788,6 +4777,13 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     }
 
     const padWorld = 14;
+    const stickyQuoteIndent = el.blockType === 'quote' ? 12 : 0;
+    const stickyEditColor =
+      el.linkUrl && isAdaptiveDefaultColor(el.color)
+        ? isDark
+          ? '#60A5FA'
+          : '#3B63D1'
+        : color;
     const screenH = el.height * zoom;
     setTextEdit({
       elementId: el.id,
@@ -3804,16 +4800,206 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
       paddingTop: padWorld * zoom,
       paddingRight: padWorld * zoom,
       paddingBottom: padWorld * zoom,
-      paddingLeft: padWorld * zoom,
-      color,
+      paddingLeft: (padWorld + stickyQuoteIndent) * zoom,
+      color: stickyEditColor,
       align,
       fontWeight,
+      italic: Boolean(el.italic),
+      underline: Boolean(el.underline),
+      strikethrough: Boolean(el.strikethrough),
+      inlineStyles: el.inlineStyles,
+      initialInlineStyles: el.inlineStyles,
+      backgroundColor: el.backgroundColor,
       rotation: el.rotation ?? 0,
       selectAllOnFocus: initialChar === undefined && isPlaceholder,
       zoom,
     });
   };
   openTextEditorRef.current = openTextEditor;
+
+  // 主工具坞 / 二级面板直接拖拽新建元素（飞书白板风格：Pointer Events + 5px 阈值 + 跟随缩放幽灵预览）
+  useEffect(() => {
+    if (!dockDrag) return;
+
+    const isInsideRect = (x: number, y: number, r: DOMRect) =>
+      x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+
+    const handlePointerMove = (e: PointerEvent) => {
+      const cur = dockDragRef.current;
+      if (!cur) return;
+      const dist = Math.hypot(e.clientX - cur.startClientX, e.clientY - cur.startClientY);
+      const nextActive = cur.active || dist >= 5;
+      if (nextActive && !cur.active) {
+        suppressNextDockClickRef.current = true;
+        setShapeMenuOpen(false);
+        setConnectorMenuOpen(false);
+        setSectionMenuOpen(false);
+        setBrushMenuOpen(false);
+        setMindmapMenuOpen(false);
+        setDocRefMenuOpen(false);
+      }
+
+      const containerRect = containerRef.current?.getBoundingClientRect();
+      const dockRect = mainDockRef.current?.getBoundingClientRect();
+      const inContainer = containerRect ? isInsideRect(e.clientX, e.clientY, containerRect) : false;
+      const inDock = dockRect ? isInsideRect(e.clientX, e.clientY, dockRect) : false;
+      const overCancelZone = !inContainer || inDock;
+
+      setDockDrag({
+        ...cur,
+        clientX: e.clientX,
+        clientY: e.clientY,
+        active: nextActive,
+        overCancelZone,
+      });
+    };
+
+    const handlePointerUp = (e: PointerEvent) => {
+      const cur = dockDragRef.current;
+      setDockDrag(null);
+      if (cur?.active) {
+        window.setTimeout(() => {
+          suppressNextDockClickRef.current = false;
+        }, 0);
+      } else {
+        suppressNextDockClickRef.current = false;
+        return;
+      }
+
+      const containerRect = containerRef.current?.getBoundingClientRect();
+      const dockRect = mainDockRef.current?.getBoundingClientRect();
+      if (!containerRect || !isInsideRect(e.clientX, e.clientY, containerRect)) return;
+      if (dockRect && isInsideRect(e.clientX, e.clientY, dockRect)) return;
+
+      const vp = docRef.current.viewport;
+      const worldX = (e.clientX - containerRect.left - vp.x) / vp.zoom;
+      const worldY = (e.clientY - containerRect.top - vp.y) / vp.zoom;
+      const nextZ = getNextZIndex(docRef.current.elements);
+      const payload = cur.payload;
+
+      let created: CanvasElement | null = null;
+      let commitLabel = '新增元素';
+
+      if (payload.kind === 'text') {
+        const baseText = createTextElement(0, 0, nextZ);
+        const measured = measureTextBoxWorldSize(baseText.text, baseText.fontSize, baseText.fontWeight);
+        created = {
+          ...baseText,
+          x: Math.round(worldX - measured.width / 2),
+          y: Math.round(worldY - measured.height / 2),
+          width: measured.width,
+          height: measured.height,
+        };
+        commitLabel = '新增文本';
+      } else if (payload.kind === 'sticky') {
+        created = createStickyElement(
+          Math.round(worldX - 100),
+          Math.round(worldY - 75),
+          nextZ,
+          '灵感便签…',
+          Object.keys(docRef.current.elements).length
+        );
+        commitLabel = '新增便签';
+      } else if (payload.kind === 'shape') {
+        setActiveShapeVariant(payload.variant);
+        created = createShapeElement(
+          Math.round(worldX - 90),
+          Math.round(worldY - 42),
+          nextZ,
+          payload.variant,
+          getShapeDefinition(payload.variant).defaultText
+        );
+        commitLabel = '新增图形';
+      } else if (payload.kind === 'line') {
+        setActiveConnectorPlainLine(payload.plainLine);
+        setActiveConnectorRouting(payload.routing);
+        const halfLen = 80;
+        const dy = payload.routing === 'orthogonal' || payload.routing === 'curve' ? 32 : 0;
+        created = createConnectorElement({
+          zIndex: nextZ,
+          startPoint: { x: Math.round(worldX - halfLen), y: Math.round(worldY - dy) },
+          endPoint: { x: Math.round(worldX + halfLen), y: Math.round(worldY + dy) },
+          routing: payload.plainLine ? 'straight' : payload.routing,
+          startArrow: 'none',
+          endArrow: payload.plainLine ? 'none' : 'arrow',
+        });
+        commitLabel = payload.plainLine ? '新增直线' : '新增连线';
+      } else if (payload.kind === 'section') {
+        created = createSectionElement(
+          Math.round(worldX - 220),
+          Math.round(worldY - 150),
+          getMinZIndex(docRef.current.elements)
+        );
+        commitLabel = '新增分区';
+      } else if (payload.kind === 'table') {
+        const draft = createTableElement(0, 0, nextZ, 3, 3);
+        created = {
+          ...draft,
+          x: Math.round(worldX - draft.width / 2),
+          y: Math.round(worldY - draft.height / 2),
+        };
+        commitLabel = '新增表格';
+      } else if (payload.kind === 'mindmap') {
+        setActiveMindmapLayout(payload.layout);
+        const draft = createMindmapElement({
+          x: 0,
+          y: 0,
+          zIndex: nextZ,
+          layout: payload.layout,
+          fontFamily: canvasFontFamily,
+          isDark,
+        });
+        created = {
+          ...draft,
+          x: Math.round(worldX - draft.width / 2),
+          y: Math.round(worldY - draft.height / 2),
+        };
+        commitLabel = '插入思维导图';
+      }
+
+      if (!created) return;
+      const elToAdd = created;
+      commitElementsChange(
+        commitLabel,
+        (prev) => ({ ...prev, elements: { ...prev.elements, [elToAdd.id]: elToAdd } }),
+        [elToAdd.id]
+      );
+      setTool('select');
+      setSelectedIds([elToAdd.id]);
+
+      if (elToAdd.type === 'text' || elToAdd.type === 'sticky') {
+        openTextEditorRef.current?.(elToAdd);
+      } else if (elToAdd.type === 'mindmap') {
+        setSelectedMindmapNode({ elementId: elToAdd.id, nodeId: elToAdd.root.id });
+      } else if (elToAdd.type === 'table') {
+        setSelectedTableCell(null);
+      }
+    };
+
+    const handleCancel = () => {
+      setDockDrag(null);
+      window.setTimeout(() => {
+        suppressNextDockClickRef.current = false;
+      }, 0);
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        handleCancel();
+      }
+    };
+
+    window.addEventListener('pointermove', handlePointerMove);
+    window.addEventListener('pointerup', handlePointerUp);
+    window.addEventListener('pointercancel', handleCancel);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', handlePointerUp);
+      window.removeEventListener('pointercancel', handleCancel);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [Boolean(dockDrag), canvasFontFamily, commitElementsChange, isDark]);
 
   // 飞书画板式：从锚点单击或拖到空白处快速生成相连节点
   const spawnConnectedNode = (
@@ -3948,10 +5134,22 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
 
   const commitTextEdit = () => {
     if (!textEdit) return;
-    const { elementId, mindmapNodeId, value, initialValue } = textEdit;
+    const {
+      elementId,
+      mindmapNodeId,
+      tableCell,
+      tableTitle,
+      value,
+      initialValue,
+      inlineStyles,
+      initialInlineStyles,
+    } = textEdit;
     setTextEdit(null);
     setTextContextMenu(null);
-    if (value === initialValue) return;
+    setTextEditSelection(null);
+    const stylesUnchanged =
+      JSON.stringify(inlineStyles ?? null) === JSON.stringify(initialInlineStyles ?? null);
+    if (value === initialValue && stylesUnchanged) return;
     commitElementsChange(
       '编辑文本',
       (prev) => {
@@ -3963,9 +5161,26 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
         } else if (cur.type === 'connector') {
           updated = { ...cur, label: value };
         } else if (cur.type === 'shape') {
-          updated = { ...cur, text: value };
+          updated = { ...cur, text: value, inlineStyles };
+        } else if (cur.type === 'table' && tableTitle) {
+          updated = { ...cur, title: value };
+        } else if (cur.type === 'table' && tableCell) {
+          const nextTable = updateTableCell(cur, tableCell.row, tableCell.col, {
+            text: value,
+            inlineStyles,
+          });
+          // 若编辑后内容高度超过行高，自动撑高该行
+          const curRowH = nextTable.rowHeights[tableCell.row] ?? 56;
+          const editWorldH = Math.ceil(textEdit.height / Math.max(0.1, textEdit.zoom));
+          updated =
+            editWorldH > curRowH
+              ? resizeTableRow(nextTable, tableCell.row, editWorldH)
+              : nextTable;
         } else if (cur.type === 'mindmap' && mindmapNodeId) {
-          const nextRoot = updateMindmapNodeText(cur.root, mindmapNodeId, value.trim() || '主题');
+          const nextRoot = updateMindmapNodeProps(cur.root, mindmapNodeId, {
+            text: value.trim() || '主题',
+            inlineStyles,
+          });
           const oldComputed = computeMindmapLayout(cur.root, cur.layout, canvasFontFamily, isDark);
           const newComputed = computeMindmapLayout(nextRoot, cur.layout, canvasFontFamily, isDark);
           const oldRootPos = oldComputed.nodes.find((n) => n.id === cur.root.id);
@@ -3979,17 +5194,20 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
             root: nextRoot,
           };
         } else if (cur.type === 'text') {
+          const quoteIndent = cur.blockType === 'quote' ? 12 : 0;
           const measured = measureTextBoxWorldSize(
             value,
             cur.fontSize || 15,
             cur.fontWeight,
-            cur.fixedWidth ? cur.width : undefined
+            cur.fixedWidth ? Math.max(24, cur.width - quoteIndent) : undefined
           );
+          const editWorldH = Math.ceil(textEdit.height / Math.max(0.1, textEdit.zoom));
           updated = {
             ...cur,
             text: value,
-            width: measured.width,
-            height: measured.height,
+            inlineStyles,
+            width: cur.fixedWidth ? cur.width : measured.width + quoteIndent,
+            height: Math.max(measured.height, editWorldH),
           };
         } else if (cur.type === 'sticky') {
           const neededHeight = estimateMultilineWorldHeight(
@@ -4001,6 +5219,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
           updated = {
             ...cur,
             text: value,
+            inlineStyles,
             height: Math.max(cur.height, neededHeight),
           };
         }
@@ -4009,12 +5228,15 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
       [elementId]
     );
   };
+  commitTextEditRef.current = commitTextEdit;
 
   const updateTextEditValue = (nextVal: string) => {
     setTextEdit((prev) => {
       if (!prev) return null;
-      if (prev.elementType === 'section') {
-        const nextW = Math.max(54, estimateCanvasLabelWidth(nextVal || '分区', 13) + 14) * prev.zoom;
+      if (prev.elementType === 'section' || prev.tableTitle) {
+        const nextW = prev.tableTitle
+          ? Math.max(46, estimateCanvasLabelWidth(nextVal || '表格', 12) + 16) * prev.zoom
+          : Math.max(54, estimateCanvasLabelWidth(nextVal || '分区', 13) + 14) * prev.zoom;
         return { ...prev, value: nextVal, width: nextW };
       }
       if (prev.elementType === 'connector') {
@@ -4024,23 +5246,42 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
       }
       if (prev.elementType === 'mindmap') {
         const worldFontSize = Math.max(12, prev.fontSize / prev.zoom);
-        const nextW = Math.max(64, estimateCanvasLabelWidth(nextVal || '主题', worldFontSize) + 28) * prev.zoom;
+        const lines = (nextVal || '主题').split('\n');
+        const maxLineW = Math.max(...lines.map((l) => estimateCanvasLabelWidth(l || '主题', worldFontSize)));
+        const nextW = Math.max(64, maxLineW + 32) * prev.zoom;
+        const nextH = Math.max(
+          prev.height,
+          Math.ceil(lines.length * worldFontSize * prev.lineHeight + 16) * prev.zoom
+        );
         const centerX = prev.centerX ?? prev.x + prev.width / 2;
-        return { ...prev, value: nextVal, width: nextW, x: centerX - nextW / 2 };
+        return {
+          ...prev,
+          value: nextVal,
+          inlineStyles: prev.inlineStyles
+            ? remapInlineStylesByDiff(prev.value, nextVal, prev.inlineStyles)
+            : undefined,
+          width: nextW,
+          height: nextH,
+          x: centerX - nextW / 2,
+        };
       }
       if (prev.elementType === 'text') {
         const curEl = docRef.current.elements[prev.elementId];
         if (curEl && curEl.type === 'text') {
+          const quoteIndent = curEl.blockType === 'quote' ? 12 : 0;
           const measured = measureTextBoxWorldSize(
             nextVal,
             curEl.fontSize || 15,
             curEl.fontWeight,
-            curEl.fixedWidth ? curEl.width : undefined
+            curEl.fixedWidth ? Math.max(24, curEl.width - quoteIndent) : undefined
           );
           return {
             ...prev,
             value: nextVal,
-            width: measured.width * prev.zoom,
+            inlineStyles: prev.inlineStyles
+              ? remapInlineStylesByDiff(prev.value, nextVal, prev.inlineStyles)
+              : undefined,
+            width: (curEl.fixedWidth ? curEl.width : measured.width + quoteIndent) * prev.zoom,
             height: measured.height * prev.zoom,
           };
         }
@@ -4055,10 +5296,23 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
             'sticky'
           );
           const nextH = Math.max(prev.minHeight ?? curEl.height * prev.zoom, neededWorldH * prev.zoom);
-          return { ...prev, value: nextVal, height: nextH };
+          return {
+            ...prev,
+            value: nextVal,
+            inlineStyles: prev.inlineStyles
+              ? remapInlineStylesByDiff(prev.value, nextVal, prev.inlineStyles)
+              : undefined,
+            height: nextH,
+          };
         }
       }
-      return { ...prev, value: nextVal };
+      return {
+        ...prev,
+        value: nextVal,
+        inlineStyles: prev.inlineStyles
+          ? remapInlineStylesByDiff(prev.value, nextVal, prev.inlineStyles)
+          : undefined,
+      };
     });
   };
 
@@ -4081,9 +5335,49 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
   const handleTextEditClipboardAction = async (
     action: 'cut' | 'copy' | 'paste' | 'selectAll'
   ) => {
-    const inputEl = textEditInputRef.current;
     setTextContextMenu(null);
-    if (!inputEl || !textEdit) return;
+    if (!textEdit) return;
+
+    const isRichEditType =
+      textEdit.elementType === 'text' ||
+      textEdit.elementType === 'sticky' ||
+      textEdit.elementType === 'shape' ||
+      textEdit.elementType === 'mindmap' ||
+      textEdit.elementType === 'table';
+    if (isRichEditType && richTextEditRef.current) {
+      const editor = richTextEditRef.current;
+      editor.focus();
+      if (action === 'selectAll') {
+        editor.selectAll();
+        return;
+      }
+      if (action === 'copy' || action === 'cut') {
+        if (!editor.hasSelection()) return;
+        const selectedText = editor.getSelectedText();
+        try {
+          await navigator.clipboard.writeText(selectedText);
+        } catch {
+          // 剪贴板权限受限时静默降级
+        }
+        if (action === 'cut') {
+          editor.deleteSelection();
+        }
+        return;
+      }
+      if (action === 'paste') {
+        try {
+          const clipText = await navigator.clipboard.readText();
+          if (!clipText) return;
+          editor.insertText(clipText);
+        } catch {
+          // 剪贴板读取受限时静默忽略
+        }
+      }
+      return;
+    }
+
+    const inputEl = textEditInputRef.current;
+    if (!inputEl) return;
     inputEl.focus();
     const start = inputEl.selectionStart ?? 0;
     const end = inputEl.selectionEnd ?? 0;
@@ -4130,34 +5424,12 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
   const handleGroupSelected = () => {
     if (selectedIds.length < 2 || readOnlyReason) return;
     const gid = createCanvasId('grp');
-    commitElementsChange('成组', (prev) => {
-      const nextElements = { ...prev.elements };
-      for (const id of selectedIds) {
-        const cur = nextElements[id];
-        if (cur) nextElements[id] = { ...cur, groupId: gid };
-      }
-      return {
-        ...prev,
-        elements: nextElements,
-        groups: { ...prev.groups, [gid]: { id: gid, memberIds: [...selectedIds] } },
-      };
-    });
+    commitElementsChange('成组', (prev) => groupCanvasElements(prev, selectedIds, gid));
   };
 
   const handleUngroupSelected = () => {
     if (selectedIds.length === 0 || readOnlyReason) return;
-    commitElementsChange('解组', (prev) => {
-      const nextElements = { ...prev.elements };
-      const nextGroups = { ...prev.groups };
-      for (const id of selectedIds) {
-        const cur = nextElements[id];
-        if (cur?.groupId) {
-          delete nextGroups[cur.groupId];
-          nextElements[id] = { ...cur, groupId: undefined };
-        }
-      }
-      return { ...prev, elements: nextElements, groups: nextGroups };
-    });
+    commitElementsChange('解组', (prev) => ungroupCanvasElements(prev, selectedIds));
   };
 
   const handleReorderZ = (direction: 'front' | 'back' | 'forward' | 'backward') => {
@@ -4317,10 +5589,11 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     let maxY = -Infinity;
     for (const el of els) {
       if (el.type === 'connector') continue;
-      minX = Math.min(minX, el.x);
-      minY = Math.min(minY, el.y);
-      maxX = Math.max(maxX, el.x + el.width);
-      maxY = Math.max(maxY, el.y + el.height);
+      const b = getElementBounds(el, doc.elements);
+      minX = Math.min(minX, b.minX);
+      minY = Math.min(minY, b.minY);
+      maxX = Math.max(maxX, b.maxX);
+      maxY = Math.max(maxY, b.maxY);
     }
     if (!Number.isFinite(minX)) return;
     const pad = 80;
@@ -4380,16 +5653,43 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
       refEl.summary = summaryText;
       refEl.height = 104;
     }
-    commitElementsChange(
-      '转为关联文档',
-      (prev) => {
-        const nextElements = { ...prev.elements };
-        delete nextElements[target.id];
-        nextElements[refEl.id] = refEl;
-        return { ...prev, elements: nextElements };
-      },
-      [target.id, refEl.id]
-    );
+    commitElementsChange('转为关联文档', (prev) => {
+      const nextElements = { ...prev.elements };
+      const prevTarget = nextElements[target.id];
+      delete nextElements[target.id];
+      const nextRefEl = prevTarget?.groupId ? { ...refEl, groupId: prevTarget.groupId } : refEl;
+      nextElements[nextRefEl.id] = nextRefEl;
+
+      // 将原绑定在 target.id 上的连线重绑到新的文档引用卡
+      for (const el of Object.values(nextElements)) {
+        if (el.type !== 'connector') continue;
+        let changed = false;
+        const copy = { ...el };
+        if (copy.startBinding?.elementId === target.id) {
+          copy.startBinding = { ...copy.startBinding, elementId: nextRefEl.id };
+          changed = true;
+        }
+        if (copy.endBinding?.elementId === target.id) {
+          copy.endBinding = { ...copy.endBinding, elementId: nextRefEl.id };
+          changed = true;
+        }
+        if (changed) nextElements[el.id] = copy;
+      }
+
+      // 同步替换分组中的成员 ID
+      let nextGroups = prev.groups;
+      if (prevTarget?.groupId && prev.groups[prevTarget.groupId]) {
+        const grp = prev.groups[prevTarget.groupId]!;
+        nextGroups = {
+          ...prev.groups,
+          [grp.id]: {
+            ...grp,
+            memberIds: grp.memberIds.map((id) => (id === target.id ? nextRefEl.id : id)),
+          },
+        };
+      }
+      return { ...prev, elements: nextElements, groups: nextGroups };
+    });
     setSelectedIds([refEl.id]);
   };
 
@@ -4420,7 +5720,12 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
           if (py > maxY) maxY = py;
         }
       } else if (el.type === 'section' || !el.rotation) {
-        const topY = el.type === 'section' ? el.y - 36 : el.y;
+        const topY =
+          el.type === 'section'
+            ? el.y - 36
+            : el.type === 'table'
+              ? el.y - (el.showTitle ? 46 : 26)
+              : el.y;
         if (el.x < minX) minX = el.x;
         if (topY < minY) minY = topY;
         if (el.x + el.width > maxX) maxX = el.x + el.width;
@@ -4457,6 +5762,111 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
 
   const handleUpdateSelectedElements = (patch: Partial<CanvasElement>) => {
     if (selectedIds.length === 0 || readOnlyReason) return;
+    if (textEdit && selectedIds.includes(textEdit.elementId)) {
+      const curEl = docRef.current.elements[textEdit.elementId];
+      const nextPatch = patch as Partial<{
+        text: string;
+        blockType: 'plain' | 'quote';
+        fontSize: number;
+        fontWeight: 'normal' | 'medium' | 'semibold' | 'bold';
+        color: string;
+        backgroundColor?: string;
+        align: 'left' | 'center' | 'right';
+        italic?: boolean;
+        underline?: boolean;
+        strikethrough?: boolean;
+        inlineStyles?: CanvasTextStyleRun[];
+        linkUrl?: string;
+      }>;
+      if (typeof nextPatch.text === 'string') {
+        updateTextEditValue(nextPatch.text);
+      }
+      if (curEl && (curEl.type === 'text' || curEl.type === 'sticky' || curEl.type === 'shape')) {
+        const merged = { ...curEl, ...nextPatch };
+        const z = textEdit.zoom;
+        const quoteIndent = merged.blockType === 'quote' ? 12 : 0;
+        const nextValue = typeof nextPatch.text === 'string' ? nextPatch.text : textEdit.value;
+        const nextInlineStyles =
+          'inlineStyles' in nextPatch
+            ? nextPatch.inlineStyles
+            : typeof nextPatch.text === 'string' && textEdit.inlineStyles
+              ? remapInlineStylesByDiff(textEdit.value, nextPatch.text, textEdit.inlineStyles)
+              : textEdit.inlineStyles;
+        const editColor =
+          merged.linkUrl && isAdaptiveDefaultColor(merged.color)
+            ? isDark
+              ? '#60A5FA'
+              : '#3B63D1'
+            : curEl.type === 'text' && merged.blockType === 'quote' && isAdaptiveDefaultColor(merged.color)
+              ? isDark
+                ? '#CBD5E1'
+                : '#475569'
+              : resolveAdaptiveCanvasColor(merged.color, isDark);
+        const fw =
+          merged.fontWeight === 'medium'
+            ? 500
+            : merged.fontWeight === 'semibold'
+              ? 600
+              : (merged.fontWeight ?? 'normal');
+
+        if (curEl.type === 'text') {
+          const textMerged = merged as CanvasTextElement;
+          const measured = measureTextBoxWorldSize(
+            nextValue,
+            textMerged.fontSize || 15,
+            textMerged.fontWeight,
+            textMerged.fixedWidth ? Math.max(24, textMerged.width - quoteIndent) : undefined
+          );
+          setTextEdit((prev) =>
+            prev && prev.elementId === textEdit.elementId
+              ? {
+                  ...prev,
+                  value: nextValue,
+                  fontSize: (textMerged.fontSize || 15) * z,
+                  fontWeight: fw,
+                  color: editColor,
+                  align: textMerged.align,
+                  italic: Boolean(textMerged.italic),
+                  underline: Boolean(textMerged.underline),
+                  strikethrough: Boolean(textMerged.strikethrough),
+                  inlineStyles: nextInlineStyles,
+                  backgroundColor: textMerged.backgroundColor,
+                  paddingLeft: (4 + quoteIndent) * z,
+                  width: (textMerged.fixedWidth ? textMerged.width : measured.width + quoteIndent) * z,
+                  height: measured.height * z,
+                }
+              : prev
+          );
+        } else {
+          const basePadLeft =
+            curEl.type === 'sticky'
+              ? 14
+              : curEl.tailTip && isCalloutShape(curEl.shape)
+                ? 12
+                : getShapeDefinition(curEl.shape).getTextPadding(curEl.width, curEl.height).left;
+          const nextAlign =
+            merged.align ?? (curEl.type === 'shape' ? 'center' : 'left');
+          setTextEdit((prev) =>
+            prev && prev.elementId === textEdit.elementId
+              ? {
+                  ...prev,
+                  value: nextValue,
+                  fontSize: (merged.fontSize || 14) * z,
+                  fontWeight: fw,
+                  color: editColor,
+                  align: nextAlign,
+                  italic: Boolean(merged.italic),
+                  underline: Boolean(merged.underline),
+                  strikethrough: Boolean(merged.strikethrough),
+                  inlineStyles: nextInlineStyles,
+                  backgroundColor: merged.backgroundColor,
+                  paddingLeft: (basePadLeft + quoteIndent) * z,
+                }
+              : prev
+          );
+        }
+      }
+    }
     commitElementsChange(
       '更新元素属性',
       (prev) => {
@@ -4466,14 +5876,22 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
           const cur = nextElements[id];
           if (!cur || cur.locked) continue;
           let nextEl = { ...cur, ...patch } as CanvasElement;
-          if (nextEl.type === 'text' && ('fontSize' in patch || 'fontWeight' in patch)) {
+          if (
+            nextEl.type === 'text' &&
+            ('fontSize' in patch || 'fontWeight' in patch || 'blockType' in patch || 'text' in patch)
+          ) {
+            const quoteIndent = nextEl.blockType === 'quote' ? 12 : 0;
             const measured = measureTextBoxWorldSize(
               nextEl.text,
               nextEl.fontSize,
               nextEl.fontWeight,
-              nextEl.fixedWidth ? nextEl.width : undefined
+              nextEl.fixedWidth ? Math.max(24, nextEl.width - quoteIndent) : undefined
             );
-            nextEl = { ...nextEl, width: measured.width, height: measured.height };
+            nextEl = {
+              ...nextEl,
+              width: nextEl.fixedWidth ? nextEl.width : measured.width + quoteIndent,
+              height: measured.height,
+            };
           }
           nextElements[id] = nextEl;
           changed = true;
@@ -4482,6 +5900,126 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
       },
       selectedIds
     );
+  };
+
+  const handleUpdateMindmapNode = (
+    mmId: string,
+    nodeId: string,
+    patch: MindmapNodeStylePatch
+  ) => {
+    if (readOnlyReason) return;
+    if (
+      textEdit &&
+      textEdit.elementType === 'mindmap' &&
+      textEdit.elementId === mmId &&
+      textEdit.mindmapNodeId === nodeId
+    ) {
+      const nextValue = typeof patch.text === 'string' ? patch.text : textEdit.value;
+      const nextInlineStyles =
+        'inlineStyles' in patch
+          ? patch.inlineStyles
+          : typeof patch.text === 'string' && textEdit.inlineStyles
+            ? remapInlineStylesByDiff(textEdit.value, patch.text, textEdit.inlineStyles)
+            : textEdit.inlineStyles;
+      setTextEdit((prev) => {
+        if (!prev || prev.elementId !== mmId || prev.mindmapNodeId !== nodeId) return prev;
+        const z = prev.zoom;
+        const fw =
+          patch.fontWeight === 'medium'
+            ? 500
+            : patch.fontWeight === 'semibold'
+              ? 600
+              : patch.fontWeight ?? prev.fontWeight;
+        return {
+          ...prev,
+          value: nextValue,
+          fontSize: patch.fontSize ? patch.fontSize * z : prev.fontSize,
+          fontWeight: fw,
+          color: patch.color ? resolveAdaptiveCanvasColor(patch.color, isDark) : prev.color,
+          align: patch.align ?? prev.align,
+          italic: 'italic' in patch ? Boolean(patch.italic) : prev.italic,
+          underline: 'underline' in patch ? Boolean(patch.underline) : prev.underline,
+          strikethrough:
+            'strikethrough' in patch ? Boolean(patch.strikethrough) : prev.strikethrough,
+          inlineStyles: nextInlineStyles,
+          backgroundColor:
+            'backgroundColor' in patch ? patch.backgroundColor : prev.backgroundColor,
+        };
+      });
+    }
+    commitElementsChange(
+      '更新导图节点样式',
+      (prev) => {
+        const cur = prev.elements[mmId];
+        if (!cur || cur.type !== 'mindmap' || cur.locked) return prev;
+        const nextRoot = updateMindmapNodeProps(cur.root, nodeId, patch);
+        const oldComputed = computeMindmapLayout(cur.root, cur.layout, canvasFontFamily, isDark);
+        const newComputed = computeMindmapLayout(nextRoot, cur.layout, canvasFontFamily, isDark);
+        const oldRootPos = oldComputed.nodes.find((n) => n.id === cur.root.id);
+        const newRootPos = newComputed.nodes.find((n) => n.id === nextRoot.id);
+        return {
+          ...prev,
+          elements: {
+            ...prev.elements,
+            [mmId]: {
+              ...cur,
+              x: oldRootPos && newRootPos ? Math.round(cur.x + oldRootPos.x - newRootPos.x) : cur.x,
+              y: oldRootPos && newRootPos ? Math.round(cur.y + oldRootPos.y - newRootPos.y) : cur.y,
+              width: newComputed.width,
+              height: newComputed.height,
+              root: nextRoot,
+            },
+          },
+        };
+      },
+      [mmId]
+    );
+  };
+
+  const handleToggleInlineTextStyle = (attr: InlineStyleAttr) => {
+    if (!textEdit || readOnlyReason) return;
+    if (
+      textEdit.elementType !== 'text' &&
+      textEdit.elementType !== 'sticky' &&
+      textEdit.elementType !== 'shape' &&
+      textEdit.elementType !== 'mindmap' &&
+      textEdit.elementType !== 'table'
+    ) {
+      return;
+    }
+    if (!textEditSelection || textEditSelection.end <= textEditSelection.start) return;
+    const baseStyle = {
+      bold: textEdit.fontWeight === 'bold',
+      italic: Boolean(textEdit.italic),
+      underline: Boolean(textEdit.underline),
+      strikethrough: Boolean(textEdit.strikethrough),
+    };
+    const nextInlineStyles = toggleInlineStyleInRange(
+      textEdit.value.length,
+      baseStyle,
+      textEdit.inlineStyles,
+      textEditSelection.start,
+      textEditSelection.end,
+      attr
+    );
+    if (textEdit.elementType === 'mindmap' && textEdit.mindmapNodeId) {
+      handleUpdateMindmapNode(textEdit.elementId, textEdit.mindmapNodeId, {
+        text: textEdit.value,
+        inlineStyles: nextInlineStyles,
+      });
+      return;
+    }
+    if (textEdit.elementType === 'table' && textEdit.tableCell) {
+      handleUpdateTableCell(textEdit.elementId, textEdit.tableCell.row, textEdit.tableCell.col, {
+        text: textEdit.value,
+        inlineStyles: nextInlineStyles,
+      });
+      return;
+    }
+    handleUpdateSelectedElements({
+      text: textEdit.value,
+      inlineStyles: nextInlineStyles,
+    });
   };
 
   const handleToggleLock = () => {
@@ -4572,6 +6110,10 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
   const openElementContextMenu = (el: CanvasElement, e: Konva.KonvaEventObject<PointerEvent>) => {
     e.evt.preventDefault();
     e.cancelBubble = true;
+    if (suppressNextContextMenuRef.current) {
+      suppressNextContextMenuRef.current = false;
+      return;
+    }
     if (readOnlyReason) return;
     if (!selectedIds.includes(el.id)) {
       handleSelectElement(el, false);
@@ -4614,6 +6156,12 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
                   : undefined,
               };
       }
+      if (dragConnectorControl && dragConnectorControl.connectorId === el.id) {
+        effectiveConnector =
+          dragConnectorControl.kind === 'elbow'
+            ? { ...effectiveConnector, elbowOffset: dragConnectorControl.currentOffset }
+            : { ...effectiveConnector, curveMidOffset: dragConnectorControl.currentOffset };
+      }
       const geom = resolveConnectorGeometry(effectiveConnector, doc.elements);
       const strokeColor = isSelected ? selectionColor : el.stroke;
       const isEditingConnector = textEdit?.elementId === el.id;
@@ -4626,10 +6174,114 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
                 (isEditingConnector ? 16 : 0)
             )
           : 0;
+      const isConnectorDraggable =
+        !readOnlyReason &&
+        !el.locked &&
+        !el.startBinding &&
+        !el.endBinding &&
+        tool === 'select' &&
+        !spacePressed &&
+        !rebindConnector;
+      const isConnectorHovered = hoveredConnectorId === el.id;
+      const labelFontSize = el.labelFontSize ?? 12;
+      const dynLabelW =
+        isEditingConnector || el.label
+          ? Math.max(
+              isEditingConnector ? 64 : 0,
+              estimateCanvasLabelWidth(activeConnectorLabel || '标签', labelFontSize) +
+                (isEditingConnector ? 16 : 0)
+            )
+          : 0;
+      const dynLabelH = Math.max(24, Math.ceil(labelFontSize * 1.6) + 6);
+      const labelRotationDeg = el.labelOrientation === 'aligned' ? geom.labelAngle : 0;
+      const shouldKnockoutLine = Boolean(el.label?.trim()) && !isConnectorHovered && !isEditingConnector;
+      const effStrokeWidth = isSelected ? el.strokeWidth + 0.75 : el.strokeWidth;
+
       return (
         <Group
           key={el.id}
           id={`node-${el.id}`}
+          draggable={isConnectorDraggable}
+          onMouseEnter={(e) => {
+            setHoveredConnectorId(el.id);
+            if (!isConnectorDraggable) return;
+            const container = e.target.getStage()?.container();
+            if (container && draggingIds.size === 0) {
+              container.style.cursor = 'move';
+            }
+          }}
+          onMouseLeave={(e) => {
+            setHoveredConnectorId((prev) => (prev === el.id ? null : prev));
+            const container = e.target.getStage()?.container();
+            if (container && draggingIds.size === 0) {
+              container.style.cursor = '';
+            }
+          }}
+          onDragStart={(e) => {
+            e.cancelBubble = true;
+            if (!selectedIds.includes(el.id)) {
+              setSelectedIds([el.id]);
+            }
+            setDraggingIds(new Set([el.id]));
+            setConnectorDragOffset({ id: el.id, dx: 0, dy: 0 });
+          }}
+          onDragMove={(e) => {
+            e.cancelBubble = true;
+            setConnectorDragOffset({
+              id: el.id,
+              dx: e.target.x(),
+              dy: e.target.y(),
+            });
+          }}
+          onDragEnd={(e) => {
+            e.cancelBubble = true;
+            const dx = e.target.x();
+            const dy = e.target.y();
+            e.target.position({ x: 0, y: 0 });
+            setDraggingIds(new Set());
+            setConnectorDragOffset(null);
+            if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) return;
+            const pts = geom.points;
+            const baseStart =
+              pts.length >= 2 ? { x: pts[0]!, y: pts[1]! } : el.startPoint;
+            const baseEnd =
+              pts.length >= 2
+                ? { x: pts[pts.length - 2]!, y: pts[pts.length - 1]! }
+                : el.endPoint;
+            const nextStart = {
+              x: Math.round(baseStart.x + dx),
+              y: Math.round(baseStart.y + dy),
+            };
+            const nextEnd = {
+              x: Math.round(baseEnd.x + dx),
+              y: Math.round(baseEnd.y + dy),
+            };
+            commitElementsChange(
+              '移动线条',
+              (prev) => {
+                const cur = prev.elements[el.id];
+                if (!cur || cur.type !== 'connector' || cur.locked) return prev;
+                return {
+                  ...prev,
+                  elements: {
+                    ...prev.elements,
+                    [el.id]: {
+                      ...cur,
+                      x: Math.min(nextStart.x, nextEnd.x),
+                      y: Math.min(nextStart.y, nextEnd.y),
+                      width: Math.max(1, Math.abs(nextEnd.x - nextStart.x)),
+                      height: Math.max(1, Math.abs(nextEnd.y - nextStart.y)),
+                      startPoint: nextStart,
+                      endPoint: nextEnd,
+                      startBinding: undefined,
+                      endBinding: undefined,
+                    },
+                  },
+                };
+              },
+              [el.id]
+            );
+          }}
           onClick={(e) => {
             if (e.evt.button !== 0) return;
             e.cancelBubble = true;
@@ -4641,54 +6293,153 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
           }}
           onContextMenu={(e) => openElementContextMenu(el, e)}
         >
-          {el.endArrow === 'arrow' || el.startArrow === 'arrow' ? (
-            <Arrow
-              points={geom.points}
-              stroke={strokeColor}
-              fill={strokeColor}
-              strokeWidth={isSelected ? el.strokeWidth + 0.75 : el.strokeWidth}
-              tension={geom.tension}
-              dash={el.dash}
-              pointerLength={9}
-              pointerWidth={8}
-              pointerAtBeginning={el.startArrow === 'arrow'}
-              pointerAtEnding={el.endArrow === 'arrow'}
-              hitStrokeWidth={14}
-            />
-          ) : (
-            <Line
-              points={geom.points}
-              stroke={strokeColor}
-              strokeWidth={isSelected ? el.strokeWidth + 0.75 : el.strokeWidth}
-              tension={geom.tension}
-              dash={el.dash}
-              hitStrokeWidth={14}
+          {/* 透明命中线：确保整条线（含文字避让间隙）均可顺畅悬停与点击 */}
+          <Line
+            points={geom.points}
+            stroke="transparent"
+            strokeWidth={effStrokeWidth}
+            tension={geom.tension}
+            hitStrokeWidth={16}
+          />
+          {/* 可见连线主体：常态下在连线说明区域自动镂空避让，悬停时显示完整连线 */}
+          <KonvaShape
+            listening={false}
+            sceneFunc={(ctx) => {
+              const raw = ctx._context;
+              raw.save();
+              if (shouldKnockoutLine && dynLabelW > 0) {
+                const padW = dynLabelW + 10;
+                const padH = dynLabelH + 2;
+                const rad = (labelRotationDeg * Math.PI) / 180;
+                const cos = Math.cos(rad);
+                const sin = Math.sin(rad);
+                const cx = geom.labelPosition.x;
+                const cy = geom.labelPosition.y;
+                const hw = padW / 2;
+                const hh = padH / 2;
+                const corners: Array<[number, number]> = [
+                  [-hw, -hh],
+                  [hw, -hh],
+                  [hw, hh],
+                  [-hw, hh],
+                ];
+                raw.beginPath();
+                raw.rect(-100000, -100000, 200000, 200000);
+                corners.forEach(([lx, ly], idx) => {
+                  const wx = cx + lx * cos - ly * sin;
+                  const wy = cy + lx * sin + ly * cos;
+                  if (idx === 0) raw.moveTo(wx, wy);
+                  else raw.lineTo(wx, wy);
+                });
+                raw.closePath();
+                raw.clip('evenodd');
+              }
+
+              raw.beginPath();
+              const pts = geom.points;
+              if (el.routing === 'curve' && pts.length === 8) {
+                raw.moveTo(pts[0]!, pts[1]!);
+                raw.bezierCurveTo(pts[2]!, pts[3]!, pts[4]!, pts[5]!, pts[6]!, pts[7]!);
+              } else if (pts.length >= 4) {
+                drawRoundedPolylinePath(raw, pts, geom.cornerRadius ?? 0);
+              }
+              raw.strokeStyle = isConnectorHovered && !isSelected ? selectionColor : strokeColor;
+              raw.globalAlpha = isConnectorHovered && !isSelected ? 0.55 : 1;
+              raw.lineWidth = effStrokeWidth;
+              raw.lineCap = 'round';
+              raw.lineJoin = 'round';
+              if (el.dash?.length) {
+                raw.setLineDash(el.dash);
+              }
+              raw.stroke();
+              raw.restore();
+            }}
+          />
+          {(el.startArrow !== 'none' || el.endArrow !== 'none') && (
+            <KonvaShape
+              listening={false}
+              sceneFunc={(ctx) => {
+                const { startAngle, endAngle } = getConnectorEndpointAngles(geom.points);
+                const hollowFill = isDark ? '#0F172A' : '#FFFFFF';
+                const arrowColor = isConnectorHovered && !isSelected ? selectionColor : strokeColor;
+                if (el.startArrow !== 'none') {
+                  drawConnectorArrowHead(
+                    ctx._context,
+                    el.startArrow,
+                    geom.start.x,
+                    geom.start.y,
+                    startAngle,
+                    arrowColor,
+                    effStrokeWidth,
+                    hollowFill
+                  );
+                }
+                if (el.endArrow !== 'none') {
+                  drawConnectorArrowHead(
+                    ctx._context,
+                    el.endArrow,
+                    geom.end.x,
+                    geom.end.y,
+                    endAngle,
+                    arrowColor,
+                    effStrokeWidth,
+                    hollowFill
+                  );
+                }
+              }}
             />
           )}
-          {(el.label || isEditingConnector) && (
-            <Group x={Math.round(geom.labelPosition.x - labelW / 2)} y={Math.round(geom.labelPosition.y - 12)}>
-              <Rect
-                width={labelW}
-                height={24}
-                fill={isDark ? '#0F172A' : '#FFFFFF'}
-                stroke={isSelected || isEditingConnector ? selectionColor : isDark ? '#334155' : '#E2E8F0'}
-                strokeWidth={isEditingConnector ? 1.5 : 1}
-                cornerRadius={6}
-              />
-              {!isEditingConnector && el.label && (
-                <KonvaText
-                  text={el.label}
-                  width={labelW}
-                  height={24}
-                  align="center"
-                  verticalAlign="middle"
-                  fontSize={12}
-                  fontFamily={canvasFontFamily}
-                  fill={isDark ? '#E2E8F0' : '#334155'}
-                />
-              )}
-            </Group>
-          )}
+          {(el.label || isEditingConnector) && (() => {
+            const hasCustomLabelBg = Boolean(
+              el.labelBackgroundColor && el.labelBackgroundColor !== 'transparent'
+            );
+            const labelFill = el.labelColor
+              ? resolveAdaptiveCanvasColor(el.labelColor, isDark)
+              : isDark
+                ? '#E2E8F0'
+                : '#334155';
+            const labelFontStyle = `${el.labelItalic ? 'italic ' : ''}${
+              el.labelFontWeight === 'bold' ? 'bold' : 'normal'
+            }`.trim();
+            const labelDecoration = [
+              el.labelUnderline ? 'underline' : '',
+              el.labelStrikethrough ? 'line-through' : '',
+            ]
+              .filter(Boolean)
+              .join(' ');
+            return (
+              <Group
+                x={Math.round(geom.labelPosition.x)}
+                y={Math.round(geom.labelPosition.y)}
+                offsetX={dynLabelW / 2}
+                offsetY={dynLabelH / 2}
+                rotation={labelRotationDeg}
+              >
+                {hasCustomLabelBg && !isEditingConnector && (
+                  <Rect
+                    width={dynLabelW}
+                    height={dynLabelH}
+                    fill={el.labelBackgroundColor}
+                    cornerRadius={4}
+                  />
+                )}
+                {!isEditingConnector && el.label && (
+                  <KonvaText
+                    text={el.label}
+                    width={dynLabelW}
+                    height={dynLabelH}
+                    align="center"
+                    verticalAlign="middle"
+                    fontSize={labelFontSize}
+                    fontStyle={labelFontStyle}
+                    textDecoration={labelDecoration}
+                    fontFamily={canvasFontFamily}
+                    fill={labelFill}
+                  />
+                )}
+              </Group>
+            );
+          })()}
         </Group>
       );
     }
@@ -4698,20 +6449,50 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
       x: el.x,
       y: el.y,
       rotation: el.rotation ?? 0,
-      draggable: !readOnlyReason && !el.locked && tool === 'select' && !spacePressed,
+      draggable:
+        !readOnlyReason &&
+        !el.locked &&
+        tool === 'select' &&
+        !spacePressed &&
+        (el.type !== 'table' || (isSelected && selectedTableCell?.elementId !== el.id)),
       onMouseEnter: (e: Konva.KonvaEventObject<MouseEvent>) => {
+        const linkUrlOfEl =
+          el.type === 'text' || el.type === 'sticky' || el.type === 'shape'
+            ? el.linkUrl
+            : undefined;
+        const hasTextLink = Boolean(linkUrlOfEl);
+        if (linkUrlOfEl) {
+          const vp = docRef.current.viewport;
+          setHoveredLinkTip({
+            elementId: el.id,
+            x: (el.x + el.width / 2) * vp.zoom + vp.x,
+            y: el.y * vp.zoom + vp.y - 8,
+            url: linkUrlOfEl,
+          });
+        }
         if (!readOnlyReason && !el.locked && tool === 'select' && !spacePressed) {
           if (el.type !== 'section' && el.type !== 'path') {
+            cancelHoverClear();
             setHoveredElementId(el.id);
           }
           const container = e.target.getStage()?.container();
           if (container && draggingIds.size === 0) {
-            container.style.cursor = 'move';
+            const modPressed = e.evt.ctrlKey || e.evt.metaKey;
+            container.style.cursor = hasTextLink && modPressed ? 'pointer' : 'move';
           }
+        } else if (hasTextLink) {
+          const container = e.target.getStage()?.container();
+          if (container) container.style.cursor = 'pointer';
         }
       },
       onMouseLeave: (e: Konva.KonvaEventObject<MouseEvent>) => {
-        setHoveredElementId((prev) => (prev === el.id ? null : prev));
+        if (
+          (el.type === 'text' || el.type === 'sticky' || el.type === 'shape') &&
+          el.linkUrl
+        ) {
+          setHoveredLinkTip(null);
+        }
+        scheduleHoverClear(el.id);
         const container = e.target.getStage()?.container();
         if (container && draggingIds.size === 0) {
           container.style.cursor = '';
@@ -4720,6 +6501,18 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
       onClick: (e: Konva.KonvaEventObject<MouseEvent>) => {
         if (e.evt.button !== 0) return;
         e.cancelBubble = true;
+        const linkUrlOfEl =
+          el.type === 'text' || el.type === 'sticky' || el.type === 'shape'
+            ? el.linkUrl
+            : undefined;
+        if (
+          linkUrlOfEl &&
+          (e.evt.ctrlKey || e.evt.metaKey) &&
+          draggingIds.size === 0
+        ) {
+          openCanvasLinkUrl(linkUrlOfEl);
+          return;
+        }
         handleSelectElement(el, e.evt.shiftKey);
       },
       onDblClick: (e: Konva.KonvaEventObject<MouseEvent>) => {
@@ -4815,6 +6608,14 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
       const displayHeight = isEditingSticky
         ? Math.max(el.height, textEdit.height / textEdit.zoom)
         : el.height;
+      const isQuote = el.blockType === 'quote';
+      const quoteIndent = isQuote ? 12 : 0;
+      const stickyFillColor =
+        el.linkUrl && isAdaptiveDefaultColor(el.color)
+          ? isDark
+            ? '#60A5FA'
+            : '#3B63D1'
+          : el.color;
       return (
         <Group key={el.id} {...commonGroupProps}>
           <Rect
@@ -4828,17 +6629,43 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
             stroke={isSelected || isEditingSticky ? selectionColor : 'rgba(0,0,0,0.06)'}
             strokeWidth={isSelected || isEditingSticky ? 2 : 1}
           />
-          {!isEditingSticky && (
-            <KonvaText
+          {isQuote && (
+            <Rect
               x={14}
               y={14}
-              width={el.width - 28}
-              height={displayHeight - 28}
-              text={el.text}
-              fontSize={el.fontSize}
-              fontFamily={canvasFontFamily}
-              lineHeight={1.45}
-              fill={el.color}
+              width={3}
+              height={Math.max(14, displayHeight - 28)}
+              fill="rgba(120, 53, 15, 0.45)"
+              cornerRadius={2}
+              listening={false}
+            />
+          )}
+          {!isEditingSticky && (
+            <KonvaShape
+              listening={false}
+              sceneFunc={(ctx) => {
+                drawRichTextOnCanvas(ctx._context, {
+                  text: el.text,
+                  x: 14 + quoteIndent,
+                  y: 14,
+                  width: Math.max(12, el.width - 28 - quoteIndent),
+                  height: Math.max(12, displayHeight - 28),
+                  fontSize: el.fontSize,
+                  lineHeight: el.fontSize * 1.45,
+                  fontFamily: canvasFontFamily,
+                  color: stickyFillColor,
+                  align: el.align ?? 'left',
+                  verticalAlign: 'top',
+                  baseStyle: {
+                    bold: el.fontWeight === 'bold',
+                    italic: Boolean(el.italic),
+                    underline: Boolean(el.underline),
+                    strikethrough: Boolean(el.strikethrough),
+                  },
+                  inlineStyles: el.inlineStyles,
+                  backgroundColor: el.backgroundColor,
+                });
+              }}
             />
           )}
         </Group>
@@ -4849,9 +6676,40 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
       const isEditingText = textEdit?.elementId === el.id;
       const displayWidth = isEditingText ? textEdit.width / textEdit.zoom : el.width;
       const displayHeight = isEditingText ? textEdit.height / textEdit.zoom : el.height;
+      const hasBg = Boolean(el.backgroundColor && el.backgroundColor !== 'transparent');
+      const isQuote = el.blockType === 'quote';
+      const quoteIndent = isQuote ? 12 : 0;
+      const textStartX = 4 + quoteIndent;
+      const textAvailW = Math.max(12, displayWidth - 8 - quoteIndent);
+      const isBold = el.fontWeight === 'bold';
+      const fontStyleStr =
+        isBold && el.italic
+          ? 'bold italic'
+          : isBold
+            ? 'bold'
+            : el.italic
+              ? 'italic'
+              : 'normal';
+      const decos: string[] = [];
+      if (el.underline) decos.push('underline');
+      if (el.strikethrough) decos.push('line-through');
+      const textDecoration = decos.join(' ');
+      const lineH = el.fontSize * 1.4;
+      const resolvedFill = resolveAdaptiveCanvasColor(el.color, isDark);
+      const textFill =
+        el.linkUrl && isAdaptiveDefaultColor(el.color)
+          ? isDark
+            ? '#60A5FA'
+            : '#3B63D1'
+          : isQuote && isAdaptiveDefaultColor(el.color)
+            ? isDark
+              ? '#CBD5E1'
+              : '#475569'
+            : resolvedFill;
       return (
         <Group key={el.id} {...commonGroupProps}>
           <Rect
+            name="sedge-text-box"
             width={displayWidth}
             height={displayHeight}
             fill="transparent"
@@ -4860,21 +6718,122 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
             dash={[4, 4]}
             cornerRadius={4}
           />
-          {!isEditingText && (
-            <KonvaText
-              name={isAdaptiveDefaultColor(el.color) ? 'sedge-adaptive-text' : undefined}
-              x={4}
+          {isQuote && (
+            <Rect
+              name="sedge-quote-bar"
+              x={2}
               y={3}
-              width={Math.max(12, displayWidth - 8)}
-              height={Math.max(12, displayHeight - 6)}
-              text={el.text}
-              fontSize={el.fontSize}
-              fontFamily={canvasFontFamily}
-              fontStyle={el.fontWeight === 'bold' ? 'bold' : 'normal'}
-              fill={resolveAdaptiveCanvasColor(el.color, isDark)}
-              align={el.align}
-              lineHeight={1.4}
+              width={3}
+              height={Math.max(14, displayHeight - 6)}
+              fill={isDark ? '#64748B' : '#8E96A4'}
+              cornerRadius={2}
             />
+          )}
+          {!isEditingText && el.inlineStyles && el.inlineStyles.length > 0 ? (
+            <KonvaShape
+              listening={false}
+              sceneFunc={(ctx) => {
+                drawRichTextOnCanvas(ctx._context, {
+                  text: el.text || '',
+                  x: textStartX,
+                  y: 3,
+                  width: textAvailW,
+                  height: Math.max(12, displayHeight - 6),
+                  fontSize: el.fontSize,
+                  lineHeight: lineH,
+                  fontFamily: canvasFontFamily,
+                  color: textFill,
+                  align: el.align,
+                  verticalAlign: 'middle',
+                  baseStyle: {
+                    bold: isBold,
+                    italic: Boolean(el.italic),
+                    underline: Boolean(el.underline),
+                    strikethrough: Boolean(el.strikethrough),
+                  },
+                  inlineStyles: el.inlineStyles,
+                  backgroundColor: hasBg ? el.backgroundColor : undefined,
+                });
+              }}
+            />
+          ) : (
+            <>
+              {!isEditingText && hasBg && el.backgroundColor && (
+                <KonvaShape
+                  listening={false}
+                  sceneFunc={(ctx, shapeNode) => {
+                    const nativeCtx = ctx._context;
+                    nativeCtx.save();
+                    nativeCtx.font = `${isBold ? 'bold ' : ''}${el.italic ? 'italic ' : ''}${el.fontSize}px ${canvasFontFamily}`;
+                    nativeCtx.fillStyle = el.backgroundColor!;
+                    const siblingText = shapeNode.getParent()?.findOne('Text') as
+                      | (Konva.Text & { textArr?: Array<{ text: string; width: number }> })
+                      | undefined;
+                    const renderedLines: Array<{ text: string; width: number }> =
+                      siblingText?.textArr && siblingText.textArr.length > 0
+                        ? siblingText.textArr
+                        : (el.text || '').split('\n').map((t) => ({
+                            text: t,
+                            width: Math.min(textAvailW, nativeCtx.measureText(t).width),
+                          }));
+                    const totalTextH = renderedLines.length * lineH;
+                    const boxInnerH = Math.max(12, displayHeight - 6);
+                    const startY =
+                      3 +
+                      Math.max(0, (boxInnerH - totalTextH) / 2) +
+                      Math.round(el.fontSize * 0.04);
+                    renderedLines.forEach((lineObj, idx) => {
+                      if (!lineObj.text) return;
+                      const lw = Math.min(textAvailW, lineObj.width);
+                      if (lw <= 0) return;
+                      const padX = 2;
+                      const lx =
+                        el.align === 'center'
+                          ? textStartX + (textAvailW - lw) / 2 - padX
+                          : el.align === 'right'
+                            ? textStartX + textAvailW - lw - padX
+                            : textStartX - padX;
+                      const ly = startY + idx * lineH;
+                      const lh = Math.max(el.fontSize + 2, lineH - 1);
+                      const rw = lw + padX * 2;
+                      const r = Math.min(3, lh / 4);
+                      nativeCtx.beginPath();
+                      nativeCtx.moveTo(lx + r, ly);
+                      nativeCtx.lineTo(lx + rw - r, ly);
+                      nativeCtx.quadraticCurveTo(lx + rw, ly, lx + rw, ly + r);
+                      nativeCtx.lineTo(lx + rw, ly + lh - r);
+                      nativeCtx.quadraticCurveTo(lx + rw, ly + lh, lx + rw - r, ly + lh);
+                      nativeCtx.lineTo(lx + r, ly + lh);
+                      nativeCtx.quadraticCurveTo(lx, ly + lh, lx, ly + lh - r);
+                      nativeCtx.lineTo(lx, ly + r);
+                      nativeCtx.quadraticCurveTo(lx, ly, lx + r, ly);
+                      nativeCtx.closePath();
+                      nativeCtx.fill();
+                    });
+                    nativeCtx.restore();
+                  }}
+                />
+              )}
+              {!isEditingText && (
+                <KonvaText
+                  name={isAdaptiveDefaultColor(el.color) ? 'sedge-adaptive-text' : undefined}
+                  x={textStartX}
+                  y={3 + Math.round(el.fontSize * 0.08)}
+                  width={textAvailW}
+                  height={Math.max(12, displayHeight - 6)}
+                  text={el.text}
+                  fontSize={el.fontSize}
+                  fontFamily={canvasFontFamily}
+                  fontStyle={fontStyleStr}
+                  textDecoration={textDecoration}
+                  fill={textFill}
+                  align={el.align}
+                  verticalAlign="middle"
+                  wrap="char"
+                  lineHeight={1.4}
+                />
+              )}
+            </>
           )}
         </Group>
       );
@@ -4913,6 +6872,159 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
             />
           )}
         </Group>
+      );
+    }
+
+    if (el.type === 'table') {
+      const isEditingTableTitle =
+        textEdit?.elementType === 'table' &&
+        textEdit.elementId === el.id &&
+        Boolean(textEdit.tableTitle);
+      const tableTitleText = isEditingTableTitle ? textEdit!.value : (el.title || '表格');
+      const tableLabelW = Math.max(46, estimateCanvasLabelWidth(tableTitleText || '表格', 12) + 16);
+      return (
+        <React.Fragment key={el.id}>
+          <Group {...commonGroupProps}>
+            <CanvasTableNode
+              element={el}
+              isDark={isDark}
+              fontFamily={canvasFontFamily}
+              selectionColor={selectionColor}
+              isSelected={isSelected}
+              selectedRange={
+                selectedTableCell?.elementId === el.id
+                  ? {
+                      startRow: selectedTableCell.startRow,
+                      startCol: selectedTableCell.startCol,
+                      endRow: selectedTableCell.endRow,
+                      endCol: selectedTableCell.endCol,
+                    }
+                  : null
+              }
+              editingCell={
+                textEdit?.elementType === 'table' &&
+                textEdit.elementId === el.id &&
+                !textEdit.tableTitle
+                  ? (textEdit.tableCell ?? null)
+                  : null
+              }
+              readOnly={Boolean(readOnlyReason || el.locked)}
+              onSelectTableOnly={(shiftKey) => {
+                handleSelectElement(el, shiftKey);
+                setSelectedTableCell(null);
+              }}
+              onSelectRange={(range, shiftKey) => {
+                handleSelectElement(el, shiftKey);
+                setSelectedTableCell({ elementId: el.id, ...range });
+              }}
+              onEditCell={(row, col) => openTableCellEditor(el, row, col)}
+              onBodyTransformEnd={(e) => handleTransformEnd(el, e)}
+              onInsertRow={(atIndex) => {
+                const col =
+                  selectedTableCell?.elementId === el.id ? selectedTableCell.startCol : 0;
+                mutateTable(el.id, '插入表格行', (cur) => insertTableRow(cur, atIndex), {
+                  startRow: atIndex,
+                  startCol: col,
+                  endRow: atIndex,
+                  endCol: col,
+                });
+              }}
+              onInsertCol={(atIndex) => {
+                const row =
+                  selectedTableCell?.elementId === el.id ? selectedTableCell.startRow : 0;
+                mutateTable(el.id, '插入表格列', (cur) => insertTableCol(cur, atIndex), {
+                  startRow: row,
+                  startCol: atIndex,
+                  endRow: row,
+                  endCol: atIndex,
+                });
+              }}
+              onResizeCol={(colIdx, nextW) =>
+                mutateTable(el.id, '调整表格列宽', (cur) => resizeTableCol(cur, colIdx, nextW))
+              }
+              onResizeRow={(rowIdx, nextH) =>
+                mutateTable(el.id, '调整表格行高', (cur) => resizeTableRow(cur, rowIdx, nextH))
+              }
+              onMoveCol={(fromCol, toCol) =>
+                mutateTable(el.id, '移动表格列', (cur) => moveTableCol(cur, fromCol, toCol), {
+                  startRow: 0,
+                  startCol: toCol,
+                  endRow: el.rowHeights.length - 1,
+                  endCol: toCol,
+                })
+              }
+              onMoveRow={(fromRow, toRow) =>
+                mutateTable(el.id, '移动表格行', (cur) => moveTableRow(cur, fromRow, toRow), {
+                  startRow: toRow,
+                  startCol: 0,
+                  endRow: toRow,
+                  endCol: el.colWidths.length - 1,
+                })
+              }
+            />
+          </Group>
+          {/* 表格上方外部独立标题胶囊（同分区胶囊实现：不计入 Transformer 包围盒，双击可编辑） */}
+          {el.showTitle && (
+            <Group
+              x={el.x}
+              y={el.y - 40}
+              onMouseEnter={(e) => {
+                if (!readOnlyReason && !el.locked && tool === 'select' && !spacePressed) {
+                  const container = e.target.getStage()?.container();
+                  if (container && draggingIds.size === 0) {
+                    container.style.cursor = 'pointer';
+                  }
+                }
+              }}
+              onMouseLeave={(e) => {
+                const container = e.target.getStage()?.container();
+                if (container && draggingIds.size === 0) {
+                  container.style.cursor = '';
+                }
+              }}
+              onClick={(e) => {
+                if (e.evt.button !== 0) return;
+                e.cancelBubble = true;
+                handleSelectElement(el, e.evt.shiftKey);
+                setSelectedTableCell(null);
+              }}
+              onDblClick={(e) => {
+                e.cancelBubble = true;
+                openTableTitleEditor(el);
+              }}
+              onContextMenu={(e) => openElementContextMenu(el, e)}
+            >
+              <Rect
+                width={tableLabelW}
+                height={24}
+                fill={isDark ? '#1E293B' : '#F3F4F6'}
+                stroke={
+                  isSelected || isEditingTableTitle
+                    ? selectionColor
+                    : isDark
+                      ? '#475569'
+                      : '#CBD5E1'
+                }
+                strokeWidth={isSelected || isEditingTableTitle ? 1.25 : 1}
+                cornerRadius={6}
+              />
+              {!isEditingTableTitle && (
+                <KonvaText
+                  x={8}
+                  y={0}
+                  width={tableLabelW - 16}
+                  height={24}
+                  text={tableTitleText}
+                  fontSize={12}
+                  fontFamily={canvasFontFamily}
+                  fontStyle="500"
+                  fill={isDark ? '#E2E8F0' : '#475569'}
+                  verticalAlign="middle"
+                />
+              )}
+            </Group>
+          )}
+        </React.Fragment>
       );
     }
 
@@ -5069,33 +7181,109 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
           stroke: shapeStroke,
           strokeWidth: shapeStrokeWidth,
           dash: el.dash,
+          tailTip: el.tailTip,
+          ringInnerRatio: el.ringInnerRatio,
         })}
-        {!isEditingShape && (
-          <KonvaText
-            x={12}
-            y={el.shape === 'cylinder' ? Math.round(Math.min(24, el.height * 0.24)) : el.shape === 'triangle' ? Math.round(el.height * 0.3) : 8}
-            width={el.width - 24}
-            height={
-              el.shape === 'cylinder'
-                ? Math.round(Math.max(20, el.height - Math.min(32, el.height * 0.34)))
-                : el.shape === 'triangle'
-                  ? Math.round(Math.max(20, el.height * 0.62))
-                  : el.height - 16
-            }
-            text={el.text}
-            fontSize={el.fontSize}
-            fontFamily={canvasFontFamily}
-            fill={el.color}
-            align="center"
-            verticalAlign="middle"
-            lineHeight={1.35}
-          />
-        )}
+        {!isEditingShape && (() => {
+          const def = getShapeDefinition(el.shape);
+          if (def.disableText) return null;
+          const geom = def.buildGeometry(el.width, el.height, {
+            tailTip: el.tailTip,
+            ringInnerRatio: el.ringInnerRatio,
+          });
+          const pad =
+            el.tailTip && isCalloutShape(el.shape)
+              ? { top: 8, right: 12, bottom: 8, left: 12 }
+              : def.getTextPadding(el.width, el.height);
+          const isQuote = el.blockType === 'quote';
+          const quoteIndent = isQuote ? 12 : 0;
+          const shapeTextColor =
+            el.linkUrl && isAdaptiveDefaultColor(el.color)
+              ? isDark
+                ? '#60A5FA'
+                : '#3B63D1'
+              : el.color;
+          const shapeAlign = el.align ?? 'center';
+          if (geom.externalBottomLabel) {
+            const labelW = Math.max(el.width, 120);
+            const lx = (el.width - labelW) / 2;
+            const ly = Math.round(geom.externalLabelY ?? el.height + 6);
+            return (
+              <KonvaShape
+                listening={false}
+                sceneFunc={(ctx) => {
+                  drawRichTextOnCanvas(ctx._context, {
+                    text: el.text,
+                    x: lx + quoteIndent,
+                    y: ly,
+                    width: Math.max(12, labelW - quoteIndent),
+                    height: Math.max(20, el.fontSize * 1.6),
+                    fontSize: el.fontSize,
+                    lineHeight: el.fontSize * 1.35,
+                    fontFamily: canvasFontFamily,
+                    color: shapeTextColor,
+                    align: shapeAlign,
+                    verticalAlign: 'top',
+                    baseStyle: {
+                      bold: el.fontWeight === 'bold',
+                      italic: Boolean(el.italic),
+                      underline: Boolean(el.underline),
+                      strikethrough: Boolean(el.strikethrough),
+                    },
+                    inlineStyles: el.inlineStyles,
+                    backgroundColor: el.backgroundColor,
+                  });
+                }}
+              />
+            );
+          }
+          return (
+            <>
+              {isQuote && (
+                <Rect
+                  x={pad.left}
+                  y={pad.top}
+                  width={3}
+                  height={Math.max(14, el.height - pad.top - pad.bottom)}
+                  fill={isDark ? '#64748B' : '#8E96A4'}
+                  cornerRadius={2}
+                  listening={false}
+                />
+              )}
+              <KonvaShape
+                listening={false}
+                sceneFunc={(ctx) => {
+                  drawRichTextOnCanvas(ctx._context, {
+                    text: el.text,
+                    x: pad.left + quoteIndent,
+                    y: pad.top,
+                    width: Math.max(12, el.width - pad.left - pad.right - quoteIndent),
+                    height: Math.max(16, el.height - pad.top - pad.bottom),
+                    fontSize: el.fontSize,
+                    lineHeight: el.fontSize * 1.35,
+                    fontFamily: canvasFontFamily,
+                    color: shapeTextColor,
+                    align: shapeAlign,
+                    verticalAlign: 'middle',
+                    baseStyle: {
+                      bold: el.fontWeight === 'bold',
+                      italic: Boolean(el.italic),
+                      underline: Boolean(el.underline),
+                      strikethrough: Boolean(el.strikethrough),
+                    },
+                    inlineStyles: el.inlineStyles,
+                    backgroundColor: el.backgroundColor,
+                  });
+                }}
+              />
+            </>
+          );
+        })()}
       </Group>
     );
   };
 
-  // 共享图形几何渲染：正式图元与拉框实时预览完全复用，保证所见即所得
+  // 共享图形几何渲染：正式图元与拉框实时预览完全复用统一注册表，确保与 SVG 导出像素级一致
   function renderShapeGeometry(params: {
     shape: CanvasShapeVariant;
     width: number;
@@ -5104,99 +7292,80 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
     stroke: string;
     strokeWidth: number;
     dash?: number[];
+    tailTip?: CanvasPoint;
+    ringInnerRatio?: number;
   }) {
-    const { shape, width, height, fill, stroke, strokeWidth, dash } = params;
-    if (shape === 'ellipse') {
-      return (
-        <Ellipse
-          x={width / 2}
-          y={height / 2}
-          radiusX={Math.max(1, width / 2)}
-          radiusY={Math.max(1, height / 2)}
-          fill={fill}
-          stroke={stroke}
-          strokeWidth={strokeWidth}
-          dash={dash}
-        />
-      );
-    }
-    if (shape === 'diamond') {
-      return (
-        <Line
-          closed
-          points={[width / 2, 0, width, height / 2, width / 2, height, 0, height / 2]}
-          fill={fill}
-          stroke={stroke}
-          strokeWidth={strokeWidth}
-          dash={dash}
-        />
-      );
-    }
-    if (shape === 'parallelogram') {
-      const skew = Math.min(20, width * 0.25);
-      return (
-        <Line
-          closed
-          points={[skew, 0, width, 0, width - skew, height, 0, height]}
-          fill={fill}
-          stroke={stroke}
-          strokeWidth={strokeWidth}
-          dash={dash}
-        />
-      );
-    }
-    if (shape === 'triangle') {
-      return (
-        <Line
-          closed
-          points={[width / 2, 0, width, height, 0, height]}
-          fill={fill}
-          stroke={stroke}
-          strokeWidth={strokeWidth}
-          dash={dash}
-        />
-      );
-    }
-    if (shape === 'cylinder') {
-      return (
-        <KonvaShape
-          width={width}
-          height={height}
-          fill={fill}
-          stroke={stroke}
-          strokeWidth={strokeWidth}
-          dash={dash}
-          sceneFunc={(ctx, konvaShape) => {
-            const w = Math.max(4, width);
-            const h = Math.max(8, height);
-            const ry = Math.max(2, Math.min(14, h * 0.16));
-            ctx.beginPath();
-            ctx.ellipse(w / 2, ry, w / 2, ry, 0, Math.PI, 0, false);
-            ctx.lineTo(w, h - ry);
-            ctx.ellipse(w / 2, h - ry, w / 2, ry, 0, 0, Math.PI, false);
-            ctx.closePath();
-            ctx.fillStrokeShape(konvaShape);
-            ctx.beginPath();
-            ctx.ellipse(w / 2, ry, w / 2, ry, 0, 0, Math.PI * 2);
-            ctx.strokeShape(konvaShape);
-          }}
-        />
-      );
-    }
+    const { shape, width, height, fill, stroke, strokeWidth, dash, tailTip, ringInnerRatio } = params;
+    const def = getShapeDefinition(shape);
+    const geom = def.buildGeometry(Math.max(4, width), Math.max(4, height), {
+      tailTip,
+      ringInnerRatio,
+    });
+
     return (
-      <Rect
+      <KonvaShape
         width={width}
         height={height}
         fill={fill}
         stroke={stroke}
         strokeWidth={strokeWidth}
         dash={dash}
-        cornerRadius={
-          shape === 'pill' ? Math.min(width, height) / 2 : shape === 'rounded-rect' ? 10 : 2
-        }
-        shadowColor="rgba(15, 23, 42, 0.06)"
-        shadowBlur={8}
-        shadowOffsetY={2}
+        shadowColor={shape === 'rect' || shape === 'rounded-rect' || shape === 'pill' ? 'rgba(15, 23, 42, 0.06)' : undefined}
+        shadowBlur={shape === 'rect' || shape === 'rounded-rect' || shape === 'pill' ? 8 : 0}
+        shadowOffsetY={shape === 'rect' || shape === 'rounded-rect' || shape === 'pill' ? 2 : 0}
+        sceneFunc={(ctx, konvaShape) => {
+          const nativeCtx = ctx._context;
+          nativeCtx.lineJoin = 'round';
+          nativeCtx.lineCap = 'round';
+          for (const d of geom.fillPaths) {
+            const p = new Path2D(d);
+            if (fill && fill !== 'transparent') {
+              nativeCtx.fillStyle = fill;
+              nativeCtx.fill(p);
+            }
+            if (strokeWidth > 0 && stroke && stroke !== 'transparent') {
+              nativeCtx.strokeStyle = stroke;
+              nativeCtx.lineWidth = strokeWidth;
+              nativeCtx.setLineDash(dash ?? []);
+              nativeCtx.stroke(p);
+            }
+          }
+          if (geom.strokePaths?.length && strokeWidth > 0 && stroke && stroke !== 'transparent') {
+            nativeCtx.strokeStyle = stroke;
+            nativeCtx.lineWidth = strokeWidth;
+            nativeCtx.setLineDash(dash ?? []);
+            for (const d of geom.strokePaths) {
+              nativeCtx.stroke(new Path2D(d));
+            }
+          }
+          if (geom.dashedStrokePaths?.length && strokeWidth > 0 && stroke && stroke !== 'transparent') {
+            nativeCtx.strokeStyle = stroke;
+            nativeCtx.lineWidth = strokeWidth;
+            nativeCtx.setLineDash([5, 5]);
+            for (const d of geom.dashedStrokePaths) {
+              nativeCtx.stroke(new Path2D(d));
+            }
+          }
+          if (geom.solidPaths?.length && stroke && stroke !== 'transparent') {
+            nativeCtx.fillStyle = stroke;
+            for (const d of geom.solidPaths) {
+              nativeCtx.fill(new Path2D(d));
+            }
+          }
+          nativeCtx.setLineDash([]);
+          // 通知 Konva 命中检测绘制外轮廓
+          ctx.beginPath();
+          ctx.rect(0, 0, Math.max(4, width), Math.max(4, height));
+          ctx.closePath();
+          void konvaShape;
+        }}
+        hitFunc={(ctx, konvaShape) => {
+          const nativeCtx = ctx._context;
+          nativeCtx.beginPath();
+          nativeCtx.rect(0, 0, Math.max(4, width), Math.max(4, height));
+          nativeCtx.closePath();
+          ctx.fillStrokeShape(konvaShape);
+        }}
       />
     );
   }
@@ -5231,12 +7400,88 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
         !marquee &&
         !draftCreate && (
           <CanvasSelectionBar
-            selectedElements={selectedElements}
+            selectedElements={
+              textEdit &&
+              selectedElements.length === 1 &&
+              selectedElements[0]?.id === textEdit.elementId &&
+              (selectedElements[0]?.type === 'text' ||
+                selectedElements[0]?.type === 'sticky' ||
+                selectedElements[0]?.type === 'shape')
+                ? [
+                    {
+                      ...selectedElements[0],
+                      text: textEdit.value,
+                      inlineStyles: textEdit.inlineStyles,
+                    },
+                  ]
+                : textEdit &&
+                    textEdit.elementType === 'mindmap' &&
+                    textEdit.mindmapNodeId &&
+                    selectedElements.length === 1 &&
+                    selectedElements[0]?.id === textEdit.elementId &&
+                    selectedElements[0]?.type === 'mindmap'
+                  ? [
+                      {
+                        ...selectedElements[0],
+                        root: updateMindmapNodeProps(
+                          selectedElements[0].root,
+                          textEdit.mindmapNodeId,
+                          { text: textEdit.value, inlineStyles: textEdit.inlineStyles }
+                        ),
+                      },
+                    ]
+                  : textEdit &&
+                      textEdit.elementType === 'table' &&
+                      textEdit.tableCell &&
+                      selectedElements.length === 1 &&
+                      selectedElements[0]?.id === textEdit.elementId &&
+                      selectedElements[0]?.type === 'table'
+                    ? [
+                        updateTableCell(
+                          selectedElements[0],
+                          textEdit.tableCell.row,
+                          textEdit.tableCell.col,
+                          { text: textEdit.value, inlineStyles: textEdit.inlineStyles }
+                        ),
+                      ]
+                    : selectedElements
+            }
             anchorRect={selectionAnchorRect}
             containerWidth={stageSize.width}
             containerHeight={stageSize.height}
             isDark={isDark}
             onUpdateElements={handleUpdateSelectedElements}
+            openLinkToken={openLinkToken}
+            activeTextLineRange={
+              textEdit &&
+              (textEdit.elementType === 'text' ||
+                textEdit.elementType === 'sticky' ||
+                textEdit.elementType === 'shape' ||
+                textEdit.elementType === 'mindmap' ||
+                textEdit.elementType === 'table')
+                ? textEditLineRange
+                : null
+            }
+            activeTextSelection={
+              textEdit &&
+              (textEdit.elementType === 'text' ||
+                textEdit.elementType === 'sticky' ||
+                textEdit.elementType === 'shape' ||
+                textEdit.elementType === 'mindmap' ||
+                textEdit.elementType === 'table')
+                ? textEditSelection
+                : null
+            }
+            onToggleInlineTextStyle={handleToggleInlineTextStyle}
+            isEditingText={Boolean(
+              textEdit &&
+                !textEdit.tableTitle &&
+                (textEdit.elementType === 'text' ||
+                  textEdit.elementType === 'sticky' ||
+                  textEdit.elementType === 'shape' ||
+                  textEdit.elementType === 'mindmap' ||
+                  textEdit.elementType === 'table')
+            )}
             onAlign={handleAlignSelected}
             onDistribute={handleDistributeSelected}
             onReorderZ={handleReorderZ}
@@ -5257,6 +7502,18 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
                     ? selectedMindmapNode.nodeId
                     : selectedElements[0].root.id)
                 : null
+            }
+            onUpdateMindmapNode={
+              selectedElements.length === 1 && selectedElements[0]?.type === 'mindmap'
+                ? (patch) => {
+                    const mm = selectedElements[0] as CanvasMindmapElement;
+                    const nodeId =
+                      selectedMindmapNode?.elementId === mm.id
+                        ? selectedMindmapNode.nodeId
+                        : mm.root.id;
+                    handleUpdateMindmapNode(mm.id, nodeId, patch);
+                  }
+                : undefined
             }
             onChangeMindmapLayout={
               selectedElements.length === 1 && selectedElements[0]?.type === 'mindmap'
@@ -5296,6 +7553,177 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
                         ? selectedMindmapNode.nodeId
                         : mm.root.id;
                     handleDeleteMindmapNode(mm.id, nodeId);
+                  }
+                : undefined
+            }
+            selectedTableCell={
+              selectedElements.length === 1 && selectedElements[0]?.type === 'table'
+                ? selectedTableCell?.elementId === selectedElements[0].id
+                  ? { row: selectedTableCell.startRow, col: selectedTableCell.startCol }
+                  : { row: 0, col: 0 }
+                : null
+            }
+            selectedTableRange={
+              selectedElements.length === 1 &&
+              selectedElements[0]?.type === 'table' &&
+              selectedTableCell?.elementId === selectedElements[0].id
+                ? {
+                    startRow: selectedTableCell.startRow,
+                    startCol: selectedTableCell.startCol,
+                    endRow: selectedTableCell.endRow,
+                    endCol: selectedTableCell.endCol,
+                  }
+                : null
+            }
+            onEditConnectorLabel={
+              selectedElements.length === 1 && selectedElements[0]?.type === 'connector'
+                ? () => openTextEditor(selectedElements[0]!)
+                : undefined
+            }
+            onToggleTableTitle={
+              selectedElements.length === 1 && selectedElements[0]?.type === 'table'
+                ? () => {
+                    const tbl = selectedElements[0] as CanvasTableElement;
+                    const nextShow = !tbl.showTitle;
+                    mutateTable(tbl.id, nextShow ? '显示表格标题' : '隐藏表格标题', (cur) => ({
+                      ...cur,
+                      showTitle: nextShow,
+                      title: nextShow ? (cur.title || '表格') : cur.title,
+                    }));
+                  }
+                : undefined
+            }
+            onMergeTableCells={
+              selectedElements.length === 1 &&
+              selectedElements[0]?.type === 'table' &&
+              selectedTableCell?.elementId === selectedElements[0].id
+                ? () => {
+                    const tbl = selectedElements[0] as CanvasTableElement;
+                    const res = mergeTableCells(tbl, selectedTableCell);
+                    mutateTable(tbl.id, '合并单元格', () => res.table, res.mergedRange);
+                  }
+                : undefined
+            }
+            onSplitTableCells={
+              selectedElements.length === 1 &&
+              selectedElements[0]?.type === 'table' &&
+              selectedTableCell?.elementId === selectedElements[0].id
+                ? () => {
+                    const tbl = selectedElements[0] as CanvasTableElement;
+                    const res = splitTableCells(tbl, selectedTableCell);
+                    mutateTable(tbl.id, '拆分单元格', () => res.table, res.splitRange);
+                  }
+                : undefined
+            }
+            onUpdateTableCell={
+              selectedElements.length === 1 && selectedElements[0]?.type === 'table'
+                ? (patch) => {
+                    const tbl = selectedElements[0] as CanvasTableElement;
+                    const isEditingThisCell =
+                      textEdit?.elementType === 'table' && textEdit.elementId === tbl.id;
+                    if (!isEditingThisCell && selectedTableCell?.elementId !== tbl.id) {
+                      // 表格对象态：批量应用到整表所有单元格
+                      mutateTable(tbl.id, '批量更新表格样式', (cur) =>
+                        updateTableCellRange(
+                          cur,
+                          {
+                            startRow: 0,
+                            startCol: 0,
+                            endRow: cur.rowHeights.length - 1,
+                            endCol: cur.colWidths.length - 1,
+                          },
+                          patch
+                        )
+                      );
+                      return;
+                    }
+                    const activeSel =
+                      selectedTableCell?.elementId === tbl.id
+                        ? selectedTableCell
+                        : { startRow: 0, startCol: 0, endRow: 0, endCol: 0 };
+                    const isMultiRange =
+                      !isEditingThisCell &&
+                      (activeSel.endRow > activeSel.startRow ||
+                        activeSel.endCol > activeSel.startCol);
+                    if (isMultiRange) {
+                      mutateTable(tbl.id, '批量更新单元格样式', (cur) =>
+                        updateTableCellRange(cur, activeSel, patch)
+                      );
+                    } else {
+                      handleUpdateTableCell(tbl.id, activeSel.startRow, activeSel.startCol, patch);
+                    }
+                  }
+                : undefined
+            }
+            onInsertTableRow={
+              selectedElements.length === 1 && selectedElements[0]?.type === 'table'
+                ? (position) => {
+                    const tbl = selectedElements[0] as CanvasTableElement;
+                    const r =
+                      selectedTableCell?.elementId === tbl.id ? selectedTableCell.startRow : 0;
+                    const c =
+                      selectedTableCell?.elementId === tbl.id ? selectedTableCell.startCol : 0;
+                    const at = position === 'above' ? r : r + 1;
+                    mutateTable(tbl.id, '插入表格行', (cur) => insertTableRow(cur, at), {
+                      startRow: at,
+                      startCol: c,
+                      endRow: at,
+                      endCol: c,
+                    });
+                  }
+                : undefined
+            }
+            onDeleteTableRow={
+              selectedElements.length === 1 && selectedElements[0]?.type === 'table'
+                ? () => {
+                    const tbl = selectedElements[0] as CanvasTableElement;
+                    const r =
+                      selectedTableCell?.elementId === tbl.id ? selectedTableCell.startRow : 0;
+                    const c =
+                      selectedTableCell?.elementId === tbl.id ? selectedTableCell.startCol : 0;
+                    const nextR = Math.max(0, Math.min(tbl.rowHeights.length - 2, r));
+                    mutateTable(tbl.id, '删除表格行', (cur) => deleteTableRow(cur, r), {
+                      startRow: nextR,
+                      startCol: c,
+                      endRow: nextR,
+                      endCol: c,
+                    });
+                  }
+                : undefined
+            }
+            onInsertTableCol={
+              selectedElements.length === 1 && selectedElements[0]?.type === 'table'
+                ? (position) => {
+                    const tbl = selectedElements[0] as CanvasTableElement;
+                    const r =
+                      selectedTableCell?.elementId === tbl.id ? selectedTableCell.startRow : 0;
+                    const c =
+                      selectedTableCell?.elementId === tbl.id ? selectedTableCell.startCol : 0;
+                    const at = position === 'left' ? c : c + 1;
+                    mutateTable(tbl.id, '插入表格列', (cur) => insertTableCol(cur, at), {
+                      startRow: r,
+                      startCol: at,
+                      endRow: r,
+                      endCol: at,
+                    });
+                  }
+                : undefined
+            }
+            onDeleteTableCol={
+              selectedElements.length === 1 && selectedElements[0]?.type === 'table'
+                ? () => {
+                    const tbl = selectedElements[0] as CanvasTableElement;
+                    const r =
+                      selectedTableCell?.elementId === tbl.id ? selectedTableCell.startRow : 0;
+                    const c =
+                      selectedTableCell?.elementId === tbl.id ? selectedTableCell.startCol : 0;
+                    const nextC = Math.max(0, Math.min(tbl.colWidths.length - 2, c));
+                    mutateTable(tbl.id, '删除表格列', (cur) => deleteTableCol(cur, c), {
+                      startRow: r,
+                      startCol: nextC,
+                      endRow: r,
+                      endCol: nextC,
+                    });
                   }
                 : undefined
             }
@@ -5349,7 +7777,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
               className={`flex h-7 w-7 items-center justify-center rounded-lg transition-colors cursor-pointer ${
                 exportMenuOpen
                   ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-                  : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
+                  : 'text-[var(--fg-primary)] hover:bg-[var(--bg-hover)]'
               }`}
             >
               <Download className="h-4 w-4" />
@@ -5359,6 +7787,24 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
                 onMouseDown={(e) => e.stopPropagation()}
                 className="absolute top-9 right-0 z-30 w-52 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 font-[family-name:var(--font-ui)] text-[length:var(--text-sm)] text-[var(--fg-primary)] shadow-[var(--shadow-lg)]"
               >
+                <div className="group/import-drawio relative">
+                  <button
+                    type="button"
+                    disabled={Boolean(readOnlyReason)}
+                    onClick={() => {
+                      setExportMenuOpen(false);
+                      triggerDrawioImport();
+                    }}
+                    className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
+                  >
+                    <Upload className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                    <span>导入 Draw.io…</span>
+                  </button>
+                  <div className="pointer-events-none invisible absolute right-full top-1/2 z-50 mr-2 w-[216px] -translate-y-1/2 rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] px-2.5 py-2 text-[11px] leading-[1.45] text-[var(--fg-secondary)] opacity-0 shadow-[var(--shadow-lg)] transition-opacity duration-150 group-hover/import-drawio:visible group-hover/import-drawio:opacity-100">
+                    导入 .drawio / .xml 文件；导入后的图形可能与源文件不完全一致
+                  </div>
+                </div>
+                <div className="my-1 h-px bg-[var(--border-subtle)]" />
                 <button
                   type="button"
                   onClick={() => {
@@ -5397,6 +7843,17 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
         </div>
       )}
 
+      {/* 隐藏的 Draw.io 文件选择器 */}
+      <input
+        ref={drawioInputRef}
+        type="file"
+        accept=".drawio,.xml,.svg"
+        onChange={handleDrawioFileChange}
+        className="hidden"
+        aria-hidden="true"
+        tabIndex={-1}
+      />
+
       {/* Konva 三层动静隔离主舞台 */}
       <Stage
         ref={stageRef}
@@ -5408,6 +7865,10 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
         onMouseUp={handleStageMouseUp}
         onContextMenu={(e) => {
           e.evt.preventDefault();
+          if (suppressNextContextMenuRef.current) {
+            suppressNextContextMenuRef.current = false;
+            return;
+          }
           if (readOnlyReason) return;
           const rect = containerRef.current?.getBoundingClientRect();
           if (!rect) return;
@@ -5503,6 +7964,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
 
           {/* 节点悬停/单选 4 向锚点直拖连线手柄 */}
           {!readOnlyReason &&
+            quickCreateOpen &&
             tool === 'select' &&
             draggingIds.size === 0 &&
             !marquee &&
@@ -5543,13 +8005,15 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
                       fill="#FFFFFF"
                       stroke={selectionColor}
                       strokeWidth={1.75 / doc.viewport.zoom}
-                      hitStrokeWidth={12 / doc.viewport.zoom}
+                      hitStrokeWidth={14 / doc.viewport.zoom}
                       onMouseEnter={(e) => {
+                        cancelHoverClear();
                         setHoveredElementId(host.id);
                         const container = e.target.getStage()?.container();
                         if (container) container.style.cursor = 'crosshair';
                       }}
                       onMouseLeave={(e) => {
+                        scheduleHoverClear(host.id);
                         const container = e.target.getStage()?.container();
                         if (container) container.style.cursor = '';
                       }}
@@ -5565,6 +8029,297 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
                       }}
                     />
                   ))}
+                </Group>
+              );
+            })()}
+
+          {/* 单选对话气泡的橙色尖角拖拽手柄 */}
+          {!readOnlyReason &&
+            tool === 'select' &&
+            selectedElements.length === 1 &&
+            selectedElements[0]!.type === 'shape' &&
+            !selectedElements[0]!.locked &&
+            isCalloutShape(selectedElements[0]!.shape) &&
+            (() => {
+              const host = selectedElements[0] as Extract<CanvasElement, { type: 'shape' }>;
+              const tip = getCalloutTailTip(host.shape, host.width, host.height, host.tailTip);
+              const handleR = 5.5 / doc.viewport.zoom;
+              const hitR = 14 / doc.viewport.zoom;
+              return (
+                <Group x={host.x} y={host.y} rotation={host.rotation ?? 0}>
+                  <Circle
+                    x={tip.x}
+                    y={tip.y}
+                    radius={handleR}
+                    fill="#FFFFFF"
+                    stroke="#F59E0B"
+                    strokeWidth={2 / doc.viewport.zoom}
+                    hitStrokeWidth={hitR}
+                    draggable
+                    onMouseEnter={(e) => {
+                      cancelHoverClear();
+                      const container = e.target.getStage()?.container();
+                      if (container) container.style.cursor = 'grab';
+                    }}
+                    onMouseLeave={(e) => {
+                      const container = e.target.getStage()?.container();
+                      if (container) container.style.cursor = '';
+                    }}
+                    onMouseDown={(e) => {
+                      e.cancelBubble = true;
+                    }}
+                    onDragStart={(e) => {
+                      e.cancelBubble = true;
+                      calloutTailBeforeRef.current = docRef.current.elements[host.id] ?? null;
+                      const container = e.target.getStage()?.container();
+                      if (container) container.style.cursor = 'grabbing';
+                    }}
+                    onDragMove={(e) => {
+                      e.cancelBubble = true;
+                      const nextTip = {
+                        x: Math.round(e.target.x()),
+                        y: Math.round(e.target.y()),
+                      };
+                      setDoc((prev) => {
+                        const target = prev.elements[host.id];
+                        if (!target || target.type !== 'shape') return prev;
+                        const nextDoc = {
+                          ...prev,
+                          elements: {
+                            ...prev.elements,
+                            [host.id]: { ...target, tailTip: nextTip },
+                          },
+                        };
+                        docRef.current = nextDoc;
+                        return nextDoc;
+                      });
+                    }}
+                    onDragEnd={(e) => {
+                      e.cancelBubble = true;
+                      const container = e.target.getStage()?.container();
+                      if (container) container.style.cursor = 'grab';
+                      const nextTip = {
+                        x: Math.round(e.target.x()),
+                        y: Math.round(e.target.y()),
+                      };
+                      const beforeEl = calloutTailBeforeRef.current;
+                      calloutTailBeforeRef.current = null;
+                      const cur = docRef.current.elements[host.id];
+                      if (!cur || cur.type !== 'shape') return;
+                      const afterEl: Extract<CanvasElement, { type: 'shape' }> = { ...cur, tailTip: nextTip };
+                      const nextDoc: CanvasDocumentV1 = {
+                        ...docRef.current,
+                        elements: { ...docRef.current.elements, [host.id]: afterEl },
+                        updatedAt: new Date().toISOString(),
+                      };
+                      if (beforeEl) {
+                        historyRef.current.push({
+                          label: '调整气泡尖角',
+                          patches: [{ elementId: host.id, before: beforeEl, after: afterEl }],
+                        });
+                        setHistoryTick((t) => t + 1);
+                      }
+                      docRef.current = nextDoc;
+                      setDoc(nextDoc);
+                      emitDocChange(nextDoc);
+                    }}
+                  />
+                </Group>
+              );
+            })()}
+
+          {/* 单选圆环弧（moon）的内角橙色控制点：调整圆环宽度 */}
+          {!readOnlyReason &&
+            tool === 'select' &&
+            selectedElements.length === 1 &&
+            selectedElements[0]!.type === 'shape' &&
+            !selectedElements[0]!.locked &&
+            selectedElements[0]!.shape === 'moon' &&
+            (() => {
+              const host = selectedElements[0] as Extract<CanvasElement, { type: 'shape' }>;
+              const outerR = Math.max(2, Math.min(host.width, host.height) / 2);
+              const cx = host.width / 2;
+              const cy = host.height / 2;
+              const handlePt = getRingArcHandlePoint(
+                host.width,
+                host.height,
+                host.ringInnerRatio
+              );
+              const handleR = 5.5 / doc.viewport.zoom;
+              const hitR = 14 / doc.viewport.zoom;
+              const calcRatio = (px: number) =>
+                getRingArcInnerRatio((px - cx) / Math.max(1, outerR));
+              return (
+                <Group x={host.x} y={host.y} rotation={host.rotation ?? 0}>
+                  <Circle
+                    x={handlePt.x}
+                    y={handlePt.y}
+                    radius={handleR}
+                    fill="#FFFFFF"
+                    stroke="#F59E0B"
+                    strokeWidth={2 / doc.viewport.zoom}
+                    hitStrokeWidth={hitR}
+                    draggable
+                    onMouseEnter={(e) => {
+                      cancelHoverClear();
+                      const container = e.target.getStage()?.container();
+                      if (container) container.style.cursor = 'ew-resize';
+                    }}
+                    onMouseLeave={(e) => {
+                      const container = e.target.getStage()?.container();
+                      if (container) container.style.cursor = '';
+                    }}
+                    onMouseDown={(e) => {
+                      e.cancelBubble = true;
+                    }}
+                    onDragStart={(e) => {
+                      e.cancelBubble = true;
+                      ringRatioBeforeRef.current = docRef.current.elements[host.id] ?? null;
+                      const container = e.target.getStage()?.container();
+                      if (container) container.style.cursor = 'ew-resize';
+                    }}
+                    onDragMove={(e) => {
+                      e.cancelBubble = true;
+                      const nextRatio = calcRatio(e.target.x());
+                      const snappedX = cx + outerR * nextRatio;
+                      e.target.x(snappedX);
+                      e.target.y(cy);
+                      setDoc((prev) => {
+                        const target = prev.elements[host.id];
+                        if (!target || target.type !== 'shape') return prev;
+                        const nextDoc = {
+                          ...prev,
+                          elements: {
+                            ...prev.elements,
+                            [host.id]: { ...target, ringInnerRatio: nextRatio },
+                          },
+                        };
+                        docRef.current = nextDoc;
+                        return nextDoc;
+                      });
+                    }}
+                    onDragEnd={(e) => {
+                      e.cancelBubble = true;
+                      const nextRatio = calcRatio(e.target.x());
+                      const beforeEl = ringRatioBeforeRef.current;
+                      ringRatioBeforeRef.current = null;
+                      const cur = docRef.current.elements[host.id];
+                      if (!cur || cur.type !== 'shape') return;
+                      const afterEl: Extract<CanvasElement, { type: 'shape' }> = {
+                        ...cur,
+                        ringInnerRatio: nextRatio,
+                      };
+                      const nextDoc: CanvasDocumentV1 = {
+                        ...docRef.current,
+                        elements: { ...docRef.current.elements, [host.id]: afterEl },
+                        updatedAt: new Date().toISOString(),
+                      };
+                      if (beforeEl) {
+                        historyRef.current.push({
+                          label: '调整圆环宽度',
+                          patches: [{ elementId: host.id, before: beforeEl, after: afterEl }],
+                        });
+                        setHistoryTick((t) => t + 1);
+                      }
+                      docRef.current = nextDoc;
+                      setDoc(nextDoc);
+                      emitDocChange(nextDoc);
+                    }}
+                  />
+                </Group>
+              );
+            })()}
+
+          {/* 单选时序图生命线的底部橙色控制点：自由上下拖动调节虚线长度 */}
+          {!readOnlyReason &&
+            tool === 'select' &&
+            selectedElements.length === 1 &&
+            selectedElements[0]!.type === 'shape' &&
+            !selectedElements[0]!.locked &&
+            isLifelineShape(selectedElements[0]!.shape) &&
+            (() => {
+              const host = selectedElements[0] as Extract<CanvasElement, { type: 'shape' }>;
+              const hx = host.width / 2;
+              const hy = host.height;
+              const minH = 92;
+              const handleR = 5.5 / doc.viewport.zoom;
+              const hitR = 14 / doc.viewport.zoom;
+              return (
+                <Group x={host.x} y={host.y} rotation={host.rotation ?? 0}>
+                  <Circle
+                    x={hx}
+                    y={hy}
+                    radius={handleR}
+                    fill="#FFFFFF"
+                    stroke="#F59E0B"
+                    strokeWidth={2 / doc.viewport.zoom}
+                    hitStrokeWidth={hitR}
+                    draggable
+                    onMouseEnter={(e) => {
+                      cancelHoverClear();
+                      const container = e.target.getStage()?.container();
+                      if (container) container.style.cursor = 'ns-resize';
+                    }}
+                    onMouseLeave={(e) => {
+                      const container = e.target.getStage()?.container();
+                      if (container) container.style.cursor = '';
+                    }}
+                    onMouseDown={(e) => {
+                      e.cancelBubble = true;
+                    }}
+                    onDragStart={(e) => {
+                      e.cancelBubble = true;
+                      lifelineBeforeRef.current = docRef.current.elements[host.id] ?? null;
+                      const container = e.target.getStage()?.container();
+                      if (container) container.style.cursor = 'ns-resize';
+                    }}
+                    onDragMove={(e) => {
+                      e.cancelBubble = true;
+                      const nextH = Math.max(minH, Math.round(e.target.y()));
+                      e.target.x(hx);
+                      e.target.y(nextH);
+                      setDoc((prev) => {
+                        const target = prev.elements[host.id];
+                        if (!target || target.type !== 'shape') return prev;
+                        const nextDoc = {
+                          ...prev,
+                          elements: {
+                            ...prev.elements,
+                            [host.id]: { ...target, height: nextH },
+                          },
+                        };
+                        docRef.current = nextDoc;
+                        return nextDoc;
+                      });
+                    }}
+                    onDragEnd={(e) => {
+                      e.cancelBubble = true;
+                      const nextH = Math.max(minH, Math.round(e.target.y()));
+                      const beforeEl = lifelineBeforeRef.current;
+                      lifelineBeforeRef.current = null;
+                      const cur = docRef.current.elements[host.id];
+                      if (!cur || cur.type !== 'shape') return;
+                      const afterEl: Extract<CanvasElement, { type: 'shape' }> = {
+                        ...cur,
+                        height: nextH,
+                      };
+                      const nextDoc: CanvasDocumentV1 = {
+                        ...docRef.current,
+                        elements: { ...docRef.current.elements, [host.id]: afterEl },
+                        updatedAt: new Date().toISOString(),
+                      };
+                      if (beforeEl) {
+                        historyRef.current.push({
+                          label: '调整生命线长度',
+                          patches: [{ elementId: host.id, before: beforeEl, after: afterEl }],
+                        });
+                        setHistoryTick((t) => t + 1);
+                      }
+                      docRef.current = nextDoc;
+                      setDoc(nextDoc);
+                      emitDocChange(nextDoc);
+                    }}
+                  />
                 </Group>
               );
             })()}
@@ -5601,17 +8356,175 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
                           : undefined,
                       }
                   : conn;
-              const geom = resolveConnectorGeometry(effectiveConn, doc.elements);
+              const effectiveConnWithCtrl: CanvasConnectorElement =
+                dragConnectorControl && dragConnectorControl.connectorId === conn.id
+                  ? dragConnectorControl.kind === 'elbow'
+                    ? { ...effectiveConn, elbowOffset: dragConnectorControl.currentOffset }
+                    : { ...effectiveConn, curveMidOffset: dragConnectorControl.currentOffset }
+                  : effectiveConn;
+              const geom = resolveConnectorGeometry(effectiveConnWithCtrl, doc.elements);
               const handleR = 6 / doc.viewport.zoom;
+              const dragDx =
+                connectorDragOffset?.id === conn.id ? connectorDragOffset.dx : 0;
+              const dragDy =
+                connectorDragOffset?.id === conn.id ? connectorDragOffset.dy : 0;
+              const elbowHandle = geom.elbowHandle;
+              const curveHandle = geom.curveHandle;
+              const hasLabel = Boolean(conn.label?.trim());
+              const pillLong = 14 / doc.viewport.zoom;
+              const pillShort = 5 / doc.viewport.zoom;
+              const elbowPillPositions: CanvasPoint[] = (() => {
+                if (!elbowHandle) return [];
+                const segLen = Math.hypot(
+                  elbowHandle.segEnd.x - elbowHandle.segStart.x,
+                  elbowHandle.segEnd.y - elbowHandle.segStart.y
+                );
+                if (!hasLabel || segLen < 64) {
+                  return [{ x: elbowHandle.x, y: elbowHandle.y }];
+                }
+                const offset = Math.min(segLen * 0.3, Math.max(26, segLen * 0.25));
+                const ux = (elbowHandle.segEnd.x - elbowHandle.segStart.x) / segLen;
+                const uy = (elbowHandle.segEnd.y - elbowHandle.segStart.y) / segLen;
+                return [
+                  { x: elbowHandle.x - ux * offset, y: elbowHandle.y - uy * offset },
+                  { x: elbowHandle.x + ux * offset, y: elbowHandle.y + uy * offset },
+                ];
+              })();
               return (
                 <>
+                  {/* 折线中段调节手柄（蓝色胶囊，双击恢复默认） */}
+                  {elbowHandle &&
+                    elbowPillPositions.map((pos, idx) => {
+                      const isVerticalSeg = elbowHandle.axis === 'x';
+                      const w = isVerticalSeg ? pillShort : pillLong;
+                      const h = isVerticalSeg ? pillLong : pillShort;
+                      return (
+                        <Rect
+                          key={`elbow-${idx}`}
+                          x={pos.x + dragDx - w / 2}
+                          y={pos.y + dragDy - h / 2}
+                          width={w}
+                          height={h}
+                          cornerRadius={pillShort / 2}
+                          fill={selectionColor}
+                          stroke="#FFFFFF"
+                          strokeWidth={1.5 / doc.viewport.zoom}
+                          hitStrokeWidth={12 / doc.viewport.zoom}
+                          onMouseEnter={(e) => {
+                            const container = e.target.getStage()?.container();
+                            if (container) {
+                              container.style.cursor =
+                                elbowHandle.axis === 'x' ? 'ew-resize' : 'ns-resize';
+                            }
+                          }}
+                          onMouseLeave={(e) => {
+                            const container = e.target.getStage()?.container();
+                            if (container) container.style.cursor = '';
+                          }}
+                          onMouseDown={(e) => {
+                            e.cancelBubble = true;
+                            const stage = stageRef.current;
+                            const pointer = stage?.getPointerPosition();
+                            if (!pointer) return;
+                            const startWorld = screenToWorld(pointer);
+                            const baseOffset = conn.elbowOffset ?? 0;
+                            setDragConnectorControl({
+                              connectorId: conn.id,
+                              kind: 'elbow',
+                              axis: elbowHandle.axis,
+                              startWorld,
+                              baseOffset,
+                              currentOffset: baseOffset,
+                            });
+                          }}
+                          onDblClick={(e) => {
+                            e.cancelBubble = true;
+                            commitElementsChange(
+                              '重置折线拐点',
+                              (prev) => {
+                                const cur = prev.elements[conn.id];
+                                if (!cur || cur.type !== 'connector') return prev;
+                                return {
+                                  ...prev,
+                                  elements: {
+                                    ...prev.elements,
+                                    [conn.id]: { ...cur, elbowOffset: undefined },
+                                  },
+                                };
+                              },
+                              [conn.id]
+                            );
+                          }}
+                        />
+                      );
+                    })}
+
+                  {/* 曲线中点曲度调节手柄（蓝色圆环，拖动改变弧度，双击重置） */}
+                  {curveHandle && (
+                    <Circle
+                      x={curveHandle.x + dragDx}
+                      y={curveHandle.y + dragDy}
+                      radius={handleR * 0.95}
+                      fill="#FFFFFF"
+                      stroke={selectionColor}
+                      strokeWidth={2.2 / doc.viewport.zoom}
+                      hitStrokeWidth={14 / doc.viewport.zoom}
+                      onMouseEnter={(e) => {
+                        const container = e.target.getStage()?.container();
+                        if (container) container.style.cursor = 'grab';
+                      }}
+                      onMouseLeave={(e) => {
+                        const container = e.target.getStage()?.container();
+                        if (container) container.style.cursor = '';
+                      }}
+                      onMouseDown={(e) => {
+                        e.cancelBubble = true;
+                        const stage = stageRef.current;
+                        const pointer = stage?.getPointerPosition();
+                        if (!pointer) return;
+                        const startWorld = screenToWorld(pointer);
+                        const midX = (geom.start.x + geom.end.x) / 2;
+                        const midY = (geom.start.y + geom.end.y) / 2;
+                        const baseOffset = conn.curveMidOffset ?? {
+                          x: Math.round(curveHandle.x - midX),
+                          y: Math.round(curveHandle.y - midY),
+                        };
+                        setDragConnectorControl({
+                          connectorId: conn.id,
+                          kind: 'curve',
+                          startWorld,
+                          baseOffset,
+                          currentOffset: baseOffset,
+                        });
+                      }}
+                      onDblClick={(e) => {
+                        e.cancelBubble = true;
+                        commitElementsChange(
+                          '重置曲线曲度',
+                          (prev) => {
+                            const cur = prev.elements[conn.id];
+                            if (!cur || cur.type !== 'connector') return prev;
+                            return {
+                              ...prev,
+                              elements: {
+                                ...prev.elements,
+                                [conn.id]: { ...cur, curveMidOffset: undefined },
+                              },
+                            };
+                          },
+                          [conn.id]
+                        );
+                      }}
+                    />
+                  )}
+
                   {(['start', 'end'] as const).map((end) => {
                     const pt = end === 'start' ? geom.start : geom.end;
                     return (
                       <Circle
                         key={end}
-                        x={pt.x}
-                        y={pt.y}
+                        x={pt.x + dragDx}
+                        y={pt.y + dragDy}
                         radius={handleR}
                         fill="#FFFFFF"
                         stroke={selectionColor}
@@ -5684,23 +8597,37 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
                     ))}
                   </Group>
                 )}
-                {draftConnector && (
-                  <Arrow
-                    points={[
-                      draftConnector.startPoint.x,
-                      draftConnector.startPoint.y,
-                      draftConnector.currentPoint.x,
-                      draftConnector.currentPoint.y,
-                    ]}
-                    stroke={selectionColor}
-                    fill={selectionColor}
-                    strokeWidth={2}
-                    dash={[6, 4]}
-                    pointerLength={8}
-                    pointerWidth={8}
-                    listening={false}
-                  />
-                )}
+                {draftConnector &&
+                  (draftConnector.isPlainLine ? (
+                    <Line
+                      points={[
+                        draftConnector.startPoint.x,
+                        draftConnector.startPoint.y,
+                        draftConnector.currentPoint.x,
+                        draftConnector.currentPoint.y,
+                      ]}
+                      stroke={selectionColor}
+                      strokeWidth={2}
+                      dash={[6, 4]}
+                      listening={false}
+                    />
+                  ) : (
+                    <Arrow
+                      points={[
+                        draftConnector.startPoint.x,
+                        draftConnector.startPoint.y,
+                        draftConnector.currentPoint.x,
+                        draftConnector.currentPoint.y,
+                      ]}
+                      stroke={selectionColor}
+                      fill={selectionColor}
+                      strokeWidth={2}
+                      dash={[6, 4]}
+                      pointerLength={8}
+                      pointerWidth={8}
+                      listening={false}
+                    />
+                  ))}
               </>
             );
           })()}
@@ -5987,11 +8914,169 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
             rotateEnabled={false}
             keepRatio={selectedHasImage || shiftPressed}
             enabledAnchors={
-              selectedElements.length === 1 &&
-              (selectedElements[0]?.type === 'text' || selectedElements[0]?.type === 'mermaid')
-                ? ['top-left', 'top-right', 'bottom-left', 'bottom-right']
-                : undefined
+              selectedElements.length === 1 && selectedElements[0]?.type === 'text'
+                ? [
+                    'top-left',
+                    'top-right',
+                    'bottom-left',
+                    'bottom-right',
+                    'middle-left',
+                    'middle-right',
+                  ]
+                : selectedElements.length === 1 &&
+                    (selectedElements[0]?.type === 'mermaid' ||
+                      selectedElements[0]?.type === 'mindmap')
+                  ? ['top-left', 'top-right', 'bottom-left', 'bottom-right']
+                  : undefined
             }
+            onTransformStart={() => {
+              const tr = transformerRef.current;
+              const active = tr?.getActiveAnchor() ?? '';
+              textTransformAnchorRef.current = active;
+              const isSide =
+                active === 'middle-left' ||
+                active === 'middle-right' ||
+                active === 'top-center' ||
+                active === 'bottom-center';
+              const isCorner =
+                active === 'top-left' ||
+                active === 'top-right' ||
+                active === 'bottom-left' ||
+                active === 'bottom-right';
+              if (selectedElements.length === 1) {
+                const target = selectedElements[0]!;
+                const isRichScalable =
+                  target.type === 'text' ||
+                  target.type === 'sticky' ||
+                  target.type === 'shape' ||
+                  target.type === 'mindmap';
+                if (tr && isRichScalable) {
+                  tr.keepRatio(isCorner || !isSide);
+                }
+                if (
+                  isSide &&
+                  (target.type === 'text' || target.type === 'sticky' || target.type === 'shape')
+                ) {
+                  transformSnapshotRef.current = {
+                    elementsBefore: { ...docRef.current.elements },
+                    touchedIds: new Set([target.id]),
+                  };
+                } else {
+                  transformSnapshotRef.current = null;
+                }
+              } else {
+                transformSnapshotRef.current = null;
+              }
+            }}
+            onTransform={() => {
+              const tr = transformerRef.current;
+              const active = textTransformAnchorRef.current;
+              const isSide =
+                active === 'middle-left' ||
+                active === 'middle-right' ||
+                active === 'top-center' ||
+                active === 'bottom-center';
+              if (!tr || !isSide || selectedElements.length !== 1) return;
+              const target = selectedElements[0];
+              if (
+                !target ||
+                (target.type !== 'text' && target.type !== 'sticky' && target.type !== 'shape')
+              ) {
+                return;
+              }
+              const nodes = tr.nodes();
+              const node = nodes[0] as Konva.Group | undefined;
+              if (!node) return;
+
+              const curEl = docRef.current.elements[target.id];
+              if (!curEl) return;
+              const sx = Math.abs(node.scaleX());
+              const sy = Math.abs(node.scaleY());
+              if (Math.abs(sx - 1) < 0.001 && Math.abs(sy - 1) < 0.001) return;
+
+              // 重置 scale 为 1，改为实时更新真实宽高并重排换行，保证拉宽/拉高全程文字与边框零变形
+              node.scaleX(1);
+              node.scaleY(1);
+              const nextX = Math.round(node.x());
+              const nextY = Math.round(node.y());
+
+              if (curEl.type === 'text') {
+                const quoteIndent = curEl.blockType === 'quote' ? 12 : 0;
+                const curW = Math.max(36, Math.round(curEl.width * sx));
+                const curMeasured = measureTextBoxWorldSize(
+                  curEl.text,
+                  curEl.fontSize,
+                  curEl.fontWeight,
+                  Math.max(24, curW - quoteIndent)
+                );
+                const finalW = curMeasured.width + quoteIndent;
+                const finalH = curMeasured.height;
+                node.width(finalW);
+                node.height(finalH);
+                const nextDoc: CanvasDocumentV1 = {
+                  ...docRef.current,
+                  elements: {
+                    ...docRef.current.elements,
+                    [curEl.id]: {
+                      ...curEl,
+                      x: nextX,
+                      y: nextY,
+                      width: finalW,
+                      height: finalH,
+                      fixedWidth: true,
+                    },
+                  },
+                };
+                docRef.current = nextDoc;
+                setDoc(nextDoc);
+              } else {
+                const nextW = Math.max(40, Math.round(curEl.width * sx));
+                const rawH = Math.max(28, Math.round(curEl.height * sy));
+                const nextH =
+                  curEl.type === 'sticky'
+                    ? Math.max(
+                        rawH,
+                        estimateMultilineWorldHeight(curEl.text, nextW, curEl.fontSize, 'sticky')
+                      )
+                    : rawH;
+                node.width(nextW);
+                node.height(nextH);
+                const nextDoc: CanvasDocumentV1 = {
+                  ...docRef.current,
+                  elements: {
+                    ...docRef.current.elements,
+                    [curEl.id]: {
+                      ...curEl,
+                      x: nextX,
+                      y: nextY,
+                      width: nextW,
+                      height: nextH,
+                    },
+                  },
+                };
+                docRef.current = nextDoc;
+                setDoc(nextDoc);
+              }
+
+              tr.forceUpdate();
+              node.getLayer()?.batchDraw();
+              requestAnimationFrame(() => {
+                if (transformerRef.current && tr.nodes().length > 0) {
+                  tr.forceUpdate();
+                  tr.getLayer()?.batchDraw();
+                }
+              });
+            }}
+            onTransformEnd={() => {
+              const tr = transformerRef.current;
+              textTransformAnchorRef.current = '';
+              if (tr && selectedElements.length === 1) {
+                const t = selectedElements[0]?.type;
+                if (t === 'text' || t === 'sticky' || t === 'shape' || t === 'mindmap') {
+                  tr.keepRatio(selectedHasImage || shiftPressed);
+                }
+              }
+            }}
             borderStroke={selectionColor}
             anchorStroke={selectionColor}
             anchorFill="#FFFFFF"
@@ -6000,6 +9085,24 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
           />
         </Layer>
       </Stage>
+
+      {/* 悬停超链接文本时的地址提示气泡（未单选该元素时显示 Ctrl+点击提示；单选时下方已有可点击预览条） */}
+      {hoveredLinkTip &&
+        !textEdit &&
+        !(selectedIds.length === 1 && selectedIds[0] === hoveredLinkTip.elementId) && (
+          <div
+            style={{
+              left: Math.max(12, Math.min(stageSize.width - 260, hoveredLinkTip.x)),
+              top: Math.max(12, hoveredLinkTip.y),
+            }}
+            className="pointer-events-none absolute z-40 max-w-[260px] -translate-x-1/2 -translate-y-full truncate rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] px-2.5 py-1 text-[11px] text-[var(--fg-secondary)] shadow-[var(--shadow-md)]"
+          >
+            {typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform)
+              ? '⌘ + 点击打开：'
+              : 'Ctrl + 点击打开：'}
+            {hoveredLinkTip.url}
+          </div>
+        )}
 
       {/* 飞书同款无缝就地文本编辑层：完全透明、无边框阴影，直接贴合底层元素与胶囊原位编辑 */}
       {textEdit && (textEdit.singleLine ? (
@@ -6019,8 +9122,25 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
               const len = e.currentTarget.value.length;
               e.currentTarget.setSelectionRange(len, len);
             }
+            syncTextEditLineRange(e.currentTarget);
           }}
-          onChange={(e) => updateTextEditValue(e.target.value)}
+          onSelect={(e) => syncTextEditLineRange(e.currentTarget)}
+          onClick={(e) => syncTextEditLineRange(e.currentTarget)}
+          onKeyUp={(e) => syncTextEditLineRange(e.currentTarget)}
+          onChange={(e) => {
+            updateTextEditValue(e.target.value);
+            const node = e.currentTarget;
+            syncTextEditLineRange(node);
+            requestAnimationFrame(() => {
+              if (!node || !node.isConnected) return;
+              const sh = node.scrollHeight;
+              setTextEdit((prev) =>
+                prev && prev.elementType === 'text' && sh > prev.height + 2
+                  ? { ...prev, height: sh }
+                  : prev
+              );
+            });
+          }}
           onBlur={commitTextEdit}
           onKeyDown={(e) => {
             setTextContextMenu(null);
@@ -6052,76 +9172,137 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
           }}
           className="selectable-text z-30 border-0 outline-none shadow-none"
         />
-      ) : textEdit.verticalCenter ? (
-        <div
-          onMouseDown={(e) => {
-            setTextContextMenu(null);
-            if (e.target === e.currentTarget) {
-              e.preventDefault();
-              textEditInputRef.current?.focus();
-            }
-          }}
-          style={{
-            position: 'absolute',
-            left: `${textEdit.x}px`,
-            top: `${textEdit.y}px`,
-            width: `${textEdit.width}px`,
-            height: `${textEdit.height}px`,
-            padding: `${textEdit.paddingTop}px ${textEdit.paddingRight}px ${textEdit.paddingBottom}px ${textEdit.paddingLeft}px`,
-            transform: textEdit.rotation ? `rotate(${textEdit.rotation}deg)` : undefined,
-            transformOrigin: '0 0',
-          }}
-          className="z-30 flex items-center justify-center overflow-hidden"
-        >
-          <textarea
-            ref={(node) => {
-              textEditInputRef.current = node;
-              if (node) {
-                node.style.height = 'auto';
-                node.style.height = `${node.scrollHeight}px`;
-              }
-            }}
-            autoFocus
-            rows={1}
-            value={textEdit.value}
-            onMouseDown={() => setTextContextMenu(null)}
-            onContextMenu={handleTextEditContextMenu}
-            onFocus={(e) => {
-              if (textEdit.selectAllOnFocus) {
-                e.currentTarget.select();
-              } else {
-                const len = e.currentTarget.value.length;
-                e.currentTarget.setSelectionRange(len, len);
-              }
-            }}
-            onChange={(e) => {
-              updateTextEditValue(e.target.value);
-              e.currentTarget.style.height = 'auto';
-              e.currentTarget.style.height = `${e.currentTarget.scrollHeight}px`;
-            }}
-            onBlur={commitTextEdit}
-            onKeyDown={(e) => {
-              setTextContextMenu(null);
-              if (e.key === 'Escape' && !e.nativeEvent.isComposing) {
+      ) : textEdit.elementType === 'text' ||
+        textEdit.elementType === 'sticky' ||
+        textEdit.elementType === 'shape' ||
+        textEdit.elementType === 'mindmap' ||
+        textEdit.elementType === 'table' ? (
+        (() => {
+          const richEditorNode = (
+            <CanvasRichTextEditor
+              key={`${textEdit.elementId}:${textEdit.mindmapNodeId ?? ''}:${textEdit.tableCell ? `${textEdit.tableCell.row}_${textEdit.tableCell.col}` : ''}`}
+              ref={richTextEditRef}
+              value={textEdit.value}
+              baseInlineStyle={{
+                bold:
+                  textEdit.fontWeight === 'bold' ||
+                  textEdit.fontWeight === 600 ||
+                  textEdit.fontWeight === 500,
+                italic: Boolean(textEdit.italic),
+                underline: Boolean(textEdit.underline),
+                strikethrough: Boolean(textEdit.strikethrough),
+              }}
+              inlineStyles={textEdit.inlineStyles}
+              textBackgroundColor={textEdit.backgroundColor}
+              selectAllOnFocus={textEdit.selectAllOnFocus}
+              onMouseDown={() => setTextContextMenu(null)}
+              onContextMenu={(e, hasSelection) => {
+                e.preventDefault();
+                e.stopPropagation();
+                const rect = containerRef.current?.getBoundingClientRect();
+                if (!rect) return;
+                setTextContextMenu({
+                  x: e.clientX - rect.left,
+                  y: e.clientY - rect.top,
+                  hasSelection,
+                });
+              }}
+              onSelectionChange={(sel) => {
+                setTextEditSelection((prev) =>
+                  prev && prev.start === sel.start && prev.end === sel.end
+                    ? prev
+                    : { start: sel.start, end: sel.end }
+                );
+                setTextEditLineRange((prev) =>
+                  prev && prev.startLine === sel.startLine && prev.endLine === sel.endLine
+                    ? prev
+                    : { startLine: sel.startLine, endLine: sel.endLine }
+                );
+              }}
+              onToggleInlineStyle={handleToggleInlineTextStyle}
+              onChange={(nextVal) => {
+                updateTextEditValue(nextVal);
+                requestAnimationFrame(() => {
+                  const contentH = richTextEditRef.current?.measureContentHeight() ?? 0;
+                  if (contentH <= 0) return;
+                  setTextEdit((prev) =>
+                    prev && prev.elementType === 'text' && contentH > prev.height + 2
+                      ? { ...prev, height: contentH }
+                      : prev
+                  );
+                });
+              }}
+              onBlur={commitTextEdit}
+              onCancel={() => {
                 setTextEdit(null);
                 setTextContextMenu(null);
+                setTextEditSelection(null);
+              }}
+              onCommit={commitTextEdit}
+              style={
+                textEdit.verticalCenter
+                  ? {
+                      width: '100%',
+                      maxHeight: '100%',
+                      fontSize: `${textEdit.fontSize}px`,
+                      lineHeight: textEdit.lineHeight,
+                      fontFamily: 'var(--font-ui)',
+                      color: textEdit.color,
+                      textAlign: textEdit.align,
+                      backgroundColor: 'transparent',
+                    }
+                  : {
+                      position: 'absolute',
+                      left: `${textEdit.x}px`,
+                      top: `${textEdit.y}px`,
+                      width: `${textEdit.width}px`,
+                      height: `${textEdit.height}px`,
+                      padding: `${textEdit.paddingTop}px ${textEdit.paddingRight}px ${textEdit.paddingBottom}px ${textEdit.paddingLeft}px`,
+                      fontSize: `${textEdit.fontSize}px`,
+                      lineHeight: textEdit.lineHeight,
+                      fontFamily: 'var(--font-ui)',
+                      color: textEdit.color,
+                      textAlign: textEdit.align,
+                      backgroundColor: 'transparent',
+                      transform: textEdit.rotation ? `rotate(${textEdit.rotation}deg)` : undefined,
+                      transformOrigin: '0 0',
+                    }
               }
-              if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') commitTextEdit();
-            }}
-            style={{
-              width: '100%',
-              maxHeight: '100%',
-              fontSize: `${textEdit.fontSize}px`,
-              lineHeight: textEdit.lineHeight,
-              fontWeight: textEdit.fontWeight ?? 'normal',
-              fontFamily: 'var(--font-ui)',
-              color: textEdit.color,
-              textAlign: textEdit.align,
-              backgroundColor: 'transparent',
-            }}
-            className="selectable-text resize-none overflow-hidden border-0 p-0 outline-none shadow-none"
-          />
-        </div>
+              className={
+                textEdit.verticalCenter
+                  ? 'overflow-hidden border-0 p-0 outline-none shadow-none'
+                  : 'z-30 overflow-hidden border-0 outline-none shadow-none'
+              }
+            />
+          );
+          if (textEdit.verticalCenter) {
+            return (
+              <div
+                onMouseDown={(e) => {
+                  setTextContextMenu(null);
+                  if (e.target === e.currentTarget) {
+                    e.preventDefault();
+                    richTextEditRef.current?.focus();
+                  }
+                }}
+                style={{
+                  position: 'absolute',
+                  left: `${textEdit.x}px`,
+                  top: `${textEdit.y}px`,
+                  width: `${textEdit.width}px`,
+                  height: `${textEdit.height}px`,
+                  padding: `${textEdit.paddingTop}px ${textEdit.paddingRight}px ${textEdit.paddingBottom}px ${textEdit.paddingLeft}px`,
+                  transform: textEdit.rotation ? `rotate(${textEdit.rotation}deg)` : undefined,
+                  transformOrigin: '0 0',
+                }}
+                className="z-30 flex items-center justify-center overflow-hidden"
+              >
+                {richEditorNode}
+              </div>
+            );
+          }
+          return richEditorNode;
+        })()
       ) : (
         <textarea
           ref={(node) => {
@@ -6138,16 +9319,26 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
               const len = e.currentTarget.value.length;
               e.currentTarget.setSelectionRange(len, len);
             }
+            syncTextEditLineRange(e.currentTarget);
           }}
-          onChange={(e) => updateTextEditValue(e.target.value)}
+          onSelect={(e) => syncTextEditLineRange(e.currentTarget)}
+          onClick={(e) => syncTextEditLineRange(e.currentTarget)}
+          onKeyUp={(e) => syncTextEditLineRange(e.currentTarget)}
+          onChange={(e) => {
+            updateTextEditValue(e.target.value);
+            syncTextEditLineRange(e.currentTarget);
+          }}
           onBlur={commitTextEdit}
           onKeyDown={(e) => {
             setTextContextMenu(null);
             if (e.key === 'Escape' && !e.nativeEvent.isComposing) {
               setTextEdit(null);
               setTextContextMenu(null);
+              return;
             }
-            if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') commitTextEdit();
+            if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+              commitTextEdit();
+            }
           }}
           style={{
             position: 'absolute',
@@ -6159,9 +9350,19 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
             fontSize: `${textEdit.fontSize}px`,
             lineHeight: textEdit.lineHeight,
             fontWeight: textEdit.fontWeight ?? 'normal',
+            fontStyle: textEdit.italic ? 'italic' : 'normal',
+            textDecoration:
+              [
+                textEdit.underline ? 'underline' : '',
+                textEdit.strikethrough ? 'line-through' : '',
+              ]
+                .filter(Boolean)
+                .join(' ') || undefined,
             fontFamily: 'var(--font-ui)',
             color: textEdit.color,
             textAlign: textEdit.align,
+            overflowWrap: 'anywhere',
+            wordBreak: 'break-all',
             backgroundColor: 'transparent',
             transform: textEdit.rotation ? `rotate(${textEdit.rotation}deg)` : undefined,
             transformOrigin: '0 0',
@@ -6338,35 +9539,140 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
         );
       })()}
 
+      {/* 从主工具坞/二级面板拖拽新建元素时的缩放幽灵预览 */}
+      {dockDrag?.active && (() => {
+        const containerRect = containerRef.current?.getBoundingClientRect();
+        if (!containerRect) return null;
+        const left = dockDrag.clientX - containerRect.left;
+        const top = dockDrag.clientY - containerRect.top;
+        const zoom = doc.viewport.zoom;
+        const p = dockDrag.payload;
+        const baseSize =
+          p.kind === 'text'
+            ? { w: 140, h: 36 }
+            : p.kind === 'sticky'
+              ? { w: 200, h: 150 }
+              : p.kind === 'shape'
+                ? { w: 180, h: 84 }
+                : p.kind === 'line'
+                  ? { w: 160, h: 48 }
+                  : p.kind === 'section'
+                  ? { w: 440, h: 300 }
+                  : p.kind === 'table'
+                    ? { w: 390, h: 132 }
+                    : { w: 280, h: 140 };
+        const screenW = Math.max(56, Math.min(520, Math.round(baseSize.w * zoom)));
+        const screenH = Math.max(30, Math.min(360, Math.round(baseSize.h * zoom)));
+
+        return (
+          <div
+            aria-hidden="true"
+            style={{
+              left: `${left}px`,
+              top: `${top}px`,
+              width: `${screenW}px`,
+              height: `${screenH}px`,
+            }}
+            className={`pointer-events-none absolute z-40 -translate-x-1/2 -translate-y-1/2 transition-opacity duration-100 ${
+              dockDrag.overCancelZone ? 'opacity-35 scale-95' : 'opacity-90'
+            }`}
+          >
+            {p.kind === 'sticky' && (
+              <div className="flex h-full w-full items-start rounded-xl border border-amber-400/70 bg-amber-100/85 p-3 shadow-md dark:border-amber-400/50 dark:bg-amber-300/25">
+                <span className="text-[12px] text-amber-900/70 dark:text-amber-100/80">便签</span>
+              </div>
+            )}
+            {p.kind === 'text' && (
+              <div className="flex h-full w-full items-center justify-center rounded-md border border-dashed border-[var(--accent)] bg-[var(--accent-soft)]/50 px-2">
+                <span className="truncate text-[12px] font-medium text-[var(--accent)]">
+                  输入文本
+                </span>
+              </div>
+            )}
+            {p.kind === 'shape' && (
+              <div className="flex h-full w-full items-center justify-center rounded-xl border border-dashed border-[var(--accent)]/80 bg-[var(--bg-elevated)]/80 shadow-sm">
+                <ShapeGlyph
+                  variant={p.variant}
+                  className="h-7 w-7 text-[var(--accent)]"
+                  strokeWidth={1.6}
+                />
+              </div>
+            )}
+            {p.kind === 'line' && (
+              <div className="flex h-full w-full items-center justify-center">
+                <svg width="100%" height="100%" viewBox="0 0 160 48" fill="none" className="text-[var(--accent)]">
+                  {p.plainLine ? (
+                    <line x1="8" y1="24" x2="152" y2="24" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" />
+                  ) : p.routing === 'orthogonal' ? (
+                    <>
+                      <path d="M 8 10 H 80 V 38 H 148" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+                      <path d="M 142 33 L 151 38 L 142 43" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+                    </>
+                  ) : p.routing === 'curve' ? (
+                    <>
+                      <path d="M 8 10 C 68 10, 92 38, 148 38" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" />
+                      <path d="M 142 33 L 151 38 L 142 43" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+                    </>
+                  ) : (
+                    <>
+                      <line x1="8" y1="24" x2="148" y2="24" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" />
+                      <path d="M 142 19 L 151 24 L 142 29" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+                    </>
+                  )}
+                </svg>
+              </div>
+            )}
+            {p.kind === 'section' && (
+              <div className="relative h-full w-full rounded-xl border-2 border-dashed border-[var(--accent)]/70 bg-[var(--accent-soft)]/25">
+                <span className="absolute -top-6 left-0 rounded-md border border-[var(--border-default)] bg-[var(--bg-elevated)] px-2 py-0.5 text-[11px] font-medium text-[var(--fg-secondary)] shadow-xs">
+                  分区
+                </span>
+              </div>
+            )}
+            {p.kind === 'table' && (
+              <div className="grid h-full w-full grid-cols-3 grid-rows-3 overflow-hidden rounded-md border border-[var(--accent)]/80 bg-[var(--bg-elevated)]/85 shadow-sm">
+                {Array.from({ length: 9 }).map((_, idx) => (
+                  <div
+                    key={idx}
+                    className="border-r border-b border-[var(--border-default)]/80 last:border-r-0"
+                  />
+                ))}
+              </div>
+            )}
+            {p.kind === 'mindmap' && (
+              <div className="flex h-full w-full items-center justify-center gap-2 rounded-xl border border-dashed border-[var(--accent)]/80 bg-[var(--bg-elevated)]/85 shadow-sm">
+                <span className="rounded-md bg-[var(--accent-soft)] px-2.5 py-1 text-[11px] font-medium text-[var(--accent)]">
+                  思维导图
+                </span>
+              </div>
+            )}
+          </div>
+        );
+      })()}
+
       {/* 主悬浮工具坞（支持底部横向 / 左侧纵向，对标飞书画板交互） */}
       {!readOnlyReason && (() => {
         const isLeftDock = toolbarPosition === 'left';
         const isShapeTool =
           tool === 'shape-rect' || tool === 'shape-ellipse' || tool === 'shape-diamond';
         const isBrushTool = tool === 'pen' || tool === 'highlighter' || tool === 'eraser';
-        const shapeIconMap: Record<CanvasShapeVariant, typeof Square> = {
-          'rounded-rect': RectangleHorizontal,
-          rect: Square,
-          ellipse: CircleIcon,
-          diamond: Diamond,
-          parallelogram: RectangleHorizontal,
-          triangle: Triangle,
-          pill: Pill,
-          cylinder: Database,
-        };
-        const ActiveShapeIcon = shapeIconMap[activeShapeVariant] ?? RectangleHorizontal;
         const connectorOptions: readonly {
+          id: 'plain-line' | ConnectorRouting;
           routing: ConnectorRouting;
+          plainLine: boolean;
           label: string;
-          icon: typeof ArrowUpRight;
+          icon?: typeof ArrowUpRight;
         }[] = [
-          { routing: 'orthogonal', label: '折线', icon: CornerDownRight },
-          { routing: 'curve', label: '曲线', icon: Spline },
-          { routing: 'straight', label: '直线', icon: ArrowUpRight },
+          { id: 'plain-line', routing: 'straight', plainLine: true, label: '直线' },
+          { id: 'straight', routing: 'straight', plainLine: false, label: '直线连接器', icon: ArrowUpRight },
+          { id: 'orthogonal', routing: 'orthogonal', plainLine: false, label: '折线连接器', icon: CornerDownRight },
+          { id: 'curve', routing: 'curve', plainLine: false, label: '曲线连接器', icon: Spline },
         ];
+        const activeLineId: 'plain-line' | ConnectorRouting = activeConnectorPlainLine
+          ? 'plain-line'
+          : activeConnectorRouting;
         const activeConnectorOption =
-          connectorOptions.find((opt) => opt.routing === activeConnectorRouting) ??
-          connectorOptions[0]!;
+          connectorOptions.find((opt) => opt.id === activeLineId) ?? connectorOptions[0]!;
         const ActiveConnectorIcon = activeConnectorOption.icon;
         const ActiveBrushIcon =
           lastBrushTool === 'highlighter'
@@ -6374,28 +9680,12 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
             : lastBrushTool === 'eraser'
               ? Eraser
               : Pencil;
-        const shapeOptions: readonly {
-          variant: CanvasShapeVariant;
-          label: string;
-          shortcut?: string;
-          icon: typeof Square;
-        }[] = [
-          { variant: 'rounded-rect', label: '圆角矩形', shortcut: 'R', icon: RectangleHorizontal },
-          { variant: 'rect', label: '直角矩形', icon: Square },
-          { variant: 'ellipse', label: '椭圆 / 状态', shortcut: 'O', icon: CircleIcon },
-          { variant: 'diamond', label: '菱形判断', shortcut: 'D', icon: Diamond },
-          { variant: 'pill', label: '胶囊起止', icon: Pill },
-          { variant: 'parallelogram', label: '输入 / 输出', icon: RectangleHorizontal },
-          { variant: 'triangle', label: '三角形', icon: Triangle },
-          { variant: 'cylinder', label: '数据库', icon: Database },
-        ];
-        const activeShapeLabel =
-          shapeOptions.find((opt) => opt.variant === activeShapeVariant)?.label ?? '图形';
+        const activeShapeLabel = getShapeDefinition(activeShapeVariant).label;
         const dividerClass = isLeftDock
           ? 'my-0.5 h-px w-5 bg-[var(--border-subtle)]'
           : 'mx-0.5 h-5 w-px bg-[var(--border-subtle)]';
         const isCompactZoomForDock = stageSize.width < 720;
-        const reservedZoomW = isCompactZoomForDock ? 68 : 146;
+        const reservedZoomW = isCompactZoomForDock ? 124 : 212;
         const centeredLeft = (stageSize.width - mainDockWidth) / 2;
         const maxLeft = stageSize.width - 16 - reservedZoomW - 12 - mainDockWidth;
         const bottomDockLeft = Math.round(Math.max(16, Math.min(centeredLeft, maxLeft)));
@@ -6410,37 +9700,6 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
                 : 'bottom-4 flex-row px-2 py-1.5'
             }`}
           >
-            {/* 导航组：选择 / 抓手 */}
-            {([
-              { id: 'select', icon: MousePointer2, label: '选择 (V)' },
-              { id: 'pan', icon: Hand, label: '抓手平移 (H / Space)' },
-            ] as const).map((item) => {
-              const Icon = item.icon;
-              const active = tool === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  title={item.label}
-                  onClick={() => {
-                    setTool(item.id);
-                    setShapeMenuOpen(false);
-                    setConnectorMenuOpen(false);
-                    setBrushMenuOpen(false);
-                  }}
-                  className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors cursor-pointer ${
-                    active
-                      ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-                      : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
-                  }`}
-                >
-                  <Icon className="h-4 w-4" />
-                </button>
-              );
-            })}
-
-            <div className={dividerClass} />
-
             {/* 核心构建组：图形二级面板 + 文本 / 便签 / 连线二级面板 / 分区 */}
             <div
               className="relative"
@@ -6449,8 +9708,10 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
             >
               <button
                 type="button"
-                title={`图形：${activeShapeLabel}（R/O/D）`}
+                title={`图形：${activeShapeLabel}（R/O/D，支持拖入画布）`}
+                onPointerDown={(e) => startDockDrag({ kind: 'shape', variant: activeShapeVariant }, e)}
                 onClick={() => {
+                  if (suppressNextDockClickRef.current) return;
                   if (!isShapeTool) {
                     setTool('shape-rect');
                     setShapeMenuOpen(false);
@@ -6466,12 +9727,10 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
                 } ${
                   isShapeTool
                     ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-                    : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
+                    : 'text-[var(--fg-primary)] hover:bg-[var(--bg-hover)]'
                 }`}
               >
-                <ActiveShapeIcon
-                  className={`h-4 w-4 ${activeShapeVariant === 'parallelogram' ? '-skew-x-12' : ''}`}
-                />
+                <ShapeGlyph variant={activeShapeVariant} className="h-[18px] w-[18px]" strokeWidth={1.8} />
                 {isLeftDock ? (
                   <span className="pointer-events-none absolute right-1 bottom-1 h-1 w-1 rounded-full bg-current opacity-60" />
                 ) : (
@@ -6480,66 +9739,24 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
               </button>
               {shapeMenuOpen && (
                 <div
-                  className={`absolute z-30 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 font-[family-name:var(--font-ui)] text-[length:var(--text-sm)] text-[var(--fg-primary)] shadow-[var(--shadow-lg)] ${
+                  className={`absolute z-30 overflow-hidden rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-0 font-[family-name:var(--font-ui)] text-[length:var(--text-sm)] text-[var(--fg-primary)] shadow-[var(--shadow-lg)] ${
                     isLeftDock
-                      ? 'left-full top-0 ml-2.5 grid w-44 grid-cols-4 gap-1'
-                      : 'bottom-11 left-1/2 grid w-64 -translate-x-1/2 grid-cols-2 gap-1'
+                      ? 'left-full top-0 ml-2.5'
+                      : 'bottom-11 left-1/2 -translate-x-1/2'
                   }`}
                 >
-                  {shapeOptions.map((opt) => {
-                    const Icon = opt.icon;
-                    const active = activeShapeVariant === opt.variant;
-                    return isLeftDock ? (
-                      <button
-                        key={opt.variant}
-                        type="button"
-                        title={opt.shortcut ? `${opt.label} (${opt.shortcut})` : opt.label}
-                        onClick={() => {
-                          setActiveShapeVariant(opt.variant);
-                          setTool('shape-rect');
-                          setShapeMenuOpen(false);
-                        }}
-                        className={`flex h-9 w-9 items-center justify-center rounded-lg transition-colors cursor-pointer ${
-                          active
-                            ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-                            : 'text-[var(--fg-primary)] hover:bg-[var(--bg-hover)]'
-                        }`}
-                      >
-                        <Icon
-                          className={`h-4 w-4 ${opt.variant === 'parallelogram' ? '-skew-x-12' : ''}`}
-                        />
-                      </button>
-                    ) : (
-                      <button
-                        key={opt.variant}
-                        type="button"
-                        onClick={() => {
-                          setActiveShapeVariant(opt.variant);
-                          setTool('shape-rect');
-                          setShapeMenuOpen(false);
-                        }}
-                        className={`flex items-center justify-between rounded-md px-2.5 py-1.5 text-left text-[length:var(--text-sm)] transition-colors cursor-pointer ${
-                          active
-                            ? 'bg-[var(--accent-soft)] text-[var(--accent)] font-medium'
-                            : 'text-[var(--fg-primary)] hover:bg-[var(--bg-hover)]'
-                        }`}
-                      >
-                        <span className="flex items-center gap-2 truncate">
-                          <Icon
-                            className={`h-4 w-4 shrink-0 ${
-                              opt.variant === 'parallelogram' ? '-skew-x-12 ' : ''
-                            }${active ? 'text-[var(--accent)]' : 'text-[var(--sidebar-icon)]'}`}
-                          />
-                          <span className="truncate">{opt.label}</span>
-                        </span>
-                        {opt.shortcut && (
-                          <span className="ml-1.5 font-mono text-[length:var(--text-2xs)] text-[var(--fg-muted)]">
-                            {opt.shortcut}
-                          </span>
-                        )}
-                      </button>
-                    );
-                  })}
+                  <ShapeGridPicker
+                    activeVariant={activeShapeVariant}
+                    onItemPointerDown={(variant, e) =>
+                      startDockDrag({ kind: 'shape', variant }, e)
+                    }
+                    onSelect={(variant) => {
+                      if (suppressNextDockClickRef.current) return;
+                      setActiveShapeVariant(variant);
+                      setTool('shape-rect');
+                      setShapeMenuOpen(false);
+                    }}
+                  />
                 </div>
               )}
             </div>
@@ -6554,8 +9771,10 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
                 <button
                   key={item.id}
                   type="button"
-                  title={item.label}
+                  title={`${item.label}（支持拖入画布）`}
+                  onPointerDown={(e) => startDockDrag({ kind: item.id }, e)}
                   onClick={() => {
+                    if (suppressNextDockClickRef.current) return;
                     setTool(item.id);
                     setShapeMenuOpen(false);
                     setConnectorMenuOpen(false);
@@ -6564,7 +9783,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
                   className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors cursor-pointer ${
                     active
                       ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-                      : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
+                      : 'text-[var(--fg-primary)] hover:bg-[var(--bg-hover)]'
                   }`}
                 >
                   <Icon className="h-4 w-4" />
@@ -6572,7 +9791,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
               );
             })}
 
-            {/* 智能连线二级面板（折线 / 曲线 / 直线） */}
+            {/* 线条与智能连线二级面板（直线 / 直线连接器 / 折线连接器 / 曲线连接器） */}
             <div
               className="relative"
               onMouseEnter={() => openDockMenuByHover('connector')}
@@ -6580,8 +9799,19 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
             >
               <button
                 type="button"
-                title={`智能连线：${activeConnectorOption.label} (L)`}
+                title={`${activeConnectorOption.label} (L，支持拖入画布)`}
+                onPointerDown={(e) =>
+                  startDockDrag(
+                    {
+                      kind: 'line',
+                      routing: activeConnectorOption.routing,
+                      plainLine: activeConnectorOption.plainLine,
+                    },
+                    e
+                  )
+                }
                 onClick={() => {
+                  if (suppressNextDockClickRef.current) return;
                   if (tool !== 'connector') {
                     setTool('connector');
                     setConnectorMenuOpen(false);
@@ -6597,10 +9827,16 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
                 } ${
                   tool === 'connector'
                     ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-                    : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
+                    : 'text-[var(--fg-primary)] hover:bg-[var(--bg-hover)]'
                 }`}
               >
-                <ActiveConnectorIcon className="h-4 w-4" />
+                {ActiveConnectorIcon ? (
+                  <ActiveConnectorIcon className="h-4 w-4" />
+                ) : (
+                  <svg width="16" height="16" viewBox="0 0 16 16" fill="none" className="h-4 w-4" aria-hidden="true">
+                    <line x1="3" y1="13" x2="13" y2="3" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" />
+                  </svg>
+                )}
                 {isLeftDock ? (
                   <span className="pointer-events-none absolute right-1 bottom-1 h-1 w-1 rounded-full bg-current opacity-60" />
                 ) : (
@@ -6609,7 +9845,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
               </button>
               {connectorMenuOpen && (
                 <div
-                  className={`absolute z-30 flex w-36 flex-col gap-0.5 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 font-[family-name:var(--font-ui)] text-[length:var(--text-sm)] text-[var(--fg-primary)] shadow-[var(--shadow-lg)] ${
+                  className={`absolute z-30 flex w-40 flex-col gap-0.5 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 font-[family-name:var(--font-ui)] text-[length:var(--text-sm)] text-[var(--fg-primary)] shadow-[var(--shadow-lg)] ${
                     isLeftDock
                       ? 'left-full top-0 ml-2.5'
                       : 'bottom-11 left-1/2 -translate-x-1/2'
@@ -6617,12 +9853,20 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
                 >
                   {connectorOptions.map((opt) => {
                     const Icon = opt.icon;
-                    const active = activeConnectorRouting === opt.routing;
+                    const active = activeLineId === opt.id;
                     return (
                       <button
-                        key={opt.routing}
+                        key={opt.id}
                         type="button"
+                        onPointerDown={(e) =>
+                          startDockDrag(
+                            { kind: 'line', routing: opt.routing, plainLine: opt.plainLine },
+                            e
+                          )
+                        }
                         onClick={() => {
+                          if (suppressNextDockClickRef.current) return;
+                          setActiveConnectorPlainLine(opt.plainLine);
                           setActiveConnectorRouting(opt.routing);
                           setTool('connector');
                           setConnectorMenuOpen(false);
@@ -6634,11 +9878,26 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
                         }`}
                       >
                         <span className="flex items-center gap-2">
-                          <Icon
-                            className={`h-4 w-4 shrink-0 ${
-                              active ? 'text-[var(--accent)]' : 'text-[var(--sidebar-icon)]'
-                            }`}
-                          />
+                          {Icon ? (
+                            <Icon
+                              className={`h-4 w-4 shrink-0 ${
+                                active ? 'text-[var(--accent)]' : 'text-[var(--sidebar-icon)]'
+                              }`}
+                            />
+                          ) : (
+                            <svg
+                              width="16"
+                              height="16"
+                              viewBox="0 0 16 16"
+                              fill="none"
+                              className={`h-4 w-4 shrink-0 ${
+                                active ? 'text-[var(--accent)]' : 'text-[var(--sidebar-icon)]'
+                              }`}
+                              aria-hidden="true"
+                            >
+                              <line x1="3" y1="13" x2="13" y2="3" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" />
+                            </svg>
+                          )}
                           <span>{opt.label}</span>
                         </span>
                       </button>
@@ -6656,8 +9915,10 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
             >
               <button
                 type="button"
-                title="分区容器 (F)"
+                title="分区容器 (F，支持拖入画布)"
+                onPointerDown={(e) => startDockDrag({ kind: 'section' }, e)}
                 onClick={() => {
+                  if (suppressNextDockClickRef.current) return;
                   if (tool !== 'section') {
                     setTool('section');
                     setSectionMenuOpen(false);
@@ -6674,7 +9935,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
                 } ${
                   tool === 'section' || sectionMenuOpen
                     ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-                    : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
+                    : 'text-[var(--fg-primary)] hover:bg-[var(--bg-hover)]'
                 }`}
               >
                 <svg width="16" height="16" viewBox="0 0 20 20" fill="none" className="h-4 w-4">
@@ -6725,7 +9986,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
                       className={`flex flex-col items-center justify-center gap-1.5 rounded-lg py-2 text-[12px] transition-colors cursor-pointer ${
                         tool === 'section'
                           ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-                          : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
+                          : 'text-[var(--fg-primary)] hover:bg-[var(--bg-hover)]'
                       }`}
                     >
                       <svg width="20" height="20" viewBox="0 0 20 20" fill="none">
@@ -6794,6 +10055,20 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
               )}
             </div>
 
+            {/* 表格快捷插入按钮（对齐参考图，位于分区与画笔之间） */}
+            <button
+              type="button"
+              title="插入表格 (3×3，支持拖入画布)"
+              onPointerDown={(e) => startDockDrag({ kind: 'table' }, e)}
+              onClick={() => {
+                if (suppressNextDockClickRef.current) return;
+                handleInsertTable();
+              }}
+              className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+            >
+              <Table2 className="h-4 w-4" />
+            </button>
+
             <div className={dividerClass} />
 
             {/* 自由绘制组：画笔 / 荧光笔 / 橡皮擦二级面板 + 连续绘制锁定 */}
@@ -6821,7 +10096,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
                 } ${
                   isBrushTool
                     ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-                    : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
+                    : 'text-[var(--fg-primary)] hover:bg-[var(--bg-hover)]'
                 }`}
               >
                 <ActiveBrushIcon className="h-4 w-4" />
@@ -6879,19 +10154,6 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
               )}
             </div>
 
-            <button
-              type="button"
-              title={toolLocked ? '已锁定工具（连续绘制中，点击解除）' : '锁定当前工具以连续绘制'}
-              onClick={() => setToolLocked((v) => !v)}
-              className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors cursor-pointer ${
-                toolLocked
-                  ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-                  : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
-              }`}
-            >
-              {toolLocked ? <Pin className="h-4 w-4" /> : <PinOff className="h-4 w-4" />}
-            </button>
-
             <div className={dividerClass} />
 
             {/* 思维导图、图表与媒体引用组 */}
@@ -6902,8 +10164,12 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
             >
               <button
                 type="button"
-                title="思维导图（9 种飞书风格布局）"
+                title="思维导图（9 种飞书风格布局，支持拖入画布）"
+                onPointerDown={(e) =>
+                  startDockDrag({ kind: 'mindmap', layout: activeMindmapLayout }, e)
+                }
                 onClick={() => {
+                  if (suppressNextDockClickRef.current) return;
                   setMindmapMenuOpen((v) => !v);
                   setShapeMenuOpen(false);
                   setConnectorMenuOpen(false);
@@ -6914,7 +10180,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
                 className={`relative flex h-8 w-8 items-center justify-center rounded-lg transition-colors cursor-pointer ${
                   mindmapMenuOpen
                     ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-                    : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
+                    : 'text-[var(--fg-primary)] hover:bg-[var(--bg-hover)]'
                 }`}
               >
                 {/* 飞书风格思维导图工具图标 */}
@@ -6939,7 +10205,13 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
                 >
                   <MindmapLayoutPicker
                     value={activeMindmapLayout}
-                    onSelect={handleInsertMindmap}
+                    onItemPointerDown={(layout, e) =>
+                      startDockDrag({ kind: 'mindmap', layout }, e)
+                    }
+                    onSelect={(layout) => {
+                      if (suppressNextDockClickRef.current) return;
+                      handleInsertMindmap(layout);
+                    }}
                   />
                 </div>
               )}
@@ -6948,7 +10220,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
               type="button"
               title="插入 Mermaid 图表"
               onClick={openCreateMermaidModal}
-              className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
+              className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
             >
               <Workflow className="h-4 w-4" />
             </button>
@@ -6956,7 +10228,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
               type="button"
               title="插入工作空间图片附件"
               onClick={handleInsertImage}
-              className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
+              className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
             >
               <ImageIcon className="h-4 w-4" />
             </button>
@@ -6977,7 +10249,7 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
                 className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors cursor-pointer ${
                   docRefMenuOpen
                     ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-                    : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
+                    : 'text-[var(--fg-primary)] hover:bg-[var(--bg-hover)]'
                 }`}
               >
                 <FileText className="h-4 w-4" />
@@ -7058,25 +10330,73 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
         return (
           <div
             onMouseDown={(e) => e.stopPropagation()}
-            className="absolute right-3 bottom-3 z-20 flex items-center gap-0.5 rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] px-1 py-0.5 font-[family-name:var(--font-ui)] text-[var(--fg-secondary)] shadow-[var(--shadow-md)]"
+            className="absolute right-3 bottom-4 z-20 flex items-center gap-1 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] px-2 py-1.5 font-[family-name:var(--font-ui)] text-[var(--fg-secondary)] shadow-[var(--shadow-lg)]"
           >
+            {!readOnlyReason && (
+              <>
+                <div className="group/panbtn relative">
+                  <button
+                    type="button"
+                    aria-label="移动画布"
+                    onClick={() => {
+                      setTool((prev) => (prev === 'pan' ? 'select' : 'pan'));
+                      setShapeMenuOpen(false);
+                      setConnectorMenuOpen(false);
+                      setBrushMenuOpen(false);
+                      setDocRefMenuOpen(false);
+                      setMindmapMenuOpen(false);
+                    }}
+                    className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors cursor-pointer ${
+                      tool === 'pan'
+                        ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                        : 'text-[var(--fg-primary)] hover:bg-[var(--bg-hover)]'
+                    }`}
+                  >
+                    <Hand className="h-4 w-4" />
+                  </button>
+                  <div className="pointer-events-none invisible absolute bottom-full left-1/2 z-50 mb-2.5 -translate-x-1/2 whitespace-nowrap rounded-xl bg-[#1E2430] px-3 py-2 text-[12px] font-medium text-white opacity-0 shadow-lg transition-opacity duration-150 group-hover/panbtn:visible group-hover/panbtn:opacity-100">
+                    <span className="inline-flex items-center gap-1.5">
+                      <span>移动画布</span>
+                      <kbd className="rounded bg-white/15 px-1.5 py-0.5 font-sans text-[11px] font-normal text-white/95">
+                        H
+                      </kbd>
+                      <kbd className="rounded bg-white/15 px-1.5 py-0.5 font-sans text-[11px] font-normal text-white/95">
+                        空格 + 拖拽
+                      </kbd>
+                      <kbd className="rounded bg-white/15 px-1.5 py-0.5 font-sans text-[11px] font-normal text-white/95">
+                        右键拖拽
+                      </kbd>
+                    </span>
+                    <span
+                      aria-hidden="true"
+                      className="absolute top-full left-1/2 h-2 w-2 -translate-x-1/2 -translate-y-1 rotate-45 bg-[#1E2430]"
+                    />
+                  </div>
+                </div>
+                <div className="mx-0.5 h-4 w-px bg-[var(--border-subtle)]" />
+              </>
+            )}
             {!isCompactZoom && (
               <button
                 type="button"
                 title="缩小"
                 aria-label="缩小"
                 onClick={zoomOut}
-                className="flex h-6 w-6 items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
+                className="flex h-8 w-8 items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
               >
-                <ZoomOut className="h-3.5 w-3.5" />
+                <ZoomOut className="h-4 w-4" />
               </button>
             )}
-            <div className="relative">
+            <div
+              className="relative"
+              onMouseEnter={openZoomMenuByHover}
+              onMouseLeave={scheduleZoomMenuClose}
+            >
               <button
                 type="button"
-                title="缩放比例菜单"
+                title="缩放选项"
                 onClick={() => setZoomMenuOpen((v) => !v)}
-                className={`flex h-6 min-w-10 items-center justify-center rounded-md px-1.5 text-center font-mono text-[11px] font-medium tabular-nums transition-colors cursor-pointer ${
+                className={`flex h-8 min-w-12 items-center justify-center rounded-lg px-2 text-center font-mono text-[12px] font-medium tabular-nums transition-colors cursor-pointer ${
                   zoomMenuOpen
                     ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
                     : 'text-[var(--fg-primary)] hover:bg-[var(--bg-hover)]'
@@ -7087,79 +10407,90 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
               {zoomMenuOpen && (
                 <div
                   onMouseDown={(e) => e.stopPropagation()}
-                  className="absolute right-0 bottom-8 z-30 w-32 rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1 font-[family-name:var(--font-ui)] text-[length:var(--text-xs)] text-[var(--fg-primary)] shadow-[var(--shadow-lg)]"
+                  className={`absolute bottom-full z-30 pb-2 ${
+                    isCompactZoom ? '-right-2' : '-right-11'
+                  }`}
                 >
-                  {isCompactZoom && (
-                    <>
-                      <div className="flex items-center justify-between gap-1 px-0.5 pb-1">
-                        <button
-                          type="button"
-                          title="缩小"
-                          aria-label="缩小"
-                          onClick={zoomOut}
-                          className="flex h-6 w-6 items-center justify-center rounded-md text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
-                        >
-                          <ZoomOut className="h-3.5 w-3.5" />
-                        </button>
-                        <span className="font-mono text-[11px] font-medium tabular-nums text-[var(--fg-muted)]">
-                          {Math.round(doc.viewport.zoom * 100)}%
-                        </span>
-                        <button
-                          type="button"
-                          title="放大"
-                          aria-label="放大"
-                          onClick={zoomIn}
-                          className="flex h-6 w-6 items-center justify-center rounded-md text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
-                        >
-                          <ZoomIn className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                      <div className="my-1 h-px bg-[var(--border-subtle)]" />
-                    </>
-                  )}
-                  {[0.25, 0.5, 1, 1.5, 2].map((z) => {
-                    const active = Math.abs(doc.viewport.zoom - z) < 0.02;
-                    return (
-                      <button
-                        key={z}
-                        type="button"
-                        onClick={() => {
-                          setDoc((prev) => ({
-                            ...prev,
-                            viewport: { ...prev.viewport, zoom: z },
-                          }));
-                          setZoomMenuOpen(false);
-                        }}
-                        className={`flex w-full items-center justify-between rounded-md px-2 py-1 text-left transition-colors cursor-pointer ${
-                          active
-                            ? 'bg-[var(--accent-soft)] text-[var(--accent)] font-medium'
-                            : 'text-[var(--fg-primary)] hover:bg-[var(--bg-hover)]'
-                        }`}
-                      >
-                        <span>{Math.round(z * 100)}%</span>
-                        {active && <span className="text-[10px]">●</span>}
-                      </button>
-                    );
-                  })}
-                  <div className="my-1 h-px bg-[var(--border-subtle)]" />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      handleFitView();
-                      setZoomMenuOpen(false);
-                    }}
-                    className="flex w-full items-center rounded-md px-2 py-1 text-left text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
-                  >
-                    适应全部内容
-                  </button>
-                  <button
-                    type="button"
-                    disabled={selectedIds.length === 0}
-                    onClick={handleFitSelection}
-                    className="flex w-full items-center rounded-md px-2 py-1 text-left text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-40 cursor-pointer"
-                  >
-                    适应选中区域
-                  </button>
+                  <div className="w-[216px] rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 font-[family-name:var(--font-ui)] text-[13px] text-[var(--fg-primary)] shadow-[var(--shadow-lg)]">
+                    {isCompactZoom && (
+                      <>
+                        <div className="flex items-center justify-between gap-1 px-1.5 pb-1.5">
+                          <button
+                            type="button"
+                            title="缩小"
+                            aria-label="缩小"
+                            onClick={zoomOut}
+                            className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
+                          >
+                            <ZoomOut className="h-3.5 w-3.5" />
+                          </button>
+                          <span className="font-mono text-[12px] font-medium tabular-nums text-[var(--fg-muted)]">
+                            {Math.round(doc.viewport.zoom * 100)}%
+                          </span>
+                          <button
+                            type="button"
+                            title="放大"
+                            aria-label="放大"
+                            onClick={zoomIn}
+                            className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
+                          >
+                            <ZoomIn className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                        <div className="my-1 h-px bg-[var(--border-subtle)]" />
+                      </>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDoc((prev) => ({
+                          ...prev,
+                          viewport: { ...prev.viewport, zoom: 1 },
+                        }));
+                        setZoomMenuOpen(false);
+                      }}
+                      className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                    >
+                      <span className="flex items-center gap-2.5">
+                        <Maximize2 className="h-4 w-4 shrink-0 text-[var(--fg-secondary)]" />
+                        <span>缩放至 100%</span>
+                      </span>
+                      <span className="text-[12px] text-[var(--fg-muted)]">
+                        {typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform)
+                          ? '⌘ + 0'
+                          : 'Ctrl + 0'}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        handleFitView();
+                        setZoomMenuOpen(false);
+                      }}
+                      className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                    >
+                      <span className="flex items-center gap-2.5">
+                        <Scan className="h-4 w-4 shrink-0 text-[var(--fg-secondary)]" />
+                        <span>全览</span>
+                      </span>
+                      <span className="text-[12px] text-[var(--fg-muted)]">Shift + 1</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={selectedIds.length === 0}
+                      onClick={() => {
+                        handleFitSelection();
+                        setZoomMenuOpen(false);
+                      }}
+                      className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
+                    >
+                      <span className="flex items-center gap-2.5">
+                        <MousePointerClick className="h-4 w-4 shrink-0 text-[var(--fg-secondary)]" />
+                        <span>缩放到选中</span>
+                      </span>
+                      <span className="text-[12px] text-[var(--fg-muted)]">Shift + 2</span>
+                    </button>
+                  </div>
                 </div>
               )}
             </div>
@@ -7169,9 +10500,9 @@ export const CanvasEditor: React.FC<CanvasEditorProps> = ({
                 title="放大"
                 aria-label="放大"
                 onClick={zoomIn}
-                className="flex h-6 w-6 items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
+                className="flex h-8 w-8 items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
               >
-                <ZoomIn className="h-3.5 w-3.5" />
+                <ZoomIn className="h-4 w-4" />
               </button>
             )}
           </div>

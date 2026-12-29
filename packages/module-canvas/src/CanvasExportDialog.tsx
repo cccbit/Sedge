@@ -169,7 +169,12 @@ export function CanvasExportDialog({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full max-w-[680px] rounded-2xl border border-[var(--border-default)] bg-[var(--bg-elevated)] px-6 py-5 text-[var(--fg-primary)] shadow-2xl">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={isPdf ? '导出 PDF 设置' : '导出 PNG / SVG 设置'}
+        className="w-full max-w-[680px] rounded-2xl border border-[var(--border-default)] bg-[var(--bg-elevated)] px-6 py-5 text-[var(--fg-primary)] shadow-2xl"
+      >
         {/* 标题栏（与导出 Markdown 设置弹窗一致） */}
         <div className="mb-5 flex items-center justify-between">
           <h3 className="text-[15px] font-semibold text-[var(--fg-primary)]">
@@ -323,6 +328,8 @@ export function CanvasExportDialog({
                 <span className="w-[62px] shrink-0 text-[13.5px] text-[var(--fg-muted)]">网格</span>
                 <button
                   type="button"
+                  role="switch"
+                  aria-checked={includeGrid}
                   onClick={() =>
                     isPdf
                       ? onChangePdfPrefs({ includeGrid: !pdfPrefs.includeGrid })
@@ -367,30 +374,32 @@ export function CanvasExportDialog({
               </div>
             )}
 
-            <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
-              <span className="w-[62px] shrink-0 text-[13.5px] text-[var(--fg-muted)]">留白边距</span>
-              <div className="flex flex-wrap items-center gap-2">
-                {(
-                  [
-                    { value: 0, label: '无' },
-                    { value: 16, label: '紧凑' },
-                    { value: 32, label: '适中' },
-                    { value: 64, label: '宽松' },
-                  ] as const
-                ).map((item) => (
-                  <PillOption
-                    key={item.value}
-                    active={(isPdf ? pdfPrefs.padding : imagePrefs.padding) === item.value}
-                    label={item.label}
-                    onClick={() =>
-                      isPdf
-                        ? onChangePdfPrefs({ padding: item.value })
-                        : onChangeImagePrefs({ padding: item.value })
-                    }
-                  />
-                ))}
+            {scope !== 'viewport' && (
+              <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+                <span className="w-[62px] shrink-0 text-[13.5px] text-[var(--fg-muted)]">留白边距</span>
+                <div className="flex flex-wrap items-center gap-2">
+                  {(
+                    [
+                      { value: 0, label: '无' },
+                      { value: 16, label: '紧凑' },
+                      { value: 32, label: '适中' },
+                      { value: 64, label: '宽松' },
+                    ] as const
+                  ).map((item) => (
+                    <PillOption
+                      key={item.value}
+                      active={(isPdf ? pdfPrefs.padding : imagePrefs.padding) === item.value}
+                      label={item.label}
+                      onClick={() =>
+                        isPdf
+                          ? onChangePdfPrefs({ padding: item.value })
+                          : onChangeImagePrefs({ padding: item.value })
+                      }
+                    />
+                  ))}
+                </div>
               </div>
-            </div>
+            )}
 
             {!isPdf && (
               <div className="flex items-center gap-x-5">
@@ -398,6 +407,8 @@ export function CanvasExportDialog({
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
+                    role="switch"
+                    aria-checked={imagePrefs.embedSceneData}
                     onClick={() =>
                       onChangeImagePrefs({ embedSceneData: !imagePrefs.embedSceneData })
                     }

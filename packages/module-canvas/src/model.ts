@@ -9,21 +9,34 @@ import {
   type CanvasMermaidStyleMode,
   type CanvasMindmapElement,
   type CanvasPathElement,
+  type CanvasRichTextProps,
   type CanvasSectionElement,
   type CanvasShapeElement,
   type CanvasShapeVariant,
   type CanvasStickyElement,
+  type CanvasTableCell,
+  type CanvasTableElement,
   type CanvasTextElement,
   type MindmapLayoutType,
   type MindmapNodeData,
   type ParsedCanvasResult,
 } from './types';
+import { resolveConnectorGeometry } from './connector';
+import {
+  DEFAULT_TABLE_COL_WIDTH,
+  DEFAULT_TABLE_ROW_HEIGHT,
+  MIN_TABLE_COL_WIDTH,
+  MIN_TABLE_ROW_HEIGHT,
+  createEmptyTableCell,
+  sumNumbers,
+} from './table';
 import {
   computeMindmapLayout,
   createDefaultMindmapRoot,
   createMindmapNodeId,
   isMindmapLayoutType,
 } from './mindmap';
+import { getShapeDefinition, isValidShapeVariant } from './shapes';
 
 let idCounter = 0;
 
@@ -62,13 +75,39 @@ export const SECTION_PRESETS = [
 ] as const;
 
 export const TEXT_COLOR_PRESETS = [
-  { name: '墨黑', color: '#1E293B' },
-  { name: '石板灰', color: '#64748B' },
-  { name: '深蓝', color: '#2563EB' },
-  { name: '翠绿', color: '#059669' },
-  { name: '琥珀橙', color: '#D97706' },
-  { name: '朱红', color: '#DC2626' },
-  { name: '紫罗兰', color: '#7C3AED' },
+  { name: '黑', color: '#1E293B' },
+  { name: '灰', color: '#64748B' },
+  { name: '白', color: '#FFFFFF' },
+  { name: '紫', color: '#9333EA' },
+  { name: '蓝', color: '#2563EB' },
+  { name: '绿', color: '#16A34A' },
+  { name: '黄', color: '#EAB308' },
+  { name: '橙', color: '#EA580C' },
+  { name: '红', color: '#DC2626' },
+] as const;
+
+export const TEXT_BG_LIGHT_PRESETS = [
+  { name: '无背景', color: 'transparent' },
+  { name: '纯白', color: '#FFFFFF' },
+  { name: '浅灰', color: '#F1F5F9' },
+  { name: '浅紫', color: '#F3E8FF' },
+  { name: '浅蓝', color: '#DBEAFE' },
+  { name: '浅绿', color: '#BBF7D0' },
+  { name: '浅黄', color: '#FEF08A' },
+  { name: '浅橙', color: '#FED7AA' },
+  { name: '浅红', color: '#FEE2E2' },
+] as const;
+
+export const TEXT_BG_DARK_PRESETS = [
+  { name: '黑', color: '#0F172A' },
+  { name: '灰', color: '#94A3B8' },
+  { name: '云灰', color: '#CBD5E1' },
+  { name: '紫', color: '#9333EA' },
+  { name: '蓝', color: '#2563EB' },
+  { name: '绿', color: '#15803D' },
+  { name: '黄', color: '#FACC15' },
+  { name: '橙', color: '#C2410C' },
+  { name: '红', color: '#DC2626' },
 ] as const;
 
 export const CONNECTOR_STROKE_PRESETS = [
@@ -80,7 +119,7 @@ export const CONNECTOR_STROKE_PRESETS = [
   { name: '紫罗兰', stroke: '#8B5CF6' },
 ] as const;
 
-export const FONT_SIZE_PRESETS = [12, 14, 16, 20, 28] as const;
+export const FONT_SIZE_PRESETS = [12, 14, 18, 24, 36, 48, 72, 96] as const;
 
 export const PEN_COLOR_PRESETS = [
   { name: '墨黑', stroke: '#1E293B' },
@@ -217,30 +256,15 @@ export function createShapeElement(
   shape: CanvasShapeVariant = 'rounded-rect',
   text = '节点'
 ): CanvasShapeElement {
-  const defaultWidth =
-    shape === 'diamond' || shape === 'triangle'
-      ? 160
-      : shape === 'cylinder'
-        ? 150
-        : shape === 'pill'
-          ? 180
-          : 190;
-  const defaultHeight =
-    shape === 'diamond' || shape === 'triangle'
-      ? 110
-      : shape === 'cylinder'
-        ? 104
-        : shape === 'pill'
-          ? 56
-          : 76;
+  const def = getShapeDefinition(shape);
   return {
     id: createCanvasId('shp'),
     type: 'shape',
     shape,
     x,
     y,
-    width: defaultWidth,
-    height: defaultHeight,
+    width: def.defaultWidth,
+    height: def.defaultHeight,
     zIndex,
     text,
     fill: '#EFF6FF',
@@ -313,6 +337,27 @@ export function createDocRefElement(
   };
 }
 
+const VALID_CONNECTOR_ARROW_HEADS = new Set<string>([
+  'none',
+  'arrow',
+  'open',
+  'triangle-open',
+  'diamond',
+  'diamond-open',
+  'circle',
+  'circle-open',
+  'bar',
+]);
+
+function sanitizeArrowHead(
+  raw: unknown,
+  fallback: CanvasConnectorElement['endArrow']
+): CanvasConnectorElement['endArrow'] {
+  return typeof raw === 'string' && VALID_CONNECTOR_ARROW_HEADS.has(raw)
+    ? (raw as CanvasConnectorElement['endArrow'])
+    : fallback;
+}
+
 export function createConnectorElement(
   params: {
     zIndex: number;
@@ -322,6 +367,8 @@ export function createConnectorElement(
     endBinding?: CanvasConnectorElement['endBinding'];
     label?: string;
     routing?: CanvasConnectorElement['routing'];
+    startArrow?: CanvasConnectorElement['startArrow'];
+    endArrow?: CanvasConnectorElement['endArrow'];
   }
 ): CanvasConnectorElement {
   const minX = Math.min(params.startPoint.x, params.endPoint.x);
@@ -340,8 +387,8 @@ export function createConnectorElement(
     routing: params.routing ?? 'orthogonal',
     stroke: '#64748B',
     strokeWidth: 1.75,
-    startArrow: 'none',
-    endArrow: 'arrow',
+    startArrow: params.startArrow ?? 'none',
+    endArrow: params.endArrow ?? 'arrow',
     startPoint: params.startPoint,
     endPoint: params.endPoint,
     startBinding: params.startBinding,
@@ -436,6 +483,83 @@ export function createMindmapElement(params: {
   };
 }
 
+export function createTableElement(
+  x: number,
+  y: number,
+  zIndex: number,
+  rows = 3,
+  cols = 3
+): CanvasTableElement {
+  const safeRows = Math.max(1, Math.min(20, Math.floor(rows)));
+  const safeCols = Math.max(1, Math.min(12, Math.floor(cols)));
+  const colWidths = Array.from({ length: safeCols }, () => DEFAULT_TABLE_COL_WIDTH);
+  const rowHeights = Array.from({ length: safeRows }, () => DEFAULT_TABLE_ROW_HEIGHT);
+  const cells: CanvasTableCell[][] = Array.from({ length: safeRows }, () =>
+    Array.from({ length: safeCols }, () => createEmptyTableCell())
+  );
+  return {
+    id: createCanvasId('tbl'),
+    type: 'table',
+    x: Math.round(x),
+    y: Math.round(y),
+    width: sumNumbers(colWidths),
+    height: sumNumbers(rowHeights),
+    zIndex,
+    rotation: 0,
+    colWidths,
+    rowHeights,
+    cells,
+    color: '#1E293B',
+    fontSize: 14,
+  };
+}
+
+function sanitizeRichTextProps(raw: Record<string, unknown>): CanvasRichTextProps {
+  const out: CanvasRichTextProps = {};
+  if (
+    raw.fontWeight === 'normal' ||
+    raw.fontWeight === 'medium' ||
+    raw.fontWeight === 'semibold' ||
+    raw.fontWeight === 'bold'
+  ) {
+    out.fontWeight = raw.fontWeight;
+  }
+  if (typeof raw.backgroundColor === 'string' && raw.backgroundColor) {
+    out.backgroundColor = raw.backgroundColor;
+  }
+  if (raw.italic === true) out.italic = true;
+  if (raw.underline === true) out.underline = true;
+  if (raw.strikethrough === true) out.strikethrough = true;
+  if (Array.isArray(raw.inlineStyles)) {
+    const validRuns = raw.inlineStyles
+      .filter(
+        (r: unknown): r is Record<string, unknown> =>
+          Boolean(r && typeof r === 'object') &&
+          typeof (r as Record<string, unknown>).start === 'number' &&
+          typeof (r as Record<string, unknown>).end === 'number' &&
+          ((r as Record<string, unknown>).end as number) >
+            ((r as Record<string, unknown>).start as number)
+      )
+      .map((r: Record<string, unknown>) => ({
+        start: Math.max(0, Math.floor(r.start as number)),
+        end: Math.max(0, Math.floor(r.end as number)),
+        ...(typeof r.bold === 'boolean' ? { bold: r.bold } : {}),
+        ...(typeof r.italic === 'boolean' ? { italic: r.italic } : {}),
+        ...(typeof r.underline === 'boolean' ? { underline: r.underline } : {}),
+        ...(typeof r.strikethrough === 'boolean' ? { strikethrough: r.strikethrough } : {}),
+      }));
+    if (validRuns.length > 0) out.inlineStyles = validRuns;
+  }
+  if (raw.blockType === 'quote') out.blockType = 'quote';
+  if (typeof raw.linkUrl === 'string' && raw.linkUrl.trim()) {
+    out.linkUrl = raw.linkUrl.trim();
+  }
+  if (raw.align === 'left' || raw.align === 'center' || raw.align === 'right') {
+    out.align = raw.align;
+  }
+  return out;
+}
+
 function normalizeMindmapNode(raw: unknown): MindmapNodeData | null {
   if (!raw || typeof raw !== 'object') return null;
   const obj = raw as Record<string, unknown>;
@@ -452,7 +576,35 @@ function normalizeMindmapNode(raw: unknown): MindmapNodeData | null {
     text,
     children,
     ...(obj.collapsed === true ? { collapsed: true } : {}),
+    ...(typeof obj.color === 'string' && obj.color ? { color: obj.color } : {}),
+    ...(typeof obj.fontSize === 'number' && Number.isFinite(obj.fontSize) && obj.fontSize > 0
+      ? { fontSize: obj.fontSize }
+      : {}),
+    ...sanitizeRichTextProps(obj),
   };
+}
+
+const VALID_ANCHOR_SIDES = new Set(['auto', 'top', 'right', 'bottom', 'left']);
+
+function sanitizeDash(raw: unknown): number[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const cleaned = raw.filter(
+    (n): n is number => typeof n === 'number' && Number.isFinite(n) && n > 0
+  );
+  return cleaned.length > 0 ? cleaned : undefined;
+}
+
+function sanitizeConnectorBinding(
+  raw: unknown
+): CanvasConnectorElement['startBinding'] {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const obj = raw as Record<string, unknown>;
+  if (typeof obj.elementId !== 'string' || !obj.elementId.trim()) return undefined;
+  const anchor =
+    typeof obj.anchor === 'string' && VALID_ANCHOR_SIDES.has(obj.anchor)
+      ? (obj.anchor as NonNullable<CanvasConnectorElement['startBinding']>['anchor'])
+      : 'auto';
+  return { elementId: obj.elementId, anchor };
 }
 
 function normalizeElement(raw: Record<string, unknown>, fallbackZ: number): CanvasElement | null {
@@ -468,7 +620,8 @@ function normalizeElement(raw: Record<string, unknown>, fallbackZ: number): Canv
   const locked = Boolean(raw.locked);
 
   switch (type) {
-    case 'text':
+    case 'text': {
+      const rt = sanitizeRichTextProps(raw);
       return {
         id,
         type: 'text',
@@ -482,14 +635,13 @@ function normalizeElement(raw: Record<string, unknown>, fallbackZ: number): Canv
         locked,
         text: typeof raw.text === 'string' ? raw.text : '',
         fontSize: typeof raw.fontSize === 'number' ? raw.fontSize : 15,
-        fontWeight:
-          raw.fontWeight === 'medium' || raw.fontWeight === 'semibold' || raw.fontWeight === 'bold'
-            ? raw.fontWeight
-            : 'normal',
         color: typeof raw.color === 'string' ? raw.color : '#1E293B',
-        align: raw.align === 'center' || raw.align === 'right' ? raw.align : 'left',
+        ...rt,
+        fontWeight: rt.fontWeight ?? 'normal',
+        align: rt.align ?? 'left',
         fixedWidth: raw.fixedWidth === true ? true : undefined,
       };
+    }
     case 'sticky':
       return {
         id,
@@ -506,41 +658,90 @@ function normalizeElement(raw: Record<string, unknown>, fallbackZ: number): Canv
         fill: typeof raw.fill === 'string' ? raw.fill : '#FEF3C7',
         color: typeof raw.color === 'string' ? raw.color : '#78350F',
         fontSize: typeof raw.fontSize === 'number' ? raw.fontSize : 14,
+        ...sanitizeRichTextProps(raw),
       };
     case 'connector': {
       const startPointRaw = (raw.startPoint ?? { x: 0, y: 0 }) as Record<string, unknown>;
       const endPointRaw = (raw.endPoint ?? { x: 120, y: 0 }) as Record<string, unknown>;
+      const connWidth =
+        typeof raw.width === 'number' && Number.isFinite(raw.width) && raw.width >= 0
+          ? Math.max(1, raw.width)
+          : width;
+      const connHeight =
+        typeof raw.height === 'number' && Number.isFinite(raw.height) && raw.height >= 0
+          ? Math.max(1, raw.height)
+          : height;
       return {
         id,
         type: 'connector',
         x,
         y,
-        width,
-        height,
+        width: connWidth,
+        height: connHeight,
         zIndex,
         rotation: 0,
         groupId,
         locked,
         label: typeof raw.label === 'string' ? raw.label : undefined,
         routing:
-          raw.routing === 'straight' || raw.routing === 'curve' || raw.routing === 'orthogonal'
+          raw.routing === 'straight' ||
+          raw.routing === 'curve' ||
+          raw.routing === 'orthogonal' ||
+          raw.routing === 'orthogonal-sharp'
             ? raw.routing
             : 'orthogonal',
         stroke: typeof raw.stroke === 'string' ? raw.stroke : '#64748B',
         strokeWidth: typeof raw.strokeWidth === 'number' ? raw.strokeWidth : 1.75,
-        dash: Array.isArray(raw.dash) ? (raw.dash as number[]) : undefined,
-        startArrow: raw.startArrow === 'arrow' ? 'arrow' : 'none',
-        endArrow: raw.endArrow === 'none' ? 'none' : 'arrow',
+        dash: sanitizeDash(raw.dash),
+        startArrow: sanitizeArrowHead(raw.startArrow, 'none'),
+        endArrow: sanitizeArrowHead(raw.endArrow, 'arrow'),
         startPoint: {
           x: typeof startPointRaw.x === 'number' ? startPointRaw.x : x,
           y: typeof startPointRaw.y === 'number' ? startPointRaw.y : y,
         },
         endPoint: {
-          x: typeof endPointRaw.x === 'number' ? endPointRaw.x : x + width,
-          y: typeof endPointRaw.y === 'number' ? endPointRaw.y : y + height,
+          x: typeof endPointRaw.x === 'number' ? endPointRaw.x : x + connWidth,
+          y: typeof endPointRaw.y === 'number' ? endPointRaw.y : y + connHeight,
         },
-        startBinding: raw.startBinding as CanvasConnectorElement['startBinding'],
-        endBinding: raw.endBinding as CanvasConnectorElement['endBinding'],
+        startBinding: sanitizeConnectorBinding(raw.startBinding),
+        endBinding: sanitizeConnectorBinding(raw.endBinding),
+        elbowOffset:
+          typeof raw.elbowOffset === 'number' && Number.isFinite(raw.elbowOffset)
+            ? raw.elbowOffset
+            : undefined,
+        curveMidOffset:
+          raw.curveMidOffset &&
+          typeof (raw.curveMidOffset as Record<string, unknown>).x === 'number' &&
+          typeof (raw.curveMidOffset as Record<string, unknown>).y === 'number'
+            ? {
+                x: (raw.curveMidOffset as { x: number; y: number }).x,
+                y: (raw.curveMidOffset as { x: number; y: number }).y,
+              }
+            : undefined,
+        labelFontSize:
+          typeof raw.labelFontSize === 'number' && Number.isFinite(raw.labelFontSize)
+            ? raw.labelFontSize
+            : undefined,
+        labelColor: typeof raw.labelColor === 'string' ? raw.labelColor : undefined,
+        labelBackgroundColor:
+          typeof raw.labelBackgroundColor === 'string' ? raw.labelBackgroundColor : undefined,
+        labelFontWeight:
+          raw.labelFontWeight === 'normal' ||
+          raw.labelFontWeight === 'medium' ||
+          raw.labelFontWeight === 'semibold' ||
+          raw.labelFontWeight === 'bold'
+            ? raw.labelFontWeight
+            : undefined,
+        labelItalic: raw.labelItalic === true ? true : undefined,
+        labelUnderline: raw.labelUnderline === true ? true : undefined,
+        labelStrikethrough: raw.labelStrikethrough === true ? true : undefined,
+        labelBlockType: raw.labelBlockType === 'quote' ? 'quote' : undefined,
+        labelLinkUrl: typeof raw.labelLinkUrl === 'string' ? raw.labelLinkUrl : undefined,
+        labelAlign:
+          raw.labelAlign === 'left' || raw.labelAlign === 'center' || raw.labelAlign === 'right'
+            ? raw.labelAlign
+            : undefined,
+        labelOrientation: raw.labelOrientation === 'aligned' ? 'aligned' : undefined,
       };
     }
     case 'image':
@@ -575,7 +776,7 @@ function normalizeElement(raw: Record<string, unknown>, fallbackZ: number): Canv
         fill: typeof raw.fill === 'string' ? raw.fill : 'rgba(241, 245, 249, 0.55)',
         stroke: typeof raw.stroke === 'string' ? raw.stroke : '#CBD5E1',
         strokeWidth: typeof raw.strokeWidth === 'number' ? raw.strokeWidth : undefined,
-        dash: Array.isArray(raw.dash) ? (raw.dash as number[]) : undefined,
+        dash: sanitizeDash(raw.dash),
       };
     case 'doc-ref':
       return {
@@ -654,20 +855,100 @@ function normalizeElement(raw: Record<string, unknown>, fallbackZ: number): Canv
         root,
       };
     }
+    case 'table': {
+      const rawCols = Array.isArray(raw.colWidths)
+        ? raw.colWidths
+            .filter((n): n is number => typeof n === 'number' && Number.isFinite(n) && n > 0)
+            .map((n) => Math.max(MIN_TABLE_COL_WIDTH, Math.round(n)))
+        : [];
+      const rawRows = Array.isArray(raw.rowHeights)
+        ? raw.rowHeights
+            .filter((n): n is number => typeof n === 'number' && Number.isFinite(n) && n > 0)
+            .map((n) => Math.max(MIN_TABLE_ROW_HEIGHT, Math.round(n)))
+        : [];
+      const colWidths =
+        rawCols.length > 0
+          ? rawCols
+          : [DEFAULT_TABLE_COL_WIDTH, DEFAULT_TABLE_COL_WIDTH, DEFAULT_TABLE_COL_WIDTH];
+      const rowHeights =
+        rawRows.length > 0
+          ? rawRows
+          : [DEFAULT_TABLE_ROW_HEIGHT, DEFAULT_TABLE_ROW_HEIGHT, DEFAULT_TABLE_ROW_HEIGHT];
+      const rawCellsMatrix = Array.isArray(raw.cells) ? raw.cells : [];
+      const cells: CanvasTableCell[][] = rowHeights.map((_, rIdx) => {
+        const rawRow = Array.isArray(rawCellsMatrix[rIdx])
+          ? (rawCellsMatrix[rIdx] as unknown[])
+          : [];
+        return colWidths.map((__, cIdx) => {
+          const rc = rawRow[cIdx];
+          if (!rc || typeof rc !== 'object') return createEmptyTableCell();
+          const obj = rc as Record<string, unknown>;
+          return {
+            text: typeof obj.text === 'string' ? obj.text : '',
+            ...(typeof obj.fill === 'string' && obj.fill ? { fill: obj.fill } : {}),
+            ...(typeof obj.color === 'string' && obj.color ? { color: obj.color } : {}),
+            ...(typeof obj.fontSize === 'number' &&
+            Number.isFinite(obj.fontSize) &&
+            obj.fontSize > 0
+              ? { fontSize: obj.fontSize }
+              : {}),
+            ...(typeof obj.rowSpan === 'number' && obj.rowSpan > 1
+              ? { rowSpan: Math.floor(obj.rowSpan) }
+              : {}),
+            ...(typeof obj.colSpan === 'number' && obj.colSpan > 1
+              ? { colSpan: Math.floor(obj.colSpan) }
+              : {}),
+            ...(obj.mergedInto &&
+            typeof obj.mergedInto === 'object' &&
+            typeof (obj.mergedInto as { row?: unknown }).row === 'number' &&
+            typeof (obj.mergedInto as { col?: unknown }).col === 'number'
+              ? {
+                  mergedInto: {
+                    row: Math.max(0, Math.floor((obj.mergedInto as { row: number }).row)),
+                    col: Math.max(0, Math.floor((obj.mergedInto as { col: number }).col)),
+                  },
+                }
+              : {}),
+            ...sanitizeRichTextProps(obj),
+          };
+        });
+      });
+      return {
+        id,
+        type: 'table',
+        x,
+        y,
+        width: sumNumbers(colWidths),
+        height: sumNumbers(rowHeights),
+        zIndex,
+        rotation: 0,
+        groupId,
+        locked,
+        colWidths,
+        rowHeights,
+        cells,
+        ...(raw.showTitle === true ? { showTitle: true } : {}),
+        ...(typeof raw.title === 'string' ? { title: raw.title } : {}),
+        ...(typeof raw.borderColor === 'string' && raw.borderColor
+          ? { borderColor: raw.borderColor }
+          : {}),
+        ...(typeof raw.borderWidth === 'number' &&
+        Number.isFinite(raw.borderWidth) &&
+        raw.borderWidth >= 0
+          ? { borderWidth: raw.borderWidth }
+          : {}),
+        ...(sanitizeDash(raw.borderDash) ? { borderDash: sanitizeDash(raw.borderDash) } : {}),
+        ...(typeof raw.fill === 'string' && raw.fill ? { fill: raw.fill } : {}),
+        color: typeof raw.color === 'string' ? raw.color : '#1E293B',
+        fontSize: typeof raw.fontSize === 'number' && raw.fontSize > 0 ? raw.fontSize : 14,
+      };
+    }
     case 'shape':
     default: {
       const shapeVal = raw.shape;
-      const shape: CanvasShapeVariant =
-        shapeVal === 'rect' ||
-        shapeVal === 'rounded-rect' ||
-        shapeVal === 'ellipse' ||
-        shapeVal === 'diamond' ||
-        shapeVal === 'parallelogram' ||
-        shapeVal === 'triangle' ||
-        shapeVal === 'pill' ||
-        shapeVal === 'cylinder'
-          ? shapeVal
-          : 'rounded-rect';
+      const shape: CanvasShapeVariant = isValidShapeVariant(shapeVal)
+        ? shapeVal
+        : 'rounded-rect';
       return {
         id,
         type: 'shape',
@@ -684,9 +965,27 @@ function normalizeElement(raw: Record<string, unknown>, fallbackZ: number): Canv
         fill: typeof raw.fill === 'string' ? raw.fill : '#EFF6FF',
         stroke: typeof raw.stroke === 'string' ? raw.stroke : '#3B82F6',
         strokeWidth: typeof raw.strokeWidth === 'number' ? raw.strokeWidth : 1.5,
-        dash: Array.isArray(raw.dash) ? (raw.dash as number[]) : undefined,
+        dash: sanitizeDash(raw.dash),
         color: typeof raw.color === 'string' ? raw.color : '#0F172A',
         fontSize: typeof raw.fontSize === 'number' ? raw.fontSize : 14,
+        ...sanitizeRichTextProps(raw),
+        ...(raw.tailTip &&
+        typeof raw.tailTip === 'object' &&
+        typeof (raw.tailTip as { x?: unknown }).x === 'number' &&
+        typeof (raw.tailTip as { y?: unknown }).y === 'number'
+          ? {
+              tailTip: {
+                x: (raw.tailTip as { x: number }).x,
+                y: (raw.tailTip as { y: number }).y,
+              },
+            }
+          : {}),
+        ...(typeof raw.ringInnerRatio === 'number' &&
+        Number.isFinite(raw.ringInnerRatio)
+          ? {
+              ringInnerRatio: Math.max(0.15, Math.min(0.9, raw.ringInnerRatio)),
+            }
+          : {}),
       };
     }
   }
@@ -737,12 +1036,31 @@ export function parseCanvasDocument(
 
     const rawGroups = (parsed.groups ?? {}) as Record<string, { id?: string; memberIds?: string[] }>;
     const groups: CanvasDocumentV1['groups'] = {};
+    const assignedGroupByEl = new Map<string, string>();
     for (const [gid, g] of Object.entries(rawGroups)) {
-      if (g && Array.isArray(g.memberIds)) {
-        groups[gid] = {
-          id: typeof g.id === 'string' ? g.id : gid,
-          memberIds: g.memberIds.filter((id) => Boolean(elements[id])),
-        };
+      if (!g || !Array.isArray(g.memberIds)) continue;
+      const groupId = typeof g.id === 'string' && g.id ? g.id : gid;
+      const seen = new Set<string>();
+      const validMembers: string[] = [];
+      for (const id of g.memberIds) {
+        if (typeof id !== 'string' || seen.has(id) || !elements[id] || assignedGroupByEl.has(id)) {
+          continue;
+        }
+        seen.add(id);
+        validMembers.push(id);
+      }
+      if (validMembers.length >= 2) {
+        groups[groupId] = { id: groupId, memberIds: validMembers };
+        for (const id of validMembers) {
+          assignedGroupByEl.set(id, groupId);
+        }
+      }
+    }
+    // 双向同步：确保 element.groupId 与有效 groups 完全一致
+    for (const el of Object.values(elements)) {
+      const expectedGroupId = assignedGroupByEl.get(el.id);
+      if (el.groupId !== expectedGroupId) {
+        elements[el.id] = { ...el, groupId: expectedGroupId };
       }
     }
 
@@ -795,11 +1113,170 @@ export function findElementsInsideSection(
 
   for (const el of Object.values(elements)) {
     if (el.id === section.id || el.type === 'section' || el.type === 'connector') continue;
-    const cx = el.x + el.width / 2;
-    const cy = el.y + el.height / 2;
+    const deg = el.rotation ?? 0;
+    const lx = el.width / 2;
+    const ly = el.height / 2;
+    let cx = el.x + lx;
+    let cy = el.y + ly;
+    if (deg) {
+      const rad = (deg * Math.PI) / 180;
+      const cos = Math.cos(rad);
+      const sin = Math.sin(rad);
+      cx = el.x + lx * cos - ly * sin;
+      cy = el.y + lx * sin + ly * cos;
+    }
     if (cx >= sx1 && cx <= sx2 && cy >= sy1 && cy <= sy2) {
       inside.push(el.id);
     }
   }
   return inside;
+}
+
+/**
+ * 删除指定元素集合，同时安全解绑指向这些元素的连线并同步清理分组（成员 <= 1 自动解散）。
+ */
+export function deleteCanvasElements(
+  doc: CanvasDocumentV1,
+  idsToDelete: ReadonlySet<string>
+): CanvasDocumentV1 {
+  if (idsToDelete.size === 0) return doc;
+  const nextElements: Record<string, CanvasElement> = { ...doc.elements };
+  let removedAny = false;
+  for (const id of idsToDelete) {
+    if (nextElements[id]) {
+      delete nextElements[id];
+      removedAny = true;
+    }
+  }
+  if (!removedAny) return doc;
+
+  // 解绑指向已删除元素的连线，保留其当前视觉端点
+  for (const el of Object.values(nextElements)) {
+    if (el.type !== 'connector') continue;
+    let changed = false;
+    const copy: CanvasConnectorElement = { ...el };
+    if (copy.startBinding && idsToDelete.has(copy.startBinding.elementId)) {
+      const geom = resolveConnectorGeometry(el, doc.elements);
+      copy.startBinding = undefined;
+      copy.startPoint = geom.start;
+      changed = true;
+    }
+    if (copy.endBinding && idsToDelete.has(copy.endBinding.elementId)) {
+      const geom = resolveConnectorGeometry(el, doc.elements);
+      copy.endBinding = undefined;
+      copy.endPoint = geom.end;
+      changed = true;
+    }
+    if (changed) {
+      nextElements[el.id] = copy;
+    }
+  }
+
+  const nextGroups: CanvasDocumentV1['groups'] = { ...doc.groups };
+  for (const [groupId, group] of Object.entries(doc.groups)) {
+    const remaining = group.memberIds.filter((id) => !idsToDelete.has(id) && Boolean(nextElements[id]));
+    if (remaining.length <= 1) {
+      delete nextGroups[groupId];
+      for (const remId of remaining) {
+        const remEl = nextElements[remId];
+        if (remEl && remEl.groupId === groupId) {
+          nextElements[remId] = { ...remEl, groupId: undefined };
+        }
+      }
+    } else if (remaining.length !== group.memberIds.length) {
+      nextGroups[groupId] = { ...group, memberIds: remaining };
+    }
+  }
+
+  return { ...doc, elements: nextElements, groups: nextGroups };
+}
+
+/**
+ * 将选中元素编为新组：先从各自旧组剥离（旧组剩余 <= 1 个成员则自动解散），再写入新组，保证双向一致。
+ */
+export function groupCanvasElements(
+  doc: CanvasDocumentV1,
+  memberIds: readonly string[],
+  newGroupId = createCanvasId('grp')
+): CanvasDocumentV1 {
+  const validIds: string[] = [];
+  const seen = new Set<string>();
+  for (const id of memberIds) {
+    if (!seen.has(id) && doc.elements[id]) {
+      seen.add(id);
+      validIds.push(id);
+    }
+  }
+  if (validIds.length < 2) return doc;
+
+  const nextElements: Record<string, CanvasElement> = { ...doc.elements };
+  const nextGroups: CanvasDocumentV1['groups'] = { ...doc.groups };
+
+  // 先从旧组剥离将被重编组的成员
+  for (const [oldGid, group] of Object.entries(doc.groups)) {
+    if (!group.memberIds.some((id) => seen.has(id))) continue;
+    const remaining = group.memberIds.filter((id) => !seen.has(id) && Boolean(nextElements[id]));
+    if (remaining.length <= 1) {
+      delete nextGroups[oldGid];
+      for (const remId of remaining) {
+        const remEl = nextElements[remId];
+        if (remEl && remEl.groupId === oldGid) {
+          nextElements[remId] = { ...remEl, groupId: undefined };
+        }
+      }
+    } else {
+      nextGroups[oldGid] = { ...group, memberIds: remaining };
+    }
+  }
+
+  for (const id of validIds) {
+    const cur = nextElements[id];
+    if (cur) {
+      nextElements[id] = { ...cur, groupId: newGroupId };
+    }
+  }
+  nextGroups[newGroupId] = { id: newGroupId, memberIds: validIds };
+
+  return { ...doc, elements: nextElements, groups: nextGroups };
+}
+
+/**
+ * 解散选中元素所属的全部分组，并清除组内所有成员（含未选中成员）的 groupId。
+ */
+export function ungroupCanvasElements(
+  doc: CanvasDocumentV1,
+  selectedIds: readonly string[]
+): CanvasDocumentV1 {
+  if (selectedIds.length === 0) return doc;
+  const groupsToDissolve = new Set<string>();
+  for (const id of selectedIds) {
+    const gid = doc.elements[id]?.groupId;
+    if (gid) groupsToDissolve.add(gid);
+  }
+  if (groupsToDissolve.size === 0) return doc;
+
+  const nextElements: Record<string, CanvasElement> = { ...doc.elements };
+  const nextGroups: CanvasDocumentV1['groups'] = { ...doc.groups };
+
+  for (const gid of groupsToDissolve) {
+    const group = nextGroups[gid];
+    if (group) {
+      for (const memberId of group.memberIds) {
+        const cur = nextElements[memberId];
+        if (cur && cur.groupId === gid) {
+          nextElements[memberId] = { ...cur, groupId: undefined };
+        }
+      }
+      delete nextGroups[gid];
+    }
+  }
+  // 兜底清除可能存在悬空 groupId 的选中元素
+  for (const id of selectedIds) {
+    const cur = nextElements[id];
+    if (cur?.groupId && groupsToDissolve.has(cur.groupId)) {
+      nextElements[id] = { ...cur, groupId: undefined };
+    }
+  }
+
+  return { ...doc, elements: nextElements, groups: nextGroups };
 }

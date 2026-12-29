@@ -14,7 +14,7 @@ const MAP_W = 184;
 const MAP_H = 124;
 const MAP_PAD = 10;
 
-export const CanvasMinimap: React.FC<CanvasMinimapProps> = ({
+export const CanvasMinimap: React.FC<CanvasMinimapProps> = React.memo(({
   elements,
   viewport,
   stageWidth,
@@ -30,20 +30,35 @@ export const CanvasMinimap: React.FC<CanvasMinimapProps> = ({
   const vpWorldW = stageWidth / viewport.zoom;
   const vpWorldH = stageHeight / viewport.zoom;
 
-  const { minX, minY, scale, items } = useMemo(() => {
-    const list = Object.values(elements);
-    let bMinX = vpWorldX;
-    let bMinY = vpWorldY;
-    let bMaxX = vpWorldX + vpWorldW;
-    let bMaxY = vpWorldY + vpWorldH;
-
-    for (const el of list) {
+  // 元素过滤与元素总包围盒仅在 elements 变化时重算，平移/缩放时保持 O(1)
+  const { items, elMinX, elMinY, elMaxX, elMaxY } = useMemo(() => {
+    const filtered: CanvasElement[] = [];
+    let minXVal = Infinity;
+    let minYVal = Infinity;
+    let maxXVal = -Infinity;
+    let maxYVal = -Infinity;
+    for (const el of Object.values(elements)) {
       if (el.type === 'connector') continue;
-      if (el.x < bMinX) bMinX = el.x;
-      if (el.y < bMinY) bMinY = el.y;
-      if (el.x + el.width > bMaxX) bMaxX = el.x + el.width;
-      if (el.y + el.height > bMaxY) bMaxY = el.y + el.height;
+      filtered.push(el);
+      if (el.x < minXVal) minXVal = el.x;
+      if (el.y < minYVal) minYVal = el.y;
+      if (el.x + el.width > maxXVal) maxXVal = el.x + el.width;
+      if (el.y + el.height > maxYVal) maxYVal = el.y + el.height;
     }
+    return {
+      items: filtered,
+      elMinX: minXVal,
+      elMinY: minYVal,
+      elMaxX: maxXVal,
+      elMaxY: maxYVal,
+    };
+  }, [elements]);
+
+  const { minX, minY, scale } = useMemo(() => {
+    const bMinX = Math.min(vpWorldX, elMinX);
+    const bMinY = Math.min(vpWorldY, elMinY);
+    const bMaxX = Math.max(vpWorldX + vpWorldW, elMaxX);
+    const bMaxY = Math.max(vpWorldY + vpWorldH, elMaxY);
 
     const spanX = Math.max(200, bMaxX - bMinX);
     const spanY = Math.max(150, bMaxY - bMinY);
@@ -55,9 +70,8 @@ export const CanvasMinimap: React.FC<CanvasMinimapProps> = ({
       minX: bMinX - padX / s,
       minY: bMinY - padY / s,
       scale: s,
-      items: list.filter((el) => el.type !== 'connector'),
     };
-  }, [elements, vpWorldX, vpWorldY, vpWorldW, vpWorldH]);
+  }, [elMinX, elMinY, elMaxX, elMaxY, vpWorldX, vpWorldY, vpWorldW, vpWorldH]);
 
   const panFromClient = (clientX: number, clientY: number) => {
     const rect = svgRef.current?.getBoundingClientRect();
@@ -82,17 +96,21 @@ export const CanvasMinimap: React.FC<CanvasMinimapProps> = ({
         width={MAP_W}
         height={MAP_H}
         className="block cursor-pointer"
-        onMouseDown={(e) => {
+        onPointerDown={(e) => {
           draggingRef.current = true;
+          e.currentTarget.setPointerCapture?.(e.pointerId);
           panFromClient(e.clientX, e.clientY);
         }}
-        onMouseMove={(e) => {
+        onPointerMove={(e) => {
           if (draggingRef.current) panFromClient(e.clientX, e.clientY);
         }}
-        onMouseUp={() => {
+        onPointerUp={(e) => {
           draggingRef.current = false;
+          if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+            e.currentTarget.releasePointerCapture(e.pointerId);
+          }
         }}
-        onMouseLeave={() => {
+        onPointerCancel={() => {
           draggingRef.current = false;
         }}
       >
@@ -146,4 +164,5 @@ export const CanvasMinimap: React.FC<CanvasMinimapProps> = ({
       </svg>
     </div>
   );
-};
+});
+CanvasMinimap.displayName = 'CanvasMinimap';

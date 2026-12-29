@@ -1,9 +1,12 @@
-import { resolveConnectorGeometry } from './connector';
+import { buildRoundedPolylineSvgPath, resolveConnectorGeometry } from './connector';
 import { estimateCanvasLabelWidth } from './layout';
 import { getCachedMermaidRender } from './mermaidRenderer';
 import { renderMindmapToSvgGroup } from './mindmap';
 import { resolveAdaptiveCanvasColor } from './model';
+import { renderRichSvgTextLines } from './rich-text';
+import { getShapeDefinition, isCalloutShape } from './shapes';
 import { getElementBounds } from './spatial-index';
+import { resolveTableMasterCell } from './table';
 import type { CanvasDocumentV1, CanvasElement } from './types';
 
 function escapeXml(text: string): string {
@@ -55,6 +58,20 @@ export interface CanvasSvgExportOptions {
   readonly isDark?: boolean;
   readonly viewportSize?: { readonly width: number; readonly height: number };
   readonly embedSceneJson?: string;
+  /** 预解析的图片资源映射（key 为 element.assetPath，value 为可直接嵌入 SVG 的 data URL 或 URL） */
+  readonly imageDataUrls?: Readonly<Record<string, string>>;
+}
+
+/**
+ * 按导出背景推导有效明暗主题，保证 Mermaid 预热与 SVG 导出查缓存口径一致。
+ */
+export function resolveExportEffectiveIsDark(
+  background: CanvasExportBackground | undefined,
+  fallbackIsDark = false
+): boolean {
+  if (background === 'dark') return true;
+  if (background === 'white') return false;
+  return fallbackIsDark;
 }
 
 /**
@@ -137,8 +154,7 @@ export function exportCanvasToSvg(
 
   const scope = opts.scope ?? (opts.selectedIds && opts.selectedIds.length > 0 ? 'selection' : 'all');
   const background = opts.background ?? (isDarkArg ? 'dark' : 'white');
-  const isDark =
-    background === 'dark' ? true : background === 'white' ? false : (opts.isDark ?? isDarkArg);
+  const isDark = resolveExportEffectiveIsDark(background, opts.isDark ?? isDarkArg);
   const pad = opts.padding ?? 32;
   const bgFill =
     background === 'transparent' ? null : background === 'dark' ? '#0F172A' : '#FFFFFF';
@@ -198,10 +214,42 @@ export function exportCanvasToSvg(
     }
 
     if (el.type === 'sticky') {
+      const isQuote = el.blockType === 'quote';
+      const quoteIndent = isQuote ? 12 : 0;
+      const quoteBar = isQuote
+        ? `<rect x="${el.x + 14}" y="${el.y + 14}" width="3" height="${Math.max(14, el.height - 28)}" rx="1.5" fill="rgba(120, 53, 15, 0.45)"/>`
+        : '';
+      const stickyAlign = el.align ?? 'left';
+      const anchor = stickyAlign === 'center' ? 'middle' : stickyAlign === 'right' ? 'end' : 'start';
+      const textStartX = el.x + 14 + quoteIndent;
+      const availW = Math.max(12, el.width - 28 - quoteIndent);
+      const tx =
+        stickyAlign === 'center'
+          ? textStartX + availW / 2
+          : stickyAlign === 'right'
+            ? textStartX + availW
+            : textStartX;
+      const textSvg = renderRichSvgTextLines({
+        text: el.text,
+        x: tx,
+        firstLineY: el.y + 28,
+        fontSize: el.fontSize,
+        lineHeight: el.fontSize * 1.45,
+        fill: el.color,
+        anchor,
+        baseStyle: {
+          bold: el.fontWeight === 'bold',
+          italic: Boolean(el.italic),
+          underline: Boolean(el.underline),
+          strikethrough: Boolean(el.strikethrough),
+        },
+        inlineStyles: el.inlineStyles,
+      });
       body.push(
         `<g${rotTransform}>` +
           `<rect x="${el.x}" y="${el.y}" width="${el.width}" height="${el.height}" rx="10" fill="${escapeXml(el.fill)}" stroke="rgba(0,0,0,0.08)" stroke-width="1"/>` +
-          renderMultilineSvgText(el.text, el.x + 14, el.y + 28, el.fontSize, el.color) +
+          quoteBar +
+          textSvg +
           `</g>`
       );
       continue;
@@ -209,62 +257,191 @@ export function exportCanvasToSvg(
 
     if (el.type === 'text') {
       const fill = resolveAdaptiveCanvasColor(el.color, isDark);
+      const isQuote = el.blockType === 'quote';
+      const quoteIndent = isQuote ? 12 : 0;
+      const textStartX = el.x + 4 + quoteIndent;
+      const availW = Math.max(12, el.width - 8 - quoteIndent);
       const anchor = el.align === 'center' ? 'middle' : el.align === 'right' ? 'end' : 'start';
       const tx =
         el.align === 'center'
-          ? el.x + el.width / 2
+          ? textStartX + availW / 2
           : el.align === 'right'
-            ? el.x + el.width - 4
-            : el.x + 4;
-      body.push(
-        `<g${rotTransform}>` +
-          renderMultilineSvgText(el.text, tx, el.y + el.fontSize + 4, el.fontSize, fill, anchor, el.fontWeight) +
-          `</g>`
-      );
+            ? textStartX + availW
+            : textStartX;
+      const quoteBar = isQuote
+        ? `<rect x="${el.x + 2}" y="${el.y + 3}" width="3" height="${Math.max(14, el.height - 6)}" rx="1.5" fill="${isDark ? '#64748B' : '#8E96A4'}"/>`
+        : '';
+      let bgRects = '';
+      if (el.backgroundColor && el.backgroundColor !== 'transparent') {
+        const lineH = el.fontSize * 1.4;
+        const rawLines = (el.text || '').split('\n');
+        bgRects = rawLines
+          .map((line, idx) => {
+            if (!line) return '';
+            const lw = Math.min(availW, estimateCanvasLabelWidth(line, el.fontSize));
+            if (lw <= 0) return '';
+            const padX = 2;
+            const lx =
+              el.align === 'center'
+                ? textStartX + (availW - lw) / 2 - padX
+                : el.align === 'right'
+                  ? textStartX + availW - lw - padX
+                  : textStartX - padX;
+            const ly = el.y + 3 + idx * lineH + 1;
+            const lh = Math.max(el.fontSize + 2, lineH - 2);
+            return `<rect x="${lx.toFixed(1)}" y="${ly.toFixed(1)}" width="${(lw + padX * 2).toFixed(1)}" height="${lh.toFixed(1)}" rx="3" fill="${escapeXml(el.backgroundColor!)}"/>`;
+          })
+          .join('');
+      }
+      const decos: string[] = [];
+      if (el.underline) decos.push('underline');
+      if (el.strikethrough) decos.push('line-through');
+      const styleAttrs =
+        (el.italic ? ' font-style="italic"' : '') +
+        (decos.length > 0 ? ` text-decoration="${decos.join(' ')}"` : '');
+      const textFill =
+        isQuote && el.color.toUpperCase() === '#1E293B'
+          ? isDark
+            ? '#CBD5E1'
+            : '#475569'
+          : fill;
+      const textSvg =
+        el.inlineStyles && el.inlineStyles.length > 0
+          ? renderRichSvgTextLines({
+              text: el.text,
+              x: tx,
+              firstLineY: el.y + el.fontSize + 4,
+              fontSize: el.fontSize,
+              lineHeight: el.fontSize * 1.4,
+              fill: textFill,
+              anchor,
+              baseStyle: {
+                bold: el.fontWeight === 'bold',
+                italic: Boolean(el.italic),
+                underline: Boolean(el.underline),
+                strikethrough: Boolean(el.strikethrough),
+              },
+              inlineStyles: el.inlineStyles,
+            })
+          : (() => {
+              const rawSvg = renderMultilineSvgText(
+                el.text,
+                tx,
+                el.y + el.fontSize + 4,
+                el.fontSize,
+                textFill,
+                anchor,
+                el.fontWeight
+              );
+              return styleAttrs ? rawSvg.replace('<text ', `<text${styleAttrs} `) : rawSvg;
+            })();
+      body.push(`<g${rotTransform}>` + quoteBar + bgRects + textSvg + `</g>`);
       continue;
     }
 
     if (el.type === 'shape') {
       const dashAttr = el.dash?.length ? ` stroke-dasharray="${el.dash.join(' ')}"` : '';
-      let shapeSvg = '';
-      if (el.shape === 'ellipse') {
-        shapeSvg = `<ellipse cx="${el.x + el.width / 2}" cy="${el.y + el.height / 2}" rx="${el.width / 2}" ry="${el.height / 2}" fill="${escapeXml(el.fill)}" stroke="${escapeXml(el.stroke)}" stroke-width="${el.strokeWidth}"${dashAttr}/>`;
-      } else if (el.shape === 'diamond') {
-        const pts = `${el.x + el.width / 2},${el.y} ${el.x + el.width},${el.y + el.height / 2} ${el.x + el.width / 2},${el.y + el.height} ${el.x},${el.y + el.height / 2}`;
-        shapeSvg = `<polygon points="${pts}" fill="${escapeXml(el.fill)}" stroke="${escapeXml(el.stroke)}" stroke-width="${el.strokeWidth}"${dashAttr}/>`;
-      } else if (el.shape === 'parallelogram') {
-        const pts = `${el.x + 20},${el.y} ${el.x + el.width},${el.y} ${el.x + el.width - 20},${el.y + el.height} ${el.x},${el.y + el.height}`;
-        shapeSvg = `<polygon points="${pts}" fill="${escapeXml(el.fill)}" stroke="${escapeXml(el.stroke)}" stroke-width="${el.strokeWidth}"${dashAttr}/>`;
-      } else if (el.shape === 'triangle') {
-        const pts = `${el.x + el.width / 2},${el.y} ${el.x + el.width},${el.y + el.height} ${el.x},${el.y + el.height}`;
-        shapeSvg = `<polygon points="${pts}" fill="${escapeXml(el.fill)}" stroke="${escapeXml(el.stroke)}" stroke-width="${el.strokeWidth}"${dashAttr}/>`;
-      } else if (el.shape === 'pill') {
-        const rx = Math.round(Math.min(el.width, el.height) / 2);
-        shapeSvg = `<rect x="${el.x}" y="${el.y}" width="${el.width}" height="${el.height}" rx="${rx}" fill="${escapeXml(el.fill)}" stroke="${escapeXml(el.stroke)}" stroke-width="${el.strokeWidth}"${dashAttr}/>`;
-      } else if (el.shape === 'cylinder') {
-        const ry = Math.min(14, el.height * 0.18);
-        const rx = el.width / 2;
-        const bodyPath = `M ${el.x},${el.y + ry} L ${el.x},${el.y + el.height - ry} A ${rx},${ry} 0 0,0 ${el.x + el.width},${el.y + el.height - ry} L ${el.x + el.width},${el.y + ry} Z`;
-        shapeSvg =
-          `<path d="${bodyPath}" fill="${escapeXml(el.fill)}" stroke="${escapeXml(el.stroke)}" stroke-width="${el.strokeWidth}"${dashAttr}/>` +
-          `<ellipse cx="${el.x + rx}" cy="${el.y + ry}" rx="${rx}" ry="${ry}" fill="${escapeXml(el.fill)}" stroke="${escapeXml(el.stroke)}" stroke-width="${el.strokeWidth}"${dashAttr}/>`;
-      } else {
-        const rx = el.shape === 'rounded-rect' ? 10 : 2;
-        shapeSvg = `<rect x="${el.x}" y="${el.y}" width="${el.width}" height="${el.height}" rx="${rx}" fill="${escapeXml(el.fill)}" stroke="${escapeXml(el.stroke)}" stroke-width="${el.strokeWidth}"${dashAttr}/>`;
-      }
+      const def = getShapeDefinition(el.shape);
+      const geom = def.buildGeometry(el.width, el.height, {
+        tailTip: el.tailTip,
+        ringInnerRatio: el.ringInnerRatio,
+      });
+      const fillPathsSvg = geom.fillPaths
+        .map(
+          (d) =>
+            `<path d="${d}" fill="${escapeXml(el.fill)}" stroke="${escapeXml(el.stroke)}" stroke-width="${el.strokeWidth}" stroke-linejoin="round"${dashAttr}/>`
+        )
+        .join('');
+      const strokePathsSvg = (geom.strokePaths ?? [])
+        .map(
+          (d) =>
+            `<path d="${d}" fill="none" stroke="${escapeXml(el.stroke)}" stroke-width="${el.strokeWidth}" stroke-linecap="round" stroke-linejoin="round"${dashAttr}/>`
+        )
+        .join('');
+      const dashedStrokePathsSvg = (geom.dashedStrokePaths ?? [])
+        .map(
+          (d) =>
+            `<path d="${d}" fill="none" stroke="${escapeXml(el.stroke)}" stroke-width="${el.strokeWidth}" stroke-linecap="round" stroke-dasharray="5 5"/>`
+        )
+        .join('');
+      const solidPathsSvg = (geom.solidPaths ?? [])
+        .map((d) => `<path d="${d}" fill="${escapeXml(el.stroke)}"/>`)
+        .join('');
+      const shapeSvg = `<g transform="translate(${el.x},${el.y})">${fillPathsSvg}${strokePathsSvg}${dashedStrokePathsSvg}${solidPathsSvg}</g>`;
+      const pad = el.tailTip && isCalloutShape(el.shape)
+        ? { top: 8, right: 12, bottom: 8, left: 12 }
+        : def.getTextPadding(el.width, el.height);
+      const isQuote = el.blockType === 'quote';
+      const quoteIndent = isQuote ? 12 : 0;
+      const shapeAlign = el.align ?? 'center';
+      const anchor = shapeAlign === 'left' ? 'start' : shapeAlign === 'right' ? 'end' : 'middle';
+      const textStartX = el.x + pad.left + quoteIndent;
+      const availW = Math.max(12, el.width - pad.left - pad.right - quoteIndent);
+      const textX =
+        shapeAlign === 'left'
+          ? textStartX
+          : shapeAlign === 'right'
+            ? textStartX + availW
+            : textStartX + availW / 2;
+      const rawLinesCount = Math.max(1, (el.text || '').split('\n').length);
+      const lineH = el.fontSize * 1.35;
+      const textY = geom.externalBottomLabel
+        ? geom.externalLabelY !== undefined
+          ? el.y + geom.externalLabelY + el.fontSize
+          : el.y + el.height + el.fontSize + 4
+        : el.y +
+          pad.top +
+          (Math.max(16, el.height - pad.top - pad.bottom) - rawLinesCount * lineH) / 2 +
+          el.fontSize * 0.9;
+      const quoteBar =
+        isQuote && !def.disableText && !geom.externalBottomLabel
+          ? `<rect x="${el.x + pad.left}" y="${el.y + pad.top}" width="3" height="${Math.max(14, el.height - pad.top - pad.bottom)}" rx="1.5" fill="${isDark ? '#64748B' : '#8E96A4'}"/>`
+          : '';
+      const labelSvg = def.disableText
+        ? ''
+        : renderRichSvgTextLines({
+            text: el.text,
+            x: textX,
+            firstLineY: textY,
+            fontSize: el.fontSize,
+            lineHeight: lineH,
+            fill: el.color,
+            anchor,
+            baseStyle: {
+              bold: el.fontWeight === 'bold',
+              italic: Boolean(el.italic),
+              underline: Boolean(el.underline),
+              strikethrough: Boolean(el.strikethrough),
+            },
+            inlineStyles: el.inlineStyles,
+          });
       body.push(
         `<g${rotTransform}>` +
           shapeSvg +
-          renderMultilineSvgText(
-            el.text,
-            el.x + el.width / 2,
-            el.y + el.height / 2 + el.fontSize * 0.35,
-            el.fontSize,
-            el.color,
-            'middle'
-          ) +
+          quoteBar +
+          labelSvg +
           `</g>`
       );
+      continue;
+    }
+
+    if (el.type === 'image') {
+      const href = opts.imageDataUrls?.[el.assetPath];
+      if (href) {
+        body.push(
+          `<g${rotTransform}>` +
+            `<image x="${el.x}" y="${el.y}" width="${el.width}" height="${el.height}" href="${escapeXml(href)}" preserveAspectRatio="xMidYMid meet"/>` +
+            `</g>`
+        );
+      } else {
+        const label = el.caption?.trim() || el.fileName?.trim() || el.assetPath || '图片附件';
+        body.push(
+          `<g${rotTransform}>` +
+            `<rect x="${el.x}" y="${el.y}" width="${el.width}" height="${el.height}" rx="8" fill="${isDark ? '#1E293B' : '#F8FAFC'}" stroke="${isDark ? '#475569' : '#CBD5E1'}" stroke-width="1.25" stroke-dasharray="6 4"/>` +
+            renderMultilineSvgText(label, el.x + el.width / 2, el.y + el.height / 2 + 4, 12, isDark ? '#94A3B8' : '#64748B', 'middle') +
+            `</g>`
+        );
+      }
       continue;
     }
 
@@ -315,35 +492,248 @@ export function exportCanvasToSvg(
     }
 
     if (el.type === 'mindmap') {
-      body.push(renderMindmapToSvgGroup(el, isDark));
+      const mindmapSvg = renderMindmapToSvgGroup(el, isDark);
+      body.push(rotTransform ? `<g${rotTransform}>${mindmapSvg}</g>` : mindmapSvg);
+      continue;
+    }
+
+    if (el.type === 'table') {
+      const baseBg = el.fill ?? (isDark ? '#1E293B' : '#FFFFFF');
+      const gridStroke = el.borderColor ?? (isDark ? '#334155' : '#E2E8F0');
+      const gridStrokeW = el.borderWidth ?? 1;
+      const hasBorder = gridStrokeW > 0;
+      const dashAttr =
+        hasBorder && el.borderDash?.length ? ` stroke-dasharray="${el.borderDash.join(' ')}"` : '';
+      const borderAttrs = hasBorder
+        ? `stroke="${escapeXml(gridStroke)}" stroke-width="${gridStrokeW}"${dashAttr}`
+        : 'stroke="none"';
+      const cellBorderAttrs = 'stroke="none"';
+
+      const parts: string[] = [];
+      if (el.showTitle) {
+        const titleText = el.title || '表格';
+        const labelW = Math.max(46, estimateCanvasLabelWidth(titleText, 12) + 16);
+        const labelFill = isDark ? '#1E293B' : '#F3F4F6';
+        const labelStroke = isDark ? '#475569' : '#CBD5E1';
+        parts.push(
+          `<rect x="${el.x}" y="${el.y - 40}" width="${labelW}" height="24" rx="6" fill="${labelFill}" stroke="${labelStroke}" stroke-width="1"/>` +
+            renderMultilineSvgText(
+              titleText,
+              el.x + 8,
+              el.y - 24,
+              12,
+              isDark ? '#E2E8F0' : '#475569',
+              'start',
+              '500'
+            )
+        );
+      }
+      parts.push(
+        `<rect x="${el.x}" y="${el.y}" width="${el.width}" height="${el.height}" fill="${escapeXml(baseBg)}" ${borderAttrs}/>`
+      );
+      const colOffsets: number[] = [0];
+      let accX = 0;
+      for (const w of el.colWidths) {
+        accX += w;
+        colOffsets.push(accX);
+      }
+      const rowOffsets: number[] = [0];
+      let accY = 0;
+      for (const h of el.rowHeights) {
+        accY += h;
+        rowOffsets.push(accY);
+      }
+      for (let r = 0; r < el.cells.length; r += 1) {
+        const rowCells = el.cells[r]!;
+        const cellY = el.y + (rowOffsets[r] ?? 0);
+        for (let c = 0; c < rowCells.length; c += 1) {
+          const cell = rowCells[c]!;
+          if (cell.mergedInto) continue;
+          const rSpan = Math.max(1, Math.min(el.rowHeights.length - r, cell.rowSpan ?? 1));
+          const cSpan = Math.max(1, Math.min(el.colWidths.length - c, cell.colSpan ?? 1));
+          const cellX = el.x + (colOffsets[c] ?? 0);
+          const colW = (colOffsets[c + cSpan] ?? el.width) - (colOffsets[c] ?? 0);
+          const rowH = (rowOffsets[r + rSpan] ?? el.height) - (rowOffsets[r] ?? 0);
+          parts.push(
+            `<rect x="${cellX}" y="${cellY}" width="${colW}" height="${rowH}" fill="${escapeXml(cell.fill ?? 'none')}" ${cellBorderAttrs}/>`
+          );
+          if (cell.blockType === 'quote') {
+            parts.push(
+              `<rect x="${cellX + 10}" y="${cellY + 8}" width="2.5" height="${Math.max(12, rowH - 16)}" rx="1.25" fill="${isDark ? '#64748B' : '#8E96A4'}"/>`
+            );
+          }
+          if (cell.text) {
+            const cellFontSize = cell.fontSize ?? el.fontSize;
+            const quoteIndent = cell.blockType === 'quote' ? 10 : 0;
+            const align = cell.align ?? 'left';
+            const anchor = align === 'center' ? 'middle' : align === 'right' ? 'end' : 'start';
+            const availW = Math.max(12, colW - 20 - quoteIndent);
+            const tx =
+              align === 'center'
+                ? cellX + 10 + quoteIndent + availW / 2
+                : align === 'right'
+                  ? cellX + 10 + quoteIndent + availW
+                  : cellX + 10 + quoteIndent;
+            const fill = resolveAdaptiveCanvasColor(cell.color ?? el.color, isDark);
+            parts.push(
+              renderRichSvgTextLines({
+                text: cell.text,
+                x: tx,
+                firstLineY: cellY + 8 + cellFontSize,
+                fontSize: cellFontSize,
+                lineHeight: cellFontSize * 1.4,
+                fill,
+                anchor,
+                baseStyle: {
+                  bold: cell.fontWeight === 'bold',
+                  italic: Boolean(cell.italic),
+                  underline: Boolean(cell.underline),
+                  strikethrough: Boolean(cell.strikethrough),
+                },
+                inlineStyles: cell.inlineStyles,
+              })
+            );
+          }
+        }
+      }
+      if (hasBorder) {
+        const lineAttrs = `stroke="${escapeXml(gridStroke)}" stroke-width="${Math.max(0.75, gridStrokeW)}"${dashAttr}`;
+        for (let r = 1; r < el.rowHeights.length; r += 1) {
+          const y = el.y + (rowOffsets[r] ?? 0);
+          let segStart: number | null = null;
+          for (let c = 0; c < el.colWidths.length; c += 1) {
+            const topM = resolveTableMasterCell(el, r - 1, c);
+            const botM = resolveTableMasterCell(el, r, c);
+            const sameMerge = topM.row === botM.row && topM.col === botM.col;
+            if (!sameMerge) {
+              if (segStart === null) segStart = el.x + (colOffsets[c] ?? 0);
+            } else if (segStart !== null) {
+              parts.push(`<line x1="${segStart}" y1="${y}" x2="${el.x + (colOffsets[c] ?? 0)}" y2="${y}" ${lineAttrs}/>`);
+              segStart = null;
+            }
+          }
+          if (segStart !== null) {
+            parts.push(`<line x1="${segStart}" y1="${y}" x2="${el.x + el.width}" y2="${y}" ${lineAttrs}/>`);
+          }
+        }
+        for (let c = 1; c < el.colWidths.length; c += 1) {
+          const x = el.x + (colOffsets[c] ?? 0);
+          let segStart: number | null = null;
+          for (let r = 0; r < el.rowHeights.length; r += 1) {
+            const leftM = resolveTableMasterCell(el, r, c - 1);
+            const rightM = resolveTableMasterCell(el, r, c);
+            const sameMerge = leftM.row === rightM.row && leftM.col === rightM.col;
+            if (!sameMerge) {
+              if (segStart === null) segStart = el.y + (rowOffsets[r] ?? 0);
+            } else if (segStart !== null) {
+              parts.push(`<line x1="${x}" y1="${segStart}" x2="${x}" y2="${el.y + (rowOffsets[r] ?? 0)}" ${lineAttrs}/>`);
+              segStart = null;
+            }
+          }
+          if (segStart !== null) {
+            parts.push(`<line x1="${x}" y1="${segStart}" x2="${x}" y2="${el.y + el.height}" ${lineAttrs}/>`);
+          }
+        }
+      }
+      body.push(`<g${rotTransform}>${parts.join('')}</g>`);
       continue;
     }
 
     if (el.type === 'connector') {
       const geom = resolveConnectorGeometry(el, doc.elements);
-      const markerId = `arrow_${el.id.replace(/[^a-zA-Z0-9_-]/g, '')}`;
-      if (el.startArrow === 'arrow' || el.endArrow === 'arrow') {
+      const buildMarker = (kind: typeof el.endArrow, suffix: string) => {
+        if (kind === 'none') return '';
+        const markerId = `arrow_${el.id.replace(/[^a-zA-Z0-9_-]/g, '')}_${suffix}`;
+        const strokeEsc = escapeXml(el.stroke);
+        const hollowFill = isDark ? '#0F172A' : '#FFFFFF';
+        let inner = `<path d="M 0 1 L 10 5 L 0 9 z" fill="${strokeEsc}"/>`;
+        if (kind === 'open') {
+          inner = `<path d="M 1 1.5 L 9 5 L 1 8.5" fill="none" stroke="${strokeEsc}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>`;
+        } else if (kind === 'triangle-open') {
+          inner = `<path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="${hollowFill}" stroke="${strokeEsc}" stroke-width="1.5" stroke-linejoin="round"/>`;
+        } else if (kind === 'diamond') {
+          inner = `<path d="M 0.5 5 L 5 1.2 L 9.5 5 L 5 8.8 z" fill="${strokeEsc}"/>`;
+        } else if (kind === 'diamond-open') {
+          inner = `<path d="M 1 5 L 5 1.5 L 9 5 L 5 8.5 z" fill="${hollowFill}" stroke="${strokeEsc}" stroke-width="1.5" stroke-linejoin="round"/>`;
+        } else if (kind === 'circle') {
+          inner = `<circle cx="5" cy="5" r="3.4" fill="${strokeEsc}"/>`;
+        } else if (kind === 'circle-open') {
+          inner = `<circle cx="5" cy="5" r="3.2" fill="${hollowFill}" stroke="${strokeEsc}" stroke-width="1.5"/>`;
+        } else if (kind === 'bar') {
+          inner = `<line x1="7.5" y1="1" x2="7.5" y2="9" stroke="${strokeEsc}" stroke-width="2" stroke-linecap="round"/>`;
+        }
+        const refX = kind === 'circle' || kind === 'circle-open' ? '5' : kind === 'bar' ? '7.5' : '9';
         defs.push(
-          `<marker id="${markerId}" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="${escapeXml(el.stroke)}"/></marker>`
+          `<marker id="${markerId}" viewBox="0 0 10 10" refX="${refX}" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">${inner}</marker>`
         );
-      }
-      const pts: string[] = [];
-      for (let i = 0; i + 1 < geom.points.length; i += 2) {
-        pts.push(`${geom.points[i]},${geom.points[i + 1]}`);
-      }
+        return markerId;
+      };
+      const startMarkerId = buildMarker(el.startArrow, 's');
+      const endMarkerId = buildMarker(el.endArrow, 'e');
       const dashAttr = el.dash?.length ? ` stroke-dasharray="${el.dash.join(' ')}"` : '';
-      const startAttr = el.startArrow === 'arrow' ? ` marker-start="url(#${markerId})"` : '';
-      const endAttr = el.endArrow === 'arrow' ? ` marker-end="url(#${markerId})"` : '';
+      const startAttr = startMarkerId ? ` marker-start="url(#${startMarkerId})"` : '';
+      const endAttr = endMarkerId ? ` marker-end="url(#${endMarkerId})"` : '';
+      let lineMaskAttr = '';
+      if (el.label?.trim()) {
+        const labelFontSize = el.labelFontSize ?? 12;
+        const maskW = estimateCanvasLabelWidth(el.label, labelFontSize) + 10;
+        const maskH = Math.max(24, Math.ceil(labelFontSize * 1.6) + 6) + 2;
+        const maskId = `lbl_mask_${el.id.replace(/[^a-zA-Z0-9_-]/g, '')}`;
+        const rotAttr =
+          el.labelOrientation === 'aligned' && Math.abs(geom.labelAngle) > 0.1
+            ? ` transform="rotate(${geom.labelAngle} ${geom.labelPosition.x} ${geom.labelPosition.y})"`
+            : '';
+        defs.push(
+          `<mask id="${maskId}" maskUnits="userSpaceOnUse" x="${vbX}" y="${vbY}" width="${vbW}" height="${vbH}"><rect x="${vbX}" y="${vbY}" width="${vbW}" height="${vbH}" fill="white"/><rect x="${geom.labelPosition.x - maskW / 2}" y="${geom.labelPosition.y - maskH / 2}" width="${maskW}" height="${maskH}" fill="black"${rotAttr}/></mask>`
+        );
+        lineMaskAttr = ` mask="url(#${maskId})"`;
+      }
+      let lineSvg: string;
+      if (el.routing === 'curve' && geom.points.length === 8) {
+        const [x0, y0, cx1, cy1, cx2, cy2, x1, y1] = geom.points;
+        lineSvg = `<path d="M ${x0} ${y0} C ${cx1} ${cy1}, ${cx2} ${cy2}, ${x1} ${y1}" fill="none" stroke="${escapeXml(el.stroke)}" stroke-width="${el.strokeWidth}"${dashAttr}${startAttr}${endAttr}${lineMaskAttr}/>`;
+      } else if ((geom.cornerRadius ?? 0) > 0 && geom.points.length >= 6) {
+        const d = buildRoundedPolylineSvgPath(geom.points, geom.cornerRadius!);
+        lineSvg = `<path d="${d}" fill="none" stroke="${escapeXml(el.stroke)}" stroke-width="${el.strokeWidth}" stroke-linecap="round" stroke-linejoin="round"${dashAttr}${startAttr}${endAttr}${lineMaskAttr}/>`;
+      } else {
+        const pts: string[] = [];
+        for (let i = 0; i + 1 < geom.points.length; i += 2) {
+          pts.push(`${geom.points[i]},${geom.points[i + 1]}`);
+        }
+        lineSvg = `<polyline points="${pts.join(' ')}" fill="none" stroke="${escapeXml(el.stroke)}" stroke-width="${el.strokeWidth}"${dashAttr}${startAttr}${endAttr}${lineMaskAttr}/>`;
+      }
       let labelSvg = '';
       if (el.label) {
-        const labelW = estimateCanvasLabelWidth(el.label, 11.5);
+        const labelFontSize = el.labelFontSize ?? 12;
+        const labelW = estimateCanvasLabelWidth(el.label, labelFontSize);
+        const labelH = Math.max(24, Math.ceil(labelFontSize * 1.6) + 6);
+        const hasCustomLabelBg = Boolean(
+          el.labelBackgroundColor && el.labelBackgroundColor !== 'transparent'
+        );
+        const labelColor = el.labelColor
+          ? resolveAdaptiveCanvasColor(el.labelColor, isDark)
+          : isDark
+            ? '#E2E8F0'
+            : '#334155';
+        const labelBgRect = hasCustomLabelBg
+          ? `<rect x="${geom.labelPosition.x - labelW / 2}" y="${geom.labelPosition.y - labelH / 2}" width="${labelW}" height="${labelH}" rx="4" fill="${escapeXml(el.labelBackgroundColor!)}"/>`
+          : '';
+        const labelInner =
+          labelBgRect +
+          renderMultilineSvgText(
+            el.label,
+            geom.labelPosition.x,
+            geom.labelPosition.y + labelFontSize * 0.35,
+            labelFontSize,
+            labelColor,
+            'middle'
+          );
         labelSvg =
-          `<rect x="${geom.labelPosition.x - labelW / 2}" y="${geom.labelPosition.y - 12}" width="${labelW}" height="24" rx="6" fill="${isDark ? '#0F172A' : '#FFFFFF'}" stroke="${isDark ? '#334155' : '#E2E8F0'}" stroke-width="1"/>` +
-          renderMultilineSvgText(el.label, geom.labelPosition.x, geom.labelPosition.y + 4, 11.5, isDark ? '#E2E8F0' : '#334155', 'middle');
+          el.labelOrientation === 'aligned' && Math.abs(geom.labelAngle) > 0.1
+            ? `<g transform="rotate(${geom.labelAngle} ${geom.labelPosition.x} ${geom.labelPosition.y})">${labelInner}</g>`
+            : labelInner;
       }
-      body.push(
-        `<g><polyline points="${pts.join(' ')}" fill="none" stroke="${escapeXml(el.stroke)}" stroke-width="${el.strokeWidth}"${dashAttr}${startAttr}${endAttr}/>${labelSvg}</g>`
-      );
+      body.push(`<g>${lineSvg}${labelSvg}</g>`);
     }
   }
 

@@ -182,6 +182,7 @@ export function eraseStrokeWithCircle(
     replacements.push({
       ...el,
       id: idx === 0 ? el.id : createId('path'),
+      ...(idx > 0 ? { groupId: undefined } : {}),
       x: normalized.x,
       y: normalized.y,
       width: normalized.width,

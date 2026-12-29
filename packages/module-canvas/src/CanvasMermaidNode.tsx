@@ -13,7 +13,7 @@ export interface CanvasMermaidNodeProps {
   readonly fontFamily: string;
 }
 
-export const CanvasMermaidNode: React.FC<CanvasMermaidNodeProps> = ({
+export const CanvasMermaidNode: React.FC<CanvasMermaidNodeProps> = React.memo(({
   element,
   isDark,
   fontFamily,
@@ -41,6 +41,7 @@ export const CanvasMermaidNode: React.FC<CanvasMermaidNodeProps> = ({
       })
       .catch((err) => {
         if (!cancelled) {
+          setRendered(null);
           setErrorMsg(err instanceof Error ? err.message : 'Mermaid 渲染失败');
         }
       });
@@ -88,4 +89,5 @@ export const CanvasMermaidNode: React.FC<CanvasMermaidNodeProps> = ({
       />
     </Group>
   );
-};
+});
+CanvasMermaidNode.displayName = 'CanvasMermaidNode';

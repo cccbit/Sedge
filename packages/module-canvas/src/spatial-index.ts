@@ -53,7 +53,14 @@ export function getElementBounds(
   }
 
   const deg = el.rotation ?? 0;
-  if (!deg) {
+  const extraTip =
+    el.type === 'shape' &&
+    (el.shape === 'callout' || el.shape === 'callout-oval') &&
+    el.tailTip
+      ? el.tailTip
+      : null;
+
+  if (!deg && !extraTip) {
     return {
       minX: el.x,
       minY: el.y,
@@ -72,13 +79,16 @@ export function getElementBounds(
     { x: el.width, y: el.height },
     { x: 0, y: el.height },
   ];
+  if (extraTip) {
+    corners.push({ x: extraTip.x, y: extraTip.y });
+  }
   let minX = Infinity;
   let minY = Infinity;
   let maxX = -Infinity;
   let maxY = -Infinity;
   for (const c of corners) {
-    const wx = el.x + c.x * cos - c.y * sin;
-    const wy = el.y + c.x * sin + c.y * cos;
+    const wx = deg ? el.x + c.x * cos - c.y * sin : el.x + c.x;
+    const wy = deg ? el.y + c.x * sin + c.y * cos : el.y + c.y;
     if (wx < minX) minX = wx;
     if (wy < minY) minY = wy;
     if (wx > maxX) maxX = wx;

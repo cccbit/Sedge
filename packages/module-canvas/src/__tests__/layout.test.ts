@@ -6,7 +6,11 @@ import {
   distributeCanvasElements,
   estimateCanvasLabelWidth,
 } from '../layout';
-import { createConnectorElement, createShapeElement } from '../model';
+import {
+  createConnectorElement,
+  createMindmapElement,
+  createShapeElement,
+} from '../model';
 import type { CanvasElement } from '../types';
 
 function makeShapes(): Record<string, CanvasElement> {
@@ -161,6 +165,36 @@ describe('module-canvas layout helpers', () => {
     if (clonedInternal.type === 'connector') {
       expect(clonedInternal.startBinding).toEqual({ elementId: 'el_new_1', anchor: 'right' });
       expect(clonedInternal.endBinding).toEqual({ elementId: 'el_new_2', anchor: 'left' });
+    }
+  });
+
+  it('preserves group membership and regenerates mindmap node IDs on clipboard clone', () => {
+    const a = { ...createShapeElement(0, 0, 1, 'rect', 'A'), id: 'a', groupId: 'g_orig' };
+    const b = { ...createShapeElement(120, 0, 2, 'rect', 'B'), id: 'b', groupId: 'g_orig' };
+    const mm = { ...createMindmapElement({ x: 300, y: 0, zIndex: 3 }), id: 'mm1' };
+    const origRootId = mm.root.id;
+    const origFirstChildId = mm.root.children[0]?.id;
+
+    const payload = collectClipboardPayload(['a', 'b', 'mm1'], { a, b, mm1: mm });
+    let seq = 1;
+    const cloned = cloneClipboardPayload(payload, 10, (p) => `${p}_${seq++}`, 20);
+
+    const newGroupIds = Object.keys(cloned.newGroups);
+    expect(newGroupIds).toHaveLength(1);
+    const newGid = newGroupIds[0]!;
+    const clonedA = cloned.elements[0]!;
+    const clonedB = cloned.elements[1]!;
+    expect(clonedA.groupId).toBe(newGid);
+    expect(clonedB.groupId).toBe(newGid);
+    expect(cloned.newGroups[newGid]!.memberIds).toEqual([clonedA.id, clonedB.id]);
+
+    const clonedMm = cloned.elements[2]!;
+    expect(clonedMm.type).toBe('mindmap');
+    if (clonedMm.type === 'mindmap') {
+      expect(clonedMm.root.id).not.toBe(origRootId);
+      if (origFirstChildId) {
+        expect(clonedMm.root.children[0]?.id).not.toBe(origFirstChildId);
+      }
     }
   });
 });

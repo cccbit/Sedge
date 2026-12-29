@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { exportCanvasToSvg } from '../export';
+import { exportCanvasToSvg, resolveExportEffectiveIsDark } from '../export';
 import {
   createCanvasId,
   createConnectorElement,
   createEmptyCanvasDocument,
+  createImageElement,
+  createMindmapElement,
   createPathElement,
   createShapeElement,
 } from '../model';
@@ -82,13 +84,16 @@ describe('module-canvas path utilities', () => {
       stroke: '#2563EB',
       strokeWidth: 4,
     });
+    stroke.groupId = 'grp_demo';
 
     // Erase around world (110, 30) which is the middle of [10..210]
     const res = eraseStrokeWithCircle(stroke, 110, 30, 18, createCanvasId);
     expect(res.changed).toBe(true);
     expect(res.replacements).toHaveLength(2);
     expect(res.replacements[0]!.id).toBe(stroke.id);
+    expect(res.replacements[0]!.groupId).toBe('grp_demo');
     expect(res.replacements[1]!.id).not.toBe(stroke.id);
+    expect(res.replacements[1]!.groupId).toBeUndefined();
     expect(res.replacements[0]!.stroke).toBe('#2563EB');
     expect(res.replacements[1]!.strokeWidth).toBe(4);
     expect(res.replacements[0]!.x).toBeLessThan(res.replacements[1]!.x);
@@ -149,12 +154,19 @@ describe('module-canvas SVG export', () => {
     expect(svg).toContain('<svg xmlns="http://www.w3.org/2000/svg"');
     expect(svg).toContain('A &amp; B &lt;1&gt;');
     expect(svg).toContain('flow &gt; 0');
-    expect(svg).toContain('<ellipse');
-    expect(svg).toContain('<polygon');
+    expect(svg).toContain('<g transform="translate(320,20)"><path d=');
+    expect(svg).toContain('<g transform="translate(20,260)"><path d=');
     expect(svg).toContain('Merge');
     expect(svg).toContain('Start');
     expect(svg).toContain('DB');
-    expect(svg).toContain('<polyline');
+    // 默认 orthogonal 圆角折线导出为带圆角 Q 段的 <path>
+    expect(svg).toContain('marker-end="url(#arrow_');
+    expect(svg).toContain(' Q ');
+
+    // 直角折线（orthogonal-sharp）导出为 <polyline>
+    doc.elements[conn.id] = { ...conn, routing: 'orthogonal-sharp' };
+    const sharpSvg = exportCanvasToSvg(doc, undefined, false);
+    expect(sharpSvg).toContain('<polyline');
 
     // Selection-only export excludes unselected elements
     const partialSvg = exportCanvasToSvg(doc, [s2.id], true);
@@ -168,5 +180,39 @@ describe('module-canvas SVG export', () => {
     const svg = exportCanvasToSvg(doc);
     expect(svg).toContain('<svg xmlns="http://www.w3.org/2000/svg"');
     expect(svg).toContain('viewBox="0 0 320 180"');
+  });
+
+  it('exports image elements (embedded & fallback), curved connectors, rotated mindmaps, and resolves export theme', () => {
+    expect(resolveExportEffectiveIsDark('dark', false)).toBe(true);
+    expect(resolveExportEffectiveIsDark('white', true)).toBe(false);
+    expect(resolveExportEffectiveIsDark('transparent', true)).toBe(true);
+
+    const doc = createEmptyCanvasDocument('Rich Export');
+    const imgWithUrl = createImageElement(20, 20, 1, 'assets/logo.png', 'logo.png');
+    const imgFallback = createImageElement(340, 20, 2, 'assets/missing.png', 'missing.png');
+    const curveConn = createConnectorElement({
+      zIndex: 3,
+      startPoint: { x: 20, y: 240 },
+      endPoint: { x: 300, y: 300 },
+      routing: 'curve',
+    });
+    const mm = createMindmapElement({ x: 20, y: 360, zIndex: 4 });
+    mm.rotation = 15;
+
+    doc.elements[imgWithUrl.id] = imgWithUrl;
+    doc.elements[imgFallback.id] = imgFallback;
+    doc.elements[curveConn.id] = curveConn;
+    doc.elements[mm.id] = mm;
+
+    const svg = exportCanvasToSvg(doc, {
+      background: 'white',
+      imageDataUrls: {
+        'assets/logo.png': 'data:image/png;base64,AAAA',
+      },
+    });
+    expect(svg).toContain('<image x="20" y="20" width="280" height="190" href="data:image/png;base64,AAAA"');
+    expect(svg).toContain('missing.png');
+    expect(svg).toContain('<path d="M 20 240 C ');
+    expect(svg).toContain(`transform="rotate(15 ${mm.x} ${mm.y})"`);
   });
 });

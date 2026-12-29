@@ -2,18 +2,31 @@ import type { CanvasDocumentV1, CanvasElement, CanvasElementPatch, CanvasHistory
 
 function cloneElement(el: CanvasElement | null): CanvasElement | null {
   if (!el) return null;
-  return JSON.parse(JSON.stringify(el)) as CanvasElement;
+  return structuredClone(el);
+}
+
+function cloneGroups(groups: CanvasDocumentV1['groups'] | undefined): CanvasDocumentV1['groups'] | undefined {
+  if (!groups) return undefined;
+  return structuredClone(groups);
+}
+
+interface StoredHistoryEntry extends CanvasHistoryEntry {
+  timestamp: number;
 }
 
 /**
  * 增量补丁式画板独立撤销/重做历史栈（Patch-based Undo/Redo）。
- * 连续拖拽或变形在 pointerup 时合并为单条原子补丁记录，避免全量深拷贝内存膨胀。
+ * 连续拖拽或变形在 pointerup 时合并为单条原子补丁记录，避免全量深拷贝内存膨胀；
+ * 同时支持短时间窗口内的同类微调（如方向键微调、连续调色/调字号）自动合并。
  */
 export class CanvasHistoryStack {
-  private undoStack: CanvasHistoryEntry[] = [];
-  private redoStack: CanvasHistoryEntry[] = [];
+  private undoStack: StoredHistoryEntry[] = [];
+  private redoStack: StoredHistoryEntry[] = [];
 
-  constructor(private readonly maxDepth = 150) {}
+  constructor(
+    private readonly maxDepth = 150,
+    private readonly coalesceWindowMs = 400
+  ) {}
 
   clear(): void {
     this.undoStack = [];
@@ -32,23 +45,52 @@ export class CanvasHistoryStack {
     return { undo: this.undoStack.length, redo: this.redoStack.length };
   }
 
-  push(entry: CanvasHistoryEntry): void {
+  push(entry: CanvasHistoryEntry, now = Date.now()): void {
     if (entry.patches.length === 0 && !entry.groupsBefore && !entry.groupsAfter) {
       return;
     }
-    const safeEntry: CanvasHistoryEntry = {
+
+    const safePatches: CanvasElementPatch[] = entry.patches.map((p) => ({
+      elementId: p.elementId,
+      before: cloneElement(p.before),
+      after: cloneElement(p.after),
+    }));
+
+    // 短时间窗口内：同类 label、不涉及分组变更、不涉及新增/删除、且作用于同一组元素时自动合并
+    const top = this.undoStack[this.undoStack.length - 1];
+    if (
+      top &&
+      this.coalesceWindowMs > 0 &&
+      now - top.timestamp <= this.coalesceWindowMs &&
+      top.label === entry.label &&
+      !top.groupsBefore &&
+      !top.groupsAfter &&
+      !entry.groupsBefore &&
+      !entry.groupsAfter &&
+      top.patches.length === safePatches.length &&
+      top.patches.every((p) => p.before !== null && p.after !== null) &&
+      safePatches.every((p) => p.before !== null && p.after !== null)
+    ) {
+      const patchById = new Map(safePatches.map((p) => [p.elementId, p]));
+      const sameTargetSet = top.patches.every((p) => patchById.has(p.elementId));
+      if (sameTargetSet) {
+        top.patches = top.patches.map((prevPatch) => ({
+          elementId: prevPatch.elementId,
+          before: prevPatch.before,
+          after: patchById.get(prevPatch.elementId)!.after,
+        }));
+        top.timestamp = now;
+        this.redoStack = [];
+        return;
+      }
+    }
+
+    const safeEntry: StoredHistoryEntry = {
       label: entry.label,
-      patches: entry.patches.map((p) => ({
-        elementId: p.elementId,
-        before: cloneElement(p.before),
-        after: cloneElement(p.after),
-      })),
-      groupsBefore: entry.groupsBefore
-        ? (JSON.parse(JSON.stringify(entry.groupsBefore)) as CanvasDocumentV1['groups'])
-        : undefined,
-      groupsAfter: entry.groupsAfter
-        ? (JSON.parse(JSON.stringify(entry.groupsAfter)) as CanvasDocumentV1['groups'])
-        : undefined,
+      patches: safePatches,
+      groupsBefore: cloneGroups(entry.groupsBefore),
+      groupsAfter: cloneGroups(entry.groupsAfter),
+      timestamp: now,
     };
 
     this.undoStack.push(safeEntry);
@@ -76,9 +118,7 @@ export class CanvasHistoryStack {
     return {
       ...doc,
       elements: nextElements,
-      groups: entry.groupsBefore
-        ? (JSON.parse(JSON.stringify(entry.groupsBefore)) as CanvasDocumentV1['groups'])
-        : doc.groups,
+      groups: entry.groupsBefore ? cloneGroups(entry.groupsBefore)! : doc.groups,
     };
   }
 
@@ -99,9 +139,7 @@ export class CanvasHistoryStack {
     return {
       ...doc,
       elements: nextElements,
-      groups: entry.groupsAfter
-        ? (JSON.parse(JSON.stringify(entry.groupsAfter)) as CanvasDocumentV1['groups'])
-        : doc.groups,
+      groups: entry.groupsAfter ? cloneGroups(entry.groupsAfter)! : doc.groups,
     };
   }
 }
@@ -118,6 +156,7 @@ export function buildPatchesFromDiff(
     seen.add(id);
     const before = beforeMap[id] ?? null;
     const after = afterMap[id] ?? null;
+    if (before === after) continue;
     if (JSON.stringify(before) !== JSON.stringify(after)) {
       patches.push({ elementId: id, before, after });
     }

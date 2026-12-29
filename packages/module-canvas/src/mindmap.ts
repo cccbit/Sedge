@@ -1,4 +1,11 @@
-import type { CanvasMindmapElement, MindmapLayoutType, MindmapNodeData } from './types';
+import { renderRichSvgTextLines } from './rich-text';
+import type {
+  CanvasMindmapElement,
+  CanvasRichTextProps,
+  CanvasTextStyleRun,
+  MindmapLayoutType,
+  MindmapNodeData,
+} from './types';
 
 export interface MindmapLayoutOption {
   readonly id: MindmapLayoutType;
@@ -126,6 +133,42 @@ export function updateMindmapNodeText(
   return {
     ...root,
     children: root.children.map((c) => updateMindmapNodeText(c, targetId, text)),
+  };
+}
+
+export type MindmapNodeStylePatch = Partial<
+  CanvasRichTextProps & {
+    text: string;
+    color?: string;
+    fontSize?: number;
+  }
+>;
+
+export function updateMindmapNodeProps(
+  root: MindmapNodeData,
+  targetId: string,
+  patch: MindmapNodeStylePatch
+): MindmapNodeData {
+  if (root.id === targetId) return { ...root, ...patch };
+  return {
+    ...root,
+    children: root.children.map((c) => updateMindmapNodeProps(c, targetId, patch)),
+  };
+}
+
+/** 按比例等比缩放思维导图整棵树的节点字号（用于角点放大/缩小） */
+export function scaleMindmapFontSizes(
+  root: MindmapNodeData,
+  scale: number,
+  depth = 0
+): MindmapNodeData {
+  const defaultSize = depth === 0 ? 15 : depth === 1 ? 13.5 : 13;
+  const curSize = root.fontSize ?? defaultSize;
+  const nextSize = Math.max(8, Math.min(200, Math.round(curSize * scale)));
+  return {
+    ...root,
+    fontSize: nextSize,
+    children: root.children.map((c) => scaleMindmapFontSizes(c, scale, depth + 1)),
   };
 }
 
@@ -258,6 +301,17 @@ export interface MindmapPositionedNode {
   readonly fontSize: number;
   readonly fontWeight: string;
   readonly lineHeight: number;
+  readonly px: number;
+  readonly py: number;
+  readonly color?: string;
+  readonly backgroundColor?: string;
+  readonly italic?: boolean;
+  readonly underline?: boolean;
+  readonly strikethrough?: boolean;
+  readonly inlineStyles?: CanvasTextStyleRun[];
+  readonly blockType?: 'plain' | 'quote';
+  readonly linkUrl?: string;
+  readonly align: 'left' | 'center' | 'right';
   readonly side: 'left' | 'right' | 'center' | 'top' | 'bottom';
   readonly collapsed: boolean;
   readonly childCount: number;
@@ -277,15 +331,24 @@ export interface MindmapComputedLayout {
   readonly edges: MindmapEdge[];
 }
 
+let sharedMindmapMeasureCtx: CanvasRenderingContext2D | null | undefined;
+
+function getSharedMindmapMeasureCtx(): CanvasRenderingContext2D | null {
+  if (sharedMindmapMeasureCtx !== undefined) return sharedMindmapMeasureCtx;
+  if (typeof document === 'undefined') {
+    sharedMindmapMeasureCtx = null;
+    return null;
+  }
+  sharedMindmapMeasureCtx = document.createElement('canvas').getContext('2d');
+  return sharedMindmapMeasureCtx;
+}
+
 function measureTextLine(text: string, fontSize: number, fontWeight: string, fontFamily: string): number {
   const sample = text || '主题';
-  if (typeof document !== 'undefined') {
-    const canvas = document.createElement('canvas');
-    const ctx = canvas.getContext('2d');
-    if (ctx) {
-      ctx.font = `${fontWeight} ${fontSize}px ${fontFamily}`;
-      return ctx.measureText(sample).width;
-    }
+  const ctx = getSharedMindmapMeasureCtx();
+  if (ctx) {
+    ctx.font = `${fontWeight} ${fontSize}px ${fontFamily}`;
+    return ctx.measureText(sample).width;
   }
   let width = 0;
   for (const ch of sample) {
@@ -354,21 +417,6 @@ function lShapeFromVertical(x1: number, y1: number, x2: number, y2: number): str
   ].join(' ');
 }
 
-function lShapeFromHorizontal(x1: number, y1: number, x2: number, y2: number): string {
-  if (Math.abs(y2 - y1) < 0.5) {
-    return `M ${x1.toFixed(1)} ${y1.toFixed(1)} L ${x2.toFixed(1)} ${y2.toFixed(1)}`;
-  }
-  const signX = x2 >= x1 ? 1 : -1;
-  const signY = y2 > y1 ? 1 : -1;
-  const r = Math.min(8, Math.abs(x2 - x1), Math.abs(y2 - y1) / 2);
-  return [
-    `M ${x1.toFixed(1)} ${y1.toFixed(1)}`,
-    `L ${(x2 - signX * r).toFixed(1)} ${y1.toFixed(1)}`,
-    `Q ${x2.toFixed(1)} ${y1.toFixed(1)} ${x2.toFixed(1)} ${(y1 + signY * r).toFixed(1)}`,
-    `L ${x2.toFixed(1)} ${y2.toFixed(1)}`,
-  ].join(' ');
-}
-
 interface InternalNode {
   data: MindmapNodeData;
   depth: number;
@@ -401,15 +449,31 @@ export function computeMindmapLayout(
   const V_GAP_ORG = 40;
 
   const buildInternal = (data: MindmapNodeData, depth: number, branchIndex: number): InternalNode => {
-    const st = getNodeVisualStyle(depth);
+    const baseSt = getNodeVisualStyle(depth);
+    const fontSize = data.fontSize ?? baseSt.fontSize;
+    const fontWeight =
+      data.fontWeight === 'bold'
+        ? '700'
+        : data.fontWeight === 'semibold'
+          ? '600'
+          : data.fontWeight === 'medium'
+            ? '500'
+            : data.fontWeight === 'normal'
+              ? '400'
+              : baseSt.fontWeight;
+    const lineHeight = data.fontSize ? Math.round(fontSize * 1.4) : baseSt.lineHeight;
+    const quoteIndent = data.blockType === 'quote' ? 10 : 0;
     const rawLines = (data.text || '').split(/\r?\n/);
     const lines = rawLines.length > 0 ? rawLines : [''];
     let maxW = 0;
     for (const line of lines) {
-      maxW = Math.max(maxW, measureTextLine(line, st.fontSize, st.fontWeight, fontFamily));
+      maxW = Math.max(maxW, measureTextLine(line, fontSize, fontWeight, fontFamily));
     }
-    const w = Math.max(depth === 0 ? 84 : depth === 1 ? 64 : 40, Math.ceil(maxW + st.px * 2));
-    const h = Math.ceil(lines.length * st.lineHeight + st.py * 2);
+    const w = Math.max(
+      depth === 0 ? 84 : depth === 1 ? 64 : 40,
+      Math.ceil(maxW + baseSt.px * 2 + quoteIndent)
+    );
+    const h = Math.ceil(lines.length * lineHeight + baseSt.py * 2);
     const isCollapsed = Boolean(data.collapsed);
     const visibleChildren = isCollapsed ? [] : data.children;
     const children = visibleChildren.map((child, idx) =>
@@ -632,7 +696,10 @@ export function computeMindmapLayout(
       const stemX = cursorX;
       child.side = isUp ? 'top' : 'bottom';
       child.x = stemX + 20;
-      child.y = isUp ? axisY - armY - child.h : axisY + armY;
+      const branchSubH = measureH(child);
+      child.y = isUp
+        ? axisY - armY - branchSubH / 2 - child.h / 2
+        : axisY + armY + branchSubH / 2 - child.h / 2;
       const targetY = child.y + child.h / 2;
       rawEdges.push({
         pathD: lShapeFromVertical(stemX, axisY, child.x, targetY),
@@ -641,7 +708,6 @@ export function computeMindmapLayout(
       });
       // 如果时间线节点还有子节点，向右展开
       if (child.children.length > 0) {
-        child.children.forEach(measureH);
         layoutChildrenH(child, 1, child.children);
       }
       const subRight = getSubtreeMaxX(child);
@@ -674,7 +740,8 @@ export function computeMindmapLayout(
       const isLeft = idx % 2 === 0;
       child.side = isLeft ? 'left' : 'right';
       child.x = isLeft ? axisX - armX - child.w : axisX + armX;
-      child.y = cursorY;
+      const branchSubH = measureH(child);
+      child.y = cursorY + Math.max(0, (branchSubH - child.h) / 2);
       const childCY = child.y + child.h / 2;
       rawEdges.push({
         pathD: lShapeFromVertical(
@@ -687,7 +754,6 @@ export function computeMindmapLayout(
         strokeWidth: 1.5,
       });
       if (child.children.length > 0) {
-        child.children.forEach(measureH);
         layoutChildrenH(child, isLeft ? -1 : 1, child.children);
       }
       const subBottom = getSubtreeMaxY(child);
@@ -729,6 +795,18 @@ export function computeMindmapLayout(
 
   const nodes: MindmapPositionedNode[] = rawNodes.map((n) => {
     const st = getNodeVisualStyle(n.depth);
+    const fontSize = n.data.fontSize ?? st.fontSize;
+    const fontWeight =
+      n.data.fontWeight === 'bold'
+        ? '700'
+        : n.data.fontWeight === 'semibold'
+          ? '600'
+          : n.data.fontWeight === 'medium'
+            ? '500'
+            : n.data.fontWeight === 'normal'
+              ? '400'
+              : st.fontWeight;
+    const lineHeight = n.data.fontSize ? Math.round(fontSize * 1.4) : st.lineHeight;
     return {
       id: n.data.id,
       text: n.data.text,
@@ -739,9 +817,20 @@ export function computeMindmapLayout(
       y: n.y + offsetY,
       w: n.w,
       h: n.h,
-      fontSize: st.fontSize,
-      fontWeight: st.fontWeight,
-      lineHeight: st.lineHeight,
+      fontSize,
+      fontWeight,
+      lineHeight,
+      px: st.px,
+      py: st.py,
+      color: n.data.color,
+      backgroundColor: n.data.backgroundColor,
+      italic: n.data.italic,
+      underline: n.data.underline,
+      strikethrough: n.data.strikethrough,
+      inlineStyles: n.data.inlineStyles,
+      blockType: n.data.blockType,
+      linkUrl: n.data.linkUrl,
+      align: n.data.align ?? 'center',
       side: n.side,
       collapsed: Boolean(n.data.collapsed),
       childCount: n.data.children.length,
@@ -799,15 +888,46 @@ export function renderMindmapToSvgGroup(
         box = `<rect x="${n.x}" y="${n.y}" width="${n.w}" height="${n.h}" rx="6" fill="${branch.fill}" stroke="${branch.stroke}" stroke-width="1.25"/>`;
         textFill = branch.text;
       }
-      const cx = n.x + n.w / 2;
-      const startY = n.y + n.h / 2 - ((n.lines.length - 1) * n.lineHeight) / 2;
-      const tspans = n.lines
-        .map(
-          (line, idx) =>
-            `<tspan x="${cx}" dy="${idx === 0 ? 0 : n.lineHeight}">${escapeXml(line || ' ')}</tspan>`
-        )
-        .join('');
-      return `${box}<text x="${cx}" y="${startY}" font-family="${escapeXml(fontFamily)}" font-size="${n.fontSize}" font-weight="${n.fontWeight}" fill="${textFill}" text-anchor="middle" dominant-baseline="central">${tspans}</text>`;
+      if (n.color) {
+        textFill = n.color;
+      }
+      const quoteIndent = n.blockType === 'quote' ? 10 : 0;
+      const quoteBar =
+        n.blockType === 'quote'
+          ? `<rect x="${n.x + Math.max(4, n.px - 6)}" y="${n.y + Math.max(3, n.py)}" width="2.5" height="${Math.max(12, n.h - Math.max(3, n.py) * 2)}" rx="1.25" fill="${isDark ? '#64748B' : '#8E96A4'}"/>`
+          : '';
+      const anchor = n.align === 'left' ? 'start' : n.align === 'right' ? 'end' : 'middle';
+      const tx =
+        n.align === 'left'
+          ? n.x + n.px + quoteIndent
+          : n.align === 'right'
+            ? n.x + n.w - n.px
+            : n.x + quoteIndent / 2 + n.w / 2;
+      const totalH = n.lines.length * n.lineHeight;
+      const firstLineY = n.y + (n.h - totalH) / 2 + n.fontSize * 0.85;
+      const isBold =
+        n.fontWeight === '700' ||
+        n.fontWeight === '600' ||
+        n.fontWeight === '500' ||
+        n.fontWeight === 'bold';
+      const textSvg = renderRichSvgTextLines({
+        text: n.text || '主题',
+        x: tx,
+        firstLineY,
+        fontSize: n.fontSize,
+        lineHeight: n.lineHeight,
+        fill: textFill,
+        anchor,
+        fontFamily,
+        baseStyle: {
+          bold: isBold,
+          italic: Boolean(n.italic),
+          underline: Boolean(n.underline),
+          strikethrough: Boolean(n.strikethrough),
+        },
+        inlineStyles: n.inlineStyles,
+      });
+      return `${box}${quoteBar}${textSvg}`;
     })
     .join('');
 
