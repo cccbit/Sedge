@@ -1,4 +1,37 @@
-import React from 'react';
+import React, { useState } from 'react';
+import {
+  CustomColorSection,
+  addCustomColor,
+  loadCustomColors,
+  parseCssColor,
+  removeCustomColor,
+  rgbToHex,
+  saveCustomColors,
+} from '@sedge/ui';
+
+export const DOC_TEXT_CUSTOM_COLORS_STORAGE_KEY = 'sedge:doc:text-custom-colors:v1';
+export const DOC_BG_CUSTOM_COLORS_STORAGE_KEY = 'sedge:doc:bg-custom-colors:v1';
+export const MAX_DOC_CUSTOM_COLORS = 14;
+
+export function loadDocTextCustomColors(): string[] {
+  return loadCustomColors(DOC_TEXT_CUSTOM_COLORS_STORAGE_KEY, {
+    maxCount: MAX_DOC_CUSTOM_COLORS,
+  });
+}
+
+export function saveDocTextCustomColors(colors: readonly string[]): void {
+  saveCustomColors(DOC_TEXT_CUSTOM_COLORS_STORAGE_KEY, colors);
+}
+
+export function loadDocBgCustomColors(): string[] {
+  return loadCustomColors(DOC_BG_CUSTOM_COLORS_STORAGE_KEY, {
+    maxCount: MAX_DOC_CUSTOM_COLORS,
+  });
+}
+
+export function saveDocBgCustomColors(colors: readonly string[]): void {
+  saveCustomColors(DOC_BG_CUSTOM_COLORS_STORAGE_KEY, colors);
+}
 
 export const TEXT_COLORS = [
   { label: '默认', value: '' },
@@ -34,29 +67,95 @@ export const BG_COLOR_ROWS: Array<Array<{ label: string; value: string }>> = [
   ],
 ];
 
+export interface ColorPickOptions {
+  readonly closeMenu?: boolean;
+}
+
 export interface TextColorPickerPanelProps {
   readonly activeTextColor: string;
   readonly activeBgColor: string;
-  readonly onPickTextColor: (value: string) => void;
-  readonly onPickBgColor: (value: string) => void;
+  readonly onPickTextColor: (value: string, options?: ColorPickOptions) => void;
+  readonly onPickBgColor: (value: string, options?: ColorPickOptions) => void;
   readonly onReset: () => void;
+  readonly onCustomPickerOpenChange?: (open: boolean) => void;
 }
 
-/** 飞书风格字体颜色 + 背景颜色选择面板 */
+function normalizeComparableHex(color: string): string {
+  const trimmed = color.trim();
+  if (!trimmed) return '';
+  const parsed = parseCssColor(trimmed);
+  if (!parsed) return trimmed.toLowerCase();
+  return rgbToHex(parsed.r, parsed.g, parsed.b).toLowerCase();
+}
+
+/** 飞书风格字体颜色 + 背景颜色选择面板（含白板同款自定义颜色与不透明度） */
 export function TextColorPickerPanel({
   activeTextColor,
   activeBgColor,
   onPickTextColor,
   onPickBgColor,
   onReset,
+  onCustomPickerOpenChange,
 }: TextColorPickerPanelProps) {
-  const normText = activeTextColor.trim().toLowerCase();
-  const normBg = activeBgColor.trim().toLowerCase();
+  const normText = normalizeComparableHex(activeTextColor);
+  const normBg = normalizeComparableHex(activeBgColor);
+
+  const [textCustomColors, setTextCustomColors] = useState<string[]>(() =>
+    loadDocTextCustomColors()
+  );
+  const [bgCustomColors, setBgCustomColors] = useState<string[]>(() =>
+    loadDocBgCustomColors()
+  );
+  const [openCustomPicker, setOpenCustomPicker] = useState<'text' | 'bg' | null>(null);
+
+  const updateOpenCustomPicker = (next: 'text' | 'bg' | null) => {
+    setOpenCustomPicker(next);
+    onCustomPickerOpenChange?.(next !== null);
+  };
+
+  const handleCommitTextCustomColor = (hex: string) => {
+    setTextCustomColors((prev) => {
+      const next = addCustomColor(prev, hex, MAX_DOC_CUSTOM_COLORS);
+      saveDocTextCustomColors(next);
+      return next;
+    });
+  };
+
+  const handleDeleteTextCustomColor = (hex: string) => {
+    setTextCustomColors((prev) => {
+      const next = removeCustomColor(prev, hex);
+      saveDocTextCustomColors(next);
+      return next;
+    });
+  };
+
+  const handleCommitBgCustomColor = (hex: string) => {
+    setBgCustomColors((prev) => {
+      const next = addCustomColor(prev, hex, MAX_DOC_CUSTOM_COLORS);
+      saveDocBgCustomColors(next);
+      return next;
+    });
+  };
+
+  const handleDeleteBgCustomColor = (hex: string) => {
+    setBgCustomColors((prev) => {
+      const next = removeCustomColor(prev, hex);
+      saveDocBgCustomColors(next);
+      return next;
+    });
+  };
 
   return (
     <div
-      onMouseDown={(e) => e.preventDefault()}
-      className="w-[264px] rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-3 font-[family-name:var(--font-ui)] text-[var(--fg-primary)] shadow-[var(--shadow-xl)]"
+      data-color-picker-panel="true"
+      onMouseDown={(e) => {
+        e.stopPropagation();
+        if (!(e.target instanceof HTMLInputElement)) {
+          e.preventDefault();
+        }
+      }}
+      onClick={(e) => e.stopPropagation()}
+      className="w-[268px] rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-3 font-[family-name:var(--font-ui)] text-[var(--fg-primary)] shadow-[var(--shadow-xl)]"
     >
       <div className="mb-2 text-[12px] font-medium text-[var(--fg-secondary)]">字体颜色</div>
       <div className="grid grid-cols-8 gap-1.5">
@@ -67,7 +166,7 @@ export function TextColorPickerPanel({
               key={c.label}
               type="button"
               title={`字体颜色：${c.label}`}
-              onClick={() => onPickTextColor(c.value)}
+              onClick={() => onPickTextColor(c.value, { closeMenu: true })}
               className={`flex h-7 w-7 items-center justify-center rounded-md border bg-[var(--bg-surface)] text-[14px] font-medium transition-colors cursor-pointer ${
                 isActive
                   ? 'border-[var(--accent)] ring-1 ring-[var(--accent)]/40'
@@ -81,7 +180,27 @@ export function TextColorPickerPanel({
         })}
       </div>
 
-      <div className="mb-2 mt-3 text-[12px] font-medium text-[var(--fg-secondary)]">背景颜色</div>
+      <CustomColorSection
+        title="自定义字体颜色"
+        customColors={textCustomColors}
+        activeColor={activeTextColor}
+        columns={8}
+        swatchSize="lg"
+        swatchShape="rounded"
+        swatchVariant="text"
+        showOpacity={false}
+        showTopDivider={false}
+        openUpward={false}
+        isPickerOpen={openCustomPicker === 'text'}
+        onPickerOpenChange={(open) => updateOpenCustomPicker(open ? 'text' : openCustomPicker === 'text' ? null : openCustomPicker)}
+        onApplyColor={(color, closeMenu) => onPickTextColor(color, { closeMenu })}
+        onCommitCustomColor={handleCommitTextCustomColor}
+        onDeleteColor={handleDeleteTextCustomColor}
+      />
+
+      <div className="mb-2 mt-3 border-t border-[var(--border-subtle)] pt-2.5 text-[12px] font-medium text-[var(--fg-secondary)]">
+        背景颜色
+      </div>
       <div className="space-y-1.5">
         {BG_COLOR_ROWS.map((row, rowIdx) => (
           <div key={rowIdx} className="grid grid-cols-8 gap-1.5">
@@ -93,7 +212,7 @@ export function TextColorPickerPanel({
                   key={c.label}
                   type="button"
                   title={`背景颜色：${c.label}`}
-                  onClick={() => onPickBgColor(c.value)}
+                  onClick={() => onPickBgColor(c.value, { closeMenu: true })}
                   className={`relative flex h-7 w-7 items-center justify-center rounded-md border transition-transform cursor-pointer hover:scale-[1.04] ${
                     isActive
                       ? 'border-[var(--accent)] ring-1 ring-[var(--accent)]/40'
@@ -115,9 +234,30 @@ export function TextColorPickerPanel({
         ))}
       </div>
 
+      <CustomColorSection
+        title="自定义背景颜色"
+        customColors={bgCustomColors}
+        activeColor={activeBgColor}
+        columns={8}
+        swatchSize="lg"
+        swatchShape="rounded"
+        swatchVariant="fill"
+        showOpacity={false}
+        showTopDivider={false}
+        openUpward={true}
+        isPickerOpen={openCustomPicker === 'bg'}
+        onPickerOpenChange={(open) => updateOpenCustomPicker(open ? 'bg' : openCustomPicker === 'bg' ? null : openCustomPicker)}
+        onApplyColor={(color, closeMenu) => onPickBgColor(color, { closeMenu })}
+        onCommitCustomColor={handleCommitBgCustomColor}
+        onDeleteColor={handleDeleteBgCustomColor}
+      />
+
       <button
         type="button"
-        onClick={onReset}
+        onClick={() => {
+          updateOpenCustomPicker(null);
+          onReset();
+        }}
         className="mt-3 flex h-8 w-full items-center justify-center rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] text-[12.5px] font-medium text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
       >
         恢复默认

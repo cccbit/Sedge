@@ -354,7 +354,15 @@ export function normalizeCustomHexColor(input: string): string | null {
 export function loadBoardCustomColors(): string[] {
   if (typeof window === 'undefined') return [];
   try {
-    const raw = window.localStorage.getItem(BOARD_CUSTOM_COLORS_STORAGE_KEY);
+    let raw = window.localStorage.getItem(BOARD_CUSTOM_COLORS_STORAGE_KEY);
+    if (!raw) {
+      // 兼容旧存储键自动迁移，防止已保存的自定义颜色丢失
+      const legacy = window.localStorage.getItem('sedge:canvas:custom-colors:v1');
+      if (legacy) {
+        raw = legacy;
+        window.localStorage.setItem(BOARD_CUSTOM_COLORS_STORAGE_KEY, legacy);
+      }
+    }
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];

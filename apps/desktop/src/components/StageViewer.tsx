@@ -2081,7 +2081,7 @@ export function StageViewer({
                         className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
                       >
                         <Upload className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                        <span>导入 Draw.io…</span>
+                        <span>导入…</span>
                       </button>
                       <div className="pointer-events-none invisible absolute right-full top-1/2 z-50 mr-2 w-[224px] -translate-y-1/2 rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] px-2.5 py-2 text-[11px] leading-[1.45] text-[var(--fg-secondary)] opacity-0 shadow-xl transition-opacity duration-150 group-hover/import-drawio:visible group-hover/import-drawio:opacity-100">
                         支持导入 .drawio / .xml / .drawio.svg 文件；已尽可能兼容常见图形与连线，导入后的图形可能与源文件不完全一致。
@@ -2105,7 +2105,7 @@ export function StageViewer({
                     >
                       <span className="flex items-center gap-2">
                         <Download className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                        <span>下载 / 导出</span>
+                        <span>导出</span>
                       </span>
                       <ChevronRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
                     </button>

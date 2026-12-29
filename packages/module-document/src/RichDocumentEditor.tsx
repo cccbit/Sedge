@@ -869,6 +869,11 @@ export function RichDocumentEditor({
   const [bubbleBlockTypeOpen, setBubbleBlockTypeOpen] = useState(false);
   const [bubbleColorOpen, setBubbleColorOpen] = useState(false);
   const [bubbleAlignOpen, setBubbleAlignOpen] = useState(false);
+  const bubbleToolbarRef = useRef<HTMLDivElement | null>(null);
+  const bubbleColorOpenRef = useRef(false);
+  useEffect(() => {
+    bubbleColorOpenRef.current = bubbleColorOpen;
+  }, [bubbleColorOpen]);
   const [formatPainterStyle, setFormatPainterStyle] = useState<{
     bold: boolean;
     italic: boolean;
@@ -2379,6 +2384,19 @@ export function RichDocumentEditor({
     }
   }, [bubblePos]);
 
+  // 颜色面板打开时，点击浮动工具栏外部自动收起颜色面板（配合 handleBlur 豁免，支持取色器 HEX/RGB 输入框正常聚焦）
+  useEffect(() => {
+    if (!bubbleColorOpen) return;
+    const onOutsideMouseDown = (e: MouseEvent) => {
+      const target = e.target as globalThis.Node | null;
+      if (!target) return;
+      if (bubbleToolbarRef.current?.contains(target)) return;
+      setBubbleColorOpen(false);
+    };
+    window.addEventListener('mousedown', onOutsideMouseDown, true);
+    return () => window.removeEventListener('mousedown', onOutsideMouseDown, true);
+  }, [bubbleColorOpen]);
+
   // 每次文本变更也刷新斜杠/双链浮层与选区浮动工具栏
   useEffect(() => {
     if (!editor) return;
@@ -2399,7 +2417,7 @@ export function RichDocumentEditor({
     };
     const handleBlur = () => {
       flushSerializeRef.current();
-      if (linkPopoverOpenRef.current) return;
+      if (linkPopoverOpenRef.current || bubbleColorOpenRef.current) return;
       setBubblePos(null);
       setBubbleColorOpen(false);
       setBubbleAlignOpen(false);
@@ -3309,34 +3327,47 @@ export function RichDocumentEditor({
     closeBlockMenu();
   };
 
-  const applyHoveredBlockColor = (idx: number, colorValue: string) => {
+  const isTypingInColorPickerInput = (): boolean => {
+    if (typeof document === 'undefined') return false;
+    const active = document.activeElement;
+    return (
+      active instanceof HTMLInputElement &&
+      Boolean(active.closest('[data-color-picker-panel="true"]'))
+    );
+  };
+
+  const applyHoveredBlockColor = (idx: number, colorValue: string, closeMenu = true) => {
     if (!editor || !editor.isEditable) return;
     const info = getTopLevelBlockRange(idx);
     if (!info) return;
     const from = Math.min(info.start + 1, editor.state.doc.content.size);
     const to = Math.max(from, info.end - 1);
-    const chain = editor.chain().focus().setTextSelection({ from, to });
+    const chain = isTypingInColorPickerInput()
+      ? editor.chain().setTextSelection({ from, to })
+      : editor.chain().focus().setTextSelection({ from, to });
     if (colorValue) {
       chain.setColor(colorValue).run();
     } else {
       chain.unsetColor().run();
     }
-    closeBlockMenu();
+    if (closeMenu) closeBlockMenu();
   };
 
-  const applyHoveredBlockBgColor = (idx: number, bgValue: string) => {
+  const applyHoveredBlockBgColor = (idx: number, bgValue: string, closeMenu = true) => {
     if (!editor || !editor.isEditable) return;
     const info = getTopLevelBlockRange(idx);
     if (!info) return;
     const from = Math.min(info.start + 1, editor.state.doc.content.size);
     const to = Math.max(from, info.end - 1);
-    const chain = editor.chain().focus().setTextSelection({ from, to });
+    const chain = isTypingInColorPickerInput()
+      ? editor.chain().setTextSelection({ from, to })
+      : editor.chain().focus().setTextSelection({ from, to });
     if (bgValue) {
       chain.setHighlight({ color: bgValue }).run();
     } else {
       chain.unsetHighlight().run();
     }
-    closeBlockMenu();
+    if (closeMenu) closeBlockMenu();
   };
 
   const resetHoveredBlockColors = (idx: number) => {
@@ -4589,7 +4620,7 @@ export function RichDocumentEditor({
             const target = e.target as HTMLElement | null;
             if (
               target?.closest(
-                '[data-block-menu-root="true"], [data-trigger-popup="true"]'
+                '[data-block-menu-root="true"], [data-trigger-popup="true"], [data-bubble-toolbar-root="true"]'
               )
             ) {
               return;
@@ -5035,8 +5066,12 @@ export function RichDocumentEditor({
                             <TextColorPickerPanel
                               activeTextColor={String(editor.getAttributes('textStyle').color ?? '')}
                               activeBgColor={String(editor.getAttributes('highlight').color ?? '')}
-                              onPickTextColor={(val) => applyHoveredBlockColor(hoveredBlock.index, val)}
-                              onPickBgColor={(val) => applyHoveredBlockBgColor(hoveredBlock.index, val)}
+                              onPickTextColor={(val, opts) =>
+                                applyHoveredBlockColor(hoveredBlock.index, val, opts?.closeMenu ?? true)
+                              }
+                              onPickBgColor={(val, opts) =>
+                                applyHoveredBlockBgColor(hoveredBlock.index, val, opts?.closeMenu ?? true)
+                              }
                               onReset={() => resetHoveredBlockColors(hoveredBlock.index)}
                             />
                           </div>
@@ -5183,8 +5218,15 @@ export function RichDocumentEditor({
           {/* 选中文本浮动格式化工具栏（纯 React 定位渲染，彻底规避 Tippy DOM 剥离冲突） */}
           {editor.isEditable && bubblePos && (
             <div
+              ref={bubbleToolbarRef}
+              data-bubble-toolbar-root="true"
               style={{ top: `${bubblePos.top}px`, left: `${bubblePos.left}px` }}
-              onMouseDown={(e) => e.preventDefault()}
+              onMouseDown={(e) => {
+                e.stopPropagation();
+                if (!(e.target instanceof HTMLInputElement)) {
+                  e.preventDefault();
+                }
+              }}
               className="absolute z-30 flex items-center gap-1 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 text-[var(--fg-primary)] shadow-[var(--shadow-lg)]"
             >
               {(() => {
@@ -5393,17 +5435,23 @@ export function RichDocumentEditor({
                           activeTextColor={activeTextColor}
                           activeBgColor={activeBgColor}
                           onPickTextColor={(val) => {
+                            const chain = isTypingInColorPickerInput()
+                              ? editor.chain()
+                              : editor.chain().focus();
                             if (val) {
-                              editor.chain().focus().setColor(val).run();
+                              chain.setColor(val).run();
                             } else {
-                              editor.chain().focus().unsetColor().run();
+                              chain.unsetColor().run();
                             }
                           }}
                           onPickBgColor={(val) => {
+                            const chain = isTypingInColorPickerInput()
+                              ? editor.chain()
+                              : editor.chain().focus();
                             if (val) {
-                              editor.chain().focus().setHighlight({ color: val }).run();
+                              chain.setHighlight({ color: val }).run();
                             } else {
-                              editor.chain().focus().unsetHighlight().run();
+                              chain.unsetHighlight().run();
                             }
                           }}
                           onReset={() => {

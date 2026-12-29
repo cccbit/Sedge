@@ -12,4 +12,5 @@ export * from './history';
 export * from './semantic';
 export * from './mindmap';
 export * from './table';
+export * from './format-painter';
 export * from './BoardEditor';

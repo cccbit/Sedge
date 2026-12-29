@@ -35,6 +35,7 @@ import {
   Maximize2,
   MousePointer2,
   MousePointerClick,
+  Paintbrush,
   Pencil,
   Pill,
   RectangleHorizontal,
@@ -80,6 +81,12 @@ import {
   type BoardExportScope,
 } from './export';
 import { parseDrawioToBoardElements } from './import-drawio';
+import {
+  buildFormatPaintPatch,
+  extractBoardElementStyle,
+  isFormatPaintableElement,
+  type BoardStyleSnapshot,
+} from './format-painter';
 import { ShapeGlyph, ShapeGridPicker } from './ShapeGridPicker';
 import {
   getCalloutTailTip,
@@ -691,6 +698,11 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
   );
   const [textContextMenu, setTextContextMenu] = useState<TextEditContextMenuState | null>(null);
   const [contextMenu, setContextMenu] = useState<BoardContextMenuState | null>(null);
+  const [copiedStyle, setCopiedStyle] = useState<BoardStyleSnapshot | null>(null);
+  const [formatPainter, setFormatPainter] = useState<{
+    readonly mode: 'once' | 'continuous';
+    readonly style: BoardStyleSnapshot;
+  } | null>(null);
   const [docRefMenuOpen, setDocRefMenuOpen] = useState(false);
   const dockHoverCloseTimerRef = useRef<number | null>(null);
   const zoomHoverCloseTimerRef = useRef<number | null>(null);
@@ -1823,6 +1835,87 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
     }, 2200);
   }, []);
 
+  const canFormatPaintSelected =
+    selectedIds.length === 1 && isFormatPaintableElement(doc.elements[selectedIds[0]!]);
+
+  const applyStyleToElementIds = useCallback(
+    (targetIds: readonly string[], style: BoardStyleSnapshot, label: string): number => {
+      if (readOnlyReason || targetIds.length === 0) return 0;
+      const currentElements = docRef.current.elements;
+      const uniqueIds = Array.from(new Set(targetIds));
+      const patches = new Map<string, Partial<BoardElement>>();
+      for (const id of uniqueIds) {
+        const el = currentElements[id];
+        if (!el) continue;
+        const patch = buildFormatPaintPatch(el, style);
+        if (patch) patches.set(id, patch);
+      }
+      if (patches.size === 0) return 0;
+      commitElementsChange(label, (prev) => {
+        const nextElements: Record<string, BoardElement> = { ...prev.elements };
+        for (const [id, patch] of patches) {
+          const cur = nextElements[id];
+          if (!cur) continue;
+          nextElements[id] = { ...cur, ...patch } as BoardElement;
+        }
+        return { ...prev, elements: nextElements };
+      });
+      return patches.size;
+    },
+    [commitElementsChange, readOnlyReason]
+  );
+
+  const handleCopyStyle = useCallback(() => {
+    if (selectedIds.length !== 1) return;
+    const source = docRef.current.elements[selectedIds[0]!];
+    if (!source) return;
+    const snapshot = extractBoardElementStyle(source);
+    if (!snapshot) {
+      showQuickCopyNotice('当前元素不支持复制样式');
+      return;
+    }
+    setCopiedStyle(snapshot);
+    showQuickCopyNotice('已复制样式（Ctrl+Alt+V 粘贴）');
+  }, [selectedIds, showQuickCopyNotice]);
+
+  const handlePasteStyle = useCallback(() => {
+    if (readOnlyReason || !copiedStyle || selectedIds.length === 0) return;
+    const applied = applyStyleToElementIds(selectedIds, copiedStyle, '粘贴样式');
+    if (applied > 0) {
+      showQuickCopyNotice(applied > 1 ? `已应用样式到 ${applied} 个元素` : '已粘贴样式');
+    } else {
+      showQuickCopyNotice('当前选中元素无可应用的兼容样式');
+    }
+  }, [applyStyleToElementIds, copiedStyle, readOnlyReason, selectedIds, showQuickCopyNotice]);
+
+  const handleStartFormatPainter = useCallback(
+    (continuous: boolean) => {
+      if (readOnlyReason || selectedIds.length !== 1) return;
+      const source = docRef.current.elements[selectedIds[0]!];
+      if (!source) return;
+      const snapshot = extractBoardElementStyle(source);
+      if (!snapshot) {
+        showQuickCopyNotice('当前元素不支持格式刷');
+        return;
+      }
+      setCopiedStyle(snapshot);
+      setTool('select');
+      setFormatPainter({ mode: continuous ? 'continuous' : 'once', style: snapshot });
+    },
+    [readOnlyReason, selectedIds, showQuickCopyNotice]
+  );
+
+  const handleStopFormatPainter = useCallback(() => {
+    setFormatPainter(null);
+  }, []);
+
+  // 切换到非选择工具或进入只读模式时自动退出格式刷
+  useEffect(() => {
+    if (formatPainter && (tool !== 'select' || readOnlyReason)) {
+      setFormatPainter(null);
+    }
+  }, [formatPainter, tool, readOnlyReason]);
+
   const updateImageExportPrefs = useCallback((patch: Partial<BoardImageExportPrefs>) => {
     setImageExportPrefs((prev) => {
       const next = { ...prev, ...patch };
@@ -2114,13 +2207,13 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
           if (!cancelled) {
             setExportPreviewUrl(rendered ? rendered.canvas.toDataURL('image/png') : null);
             if (isPdf) {
-              const sizeLabel =
+              const pdfMeta =
                 pdfExportPrefs.pageSize === 'a4-landscape'
-                  ? 'A4 横向'
+                  ? 'A4 横向 · 297 × 210 mm'
                   : pdfExportPrefs.pageSize === 'a4-portrait'
-                    ? 'A4 纵向'
-                    : '自适应单页';
-              setExportPreviewMeta(`${sizeLabel} · ${targetW} × ${targetH} px`);
+                    ? 'A4 纵向 · 210 × 297 mm'
+                    : `自适应单页 · ${targetW} × ${targetH} px`;
+              setExportPreviewMeta(pdfMeta);
             } else {
               setExportPreviewMeta(`${targetW} × ${targetH} px`);
             }
@@ -2874,6 +2967,12 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
           .filter((el) => !el.locked)
           .map((el) => el.id);
         setSelectedIds(allIds);
+      } else if (mod && e.altKey && key === 'c') {
+        e.preventDefault();
+        handleCopyStyle();
+      } else if (mod && e.altKey && key === 'v') {
+        e.preventDefault();
+        handlePasteStyle();
       } else if (mod && key === 'c') {
         if (e.shiftKey) {
           e.preventDefault();
@@ -2955,6 +3054,10 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
           handleDeleteSelected();
         }
       } else if (e.key === 'Escape') {
+        if (formatPainter) {
+          setFormatPainter(null);
+          return;
+        }
         if (selectedTableCell && selectedIds.length === 1 && selectedIds[0] === selectedTableCell.elementId) {
           setSelectedTableCell(null);
           return;
@@ -3039,10 +3142,13 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
   }, [
     commitElementsChange,
     flushEraserTransaction,
+    formatPainter,
     handleAddMindmapChild,
     handleAddMindmapSibling,
+    handleCopyStyle,
     handleDeleteMindmapNode,
     handleDeleteSelected,
+    handlePasteStyle,
     handleRedo,
     handleUndo,
     onUploadAsset,
@@ -3332,6 +3438,11 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
     }
 
     if (clickedEmpty && tool === 'select') {
+      if (formatPainter) {
+        setFormatPainter(null);
+        setSelectedIds([]);
+        return;
+      }
       setSelectedIds([]);
       setMarquee({
         startX: worldPt.x,
@@ -3783,6 +3894,22 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
 
   const handleSelectElement = (el: BoardElement, shiftKey: boolean) => {
     if (tool !== 'select') return;
+    if (formatPainter && !readOnlyReason) {
+      if (el.locked) {
+        showQuickCopyNotice('目标元素已锁定，无法应用样式');
+      } else {
+        const applied = applyStyleToElementIds([el.id], formatPainter.style, '格式刷');
+        if (applied > 0) {
+          setSelectedIds([el.id]);
+        } else {
+          showQuickCopyNotice('目标元素无可应用的兼容样式');
+        }
+      }
+      if (formatPainter.mode === 'once') {
+        setFormatPainter(null);
+      }
+      return;
+    }
     // 若元素属于某个 Group，自动选中整组成员
     const groupMembers =
       el.groupId && doc.groups[el.groupId] ? doc.groups[el.groupId]!.memberIds : [el.id];
@@ -7381,9 +7508,38 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
       onDrop={(e) => void handleDropFile(e)}
       className="relative flex h-full w-full flex-1 overflow-hidden bg-[var(--bg-app)] select-none"
       style={{
-        cursor: spacePressed || tool === 'pan' ? 'grab' : tool === 'select' ? 'default' : 'crosshair',
+        cursor:
+          spacePressed || tool === 'pan'
+            ? 'grab'
+            : formatPainter
+              ? 'copy'
+              : tool === 'select'
+                ? 'default'
+                : 'crosshair',
       }}
     >
+      {/* 格式刷激活状态提示胶囊 */}
+      {formatPainter && !readOnlyReason && (
+        <div
+          onMouseDown={(e) => e.stopPropagation()}
+          className="absolute top-3 left-1/2 z-[var(--z-toolbar)] flex -translate-x-1/2 items-center gap-2 rounded-full border border-[var(--accent)]/35 bg-[var(--bg-elevated)]/95 px-3.5 py-1.5 text-[12px] text-[var(--fg-primary)] shadow-[var(--shadow-md)] backdrop-blur-md"
+        >
+          <Paintbrush className="h-3.5 w-3.5 text-[var(--accent)]" />
+          <span>
+            {formatPainter.mode === 'continuous'
+              ? '连续格式刷：点击目标元素批量应用样式'
+              : '格式刷：点击目标元素应用样式'}
+          </span>
+          <button
+            type="button"
+            onClick={() => setFormatPainter(null)}
+            className="ml-1 rounded-full bg-[var(--bg-hover)] px-2 py-0.5 text-[11px] font-medium text-[var(--fg-secondary)] transition-colors hover:text-[var(--fg-primary)] cursor-pointer"
+          >
+            退出 (Esc)
+          </button>
+        </div>
+      )}
+
       {/* 向前兼容只读保护提示条（宿主锁定由顶部状态栏已锁定徽章承接，不重复弹出） */}
       {parseReadOnlyReason && (
         <div className="absolute top-3 left-1/2 z-[var(--z-toolbar)] flex -translate-x-1/2 items-center gap-2 rounded-[var(--radius-md)] border border-[var(--warning-border)] bg-[var(--warning-soft)] px-3.5 py-1.5 text-[length:var(--text-xs)] text-[var(--fg-primary)] backdrop-blur-md">
@@ -7487,6 +7643,10 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
             onReorderZ={handleReorderZ}
             onToggleLock={handleToggleLock}
             onDuplicate={handleDuplicateSelected}
+            canFormatPaint={canFormatPaintSelected}
+            formatPainterMode={formatPainter?.mode ?? 'off'}
+            onStartFormatPainter={handleStartFormatPainter}
+            onStopFormatPainter={handleStopFormatPainter}
             onGroup={handleGroupSelected}
             onUngroup={handleUngroupSelected}
             onDelete={handleDeleteSelected}
@@ -7798,7 +7958,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
                     className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
                   >
                     <Upload className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
-                    <span>导入 Draw.io…</span>
+                    <span>导入…</span>
                   </button>
                   <div className="pointer-events-none invisible absolute right-full top-1/2 z-50 mr-2 w-[216px] -translate-y-1/2 rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] px-2.5 py-2 text-[11px] leading-[1.45] text-[var(--fg-secondary)] opacity-0 shadow-[var(--shadow-lg)] transition-opacity duration-150 group-hover/import-drawio:visible group-hover/import-drawio:opacity-100">
                     导入 .drawio / .xml 文件；导入后的图形可能与源文件不完全一致
@@ -9456,6 +9616,11 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
           onCopy={handleCopySelected}
           onPaste={handlePasteClipboard}
           onDuplicate={handleDuplicateSelected}
+          canFormatPaint={canFormatPaintSelected}
+          canPasteStyle={Boolean(copiedStyle)}
+          onFormatPaint={() => handleStartFormatPainter(false)}
+          onCopyStyle={handleCopyStyle}
+          onPasteStyle={handlePasteStyle}
           onSelectAll={handleSelectAll}
           onReorderZ={handleReorderZ}
           onGroup={handleGroupSelected}

@@ -41,6 +41,7 @@ import {
   Maximize2,
   Minus,
   MoreHorizontal,
+  Paintbrush,
   Pencil,
   Pill,
   Plus,
@@ -173,6 +174,10 @@ export interface BoardSelectionBarProps {
   readonly onSplitTableCells?: () => void;
   readonly onToggleTableTitle?: () => void;
   readonly onEditConnectorLabel?: () => void;
+  readonly canFormatPaint?: boolean;
+  readonly formatPainterMode?: 'off' | 'once' | 'continuous';
+  readonly onStartFormatPainter?: (continuous: boolean) => void;
+  readonly onStopFormatPainter?: () => void;
 }
 
 type SelectionBarMenuId =
@@ -250,6 +255,10 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
   onSplitTableCells,
   onToggleTableTitle,
   onEditConnectorLabel,
+  canFormatPaint = false,
+  formatPainterMode = 'off',
+  onStartFormatPainter,
+  onStopFormatPainter,
 }) => {
   const barRef = useRef<HTMLDivElement | null>(null);
   const closeTimerRef = useRef<number | null>(null);
@@ -321,16 +330,28 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
   };
 
   const openMenuByHover = (id: SelectionBarMenuId) => {
-    if (isDraggingSliderRef.current) return;
+    if (isDraggingSliderRef.current || isCustomColorPickerOpenRef.current) return;
     cancelCloseMenu();
     setOpenMenu(id);
   };
 
   const scheduleCloseMenu = () => {
-    if (isDraggingSliderRef.current || hasFocusedPopoverInput()) return;
+    if (
+      isDraggingSliderRef.current ||
+      isCustomColorPickerOpenRef.current ||
+      hasFocusedPopoverInput()
+    ) {
+      return;
+    }
     cancelCloseMenu();
     closeTimerRef.current = window.setTimeout(() => {
-      if (isDraggingSliderRef.current || hasFocusedPopoverInput()) return;
+      if (
+        isDraggingSliderRef.current ||
+        isCustomColorPickerOpenRef.current ||
+        hasFocusedPopoverInput()
+      ) {
+        return;
+      }
       setOpenMenu(null);
       closeTimerRef.current = null;
     }, 150);
@@ -1186,7 +1207,7 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
           {renderChevron(isOpen)}
         </button>
         {isOpen && (
-          <div className={`${popoverBaseCls} left-0 w-[264px] p-2.5`}>
+          <div className={`${popoverBaseCls} left-0 w-[286px] p-2.5`}>
             <div className="mb-1.5 px-0.5 text-[11px] font-medium text-[var(--fg-secondary)]">
               文字颜色
             </div>
@@ -3323,6 +3344,40 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
             </>
           )}
 
+          {/* 格式刷入口（单选支持样式的元素且未锁定时显示；单击单次、双击连续） */}
+          {canFormatPaint && !allLocked && onStartFormatPainter && (
+            <>
+              <button
+                type="button"
+                aria-label="格式刷"
+                title={
+                  formatPainterMode === 'continuous'
+                    ? '连续格式刷已启用（点击或按 Esc 退出）'
+                    : formatPainterMode === 'once'
+                      ? '格式刷已启用（双击可切换连续刷取，Esc 退出）'
+                      : '格式刷（单击单次应用，双击连续应用）'
+                }
+                onClick={(e) => {
+                  if (e.detail >= 2) return;
+                  setOpenMenu(null);
+                  if (formatPainterMode !== 'off') {
+                    onStopFormatPainter?.();
+                  } else {
+                    onStartFormatPainter(false);
+                  }
+                }}
+                onDoubleClick={() => {
+                  setOpenMenu(null);
+                  onStartFormatPainter(true);
+                }}
+                className={formatPainterMode !== 'off' ? activeIconBtnCls : iconBtnCls}
+              >
+                <Paintbrush className="h-4 w-4" />
+              </button>
+              <div className={dividerCls} />
+            </>
+          )}
+
           {/* 末尾统一更多操作菜单（···） */}
           {renderMoreMenu()}
         </>
@@ -3526,6 +3581,11 @@ export interface BoardContextMenuProps {
   readonly onCopy: () => void;
   readonly onPaste: () => void;
   readonly onDuplicate: () => void;
+  readonly canFormatPaint?: boolean;
+  readonly canPasteStyle?: boolean;
+  readonly onFormatPaint?: () => void;
+  readonly onCopyStyle?: () => void;
+  readonly onPasteStyle?: () => void;
   readonly onSelectAll: () => void;
   readonly onReorderZ: (dir: 'front' | 'back' | 'forward' | 'backward') => void;
   readonly onGroup: () => void;
@@ -3551,6 +3611,11 @@ export const BoardContextMenu: React.FC<BoardContextMenuProps> = React.memo(({
   onCopy,
   onPaste,
   onDuplicate,
+  canFormatPaint = false,
+  canPasteStyle = false,
+  onFormatPaint,
+  onCopyStyle,
+  onPasteStyle,
   onSelectAll,
   onReorderZ,
   onGroup,
@@ -3582,8 +3647,8 @@ export const BoardContextMenu: React.FC<BoardContextMenuProps> = React.memo(({
 
   if (!menu) return null;
 
-  const menuW = 216;
-  const menuH = menu.hasSelection ? 356 : 180;
+  const menuW = 224;
+  const menuH = menu.hasSelection ? 452 : 180;
   const left = Math.max(8, Math.min(menu.x, containerWidth - menuW - 8));
   const top = Math.max(8, Math.min(menu.y, containerHeight - menuH - 8));
 
@@ -3622,6 +3687,42 @@ export const BoardContextMenu: React.FC<BoardContextMenuProps> = React.memo(({
             </span>
             <span className="text-[length:var(--text-2xs)] text-[var(--fg-muted)]">Ctrl+D</span>
           </button>
+          {(canFormatPaint || canPasteStyle) && (
+            <>
+              <div className="my-1 h-px bg-[var(--border-subtle)]" />
+              {canFormatPaint && onFormatPaint && (
+                <button type="button" disabled={allLocked} onClick={() => run(onFormatPaint)} className={menuItemCls}>
+                  <span className="flex items-center gap-2">
+                    <Paintbrush className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
+                    格式刷
+                  </span>
+                </button>
+              )}
+              {canFormatPaint && onCopyStyle && (
+                <button type="button" onClick={() => run(onCopyStyle)} className={menuItemCls}>
+                  <span className="flex items-center gap-2">
+                    <Copy className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
+                    复制样式
+                  </span>
+                  <span className="text-[length:var(--text-2xs)] text-[var(--fg-muted)]">Ctrl+Alt+C</span>
+                </button>
+              )}
+              {onPasteStyle && (
+                <button
+                  type="button"
+                  disabled={allLocked || !canPasteStyle}
+                  onClick={() => run(onPasteStyle)}
+                  className={menuItemCls}
+                >
+                  <span className="flex items-center gap-2">
+                    <Clipboard className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
+                    粘贴样式
+                  </span>
+                  <span className="text-[length:var(--text-2xs)] text-[var(--fg-muted)]">Ctrl+Alt+V</span>
+                </button>
+              )}
+            </>
+          )}
           <div className="my-1 h-px bg-[var(--border-subtle)]" />
           <button type="button" disabled={allLocked} onClick={() => run(() => onReorderZ('forward'))} className={menuItemCls}>
             <span className="flex items-center gap-2">
@@ -3758,9 +3859,16 @@ export const BoardBrushDock: React.FC<BoardBrushDockProps> = React.memo(({
   const dockRef = useRef<HTMLDivElement | null>(null);
   const closeTimerRef = useRef<number | null>(null);
   const isDraggingSliderRef = useRef(false);
+  const isCustomColorPickerOpenRef = useRef(false);
   const [openMenu, setOpenMenu] = useState<BrushDockMenuId | null>(null);
   const [customColors, setCustomColors] = useState<string[]>(() => loadBoardCustomColors());
   const [customColorPickerOpen, setCustomColorPickerOpen] = useState(false);
+
+  const handleBrushCustomColorPickerOpenChange = (open: boolean) => {
+    isCustomColorPickerOpenRef.current = open;
+    setCustomColorPickerOpen(open);
+    if (open) cancelClose();
+  };
 
   const hasFocusedDockInput = () => {
     const active = document.activeElement;
@@ -3780,16 +3888,28 @@ export const BoardBrushDock: React.FC<BoardBrushDockProps> = React.memo(({
   };
 
   const openMenuByHover = (id: BrushDockMenuId) => {
-    if (isDraggingSliderRef.current) return;
+    if (isDraggingSliderRef.current || isCustomColorPickerOpenRef.current) return;
     cancelClose();
     setOpenMenu(id);
   };
 
   const scheduleClose = () => {
-    if (isDraggingSliderRef.current || hasFocusedDockInput()) return;
+    if (
+      isDraggingSliderRef.current ||
+      isCustomColorPickerOpenRef.current ||
+      hasFocusedDockInput()
+    ) {
+      return;
+    }
     cancelClose();
     closeTimerRef.current = window.setTimeout(() => {
-      if (isDraggingSliderRef.current || hasFocusedDockInput()) return;
+      if (
+        isDraggingSliderRef.current ||
+        isCustomColorPickerOpenRef.current ||
+        hasFocusedDockInput()
+      ) {
+        return;
+      }
       setOpenMenu(null);
       closeTimerRef.current = null;
     }, 150);
@@ -3797,6 +3917,7 @@ export const BoardBrushDock: React.FC<BoardBrushDockProps> = React.memo(({
 
   useEffect(() => {
     if (openMenu !== 'color') {
+      isCustomColorPickerOpenRef.current = false;
       setCustomColorPickerOpen(false);
     } else {
       setCustomColors(loadBoardCustomColors());
@@ -4166,10 +4287,7 @@ export const BoardBrushDock: React.FC<BoardBrushDockProps> = React.memo(({
               columns={7}
               openUpward
               isPickerOpen={customColorPickerOpen}
-              onPickerOpenChange={(open) => {
-                setCustomColorPickerOpen(open);
-                if (open) cancelClose();
-              }}
+              onPickerOpenChange={handleBrushCustomColorPickerOpenChange}
               onDraggingChange={(dragging) => {
                 isDraggingSliderRef.current = dragging;
                 if (dragging) cancelClose();

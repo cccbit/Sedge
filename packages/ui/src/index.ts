@@ -10,6 +10,8 @@ export * from './primitives/Drawer';
 export * from './primitives/AnchoredPopover';
 export * from './primitives/emoji-catalog';
 export * from './primitives/EmojiPicker';
+export * from './primitives/color-utils';
+export * from './primitives/CustomColorSection';
 export * from './workspace/ContentKindIcon';
 export * from './workspace/VirtualizedFileTree';
 export * from './workspace/WorkspaceTabBar';

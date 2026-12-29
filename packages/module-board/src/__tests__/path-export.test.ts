@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { exportBoardToSvg, resolveExportEffectiveIsDark } from '../export';
+import {
+  encodeJpegToSinglePagePdfBase64,
+  exportBoardToSvg,
+  resolveExportEffectiveIsDark,
+} from '../export';
 import {
   createBoardId,
   createConnectorElement,
@@ -214,5 +218,17 @@ describe('module-board SVG export', () => {
     expect(svg).toContain('missing.png');
     expect(svg).toContain('<path d="M 20 240 C ');
     expect(svg).toContain(`transform="rotate(15 ${mm.x} ${mm.y})"`);
+  });
+
+  it('encodes distinct MediaBox dimensions for A4 landscape vs A4 portrait PDFs', () => {
+    const dummyJpeg = 'data:image/jpeg;base64,/9j/4AAQSkZJRg==';
+    const landscapePdf = atob(
+      encodeJpegToSinglePagePdfBase64(dummyJpeg, 800, 600, 'a4-landscape', '#FFFFFF')
+    );
+    const portraitPdf = atob(
+      encodeJpegToSinglePagePdfBase64(dummyJpeg, 800, 600, 'a4-portrait', '#FFFFFF')
+    );
+    expect(landscapePdf).toContain('/MediaBox [0 0 841.89 595.28]');
+    expect(portraitPdf).toContain('/MediaBox [0 0 595.28 841.89]');
   });
 });

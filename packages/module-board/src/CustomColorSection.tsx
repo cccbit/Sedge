@@ -48,7 +48,7 @@ const DEFAULT_RGB = { r: 76, g: 130, b: 219 }; // #4C82DB
 
 /**
  * 统一的自定义颜色区块：
- * 1. 自定义色块列表（悬浮右上角出现小巧圆形 × 删除按钮，不遮挡色块且点击删除不触发选色）+ `+` 按钮
+ * 1. 自定义色块列表（右侧提供「编辑 / 完成」切换，仅在编辑模式下悬停出现右上角小巧圆形 × 删除按钮）+ `+` 按钮
  * 2. 悬停或点击 `+` 时，在主面板旁浮出完整取色面板（SV 色板 + 吸管 + 色相条 + HEX/R/G/B），实时生效无需点确定
  * 3. 底部提供「不透明度」实时调节条（参考飞书白板交互）
  */
@@ -68,13 +68,30 @@ export const CustomColorSection: React.FC<CustomColorSectionProps> = ({
   onDeleteColor,
 }) => {
   const sectionRef = useRef<HTMLDivElement | null>(null);
+  const pickerPanelRef = useRef<HTMLDivElement | null>(null);
+  const addBtnRef = useRef<HTMLButtonElement | null>(null);
   const svBoxRef = useRef<HTMLDivElement | null>(null);
   const hueBarRef = useRef<HTMLDivElement | null>(null);
   const opacityTrackRef = useRef<HTMLDivElement | null>(null);
-  const closePickerTimerRef = useRef<number | null>(null);
   const draggingKindRef = useRef<'sv' | 'hue' | 'opacity' | null>(null);
   const inputFocusedRef = useRef(false);
   const latestHexRef = useRef<string>(rgbToHex(DEFAULT_RGB.r, DEFAULT_RGB.g, DEFAULT_RGB.b));
+  const hasPickedColorRef = useRef(false);
+  const prevPickerOpenRef = useRef(isPickerOpen);
+  const onCommitCustomColorRef = useRef(onCommitCustomColor);
+  onCommitCustomColorRef.current = onCommitCustomColor;
+
+  const commitPendingPickedColor = () => {
+    if (!hasPickedColorRef.current) return;
+    hasPickedColorRef.current = false;
+    onCommitCustomColorRef.current(latestHexRef.current);
+  };
+
+  const closePickerAndCommit = () => {
+    commitPendingPickedColor();
+    setPreviewPickedHex(null);
+    onPickerOpenChange(false);
+  };
 
   const parsedActive = parseBoardColor(activeColor);
   const hasActiveFill = Boolean(parsedActive);
@@ -82,10 +99,20 @@ export const CustomColorSection: React.FC<CustomColorSectionProps> = ({
   const activeHex = parsedActive ? rgbToHex(parsedActive.r, parsedActive.g, parsedActive.b) : null;
 
   const [sidePlacement, setSidePlacement] = useState<'left' | 'right'>('left');
+  const [isEditingColors, setIsEditingColors] = useState(false);
+  const [previewPickedHex, setPreviewPickedHex] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (customColors.length === 0 && isEditingColors) {
+      setIsEditingColors(false);
+    }
+  }, [customColors.length, isEditingColors]);
   const [hsv, setHsv] = useState<{ h: number; s: number; v: number }>(() => {
     const seed = parsedActive ?? DEFAULT_RGB;
     return rgbToHsv(seed.r, seed.g, seed.b);
   });
+  const hsvRef = useRef(hsv);
+  hsvRef.current = hsv;
   const [hexDraft, setHexDraft] = useState<string>(() =>
     activeHex ?? rgbToHex(DEFAULT_RGB.r, DEFAULT_RGB.g, DEFAULT_RGB.b)
   );
@@ -97,31 +124,57 @@ export const CustomColorSection: React.FC<CustomColorSectionProps> = ({
 
   const canEyeDrop = Boolean(getEyeDropperCtor());
 
-  const cancelClosePicker = () => {
-    if (closePickerTimerRef.current !== null) {
-      window.clearTimeout(closePickerTimerRef.current);
-      closePickerTimerRef.current = null;
+  useEffect(
+    () => () => {
+      commitPendingPickedColor();
+    },
+    []
+  );
+
+  // 取色面板打开时：悬停移动绝不关闭；仅在点击二级面板与 + 按钮以外（含一级面板或画布）或按 Esc 时关闭
+  useEffect(() => {
+    if (!isPickerOpen) return;
+    const onOutsideMouseDown = (e: MouseEvent) => {
+      if (draggingKindRef.current || pickingEyeDropper) return;
+      const target = e.target as Node | null;
+      if (!target) return;
+      if (pickerPanelRef.current?.contains(target) || addBtnRef.current?.contains(target)) {
+        return;
+      }
+      closePickerAndCommit();
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        closePickerAndCommit();
+      }
+    };
+    window.addEventListener('mousedown', onOutsideMouseDown, true);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      window.removeEventListener('mousedown', onOutsideMouseDown, true);
+      window.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [isPickerOpen, onPickerOpenChange, pickingEyeDropper]);
+
+  // 取色面板关闭时，仅将本次调节最终确定的 1 个颜色写入自定义色板（避免拖动中途写入多个过程色）
+  useEffect(() => {
+    if (prevPickerOpenRef.current && !isPickerOpen) {
+      commitPendingPickedColor();
+      setPreviewPickedHex(null);
     }
-  };
-
-  const scheduleClosePicker = () => {
-    if (draggingKindRef.current || inputFocusedRef.current || pickingEyeDropper) return;
-    cancelClosePicker();
-    closePickerTimerRef.current = window.setTimeout(() => {
-      if (draggingKindRef.current || inputFocusedRef.current || pickingEyeDropper) return;
-      onPickerOpenChange(false);
-      closePickerTimerRef.current = null;
-    }, 180);
-  };
-
-  useEffect(() => () => cancelClosePicker(), []);
+    prevPickerOpenRef.current = isPickerOpen;
+  }, [isPickerOpen]);
 
   // 打开侧边取色面板时同步当前颜色并计算左/右弹出方向，避免超出视口
   useLayoutEffect(() => {
     if (!isPickerOpen) return;
+    hasPickedColorRef.current = false;
+    setPreviewPickedHex(null);
     const seed = parseBoardColor(activeColor) ?? DEFAULT_RGB;
     const nextHsv = rgbToHsv(seed.r, seed.g, seed.b);
     const nextHex = rgbToHex(seed.r, seed.g, seed.b);
+    hsvRef.current = nextHsv;
     setHsv(nextHsv);
     setHexDraft(nextHex);
     setRgbDraft({ r: String(seed.r), g: String(seed.g), b: String(seed.b) });
@@ -135,16 +188,15 @@ export const CustomColorSection: React.FC<CustomColorSectionProps> = ({
     }
   }, [isPickerOpen]);
 
-  const applyFromRgb = (r: number, g: number, b: number, commit: boolean) => {
+  const applyFromRgb = (r: number, g: number, b: number) => {
     const hex = rgbToHex(r, g, b);
     latestHexRef.current = hex;
+    hasPickedColorRef.current = true;
+    setPreviewPickedHex(hex);
     setHexDraft(hex);
     setRgbDraft({ r: String(r), g: String(g), b: String(b) });
     const formatted = formatBoardColor(r, g, b, hasActiveFill ? currentAlpha : 1);
     onApplyColor(formatted, false);
-    if (commit) {
-      onCommitCustomColor(hex);
-    }
   };
 
   // --- SV 二维色板交互 ---
@@ -155,18 +207,16 @@ export const CustomColorSection: React.FC<CustomColorSectionProps> = ({
     if (rect.width <= 0 || rect.height <= 0) return;
     const s = Math.min(100, Math.max(0, ((clientX - rect.left) / rect.width) * 100));
     const v = Math.min(100, Math.max(0, (1 - (clientY - rect.top) / rect.height) * 100));
-    setHsv((prev) => {
-      const next = { h: prev.h, s, v };
-      const { r, g, b } = hsvToRgb(next.h, next.s, next.v);
-      applyFromRgb(r, g, b, false);
-      return next;
-    });
+    const next = { h: hsvRef.current.h, s, v };
+    hsvRef.current = next;
+    setHsv(next);
+    const { r, g, b } = hsvToRgb(next.h, next.s, next.v);
+    applyFromRgb(r, g, b);
   };
 
   const handleSvPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     e.preventDefault();
     e.stopPropagation();
-    cancelClosePicker();
     draggingKindRef.current = 'sv';
     onDraggingChange?.(true);
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -186,7 +236,6 @@ export const CustomColorSection: React.FC<CustomColorSectionProps> = ({
     }
     draggingKindRef.current = null;
     onDraggingChange?.(false);
-    onCommitCustomColor(latestHexRef.current);
   };
 
   // --- 色相条交互 ---
@@ -196,18 +245,16 @@ export const CustomColorSection: React.FC<CustomColorSectionProps> = ({
     const rect = bar.getBoundingClientRect();
     if (rect.width <= 0) return;
     const h = Math.min(360, Math.max(0, ((clientX - rect.left) / rect.width) * 360));
-    setHsv((prev) => {
-      const next = { h, s: prev.s, v: prev.v };
-      const { r, g, b } = hsvToRgb(next.h, next.s, next.v);
-      applyFromRgb(r, g, b, false);
-      return next;
-    });
+    const next = { h, s: hsvRef.current.s, v: hsvRef.current.v };
+    hsvRef.current = next;
+    setHsv(next);
+    const { r, g, b } = hsvToRgb(next.h, next.s, next.v);
+    applyFromRgb(r, g, b);
   };
 
   const handleHuePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     e.preventDefault();
     e.stopPropagation();
-    cancelClosePicker();
     draggingKindRef.current = 'hue';
     onDraggingChange?.(true);
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -227,7 +274,6 @@ export const CustomColorSection: React.FC<CustomColorSectionProps> = ({
     }
     draggingKindRef.current = null;
     onDraggingChange?.(false);
-    onCommitCustomColor(latestHexRef.current);
   };
 
   // --- 不透明度滑块交互 ---
@@ -271,7 +317,6 @@ export const CustomColorSection: React.FC<CustomColorSectionProps> = ({
   const handleEyeDrop = async () => {
     const EyeDropperCtor = getEyeDropperCtor();
     if (!EyeDropperCtor || pickingEyeDropper) return;
-    cancelClosePicker();
     setPickingEyeDropper(true);
     onDraggingChange?.(true);
     try {
@@ -279,8 +324,10 @@ export const CustomColorSection: React.FC<CustomColorSectionProps> = ({
       const result = await eyeDropper.open();
       const parsed = parseBoardColor(result.sRGBHex);
       if (parsed) {
-        setHsv(rgbToHsv(parsed.r, parsed.g, parsed.b));
-        applyFromRgb(parsed.r, parsed.g, parsed.b, true);
+        const nextHsv = rgbToHsv(parsed.r, parsed.g, parsed.b);
+        hsvRef.current = nextHsv;
+        setHsv(nextHsv);
+        applyFromRgb(parsed.r, parsed.g, parsed.b);
       }
     } catch {
       // 用户取消取色，静默忽略
@@ -297,11 +344,14 @@ export const CustomColorSection: React.FC<CustomColorSectionProps> = ({
     if (!normalized) return;
     const parsed = parseBoardColor(normalized);
     if (!parsed) return;
-    setHsv(rgbToHsv(parsed.r, parsed.g, parsed.b));
+    const nextHsv = rgbToHsv(parsed.r, parsed.g, parsed.b);
+    hsvRef.current = nextHsv;
+    setHsv(nextHsv);
     setRgbDraft({ r: String(parsed.r), g: String(parsed.g), b: String(parsed.b) });
     latestHexRef.current = normalized;
+    hasPickedColorRef.current = true;
+    setPreviewPickedHex(normalized);
     onApplyColor(formatBoardColor(parsed.r, parsed.g, parsed.b, hasActiveFill ? currentAlpha : 1), false);
-    onCommitCustomColor(normalized);
   };
 
   const handleRgbInputChange = (channel: 'r' | 'g' | 'b', raw: string) => {
@@ -313,15 +363,18 @@ export const CustomColorSection: React.FC<CustomColorSectionProps> = ({
     const g = Math.min(255, Math.max(0, Number(nextDraft.g || '0')));
     const b = Math.min(255, Math.max(0, Number(nextDraft.b || '0')));
     if (!Number.isFinite(r) || !Number.isFinite(g) || !Number.isFinite(b)) return;
-    setHsv(rgbToHsv(r, g, b));
+    const nextHsv = rgbToHsv(r, g, b);
+    hsvRef.current = nextHsv;
+    setHsv(nextHsv);
     const hex = rgbToHex(r, g, b);
     latestHexRef.current = hex;
+    hasPickedColorRef.current = true;
+    setPreviewPickedHex(hex);
     setHexDraft(hex);
     onApplyColor(formatBoardColor(r, g, b, hasActiveFill ? currentAlpha : 1), false);
-    onCommitCustomColor(hex);
   };
 
-  const sizeCls = swatchSize === 'md' ? 'h-6 w-6' : 'h-5 w-5';
+  const sizeCls = swatchSize === 'md' ? 'h-6 w-6 shrink-0' : 'h-5 w-5 shrink-0';
   const radiusCls = swatchShape === 'rounded' ? 'rounded-[5px]' : 'rounded-full';
   const opacityPercent = hasActiveFill ? Math.round(currentAlpha * 100) : 0;
   const currentThumbRgb = hsvToRgb(hsv.h, hsv.s, hsv.v);
@@ -331,11 +384,28 @@ export const CustomColorSection: React.FC<CustomColorSectionProps> = ({
     <div ref={sectionRef} className="relative">
       {/* 1. 自定义颜色色块区 */}
       <div className="mt-2.5 border-t border-[var(--border-subtle)] pt-2">
-        <div className="mb-1.5 flex items-center gap-1.5 px-0.5">
+        <div className="mb-1.5 flex items-center justify-between gap-1.5 px-0.5">
           <span className="text-[11px] font-medium text-[var(--fg-secondary)]">自定义颜色</span>
-          {customColors.length > 0 && (
-            <span className="text-[10px] text-[var(--fg-muted)]">可删除</span>
-          )}
+          <button
+            type="button"
+            disabled={customColors.length === 0}
+            onMouseDown={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+            }}
+            onClick={(e) => {
+              e.stopPropagation();
+              if (customColors.length === 0) return;
+              setIsEditingColors((v) => !v);
+            }}
+            className={`rounded px-1 py-0.5 text-[11px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer ${
+              isEditingColors
+                ? 'text-[var(--accent)] hover:bg-[var(--accent-soft)]'
+                : 'text-[var(--fg-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
+            }`}
+          >
+            {isEditingColors ? '完成' : '编辑'}
+          </button>
         </div>
 
         <div
@@ -363,43 +433,61 @@ export const CustomColorSection: React.FC<CustomColorSectionProps> = ({
                   }`}
                   style={{ backgroundColor: hex }}
                 />
-                {/* 悬停右上角小巧圆形删除按钮：外扩偏移不遮挡色块中心，严格阻止冒泡 */}
-                <button
-                  type="button"
-                  title={`删除 ${hex}`}
-                  aria-label={`删除自定义颜色 ${hex}`}
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                  }}
-                  onClick={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    onDeleteColor(hex);
-                  }}
-                  className="pointer-events-none absolute -top-1.5 -right-1.5 z-10 flex h-3.5 w-3.5 items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--fg-secondary)] opacity-0 shadow-sm transition-all duration-100 hover:border-red-400/60 hover:bg-red-50 hover:text-red-500 group-hover/swatch:pointer-events-auto group-hover/swatch:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100 cursor-pointer dark:hover:bg-red-950/60"
-                >
-                  <X className="h-2.5 w-2.5 stroke-[2.5]" />
-                </button>
+                {/* 仅在编辑模式下，悬停右上角显示小巧圆形删除按钮：外扩偏移不遮挡色块中心，严格阻止冒泡 */}
+                {isEditingColors && (
+                  <button
+                    type="button"
+                    title={`删除 ${hex}`}
+                    aria-label={`删除自定义颜色 ${hex}`}
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                    }}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      onDeleteColor(hex);
+                    }}
+                    className="pointer-events-none absolute -top-1.5 -right-1.5 z-10 flex h-3.5 w-3.5 items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--fg-secondary)] opacity-0 shadow-sm transition-all duration-100 hover:border-red-400/60 hover:bg-red-50 hover:text-red-500 group-hover/swatch:pointer-events-auto group-hover/swatch:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100 cursor-pointer dark:hover:bg-red-950/60"
+                  >
+                    <X className="h-2.5 w-2.5 stroke-[2.5]" />
+                  </button>
+                )}
               </div>
             );
           })}
 
-          {/* 添加自定义颜色按钮：悬停或点击即可在旁边浮出实时取色面板 */}
+          {/* 取色期间的实时预览色块（面板关闭后正式落盘，若已在列表中则直接高亮原色块不重复显示） */}
+          {isPickerOpen &&
+            previewPickedHex &&
+            !customColors.some((c) => c.toUpperCase() === previewPickedHex.toUpperCase()) && (
+              <div className="relative flex items-center justify-center">
+                <div
+                  title={`当前选取：${previewPickedHex}`}
+                  className={`${sizeCls} ${radiusCls} border border-[var(--accent)] ring-2 ring-[var(--accent)]/45`}
+                  style={{ backgroundColor: previewPickedHex }}
+                />
+              </div>
+            )}
+
+          {/* 添加自定义颜色按钮：点击弹出/收起实时取色面板（避免鼠标移出误关） */}
           <div className="flex items-center justify-center">
             <button
+              ref={addBtnRef}
               type="button"
-              title="自定义颜色"
-              aria-label="自定义颜色"
-              onMouseEnter={() => {
-                cancelClosePicker();
-                onPickerOpenChange(true);
+              title={isPickerOpen ? '完成取色' : '添加自定义颜色'}
+              aria-label={isPickerOpen ? '完成取色' : '添加自定义颜色'}
+              onMouseDown={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
               }}
-              onMouseLeave={scheduleClosePicker}
               onClick={(e) => {
                 e.stopPropagation();
-                cancelClosePicker();
-                onPickerOpenChange(!isPickerOpen);
+                if (isPickerOpen) {
+                  closePickerAndCommit();
+                } else {
+                  onPickerOpenChange(true);
+                }
               }}
               className={`${sizeCls} ${radiusCls} flex items-center justify-center border transition-colors cursor-pointer ${
                 isPickerOpen
@@ -450,25 +538,16 @@ export const CustomColorSection: React.FC<CustomColorSectionProps> = ({
         </div>
       )}
 
-      {/* 3. 侧边悬浮实时取色面板（悬停/点击 + 后在主面板旁弹出，无需点击确定） */}
+      {/* 3. 侧边悬浮实时取色面板（点击 + 弹出，拖动滑出边缘不误关，关闭时定下最终颜色） */}
       {isPickerOpen && (
         <div
-          onMouseEnter={cancelClosePicker}
-          onMouseLeave={scheduleClosePicker}
+          ref={pickerPanelRef}
           onMouseDown={(e) => e.stopPropagation()}
           onClick={(e) => e.stopPropagation()}
           className={`absolute ${openUpward ? 'bottom-0' : 'top-0'} z-50 w-[232px] rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-2.5 shadow-xl ${
             sidePlacement === 'left' ? 'right-full mr-3.5' : 'left-full ml-3.5'
           }`}
         >
-          {/* 透明悬停桥接区，防止鼠标从主面板滑向侧边取色面板时断触 */}
-          <div
-            aria-hidden="true"
-            className={`absolute top-0 bottom-0 w-4 ${
-              sidePlacement === 'left' ? '-right-4' : '-left-4'
-            }`}
-          />
-
           {/* 饱和度/明度二维色板 */}
           <div
             ref={svBoxRef}
@@ -555,7 +634,6 @@ export const CustomColorSection: React.FC<CustomColorSectionProps> = ({
                 spellCheck={false}
                 onFocus={() => {
                   inputFocusedRef.current = true;
-                  cancelClosePicker();
                 }}
                 onBlur={() => {
                   inputFocusedRef.current = false;
@@ -576,7 +654,6 @@ export const CustomColorSection: React.FC<CustomColorSectionProps> = ({
                   maxLength={3}
                   onFocus={() => {
                     inputFocusedRef.current = true;
-                    cancelClosePicker();
                   }}
                   onBlur={() => {
                     inputFocusedRef.current = false;

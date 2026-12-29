@@ -201,11 +201,30 @@ export function BoardExportDialog({
               {previewLoading ? (
                 <Loader2 className="h-5 w-5 animate-spin text-[var(--fg-muted)]" />
               ) : previewUrl ? (
-                <img
-                  src={previewUrl}
-                  alt="导出预览"
-                  className="max-h-full max-w-full rounded-sm object-contain shadow-sm"
-                />
+                isPdf && (pdfPrefs.pageSize === 'a4-landscape' || pdfPrefs.pageSize === 'a4-portrait') ? (
+                  <div
+                    style={{
+                      backgroundColor: pdfPrefs.background === 'dark' ? '#0F172A' : '#FFFFFF',
+                    }}
+                    className={`flex items-center justify-center overflow-hidden rounded-[3px] border border-black/15 p-[5px] shadow-md transition-all duration-150 ${
+                      pdfPrefs.pageSize === 'a4-landscape'
+                        ? 'h-[130px] w-[184px]'
+                        : 'h-[172px] w-[122px]'
+                    }`}
+                  >
+                    <img
+                      src={previewUrl}
+                      alt="PDF 页面预览"
+                      className="max-h-full max-w-full object-contain"
+                    />
+                  </div>
+                ) : (
+                  <img
+                    src={previewUrl}
+                    alt="导出预览"
+                    className="max-h-full max-w-full rounded-sm object-contain shadow-sm"
+                  />
+                )
               ) : (
                 <span className="text-[12.5px] text-[var(--fg-muted)]">暂无预览</span>
               )}
