@@ -35,6 +35,11 @@ export function extractMindmapSemanticView(
         if (m[1]) tags.add(m[1]);
       }
     }
+    if (node.tags) {
+      for (const t of node.tags) {
+        if (t.trim()) tags.add(t.trim());
+      }
+    }
     if (node.note?.trim()) {
       textParts.push(`${'  '.repeat(level)}备注: ${node.note.trim()}`);
     }

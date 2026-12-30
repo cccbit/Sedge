@@ -3,5 +3,7 @@ export * from './model';
 export * from './layout';
 export * from './history';
 export * from './io';
+export * from './export-media';
+export * from './markers';
 export * from './semantic';
 export * from './MindmapEditor';

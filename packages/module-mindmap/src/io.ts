@@ -45,7 +45,8 @@ export function mindmapToMarkdownOutline(doc: MindmapDocumentV1): string {
     if (!node) return;
     const indent = '  '.repeat(Math.max(0, depth - 1));
     const singleLine = node.text.replace(/\r?\n/g, ' ');
-    lines.push(`${indent}- ${singleLine}`);
+    const taskPrefix = node.task ? (node.task.checked ? '[x] ' : '[ ] ') : '';
+    lines.push(`${indent}- ${taskPrefix}${singleLine}`);
     if (node.note?.trim()) {
       lines.push(`${indent}  > ${node.note.trim().replace(/\r?\n/g, ' ')}`);
     }
@@ -72,7 +73,7 @@ export function markdownOutlineToMindmap(
   const rootId = 'root';
 
   let rootTitle = fallbackTitle;
-  const items: Array<{ depth: number; text: string; note?: string }> = [];
+  const items: Array<{ depth: number; text: string; note?: string; task?: { checked: boolean } }> = [];
 
   for (const rawLine of rawLines) {
     const trimmed = rawLine.trim();
@@ -100,11 +101,18 @@ export function markdownOutlineToMindmap(
       continue;
     }
 
-    const listMatch = /^(\s*)[-*+]\s+(.+)$/.exec(rawLine);
+    const listMatch = /^(\s*)(?:[-*+]|\d+\.)\s+(.+)$/.exec(rawLine);
     if (listMatch) {
       const spaces = listMatch[1]!.replace(/\t/g, '  ').length;
       const depth = Math.floor(spaces / 2) + 1;
-      items.push({ depth, text: listMatch[2]!.trim() });
+      let text = listMatch[2]!.trim();
+      let task: { checked: boolean } | undefined;
+      const taskMatch = /^\[([ xX])\]\s+(.*)$/.exec(text);
+      if (taskMatch) {
+        task = { checked: taskMatch[1]!.toLowerCase() === 'x' };
+        text = taskMatch[2]!.trim();
+      }
+      items.push({ depth, text, task });
     }
   }
 
@@ -126,6 +134,7 @@ export function markdownOutlineToMindmap(
       id,
       text: item.text,
       note: item.note,
+      ...(item.task ? { task: item.task } : {}),
       childrenIds: [],
       collapsed: false,
     };
@@ -340,4 +349,297 @@ export function opmlToMindmap(opmlXml: string, fallbackTitle = 'OPML 导入导�
     nodes,
     relations: [],
   };
+}
+
+/**
+ * 解析 FreeMind (.mm) XML 导入为思维导图
+ */
+export function freemindToMindmap(
+  mmXml: string,
+  fallbackTitle = 'FreeMind 导入导图'
+): MindmapDocumentV1 {
+  const nodes: Record<string, MindmapNode> = {};
+
+  if (typeof DOMParser !== 'undefined') {
+    const parser = new DOMParser();
+    const xmlDoc = parser.parseFromString(mmXml, 'text/xml');
+    const parseError = xmlDoc.querySelector('parsererror');
+    if (!parseError) {
+      const rootNodeEl = xmlDoc.querySelector('map > node');
+      if (rootNodeEl) {
+        const walkNode = (el: Element): string => {
+          const id = createMindmapId('n');
+          const text = el.getAttribute('TEXT') ?? '未命名节点';
+          const externalUrl = el.getAttribute('LINK') ?? undefined;
+          const collapsed = el.getAttribute('FOLDED') === 'true';
+
+          let note: string | undefined;
+          for (const child of Array.from(el.children)) {
+            if (
+              child.tagName.toLowerCase() === 'richcontent' &&
+              child.getAttribute('TYPE')?.toUpperCase() === 'NOTE'
+            ) {
+              const extracted = child.textContent?.trim();
+              if (extracted) note = extracted;
+            }
+          }
+
+          const childNodes = Array.from(el.children).filter(
+            (c) => c.tagName.toLowerCase() === 'node'
+          );
+          const childrenIds = childNodes.map(walkNode);
+          nodes[id] = {
+            id,
+            text,
+            childrenIds,
+            collapsed,
+            ...(note ? { note } : {}),
+            ...(externalUrl ? { externalUrl } : {}),
+          };
+          return id;
+        };
+
+        const rootId = walkNode(rootNodeEl);
+        return {
+          format: 'sedge-mindmap',
+          schemaVersion: CURRENT_MINDMAP_SCHEMA_VERSION,
+          title: nodes[rootId]?.text || fallbackTitle,
+          updatedAt: new Date().toISOString(),
+          layout: 'logic-right',
+          colorPresetId: 'modern-indigo',
+          rootId,
+          nodes,
+          relations: [],
+        };
+      }
+    }
+  }
+
+  // Node / 无 DOMParser 回退解析器
+  const parentStack: string[] = [];
+  let rootId = '';
+  const tagRegex = /<\/?node\b([^>]*)>/gi;
+  let match: RegExpExecArray | null;
+
+  while ((match = tagRegex.exec(mmXml)) !== null) {
+    const fullTag = match[0];
+    if (fullTag.toLowerCase().startsWith('</node')) {
+      parentStack.pop();
+      continue;
+    }
+    const attrsStr = match[1] ?? '';
+    const isSelfClosing = fullTag.endsWith('/>');
+    const getAttr = (name: string): string | undefined => {
+      const m = new RegExp(`\\b${name}\\s*=\\s*"([^"]*)"`, 'i').exec(attrsStr);
+      return m ? unescapeXmlAttr(m[1]!) : undefined;
+    };
+
+    const id = createMindmapId('n');
+    const text = getAttr('TEXT') ?? '未命名节点';
+    const externalUrl = getAttr('LINK');
+    const collapsed = getAttr('FOLDED')?.toLowerCase() === 'true';
+
+    nodes[id] = {
+      id,
+      text,
+      childrenIds: [],
+      collapsed,
+      ...(externalUrl ? { externalUrl } : {}),
+    };
+
+    if (parentStack.length === 0) {
+      if (!rootId) rootId = id;
+    } else {
+      const pid = parentStack[parentStack.length - 1]!;
+      nodes[pid]!.childrenIds.push(id);
+    }
+    if (!isSelfClosing) parentStack.push(id);
+  }
+
+  if (!rootId) {
+    rootId = 'root';
+    nodes[rootId] = { id: rootId, text: fallbackTitle, childrenIds: [], collapsed: false };
+  }
+
+  return {
+    format: 'sedge-mindmap',
+    schemaVersion: CURRENT_MINDMAP_SCHEMA_VERSION,
+    title: nodes[rootId]?.text || fallbackTitle,
+    updatedAt: new Date().toISOString(),
+    layout: 'logic-right',
+    colorPresetId: 'modern-indigo',
+    rootId,
+    nodes,
+    relations: [],
+  };
+}
+
+interface XmindTopicRaw {
+  id?: string;
+  title?: string;
+  href?: string;
+  labels?: string[];
+  branch?: string;
+  notes?: {
+    plain?: { content?: string };
+  };
+  children?: {
+    attached?: XmindTopicRaw[];
+  };
+}
+
+/**
+ * 解析 XMind (Zen / 8+ content.json) 为思维导图文档
+ */
+export function xmindJsonToMindmap(
+  rawJson: string,
+  fallbackTitle = 'XMind 导入导图'
+): MindmapDocumentV1 {
+  const parsed = JSON.parse(rawJson) as unknown;
+  const sheet = Array.isArray(parsed)
+    ? (parsed[0] as Record<string, unknown> | undefined)
+    : (parsed as Record<string, unknown> | undefined);
+  const rootTopic = (sheet?.rootTopic ?? sheet) as XmindTopicRaw | undefined;
+
+  const nodes: Record<string, MindmapNode> = {};
+
+  const walkTopic = (topic: XmindTopicRaw): string => {
+    const id = createMindmapId('n');
+    const text = typeof topic.title === 'string' && topic.title.trim() ? topic.title : '未命名主题';
+    const note = topic.notes?.plain?.content?.trim() || undefined;
+    const externalUrl =
+      typeof topic.href === 'string' && /^https?:\/\//i.test(topic.href) ? topic.href : undefined;
+    const tags = Array.isArray(topic.labels)
+      ? topic.labels.filter((l): l is string => typeof l === 'string' && l.trim().length > 0)
+      : undefined;
+    const collapsed = topic.branch === 'folded';
+    const attached = Array.isArray(topic.children?.attached) ? topic.children!.attached : [];
+    const childrenIds = attached.map(walkTopic);
+
+    nodes[id] = {
+      id,
+      text,
+      childrenIds,
+      collapsed,
+      ...(note ? { note } : {}),
+      ...(externalUrl ? { externalUrl } : {}),
+      ...(tags && tags.length > 0 ? { tags } : {}),
+    };
+    return id;
+  };
+
+  let rootId: string;
+  if (rootTopic && typeof rootTopic === 'object') {
+    rootId = walkTopic(rootTopic);
+  } else {
+    rootId = 'root';
+    nodes[rootId] = { id: rootId, text: fallbackTitle, childrenIds: [], collapsed: false };
+  }
+
+  return {
+    format: 'sedge-mindmap',
+    schemaVersion: CURRENT_MINDMAP_SCHEMA_VERSION,
+    title: nodes[rootId]?.text || fallbackTitle,
+    updatedAt: new Date().toISOString(),
+    layout: 'balanced',
+    colorPresetId: 'modern-indigo',
+    rootId,
+    nodes,
+    relations: [],
+  };
+}
+
+/**
+ * 零依赖 ZIP 条目读取器：解析 Central Directory 并利用原生 DecompressionStream 解压 deflate-raw 条目，
+ * 用于在浏览器/桌面端直接打开 .xmind 压缩包读取 content.json。
+ */
+export async function extractTextFromZip(
+  buffer: ArrayBuffer,
+  targetFileName: string
+): Promise<string | null> {
+  const bytes = new Uint8Array(buffer);
+  const view = new DataView(buffer);
+
+  // 从末尾向前查找 End of Central Directory (EOCD: 0x06054b50)
+  let eocdOffset = -1;
+  const minOffset = Math.max(0, bytes.length - 65557);
+  for (let i = bytes.length - 22; i >= minOffset; i -= 1) {
+    if (view.getUint32(i, true) === 0x06054b50) {
+      eocdOffset = i;
+      break;
+    }
+  }
+  if (eocdOffset === -1) return null;
+
+  const entryCount = view.getUint16(eocdOffset + 10, true);
+  let cdOffset = view.getUint32(eocdOffset + 16, true);
+  const decoder = new TextDecoder('utf-8');
+
+  for (let idx = 0; idx < entryCount; idx += 1) {
+    if (cdOffset + 46 > bytes.length || view.getUint32(cdOffset, true) !== 0x02014b50) break;
+    const compressionMethod = view.getUint16(cdOffset + 10, true);
+    const compressedSize = view.getUint32(cdOffset + 20, true);
+    const fileNameLen = view.getUint16(cdOffset + 28, true);
+    const extraLen = view.getUint16(cdOffset + 30, true);
+    const commentLen = view.getUint16(cdOffset + 32, true);
+    const localHeaderOffset = view.getUint32(cdOffset + 42, true);
+
+    const fileName = decoder.decode(bytes.subarray(cdOffset + 46, cdOffset + 46 + fileNameLen));
+    cdOffset += 46 + fileNameLen + extraLen + commentLen;
+
+    if (fileName !== targetFileName) continue;
+
+    if (
+      localHeaderOffset + 30 > bytes.length ||
+      view.getUint32(localHeaderOffset, true) !== 0x04034b50
+    ) {
+      return null;
+    }
+    const localNameLen = view.getUint16(localHeaderOffset + 26, true);
+    const localExtraLen = view.getUint16(localHeaderOffset + 28, true);
+    const dataStart = localHeaderOffset + 30 + localNameLen + localExtraLen;
+    const compressedSlice = bytes.subarray(dataStart, dataStart + compressedSize);
+
+    if (compressionMethod === 0) {
+      return decoder.decode(compressedSlice);
+    }
+    if (compressionMethod === 8 && typeof DecompressionStream !== 'undefined') {
+      const ds = new DecompressionStream('deflate-raw');
+      const writer = ds.writable.getWriter();
+      void writer.write(compressedSlice);
+      void writer.close();
+      const chunks: Uint8Array[] = [];
+      const reader = ds.readable.getReader();
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value) chunks.push(value);
+      }
+      const totalLen = chunks.reduce((acc, c) => acc + c.byteLength, 0);
+      const merged = new Uint8Array(totalLen);
+      let pos = 0;
+      for (const c of chunks) {
+        merged.set(c, pos);
+        pos += c.byteLength;
+      }
+      return decoder.decode(merged);
+    }
+    return null;
+  }
+
+  return null;
+}
+
+/**
+ * 直接从 .xmind 文件二进制流解析导入思维导图
+ */
+export async function importXmindFileBuffer(
+  buffer: ArrayBuffer,
+  fallbackTitle = 'XMind 导入导图'
+): Promise<MindmapDocumentV1> {
+  const contentJson = await extractTextFromZip(buffer, 'content.json');
+  if (contentJson) {
+    return xmindJsonToMindmap(contentJson, fallbackTitle);
+  }
+  throw new Error('未在 .xmind 文件中找到 content.json（仅支持 XMind Zen / XMind 8+ 格式）。');
 }

@@ -172,14 +172,79 @@ export function createInitialContentForKind(kind: ContentKind, title: string): s
         null,
         2
       );
-    case 'mindmap':
+    case 'mindmap': {
+      let defaultLayout = 'logic-right';
+      let defaultLayoutDensity: string | undefined;
+      let defaultColorPresetId = 'minimal-blue-gray';
+      let defaultCanvasBg: string | undefined;
+      let defaultEdgeStyle = 'step';
+      let defaultBranchLineColor: string | undefined;
+      let defaultBranchLineStyle: Record<string, unknown> | undefined;
+      let defaultRainbowLines: boolean | undefined;
+      try {
+        const storage = (globalThis as { localStorage?: Storage }).localStorage;
+        const raw = storage?.getItem('sedge:mindmap:default-style:v1');
+        if (raw) {
+          const parsed = JSON.parse(raw) as Record<string, unknown>;
+          if (
+            parsed.layout === 'logic-right' ||
+            parsed.layout === 'logic-left' ||
+            parsed.layout === 'balanced' ||
+            parsed.layout === 'org-down' ||
+            parsed.layout === 'tree-right'
+          ) {
+            defaultLayout = parsed.layout;
+          }
+          if (
+            parsed.layoutDensity === 'compact' ||
+            parsed.layoutDensity === 'default' ||
+            parsed.layoutDensity === 'relaxed'
+          ) {
+            defaultLayoutDensity = parsed.layoutDensity;
+          }
+          if (typeof parsed.colorPresetId === 'string' && parsed.colorPresetId) {
+            defaultColorPresetId = parsed.colorPresetId;
+          }
+          if (typeof parsed.canvasBg === 'string' && parsed.canvasBg.trim()) {
+            defaultCanvasBg = parsed.canvasBg.trim();
+          }
+          if (
+            parsed.edgeStyle === 'bezier' ||
+            parsed.edgeStyle === 'step' ||
+            parsed.edgeStyle === 'sharp-step' ||
+            parsed.edgeStyle === 'bevel-step' ||
+            parsed.edgeStyle === 'arc' ||
+            parsed.edgeStyle === 'straight'
+          ) {
+            defaultEdgeStyle = parsed.edgeStyle;
+          }
+          if (typeof parsed.branchLineColor === 'string' && parsed.branchLineColor.trim()) {
+            defaultBranchLineColor = parsed.branchLineColor.trim();
+          }
+          if (parsed.branchLineStyle && typeof parsed.branchLineStyle === 'object') {
+            defaultBranchLineStyle = parsed.branchLineStyle as Record<string, unknown>;
+          }
+          if (typeof parsed.rainbowLines === 'boolean') {
+            defaultRainbowLines = parsed.rainbowLines;
+          }
+        }
+      } catch {
+        // 忽略受限存储环境异常
+      }
       return JSON.stringify(
         {
           format: 'sedge-mindmap',
           schemaVersion: 1,
           title,
           updatedAt: now,
-          layout: 'logic-right',
+          layout: defaultLayout,
+          ...(defaultLayoutDensity ? { layoutDensity: defaultLayoutDensity } : {}),
+          colorPresetId: defaultColorPresetId,
+          ...(defaultCanvasBg ? { canvasBg: defaultCanvasBg } : {}),
+          edgeStyle: defaultEdgeStyle,
+          ...(defaultBranchLineColor ? { branchLineColor: defaultBranchLineColor } : {}),
+          ...(defaultBranchLineStyle ? { branchLineStyle: defaultBranchLineStyle } : {}),
+          ...(defaultRainbowLines !== undefined ? { rainbowLines: defaultRainbowLines } : {}),
           rootId: 'node_root',
           nodes: {
             node_root: {
@@ -206,6 +271,7 @@ export function createInitialContentForKind(kind: ContentKind, title: string): s
         null,
         2
       );
+    }
     case 'database':
       return JSON.stringify(
         {

@@ -29,14 +29,17 @@ import {
   Image as ImageIcon,
   IndentIncrease,
   Info,
+  Keyboard,
   Lock,
   LockOpen,
   Map as MapIcon,
   Maximize2,
   MoreHorizontal,
+  Palette,
   PanelLeftClose,
   PanelLeftOpen,
   Paperclip,
+  Presentation,
   Redo2,
   Search,
   SlidersHorizontal,
@@ -808,6 +811,44 @@ export function StageViewer({
     minimapOpen: false,
     quickCreateOpen: true,
     gridMode: 'dots',
+  });
+  const [mindmapActionRequest, setMindmapActionRequest] = useState<{
+    type:
+      | 'search'
+      | 'undo'
+      | 'redo'
+      | 'toggle-theme'
+      | 'expand-level-all'
+      | 'expand-level-1'
+      | 'expand-level-2'
+      | 'expand-level-3'
+      | 'toggle-minimap'
+      | 'open-import'
+      | 'open-export-outline'
+      | 'open-export-image'
+      | 'open-export-pdf'
+      | 'copy-image-clipboard'
+      | 'open-presentation'
+      | 'open-shortcuts';
+    token: number;
+  } | null>(null);
+  const [mindmapExpandMenuOpen, setMindmapExpandMenuOpen] = useState(false);
+  const [mindmapToolbarState, setMindmapToolbarState] = useState<{
+    canUndo: boolean;
+    canRedo: boolean;
+    readOnly: boolean;
+    searchExpanded: boolean;
+    themePanelOpen: boolean;
+    minimapOpen: boolean;
+    viewMode: 'map' | 'outline';
+  }>({
+    canUndo: false,
+    canRedo: false,
+    readOnly: false,
+    searchExpanded: false,
+    themePanelOpen: false,
+    minimapOpen: false,
+    viewMode: 'map',
   });
   const [convertDialogState, setConvertDialogState] = useState<{
     open: boolean;
@@ -2169,6 +2210,193 @@ export function StageViewer({
                   </>
                 )}
 
+                {contentKind === 'mindmap' && (
+                  <>
+                    <div className="my-1 h-px bg-[var(--border-subtle)]" />
+
+                    {/* 小地图开关（对齐白板样式） */}
+                    <button
+                      type="button"
+                      onMouseEnter={() => setPageMenuView('main')}
+                      onClick={() =>
+                        setMindmapActionRequest((prev) => ({
+                          type: 'toggle-minimap',
+                          token: (prev?.token ?? 0) + 1,
+                        }))
+                      }
+                      className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                    >
+                      <span className="flex items-center gap-2">
+                        <MapIcon className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                        <span>小地图</span>
+                      </span>
+                      <span
+                        aria-hidden="true"
+                        className={`relative inline-flex h-[18px] w-[32px] shrink-0 items-center rounded-full transition-colors ${
+                          mindmapToolbarState.minimapOpen
+                            ? 'bg-[var(--accent)]'
+                            : 'bg-[var(--border-strong,var(--bg-muted))]'
+                        }`}
+                      >
+                        <span
+                          className={`inline-block h-[14px] w-[14px] transform rounded-full bg-white shadow-xs transition-transform ${
+                            mindmapToolbarState.minimapOpen
+                              ? 'translate-x-[16px]'
+                              : 'translate-x-[2px]'
+                          }`}
+                        />
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onMouseEnter={() => setPageMenuView('main')}
+                      onClick={() => {
+                        setMindmapActionRequest((prev) => ({
+                          type: 'open-presentation',
+                          token: (prev?.token ?? 0) + 1,
+                        }));
+                        closePageMenu();
+                      }}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                    >
+                      <Presentation className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                      <span>全屏演示</span>
+                    </button>
+
+                    <div
+                      className="group/import-mindmap relative"
+                      onMouseEnter={() => setPageMenuView('main')}
+                    >
+                      <button
+                        type="button"
+                        disabled={isPageLocked}
+                        onClick={() => {
+                          setMindmapActionRequest((prev) => ({
+                            type: 'open-import',
+                            token: (prev?.token ?? 0) + 1,
+                          }));
+                          closePageMenu();
+                        }}
+                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
+                      >
+                        <Upload className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                        <span>导入…</span>
+                      </button>
+                      <div className="pointer-events-none invisible absolute right-full top-1/2 z-50 mr-2 w-[224px] -translate-y-1/2 rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] px-2.5 py-2 text-[11px] leading-[1.45] text-[var(--fg-secondary)] opacity-0 shadow-xl transition-opacity duration-150 group-hover/import-mindmap:visible group-hover/import-mindmap:opacity-100">
+                        支持导入 .xmind、.mm（FreeMind）、.opml 与 Markdown 缩进大纲文件。
+                      </div>
+                    </div>
+
+                    <div
+                      className="relative"
+                      onMouseEnter={() => setPageMenuView('export')}
+                    >
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPageMenuView((v) => (v === 'export' ? 'main' : 'export'))
+                        }
+                        className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left transition-colors cursor-pointer ${
+                          pageMenuView === 'export'
+                            ? 'bg-[var(--bg-hover)]'
+                            : 'hover:bg-[var(--bg-hover)]'
+                        }`}
+                      >
+                        <span className="flex items-center gap-2">
+                          <Download className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                          <span>导出</span>
+                        </span>
+                        <ChevronRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                      </button>
+
+                      {pageMenuView === 'export' && (
+                        <div className="absolute right-full top-0 z-50 pr-1.5">
+                          <div className="w-[216px] space-y-0.5 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 shadow-xl">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setMindmapActionRequest((prev) => ({
+                                  type: 'open-export-outline',
+                                  token: (prev?.token ?? 0) + 1,
+                                }));
+                                closePageMenu();
+                              }}
+                              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                            >
+                              <FileOutput className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                              <span>导出 OPML / Markdown…</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setMindmapActionRequest((prev) => ({
+                                  type: 'open-export-image',
+                                  token: (prev?.token ?? 0) + 1,
+                                }));
+                                closePageMenu();
+                              }}
+                              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                            >
+                              <ImageIcon className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                              <span>导出 PNG / SVG…</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setMindmapActionRequest((prev) => ({
+                                  type: 'open-export-pdf',
+                                  token: (prev?.token ?? 0) + 1,
+                                }));
+                                closePageMenu();
+                              }}
+                              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                            >
+                              <FileText className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                              <span>导出 PDF…</span>
+                            </button>
+
+                            <div className="my-1 h-px bg-[var(--border-subtle)]" />
+
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setMindmapActionRequest((prev) => ({
+                                  type: 'copy-image-clipboard',
+                                  token: (prev?.token ?? 0) + 1,
+                                }));
+                                closePageMenu();
+                              }}
+                              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                            >
+                              <Copy className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                              <span>复制为图片</span>
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    <button
+                      type="button"
+                      onMouseEnter={() => setPageMenuView('main')}
+                      onClick={() => {
+                        setMindmapActionRequest((prev) => ({
+                          type: 'open-shortcuts',
+                          token: (prev?.token ?? 0) + 1,
+                        }));
+                        closePageMenu();
+                      }}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                    >
+                      <Keyboard className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                      <span>快捷键说明</span>
+                    </button>
+                  </>
+                )}
+
                 <div className="my-1 h-px bg-[var(--border-subtle)]" />
 
                 <button
@@ -2380,25 +2608,6 @@ export function StageViewer({
           <div className="flex shrink-0 items-center gap-1">
             {contentKind === 'database' && (
               <>
-                <button
-                  type="button"
-                  title="表内搜索"
-                  aria-label="表内搜索"
-                  onClick={() =>
-                    setDatabaseActionRequest((prev) => ({
-                      type: 'search',
-                      token: (prev?.token ?? 0) + 1,
-                    }))
-                  }
-                  className={`flex h-7 w-7 items-center justify-center rounded-md text-[var(--sidebar-icon)] transition-colors cursor-pointer ${
-                    databaseToolbarState.searchExpanded
-                      ? 'bg-[var(--bg-hover)] text-[var(--fg-primary)]'
-                      : 'hover:bg-[var(--bg-hover)]'
-                  }`}
-                >
-                  <Search className="h-4 w-4" strokeWidth={1.75} />
-                </button>
-
                 {!databaseToolbarState.readOnly && (
                   <>
                     <button
@@ -2433,6 +2642,25 @@ export function StageViewer({
                     </button>
                   </>
                 )}
+
+                <button
+                  type="button"
+                  title="表内搜索"
+                  aria-label="表内搜索"
+                  onClick={() =>
+                    setDatabaseActionRequest((prev) => ({
+                      type: 'search',
+                      token: (prev?.token ?? 0) + 1,
+                    }))
+                  }
+                  className={`flex h-7 w-7 items-center justify-center rounded-md text-[var(--sidebar-icon)] transition-colors cursor-pointer ${
+                    databaseToolbarState.searchExpanded
+                      ? 'bg-[var(--bg-hover)] text-[var(--fg-primary)]'
+                      : 'hover:bg-[var(--bg-hover)]'
+                  }`}
+                >
+                  <Search className="h-4 w-4" strokeWidth={1.75} />
+                </button>
 
                 <span className="mx-1 h-4 w-px bg-[var(--border-subtle)]" aria-hidden="true" />
               </>
@@ -2470,6 +2698,170 @@ export function StageViewer({
                 >
                   <Redo2 className="h-4 w-4" strokeWidth={1.75} />
                 </button>
+                <span className="mx-1 h-4 w-px bg-[var(--border-subtle)]" aria-hidden="true" />
+              </>
+            )}
+
+            {contentKind === 'mindmap' && (
+              <>
+                {!mindmapToolbarState.readOnly && (
+                  <>
+                    <button
+                      type="button"
+                      title="撤销 (Ctrl+Z)"
+                      aria-label="撤销"
+                      disabled={!mindmapToolbarState.canUndo}
+                      onClick={() =>
+                        setMindmapActionRequest((prev) => ({
+                          type: 'undo',
+                          token: (prev?.token ?? 0) + 1,
+                        }))
+                      }
+                      className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--sidebar-icon)] transition-colors hover:bg-[var(--bg-hover)] disabled:pointer-events-none disabled:opacity-35 cursor-pointer"
+                    >
+                      <Undo2 className="h-4 w-4" strokeWidth={1.75} />
+                    </button>
+                    <button
+                      type="button"
+                      title="重做 (Ctrl+Y)"
+                      aria-label="重做"
+                      disabled={!mindmapToolbarState.canRedo}
+                      onClick={() =>
+                        setMindmapActionRequest((prev) => ({
+                          type: 'redo',
+                          token: (prev?.token ?? 0) + 1,
+                        }))
+                      }
+                      className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--sidebar-icon)] transition-colors hover:bg-[var(--bg-hover)] disabled:pointer-events-none disabled:opacity-35 cursor-pointer"
+                    >
+                      <Redo2 className="h-4 w-4" strokeWidth={1.75} />
+                    </button>
+                  </>
+                )}
+
+                <button
+                  type="button"
+                  title="导图搜索 (Ctrl+F)"
+                  aria-label="导图搜索"
+                  onClick={() =>
+                    setMindmapActionRequest((prev) => ({
+                      type: 'search',
+                      token: (prev?.token ?? 0) + 1,
+                    }))
+                  }
+                  className={`flex h-7 w-7 items-center justify-center rounded-md text-[var(--sidebar-icon)] transition-colors cursor-pointer ${
+                    mindmapToolbarState.searchExpanded
+                      ? 'bg-[var(--bg-hover)] text-[var(--fg-primary)]'
+                      : 'hover:bg-[var(--bg-hover)]'
+                  }`}
+                >
+                  <Search className="h-4 w-4" strokeWidth={1.75} />
+                </button>
+
+                <div className="relative">
+                  <button
+                    type="button"
+                    title="展开/折叠主题"
+                    aria-label="展开/折叠主题"
+                    onClick={() => setMindmapExpandMenuOpen((v) => !v)}
+                    className={`flex h-7 w-7 items-center justify-center rounded-md text-[var(--sidebar-icon)] transition-colors cursor-pointer ${
+                      mindmapExpandMenuOpen
+                        ? 'bg-[var(--bg-hover)] text-[var(--fg-primary)]'
+                        : 'hover:bg-[var(--bg-hover)]'
+                    }`}
+                  >
+                    <svg
+                      width="16"
+                      height="16"
+                      viewBox="0 0 18 18"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.65"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    >
+                      <line x1="2.5" y1="5" x2="8.5" y2="5" />
+                      <line x1="2.5" y1="9" x2="8.5" y2="9" />
+                      <line x1="2.5" y1="13" x2="8.5" y2="13" />
+                      <path d="M11.5 6.8L13.5 4.8L15.5 6.8" />
+                      <path d="M11.5 11.2L13.5 13.2L15.5 11.2" />
+                    </svg>
+                  </button>
+                  {mindmapExpandMenuOpen && (
+                    <>
+                      <div
+                        className="fixed inset-0 z-30"
+                        onClick={() => setMindmapExpandMenuOpen(false)}
+                      />
+                      <div className="absolute top-full right-0 z-40 mt-1.5 w-52 space-y-0.5 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 text-[13px] shadow-[var(--shadow-md)]">
+                        {(
+                          [
+                            {
+                              label: '全部主题',
+                              shortcut: 'Alt+Shift+.',
+                              type: 'expand-level-all' as const,
+                            },
+                            {
+                              label: '1 级主题',
+                              shortcut: 'Ctrl+Alt+1',
+                              type: 'expand-level-1' as const,
+                            },
+                            {
+                              label: '2 级主题',
+                              shortcut: 'Ctrl+Alt+2',
+                              type: 'expand-level-2' as const,
+                            },
+                            {
+                              label: '3 级主题',
+                              shortcut: 'Ctrl+Alt+3',
+                              type: 'expand-level-3' as const,
+                            },
+                          ]
+                        ).map((opt) => (
+                          <button
+                            key={opt.type}
+                            type="button"
+                            onClick={() => {
+                              setMindmapActionRequest((prev) => ({
+                                type: opt.type,
+                                token: (prev?.token ?? 0) + 1,
+                              }));
+                              setMindmapExpandMenuOpen(false);
+                            }}
+                            className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                          >
+                            <span>{opt.label}</span>
+                            <span className="text-[11px] text-[var(--fg-muted)]">
+                              {opt.shortcut}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    </>
+                  )}
+                </div>
+
+                {mindmapToolbarState.viewMode === 'map' && (
+                  <button
+                    type="button"
+                    title="全局主题设置"
+                    aria-label="全局主题设置"
+                    onClick={() =>
+                      setMindmapActionRequest((prev) => ({
+                        type: 'toggle-theme',
+                        token: (prev?.token ?? 0) + 1,
+                      }))
+                    }
+                    className={`flex h-7 w-7 items-center justify-center rounded-md text-[var(--sidebar-icon)] transition-colors cursor-pointer ${
+                      mindmapToolbarState.themePanelOpen
+                        ? 'bg-[var(--bg-hover)] text-[var(--fg-primary)]'
+                        : 'hover:bg-[var(--bg-hover)]'
+                    }`}
+                  >
+                    <Palette className="h-4 w-4" strokeWidth={1.75} />
+                  </button>
+                )}
+
                 <span className="mx-1 h-4 w-px bg-[var(--border-subtle)]" aria-hidden="true" />
               </>
             )}
@@ -2852,6 +3244,10 @@ export function StageViewer({
               contentRevision={contentRevision}
               colorScheme={resolvedAppColorScheme}
               linkSuggestions={linkSuggestions}
+              locked={isPageLocked}
+              hideTopRightToolbar
+              toolbarActionRequest={mindmapActionRequest}
+              onToolbarStateChange={setMindmapToolbarState}
               onChange={(nextJson) => updateDocumentDraft(relativePath, nextJson)}
               onOpenLink={handleOpenLink}
               onSaveExport={isTauriRuntime() ? saveMindmapExportWithCard : undefined}
