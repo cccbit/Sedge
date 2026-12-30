@@ -11,9 +11,12 @@ import {
   type MindmapLineMarker,
   type MindmapLineWidth,
   type MindmapNode,
+  type MindmapNodeShape,
   type MindmapNodeStyle,
   type MindmapRelation,
   type MindmapSummary,
+  type MindmapSummaryBorderStyle,
+  type MindmapSummaryStyle,
   type ParsedMindmapResult,
 } from './types';
 
@@ -320,6 +323,49 @@ function parseBranchLineConfig(raw: unknown): MindmapBranchLineConfig | undefine
   return Object.keys(cfg).length > 0 ? cfg : undefined;
 }
 
+function parseSummaryStyle(raw: unknown): MindmapSummaryStyle | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const r = raw as Record<string, unknown>;
+  const style: MindmapSummaryStyle = {};
+  if (
+    r.shape === 'rounded' ||
+    r.shape === 'pill' ||
+    r.shape === 'underline' ||
+    r.shape === 'rectangle'
+  ) {
+    style.shape = r.shape as MindmapNodeShape;
+  }
+  if (r.borderStyle === 'none' || r.borderStyle === 'solid' || r.borderStyle === 'dashed') {
+    style.borderStyle = r.borderStyle as MindmapSummaryBorderStyle;
+  }
+  if (typeof r.borderColor === 'string' && r.borderColor.trim()) {
+    style.borderColor = r.borderColor.trim();
+  }
+  if (typeof r.fillColor === 'string' && r.fillColor.trim()) {
+    style.fillColor = r.fillColor.trim();
+  }
+  if (typeof r.textColor === 'string' && r.textColor.trim()) {
+    style.textColor = r.textColor.trim();
+  }
+  if (typeof r.highlightColor === 'string' && r.highlightColor.trim()) {
+    style.highlightColor = r.highlightColor.trim();
+  }
+  if (typeof r.bold === 'boolean') style.bold = r.bold;
+  if (typeof r.italic === 'boolean') style.italic = r.italic;
+  if (typeof r.underline === 'boolean') style.underline = r.underline;
+  if (typeof r.strikethrough === 'boolean') style.strikethrough = r.strikethrough;
+  if (VALID_LINE_DASHES.has(r.bracketDash as MindmapLineDash)) {
+    style.bracketDash = r.bracketDash as MindmapLineDash;
+  }
+  if (VALID_LINE_MARKERS.has(r.bracketMarker as MindmapLineMarker)) {
+    style.bracketMarker = r.bracketMarker as MindmapLineMarker;
+  }
+  if (typeof r.bracketColor === 'string' && r.bracketColor.trim()) {
+    style.bracketColor = r.bracketColor.trim();
+  }
+  return Object.keys(style).length > 0 ? style : undefined;
+}
+
 function parseNodeStyle(raw: unknown): MindmapNodeStyle | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
   const r = raw as Record<string, unknown>;
@@ -577,11 +623,16 @@ export function parseMindmapDocument(
         const c2 = parseOffset(rec.control2);
         const startMarker = parseMarker(rec.startMarker);
         const endMarker = parseMarker(rec.endMarker);
+        const labelOrientation =
+          rec.labelOrientation === 'horizontal' || rec.labelOrientation === 'aligned'
+            ? rec.labelOrientation
+            : undefined;
         relations.push({
           id: typeof rec.id === 'string' ? rec.id : createMindmapId('rel'),
           fromNodeId,
           toNodeId,
           ...(typeof rec.label === 'string' ? { label: rec.label } : {}),
+          ...(labelOrientation ? { labelOrientation } : {}),
           ...(typeof rec.color === 'string' ? { color: rec.color } : {}),
           ...(typeof rec.dashed === 'boolean' ? { dashed: rec.dashed } : {}),
           ...(typeof rec.strokeWidth === 'number' && Number.isFinite(rec.strokeWidth)
@@ -610,12 +661,14 @@ export function parseMindmapDocument(
         endIndex >= startIndex &&
         endIndex < parent.childrenIds.length
       ) {
+        const parsedSummaryStyle = parseSummaryStyle(rec.style);
         summaries.push({
           id: typeof rec.id === 'string' ? rec.id : createMindmapId('sum'),
           parentId,
           startIndex,
           endIndex,
-          text: typeof rec.text === 'string' ? rec.text : '概要',
+          text: typeof rec.text === 'string' ? rec.text : '',
+          ...(parsedSummaryStyle ? { style: parsedSummaryStyle } : {}),
         });
       }
     }
@@ -1304,9 +1357,25 @@ export function addSummary(
 export function updateSummary(
   doc: MindmapDocumentV1,
   summaryId: string,
-  patch: Partial<Pick<MindmapSummary, 'text' | 'startIndex' | 'endIndex'>>
+  patch: Partial<Pick<MindmapSummary, 'text' | 'startIndex' | 'endIndex' | 'style'>>
 ): MindmapDocumentV1 {
   const list = (doc.summaries ?? []).map((s) => (s.id === summaryId ? { ...s, ...patch } : s));
+  return { ...doc, summaries: list.length > 0 ? list : undefined };
+}
+
+export function updateSummaryStyle(
+  doc: MindmapDocumentV1,
+  summaryId: string,
+  stylePatch: Partial<MindmapSummaryStyle>
+): MindmapDocumentV1 {
+  const list = (doc.summaries ?? []).map((s) => {
+    if (s.id !== summaryId) return s;
+    const merged: MindmapSummaryStyle = { ...(s.style ?? {}), ...stylePatch };
+    (Object.keys(merged) as Array<keyof MindmapSummaryStyle>).forEach((k) => {
+      if (merged[k] === undefined) delete merged[k];
+    });
+    return { ...s, style: Object.keys(merged).length > 0 ? merged : undefined };
+  });
   return { ...doc, summaries: list.length > 0 ? list : undefined };
 }
 

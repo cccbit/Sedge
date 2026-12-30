@@ -28,6 +28,9 @@ import type {
   MindmapNode,
   MindmapNodeShape,
   MindmapNodeStyle,
+  MindmapRelation,
+  MindmapSummary,
+  MindmapSummaryStyle,
 } from '../types';
 import { MindmapMarkerPicker } from './MindmapMarkerIcon';
 
@@ -39,7 +42,9 @@ export interface MindmapDocSuggestionItem {
 export interface MindmapBottomBarProps {
   readonly stageWidth?: number;
   readonly reservedRightWidth?: number;
-  readonly node: MindmapNode;
+  readonly node?: MindmapNode | null;
+  readonly summary?: MindmapSummary | null;
+  readonly relation?: MindmapRelation | null;
   readonly isRoot: boolean;
   readonly multiSelectCount: number;
   readonly allMultiSelectedHaveTask?: boolean;
@@ -49,6 +54,17 @@ export interface MindmapBottomBarProps {
   readonly onUpdateNode: (patch: Partial<Omit<MindmapNode, 'id' | 'childrenIds'>>) => void;
   readonly onBatchUpdateStyle: (patch: Partial<MindmapNodeStyle>, branchColor?: string) => void;
   readonly onBatchToggleMarker?: (markerId: string) => void;
+  readonly onUpdateSummaryStyle?: (
+    summaryId: string,
+    patch: Partial<MindmapSummaryStyle>
+  ) => void;
+  readonly onResetSummaryStyle?: (summaryId: string) => void;
+  readonly onDeleteSummary?: (summaryId: string) => void;
+  readonly onUpdateRelation?: (
+    relationId: string,
+    patch: Partial<Omit<MindmapRelation, 'id' | 'fromNodeId' | 'toNodeId'>>
+  ) => void;
+  readonly onDeleteRelation?: (relationId: string) => void;
   readonly onCopy?: () => void;
   readonly onPaste?: () => void;
   readonly hasClipboard?: boolean;
@@ -111,7 +127,9 @@ const SHAPE_OPTIONS: readonly { id: MindmapNodeShape; label: string }[] = [
 export const MindmapBottomBar: React.FC<MindmapBottomBarProps> = ({
   stageWidth = 1200,
   reservedRightWidth = 204,
-  node,
+  node = null,
+  summary = null,
+  relation = null,
   isRoot,
   multiSelectCount,
   allMultiSelectedHaveTask = false,
@@ -121,6 +139,11 @@ export const MindmapBottomBar: React.FC<MindmapBottomBarProps> = ({
   onUpdateNode,
   onBatchUpdateStyle,
   onBatchToggleMarker,
+  onUpdateSummaryStyle,
+  onResetSummaryStyle,
+  onDeleteSummary,
+  onUpdateRelation,
+  onDeleteRelation,
   onCopy,
   onPaste,
   hasClipboard = false,
@@ -136,9 +159,14 @@ export const MindmapBottomBar: React.FC<MindmapBottomBarProps> = ({
   onDeleteSingle,
   onDeleteSubtree,
 }) => {
+  const mode: 'node' | 'summary' | 'relation' = relation
+    ? 'relation'
+    : summary
+      ? 'summary'
+      : 'node';
   const [openPopover, setOpenPopover] = useState<PopoverKey>(null);
   const [popoverLeft, setPopoverLeft] = useState<number>(0);
-  const [urlDraft, setUrlDraft] = useState(node.externalUrl ?? '');
+  const [urlDraft, setUrlDraft] = useState(node?.externalUrl ?? '');
   const [urlError, setUrlError] = useState<string | null>(null);
   const barRef = useRef<HTMLDivElement | null>(null);
   const pillRef = useRef<HTMLDivElement | null>(null);
@@ -146,6 +174,10 @@ export const MindmapBottomBar: React.FC<MindmapBottomBarProps> = ({
   const anchorBtnRef = useRef<HTMLButtonElement | null>(null);
   const closeTimerRef = useRef<number | null>(null);
   const [pillWidth, setPillWidth] = useState(460);
+
+  useEffect(() => {
+    setOpenPopover(null);
+  }, [mode, node?.id, summary?.id, relation?.id]);
 
   useEffect(() => {
     const el = pillRef.current;
@@ -157,7 +189,7 @@ export const MindmapBottomBar: React.FC<MindmapBottomBarProps> = ({
     ro.observe(el);
     setPillWidth(Math.ceil(el.getBoundingClientRect().width) || 460);
     return () => ro.disconnect();
-  }, [multiSelectCount]);
+  }, [multiSelectCount, mode]);
 
   // 套用白板底部 Dock 窄屏避让算法：宽屏居中，窄屏向左避让右下角缩放块，绝不重叠
   const availableW = Math.max(160, stageWidth - 16 - reservedRightWidth - 12 - 16);
@@ -167,11 +199,12 @@ export const MindmapBottomBar: React.FC<MindmapBottomBarProps> = ({
   const bottomDockLeft = Math.round(Math.max(16, Math.min(centeredLeft, maxLeft)));
 
   useEffect(() => {
-    setUrlDraft(node.externalUrl ?? '');
+    setUrlDraft(node?.externalUrl ?? '');
     setUrlError(null);
-  }, [node.id, node.externalUrl]);
+  }, [node?.id, node?.externalUrl]);
 
   const tryCommitUrl = (raw: string) => {
+    if (!node) return;
     const res = validateExternalUrl(raw);
     if (!res.valid) {
       setUrlError(res.error ?? '链接格式不正确');
@@ -196,12 +229,18 @@ export const MindmapBottomBar: React.FC<MindmapBottomBarProps> = ({
     return () => window.removeEventListener('mousedown', onPointerDown);
   }, [openPopover]);
 
-  const curStyle = node.style ?? {};
+  const curStyle: Partial<MindmapNodeStyle> =
+    mode === 'summary' ? (summary?.style ?? {}) : (node?.style ?? {});
   const patchStyle = (patch: Partial<MindmapNodeStyle>) => {
+    if (mode === 'summary' && summary && onUpdateSummaryStyle) {
+      onUpdateSummaryStyle(summary.id, patch);
+      return;
+    }
+    if (!node) return;
     if (multiSelectCount > 1) {
       onBatchUpdateStyle(patch);
     } else {
-      onUpdateNode({ style: { ...curStyle, ...patch } });
+      onUpdateNode({ style: { ...(node.style ?? {}), ...patch } });
     }
   };
 
@@ -399,44 +438,69 @@ export const MindmapBottomBar: React.FC<MindmapBottomBarProps> = ({
       {openPopover === 'branch' && (
         <div className="w-64 space-y-2.5 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-3 shadow-[var(--shadow-lg)]">
           <div>
-            <div className="mb-1.5 text-[11px] font-medium text-[var(--fg-muted)]">分支与连线色</div>
+            <div className="mb-1.5 text-[11px] font-medium text-[var(--fg-muted)]">
+              {mode === 'relation'
+                ? '线条颜色'
+                : mode === 'summary'
+                  ? '括号与边框色'
+                  : '分支与连线色'}
+            </div>
             <div className="flex flex-wrap gap-1.5">
-              {SWATCH_COLORS.map((c) => (
-                <button
-                  key={c}
-                  type="button"
-                  onClick={() => {
-                    if (multiSelectCount > 1) onBatchUpdateStyle({}, c);
-                    else onUpdateNode({ branchColor: c });
-                  }}
-                  style={{ backgroundColor: c }}
-                  className={`h-5 w-5 rounded-full border border-black/15 transition-transform hover:scale-110 cursor-pointer ${
-                    node.branchColor === c ? 'ring-2 ring-[var(--accent)] ring-offset-1' : ''
-                  }`}
-                />
-              ))}
+              {SWATCH_COLORS.map((c) => {
+                const active =
+                  mode === 'relation'
+                    ? relation?.color === c
+                    : mode === 'summary'
+                      ? summary?.style?.bracketColor === c
+                      : node?.branchColor === c;
+                return (
+                  <button
+                    key={c}
+                    type="button"
+                    onClick={() => {
+                      if (mode === 'relation' && relation && onUpdateRelation) {
+                        onUpdateRelation(relation.id, { color: c });
+                      } else if (mode === 'summary' && summary && onUpdateSummaryStyle) {
+                        onUpdateSummaryStyle(summary.id, { bracketColor: c, borderColor: c });
+                      } else if (multiSelectCount > 1) {
+                        onBatchUpdateStyle({}, c);
+                      } else {
+                        onUpdateNode({ branchColor: c });
+                      }
+                    }}
+                    style={{ backgroundColor: c }}
+                    className={`h-5 w-5 rounded-full border border-black/15 transition-transform hover:scale-110 cursor-pointer ${
+                      active ? 'ring-2 ring-[var(--accent)] ring-offset-1' : ''
+                    }`}
+                  />
+                );
+              })}
             </div>
           </div>
-          <div>
-            <div className="mb-1.5 text-[11px] font-medium text-[var(--fg-muted)]">节点形状</div>
-            <div className={`grid gap-1 ${isRoot ? 'grid-cols-3' : 'grid-cols-4'}`}>
-              {SHAPE_OPTIONS.filter((opt) => !isRoot || opt.id !== 'underline').map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => patchStyle({ shape: opt.id })}
-                  className={`rounded-lg border py-1 text-[11px] cursor-pointer ${
-                    (curStyle.shape ?? 'rounded') === opt.id
-                      ? 'border-[var(--accent)] bg-[var(--accent)]/12 font-medium text-[var(--accent)]'
-                      : 'border-[var(--border-subtle)] text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)]'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
+          {mode !== 'relation' && (
+            <div>
+              <div className="mb-1.5 text-[11px] font-medium text-[var(--fg-muted)]">
+                {mode === 'summary' ? '概要形状' : '节点形状'}
+              </div>
+              <div className={`grid gap-1 ${mode === 'node' && isRoot ? 'grid-cols-3' : 'grid-cols-4'}`}>
+                {SHAPE_OPTIONS.filter((opt) => !(mode === 'node' && isRoot) || opt.id !== 'underline').map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => patchStyle({ shape: opt.id })}
+                    className={`rounded-lg border py-1 text-[11px] cursor-pointer ${
+                      (curStyle.shape ?? 'rounded') === opt.id
+                        ? 'border-[var(--accent)] bg-[var(--accent)]/12 font-medium text-[var(--accent)]'
+                        : 'border-[var(--border-subtle)] text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
             </div>
-          </div>
-          {(node.style || node.branchColor) && (
+          )}
+          {mode === 'node' && node && (node.style || node.branchColor) && (
             <button
               type="button"
               onClick={() => onUpdateNode({ style: undefined, branchColor: undefined })}
@@ -446,10 +510,20 @@ export const MindmapBottomBar: React.FC<MindmapBottomBarProps> = ({
               恢复主题默认
             </button>
           )}
+          {mode === 'summary' && summary?.style && onResetSummaryStyle && (
+            <button
+              type="button"
+              onClick={() => onResetSummaryStyle(summary.id)}
+              className="flex w-full items-center justify-center gap-1 rounded-lg border border-[var(--border-subtle)] py-1 text-[11px] text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+            >
+              <RotateCcw className="h-3 w-3" />
+              恢复主题默认
+            </button>
+          )}
         </div>
       )}
 
-      {openPopover === 'markers' && (
+      {openPopover === 'markers' && node && (
         <div className="w-72 overflow-hidden rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] text-xs shadow-[var(--shadow-lg)]">
           <MindmapMarkerPicker
             activeMarkers={multiSelectCount > 1 ? [] : node.markers}
@@ -466,7 +540,7 @@ export const MindmapBottomBar: React.FC<MindmapBottomBarProps> = ({
         </div>
       )}
 
-      {openPopover === 'link' && (
+      {openPopover === 'link' && node && (
         <div className="w-72 space-y-2.5 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-3 text-xs shadow-[var(--shadow-lg)]">
           <div>
             <div className="mb-1 text-[11px] font-medium text-[var(--fg-muted)]">关联工作空间文档</div>
@@ -521,7 +595,7 @@ export const MindmapBottomBar: React.FC<MindmapBottomBarProps> = ({
         </div>
       )}
 
-      {openPopover === 'more' && (
+      {openPopover === 'more' && node && (
         <div className="w-48 space-y-0.5 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 text-xs shadow-[var(--shadow-lg)]">
           <button
             type="button"
@@ -626,7 +700,7 @@ export const MindmapBottomBar: React.FC<MindmapBottomBarProps> = ({
         onScroll={updatePopoverPosition}
         className="sedge-scroll flex max-w-full items-center gap-0.5 overflow-x-auto rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)]/95 px-2 py-1 shadow-[var(--shadow-md)] backdrop-blur-md"
       >
-        {multiSelectCount > 1 && (
+        {mode === 'node' && multiSelectCount > 1 && (
           <>
             <span className="px-2 text-[11px] font-medium text-[var(--fg-muted)] tabular-nums">
               {multiSelectCount} 项
@@ -635,58 +709,70 @@ export const MindmapBottomBar: React.FC<MindmapBottomBarProps> = ({
           </>
         )}
 
-        {/* 1. 文字格式 Aa */}
-        <button
-          type="button"
-          title="文字样式"
-          aria-label="文字样式"
-          onMouseEnter={(e) => openByHover('text', e.currentTarget)}
-          onMouseLeave={scheduleClosePopover}
-          onClick={(e) => toggle('text', e.currentTarget)}
-          className={iconBtnCls(openPopover === 'text')}
-        >
-          <span className="text-[13px] font-semibold tracking-tight">Aa</span>
-        </button>
+        {/* 1. 文字格式 Aa（节点与概要通用） */}
+        {mode !== 'relation' && (
+          <button
+            type="button"
+            title="文字样式"
+            aria-label="文字样式"
+            onMouseEnter={(e) => openByHover('text', e.currentTarget)}
+            onMouseLeave={scheduleClosePopover}
+            onClick={(e) => toggle('text', e.currentTarget)}
+            className={iconBtnCls(openPopover === 'text')}
+          >
+            <span className="text-[13px] font-semibold tracking-tight">Aa</span>
+          </button>
+        )}
 
-        {/* 2. 文字高亮 */}
-        <button
-          type="button"
-          title="文字高亮"
-          aria-label="文字高亮"
-          onMouseEnter={(e) => openByHover('fill', e.currentTarget)}
-          onMouseLeave={scheduleClosePopover}
-          onClick={(e) => toggle('fill', e.currentTarget)}
-          className={`relative ${iconBtnCls(openPopover === 'fill')}`}
-        >
-          <Highlighter className="h-4 w-4" />
-          <span
-            style={{ backgroundColor: curStyle.highlightColor || '#FDE68A' }}
-            className="absolute bottom-1 h-0.5 w-4 rounded-full"
-          />
-        </button>
+        {/* 2. 文字高亮（节点与概要通用） */}
+        {mode !== 'relation' && (
+          <button
+            type="button"
+            title="文字高亮"
+            aria-label="文字高亮"
+            onMouseEnter={(e) => openByHover('fill', e.currentTarget)}
+            onMouseLeave={scheduleClosePopover}
+            onClick={(e) => toggle('fill', e.currentTarget)}
+            className={`relative ${iconBtnCls(openPopover === 'fill')}`}
+          >
+            <Highlighter className="h-4 w-4" />
+            <span
+              style={{ backgroundColor: curStyle.highlightColor || '#FDE68A' }}
+              className="absolute bottom-1 h-0.5 w-4 rounded-full"
+            />
+          </button>
+        )}
 
-        {/* 3. 文字颜色 */}
-        <button
-          type="button"
-          title="文字颜色"
-          aria-label="文字颜色"
-          onMouseEnter={(e) => openByHover('color', e.currentTarget)}
-          onMouseLeave={scheduleClosePopover}
-          onClick={(e) => toggle('color', e.currentTarget)}
-          className={`relative ${iconBtnCls(openPopover === 'color')}`}
-        >
-          <span className="text-[13px] font-semibold leading-none">A</span>
-          <span
-            style={{ backgroundColor: curStyle.textColor || '#EF4444' }}
-            className="absolute bottom-1 h-0.5 w-4 rounded-full"
-          />
-        </button>
+        {/* 3. 文字颜色（节点与概要通用） */}
+        {mode !== 'relation' && (
+          <button
+            type="button"
+            title="文字颜色"
+            aria-label="文字颜色"
+            onMouseEnter={(e) => openByHover('color', e.currentTarget)}
+            onMouseLeave={scheduleClosePopover}
+            onClick={(e) => toggle('color', e.currentTarget)}
+            className={`relative ${iconBtnCls(openPopover === 'color')}`}
+          >
+            <span className="text-[13px] font-semibold leading-none">A</span>
+            <span
+              style={{ backgroundColor: curStyle.textColor || '#EF4444' }}
+              className="absolute bottom-1 h-0.5 w-4 rounded-full"
+            />
+          </button>
+        )}
 
-        {/* 4. 分支色与节点形状 */}
+        {/* 4. 颜色与形状（节点 / 概要 / 连接线通用） */}
         <button
           type="button"
-          title="分支颜色与节点形状"
-          aria-label="分支颜色与节点形状"
+          title={
+            mode === 'relation'
+              ? '线条颜色'
+              : mode === 'summary'
+                ? '颜色与形状'
+                : '分支颜色与节点形状'
+          }
+          aria-label="颜色与形状"
           onMouseEnter={(e) => openByHover('branch', e.currentTarget)}
           onMouseLeave={scheduleClosePopover}
           onClick={(e) => toggle('branch', e.currentTarget)}
@@ -697,8 +783,28 @@ export const MindmapBottomBar: React.FC<MindmapBottomBarProps> = ({
 
         <div className="mx-1 h-4 w-px bg-[var(--border-subtle)]" />
 
-        {/* 5. 多选共性操作 vs 单选完整操作 */}
-        {multiSelectCount > 1 ? (
+        {/* 5. 连接线 / 概要仅保留通用删除，专属属性统一在右侧 Tab 面板编辑 */}
+        {mode === 'relation' && relation && onDeleteRelation ? (
+          <button
+            type="button"
+            title="删除连接"
+            aria-label="删除连接"
+            onClick={() => onDeleteRelation(relation.id)}
+            className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--danger)] transition-colors hover:bg-[var(--danger-soft)] cursor-pointer"
+          >
+            <Trash2 className="h-4 w-4" />
+          </button>
+        ) : mode === 'summary' && summary && onDeleteSummary ? (
+          <button
+            type="button"
+            title="删除概要"
+            aria-label="删除概要"
+            onClick={() => onDeleteSummary(summary.id)}
+            className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--danger)] transition-colors hover:bg-[var(--danger-soft)] cursor-pointer"
+          >
+            <Trash2 className="h-4 w-4" />
+          </button>
+        ) : node && multiSelectCount > 1 ? (
           <>
             {/* 批量添加/删除待办 */}
             <button
@@ -764,7 +870,7 @@ export const MindmapBottomBar: React.FC<MindmapBottomBarProps> = ({
               <Trash2 className="h-4 w-4" />
             </button>
           </>
-        ) : (
+        ) : node ? (
           <>
             <button
               type="button"
@@ -895,7 +1001,7 @@ export const MindmapBottomBar: React.FC<MindmapBottomBarProps> = ({
               <MoreHorizontal className="h-4 w-4" />
             </button>
           </>
-        )}
+        ) : null}
       </div>
     </div>
   );

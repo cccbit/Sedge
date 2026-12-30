@@ -1,4 +1,8 @@
-import { createMindmapId } from './model';
+import {
+  createMindmapId,
+  serializeSubtreeToClipboard,
+  type MindmapClipboardTree,
+} from './model';
 import {
   CURRENT_MINDMAP_SCHEMA_VERSION,
   type MindmapDocumentV1,
@@ -79,10 +83,10 @@ export function markdownOutlineToMindmap(
     const trimmed = rawLine.trim();
     if (!trimmed) continue;
 
-    const noteMatch = /^\s*>\s?(.*)$/.exec(rawLine);
-    if (noteMatch) {
+    const noteMatch = /^\s*(?:>|[｜|])\s?(.*)$/.exec(rawLine);
+    if (noteMatch && items.length > 0) {
       const noteText = noteMatch[1]!.trim();
-      if (noteText && items.length > 0) {
+      if (noteText) {
         const last = items[items.length - 1]!;
         last.note = last.note ? `${last.note}\n${noteText}` : noteText;
       }
@@ -153,6 +157,68 @@ export function markdownOutlineToMindmap(
     nodes,
     relations: [],
   };
+}
+
+/**
+ * 将剪贴板节点子树序列化为纯文本大纲（含描述行，兼容飞书/Markdown 粘贴回填）
+ */
+export function clipboardTreesToPlainText(trees: readonly MindmapClipboardTree[]): string {
+  const lines: string[] = [];
+  const walk = (tree: MindmapClipboardTree, depth: number) => {
+    const pad = '  '.repeat(depth);
+    lines.push(`${pad}- ${tree.text}`);
+    if (tree.note?.trim()) {
+      for (const noteLine of tree.note.trim().split(/\r?\n/)) {
+        const cleaned = noteLine.trim();
+        if (cleaned) lines.push(`${pad}｜ ${cleaned}`);
+      }
+    }
+    for (const c of tree.children) walk(c, depth + 1);
+  };
+  for (const t of trees) walk(t, 0);
+  return lines.join('\n');
+}
+
+/**
+ * 解析剪贴板纯文本为节点子树：
+ * - 兼容飞书思维笔记复制格式（节点文字下一行以全角「｜」或半角「|」开头的描述）
+ * - 兼容 Markdown 大纲（- / * / + / 1. 及 > 引用描述）与普通缩进文本
+ */
+export function parsePlainTextToClipboardTrees(raw: string): MindmapClipboardTree[] {
+  const trimmed = raw.trim();
+  if (!trimmed) return [];
+  const lines = trimmed.split(/\r?\n/).filter((l) => l.trim().length > 0);
+  if (lines.length === 1 && !/^[-*+]\s+/.test(lines[0]!.trim())) {
+    return [{ text: lines[0]!.trim(), children: [] }];
+  }
+  const mdLines: string[] = [];
+  let hasPrevNode = false;
+  for (const line of lines) {
+    const descMatch = /^\s*(?:>|[｜|])\s*(.*)$/.exec(line);
+    if (descMatch && hasPrevNode) {
+      const descText = descMatch[1]!.trim();
+      if (descText) {
+        mdLines.push(`> ${descText}`);
+      }
+      continue;
+    }
+    if (/^\s*(?:[-*+]|\d+\.)\s+/.test(line)) {
+      mdLines.push(line);
+      hasPrevNode = true;
+      continue;
+    }
+    const match = /^(\s*)(.*)$/.exec(line);
+    const indent = match ? match[1]!.replace(/\t/g, '  ') : '';
+    const content = match ? match[2]!.trim() : line.trim();
+    mdLines.push(`${indent}- ${content}`);
+    hasPrevNode = true;
+  }
+  const parsed = markdownOutlineToMindmap(mdLines.join('\n'), '粘贴');
+  const root = parsed.nodes[parsed.rootId];
+  if (!root) return [];
+  return root.childrenIds
+    .map((cid) => serializeSubtreeToClipboard(parsed, cid))
+    .filter((t): t is MindmapClipboardTree => t !== null);
 }
 
 /**

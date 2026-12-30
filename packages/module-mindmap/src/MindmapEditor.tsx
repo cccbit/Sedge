@@ -47,6 +47,8 @@ import {
 import { MindmapOutlineView } from './components/MindmapOutlineView';
 import { MindmapPresentationModal } from './components/MindmapPresentationModal';
 import {
+  computeDefaultRelationControls,
+  intersectRayWithRect,
   MindmapBoundaryNode,
   MindmapBranchEdge,
   MindmapRelationEdge,
@@ -67,10 +69,12 @@ import {
 } from './export-media';
 import { MindmapHistoryStack } from './history';
 import {
+  clipboardTreesToPlainText,
   freemindToMindmap,
   markdownOutlineToMindmap,
   mindmapToOpml,
   opmlToMindmap,
+  parsePlainTextToClipboardTrees,
   xmindJsonToMindmap,
 } from './io';
 import {
@@ -113,6 +117,7 @@ import {
   updateNode,
   updateRelation,
   updateSummary,
+  updateSummaryStyle,
   type MindmapClipboardTree,
 } from './model';
 import type { MindmapDocumentV1, MindmapEdgeStyle, MindmapNodeStyle } from './types';
@@ -198,38 +203,6 @@ const EDGE_TYPES = {
   mindmapBranch: MindmapBranchEdge,
 };
 
-function clipboardTreesToPlainText(trees: readonly MindmapClipboardTree[]): string {
-  const lines: string[] = [];
-  const walk = (tree: MindmapClipboardTree, depth: number) => {
-    lines.push(`${'  '.repeat(depth)}- ${tree.text}`);
-    for (const c of tree.children) walk(c, depth + 1);
-  };
-  for (const t of trees) walk(t, 0);
-  return lines.join('\n');
-}
-
-function parsePlainTextToClipboardTrees(raw: string): MindmapClipboardTree[] {
-  const trimmed = raw.trim();
-  if (!trimmed) return [];
-  const lines = trimmed.split(/\r?\n/).filter((l) => l.trim().length > 0);
-  if (lines.length === 1 && !/^[-*+]\s+/.test(lines[0]!.trim())) {
-    return [{ text: lines[0]!.trim(), children: [] }];
-  }
-  const mdLines = lines.map((line) => {
-    if (/^\s*(?:[-*+]|\d+\.)\s+/.test(line)) return line;
-    const match = /^(\s*)(.*)$/.exec(line);
-    const indent = match ? match[1]!.replace(/\t/g, '  ') : '';
-    const content = match ? match[2]!.trim() : line.trim();
-    return `${indent}- ${content}`;
-  });
-  const parsed = markdownOutlineToMindmap(mdLines.join('\n'), '粘贴');
-  const root = parsed.nodes[parsed.rootId];
-  if (!root) return [];
-  return root.childrenIds
-    .map((cid) => serializeSubtreeToClipboard(parsed, cid))
-    .filter((t): t is MindmapClipboardTree => t !== null);
-}
-
 const MindmapInner: React.FC<MindmapEditorProps> = ({
   relativePath,
   rawContent,
@@ -295,6 +268,12 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
   const [relationCursorPos, setRelationCursorPos] = useState<{ x: number; y: number } | null>(null);
   const [hoveredRelationTargetId, setHoveredRelationTargetId] = useState<string | null>(null);
   const [selectedRelationId, setSelectedRelationId] = useState<string | null>(null);
+  const selectedRelationIdRef = useRef<string | null>(null);
+  selectedRelationIdRef.current = selectedRelationId;
+  const [selectedSummaryId, setSelectedSummaryId] = useState<string | null>(null);
+  const selectedSummaryIdRef = useRef<string | null>(null);
+  selectedSummaryIdRef.current = selectedSummaryId;
+  const editingTargetKindRef = useRef<'node' | 'summary'>('node');
   const [selectionSwitchTick, setSelectionSwitchTick] = useState(0);
   const [contextMenu, setContextMenu] = useState<{
     nodeId: string;
@@ -380,6 +359,8 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
     setRelationCursorPos(null);
     setHoveredRelationTargetId(null);
     setSelectedRelationId(null);
+    setSelectedSummaryId(null);
+    editingTargetKindRef.current = 'node';
     rawMeasuredRef.current = {};
     setMeasuredSizes({});
     historyRef.current.clear();
@@ -661,14 +642,53 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
    * 精确同步单例编辑框（imeProxyRef）的位置、尺寸与字体样式到目标节点的文字区域
    */
   const positionImeProxy = useCallback(
-    (targetNodeId?: string) => {
+    (targetNodeId?: string, kind?: 'node' | 'summary') => {
       const proxy = imeProxyRef.current;
       const wrapper = flowWrapperRef.current;
       if (!proxy || !wrapper) return;
+      const resolvedKind =
+        kind ??
+        (editingIdRef.current
+          ? editingTargetKindRef.current
+          : selectedSummaryIdRef.current
+            ? 'summary'
+            : 'node');
+      const vp = getViewport();
+
+      if (resolvedKind === 'summary') {
+        const sid = targetNodeId ?? editingIdRef.current ?? selectedSummaryIdRef.current;
+        if (!sid) return;
+        const rawSummary = (docRef.current.summaries ?? []).find((s) => s.id === sid);
+        const textBoxEl = wrapper.querySelector<HTMLElement>(`[data-summary-text-box="${sid}"]`);
+        const computedFg = textBoxEl ? window.getComputedStyle(textBoxEl).color : '';
+        const sumStyle = rawSummary?.style;
+        proxy.style.fontSize = `${12 * vp.zoom}px`;
+        proxy.style.fontWeight = sumStyle?.bold ? '700' : '500';
+        proxy.style.fontStyle = sumStyle?.italic ? 'italic' : 'normal';
+        proxy.style.lineHeight = '1.375';
+        proxy.style.textAlign = 'center';
+        proxy.style.color = computedFg || sumStyle?.textColor || (effectiveMapDark ? '#F1F5F9' : '#0F172A');
+
+        if (textBoxEl) {
+          const boxRect = textBoxEl.getBoundingClientRect();
+          const wrapRect = wrapper.getBoundingClientRect();
+          const targetW = Math.max(boxRect.width + 6, 36 * vp.zoom);
+          const boxCenterX = boxRect.left - wrapRect.left + boxRect.width / 2;
+          proxy.style.left = `${boxCenterX - targetW / 2}px`;
+          proxy.style.top = `${boxRect.top - wrapRect.top}px`;
+          proxy.style.width = `${targetW}px`;
+          proxy.style.height = '0px';
+          const neededH = Math.max(18, Math.ceil(boxRect.height) + 2, proxy.scrollHeight);
+          proxy.style.height = `${neededH}px`;
+        }
+        proxy.scrollTop = 0;
+        proxy.scrollLeft = 0;
+        return;
+      }
+
       const nid = targetNodeId ?? editingIdRef.current ?? selectedIdRef.current;
       const ln = layoutRef.current.nodeMap.get(nid);
       if (!ln) return;
-      const vp = getViewport();
       const isRootNode = nid === docRef.current.rootId || nid === effectiveFocusRoot;
       const customStyle = ln.node.style;
       const baseFontSize = customStyle?.fontSize ?? (isRootNode ? 15 : ln.depth === 1 ? 13.5 : 13);
@@ -687,29 +707,35 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
       const computedFg = textBoxEl ? window.getComputedStyle(textBoxEl).color : '';
       const resolvedFg = computedFg || fallbackFg;
 
+      proxy.style.fontSize = `${baseFontSize * vp.zoom}px`;
+      proxy.style.fontWeight = isBold ? '600' : '400';
+      proxy.style.fontStyle = isItalic ? 'italic' : 'normal';
+      proxy.style.lineHeight = '1.375';
+      proxy.style.textAlign = 'left';
+      proxy.style.color = resolvedFg;
+
       if (textBoxEl) {
         const boxRect = textBoxEl.getBoundingClientRect();
         const wrapRect = wrapper.getBoundingClientRect();
-        const targetW = Math.max(boxRect.width + 4, 64 * vp.zoom);
-        const boxCenterX = boxRect.left - wrapRect.left + boxRect.width / 2;
-        proxy.style.left = `${boxCenterX - targetW / 2}px`;
+        const targetW = Math.max(boxRect.width + 6, 32 * vp.zoom);
+        proxy.style.left = `${boxRect.left - wrapRect.left}px`;
         proxy.style.top = `${boxRect.top - wrapRect.top}px`;
         proxy.style.width = `${targetW}px`;
-        proxy.style.height = `${Math.max(22, boxRect.height + 2)}px`;
+        proxy.style.height = '0px';
+        const neededH = Math.max(22, Math.ceil(boxRect.height) + 2, proxy.scrollHeight);
+        proxy.style.height = `${neededH}px`;
       } else {
         const left = Math.max(0, Math.round((ln.x + 14) * vp.zoom + vp.x));
         const top = Math.max(0, Math.round((ln.y + 8) * vp.zoom + vp.y));
         proxy.style.left = `${left}px`;
         proxy.style.top = `${top}px`;
         proxy.style.width = `${Math.max(64, Math.round((ln.width - 28) * vp.zoom))}px`;
-        proxy.style.height = `${Math.max(24, Math.round((ln.height - 16) * vp.zoom))}px`;
+        proxy.style.height = '0px';
+        const neededH = Math.max(24, Math.round((ln.height - 16) * vp.zoom), proxy.scrollHeight);
+        proxy.style.height = `${neededH}px`;
       }
-      proxy.style.fontSize = `${baseFontSize * vp.zoom}px`;
-      proxy.style.fontWeight = isBold ? '600' : '400';
-      proxy.style.fontStyle = isItalic ? 'italic' : 'normal';
-      proxy.style.lineHeight = '1.375';
-      proxy.style.textAlign = 'center';
-      proxy.style.color = resolvedFg;
+      proxy.scrollTop = 0;
+      proxy.scrollLeft = 0;
     },
     [effectiveFocusRoot, effectiveMapDark, getViewport, preset.fillPrimaryBranch, preset.nodeFg, preset.rootFg]
   );
@@ -745,10 +771,15 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
   }, [viewMode, layoutNodeIdsKey, doc.layout, updateNodeInternals]);
   // 编辑草稿变化时，同步单例输入框尺寸与节点镜像文本盒严丝合缝贴合
   useLayoutEffect(() => {
-    if (editingId) {
-      positionImeProxy(editingId);
-    }
-  }, [editingId, editingDraft, layoutResult, positionImeProxy]);
+    if (!editingId) return;
+    positionImeProxy(editingId);
+    const raf = requestAnimationFrame(() => {
+      if (editingIdRef.current === editingId) {
+        positionImeProxy(editingId);
+      }
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [editingId, editingDraft, layoutResult, measuredSizes, positionImeProxy]);
 
   /**
    * 将焦点交给单例编辑框（待命态，确保中文输入法从第一个键起即激活）
@@ -775,13 +806,14 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
     (nodeId: string, initialText?: string, selectAll = true) => {
       if (isReadOnly) return;
       const text = initialText !== undefined ? initialText : (docRef.current.nodes[nodeId]?.text ?? '');
+      editingTargetKindRef.current = 'node';
       editingIdRef.current = nodeId;
       setEditingId(nodeId);
       setEditingDraft(text);
       const proxy = imeProxyRef.current;
       if (proxy) {
         proxy.value = text;
-        positionImeProxy(nodeId);
+        positionImeProxy(nodeId, 'node');
         proxy.focus({ preventScroll: true });
         if (selectAll) {
           proxy.select();
@@ -789,7 +821,44 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
           proxy.setSelectionRange(text.length, text.length);
         }
         requestAnimationFrame(() => {
-          positionImeProxy(nodeId);
+          positionImeProxy(nodeId, 'node');
+        });
+      }
+    },
+    [isReadOnly, positionImeProxy]
+  );
+
+  /**
+   * 显式进入概要的无缝编辑态（复用单例 imeProxyRef，确保中文 IME 零焦点切换）
+   */
+  const openSummaryEditor = useCallback(
+    (summaryId: string, initialText?: string, selectAll = true) => {
+      if (isReadOnly) return;
+      const raw = (docRef.current.summaries ?? []).find((s) => s.id === summaryId);
+      const text = initialText !== undefined ? initialText : (raw?.text ?? '');
+      selectedSummaryIdRef.current = summaryId;
+      selectedRelationIdRef.current = null;
+      hasActiveSelectionRef.current = false;
+      setSelectedSummaryId(summaryId);
+      setSelectedRelationId(null);
+      setHasActiveSelection(false);
+      setMultiSelectedIds(new Set());
+      editingTargetKindRef.current = 'summary';
+      editingIdRef.current = summaryId;
+      setEditingId(summaryId);
+      setEditingDraft(text);
+      const proxy = imeProxyRef.current;
+      if (proxy) {
+        proxy.value = text;
+        positionImeProxy(summaryId, 'summary');
+        proxy.focus({ preventScroll: true });
+        if (selectAll) {
+          proxy.select();
+        } else {
+          proxy.setSelectionRange(text.length, text.length);
+        }
+        requestAnimationFrame(() => {
+          positionImeProxy(summaryId, 'summary');
         });
       }
     },
@@ -803,20 +872,27 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
     (keepFocus = true) => {
       const id = editingIdRef.current;
       if (!id) return;
+      const kind = editingTargetKindRef.current;
       const text = imeProxyRef.current?.value ?? '';
       editingIdRef.current = null;
+      editingTargetKindRef.current = 'node';
       imeComposingRef.current = false;
       setEditingId(null);
       setEditingDraft('');
       if (imeProxyRef.current) {
         imeProxyRef.current.value = '';
       }
-      if (docRef.current.nodes[id]?.text !== text) {
+      if (kind === 'summary') {
+        const cur = (docRef.current.summaries ?? []).find((s) => s.id === id);
+        if (cur && cur.text !== text) {
+          applyMutation((prev) => updateSummary(prev, id, { text }));
+        }
+      } else if (docRef.current.nodes[id]?.text !== text) {
         applyMutation((prev) => updateNode(prev, id, { text }));
       }
       if (keepFocus) {
         requestAnimationFrame(() => {
-          focusCanvas(id);
+          focusCanvas(kind === 'node' ? id : undefined);
         });
       }
     },
@@ -825,7 +901,9 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
 
   const cancelActiveEditor = useCallback(() => {
     const id = editingIdRef.current;
+    const kind = editingTargetKindRef.current;
     editingIdRef.current = null;
+    editingTargetKindRef.current = 'node';
     imeComposingRef.current = false;
     setEditingId(null);
     setEditingDraft('');
@@ -834,7 +912,7 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
       imeProxyRef.current.value = '';
     }
     requestAnimationFrame(() => {
-      focusCanvas(id ?? undefined);
+      focusCanvas(kind === 'node' ? (id ?? undefined) : undefined);
     });
   }, [focusCanvas]);
 
@@ -1076,7 +1154,19 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
       if (!parent) return;
       const idx = parent.childrenIds.indexOf(nodeId);
       if (idx === -1) return;
-      applyMutation((d) => addSummary(d, pId, idx, idx, '概要').doc);
+      let createdSummaryId = '';
+      applyMutation((d) => {
+        const res = addSummary(d, pId, idx, idx, '概要');
+        createdSummaryId = res.summaryId;
+        return res.doc;
+      });
+      if (createdSummaryId) {
+        setSelectedSummaryId(createdSummaryId);
+        setSelectedRelationId(null);
+        setHasActiveSelection(false);
+        setMultiSelectedIds(new Set());
+        setSelectionSwitchTick((t) => t + 1);
+      }
     },
     [applyMutation, parentMap, readOnlyReason]
   );
@@ -1215,7 +1305,15 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
   const handleKeyDown = (e: React.KeyboardEvent<HTMLElement>) => {
     if (e.nativeEvent.isComposing || e.keyCode === 229 || imeComposingRef.current) return;
     if (editingIdRef.current) {
-      if (e.key === 'Enter' && !e.shiftKey) {
+      if (e.key === 'Enter' && e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        e.preventDefault();
+        if (editingTargetKindRef.current === 'node') {
+          const targetId = editingIdRef.current;
+          if (!isReadOnly) openNoteEditor(targetId);
+        } else {
+          commitActiveEditor(true);
+        }
+      } else if (e.key === 'Enter' && !e.shiftKey) {
         e.preventDefault();
         commitActiveEditor(true);
       } else if (e.key === 'Escape') {
@@ -1260,6 +1358,7 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
         setHoveredRelationTargetId(null);
       }
       if (selectedRelationId) setSelectedRelationId(null);
+      if (selectedSummaryId) setSelectedSummaryId(null);
       if (contextMenu) setContextMenu(null);
       if (showSearch) setShowSearch(false);
       if (showThemePanel) setShowThemePanel(false);
@@ -1391,13 +1490,22 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
     }
     if (e.key === 'Enter') {
       e.preventDefault();
+      if (selectedSummaryId) {
+        if (!isReadOnly) openSummaryEditor(selectedSummaryId, undefined, true);
+        return;
+      }
+      if (!hasActiveSelection) return;
       handleAddSibling(selectedId);
       return;
     }
     if (e.key === ' ' || e.key === 'F2') {
       e.preventDefault();
       if (!isReadOnly) {
-        openNodeEditor(selectedId, undefined, true);
+        if (selectedSummaryId) {
+          openSummaryEditor(selectedSummaryId, undefined, true);
+        } else if (hasActiveSelection) {
+          openNodeEditor(selectedId, undefined, true);
+        }
       }
       return;
     }
@@ -1413,6 +1521,12 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
         applyMutation((prev) => deleteRelation(prev, rid));
         return;
       }
+      if (selectedSummaryId) {
+        const sid = selectedSummaryId;
+        setSelectedSummaryId(null);
+        applyMutation((prev) => deleteSummary(prev, sid));
+        return;
+      }
       handleDeleteSubtree(selectedId);
       return;
     }
@@ -1422,6 +1536,12 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
         const rid = selectedRelationId;
         setSelectedRelationId(null);
         applyMutation((prev) => deleteRelation(prev, rid));
+        return;
+      }
+      if (selectedSummaryId) {
+        const sid = selectedSummaryId;
+        setSelectedSummaryId(null);
+        applyMutation((prev) => deleteSummary(prev, sid));
         return;
       }
       if (multiSelectedIds.size > 1) {
@@ -1448,7 +1568,7 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
       }
       return;
     }
-    // 如果焦点恰好在普通 div（而非单例编辑框）上，兜底直接开启编辑态
+    // 如果焦点恰好在普通 div（而非单例编辑框）上，兜底直接开启对应对象的编辑态
     if (
       target !== imeProxyRef.current &&
       !mod &&
@@ -1457,7 +1577,11 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
       !isReadOnly
     ) {
       e.preventDefault();
-      openNodeEditor(selectedId, e.key, false);
+      if (selectedSummaryId) {
+        openSummaryEditor(selectedSummaryId, e.key, false);
+      } else if (!selectedRelationId && hasActiveSelection) {
+        openNodeEditor(selectedId, e.key, false);
+      }
     }
   };
 
@@ -1482,6 +1606,7 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
       },
     }));
 
+    const summaryById = new Map((doc.summaries ?? []).map((item) => [item.id, item]));
     const summaryNodes: Node<SummaryNodeData>[] = layoutResult.summaries.map((s) => ({
       id: `sum-${s.id}`,
       type: 'mindmapSummary',
@@ -1489,13 +1614,39 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
       draggable: false,
       selectable: false,
       focusable: false,
-      zIndex: 5,
+      zIndex: s.id === selectedSummaryId ? 25 : 5,
       data: {
         summary: s,
+        summaryStyle: summaryById.get(s.id)?.style,
+        isSelected: s.id === selectedSummaryId,
+        isEditing: editingId === s.id && editingTargetKindRef.current === 'summary',
+        editingDraft:
+          editingId === s.id && editingTargetKindRef.current === 'summary'
+            ? editingDraft
+            : undefined,
         isDark,
         readOnly: isReadOnly,
+        onSelectSummary: (sid) => {
+          if (editingIdRef.current) commitActiveEditor(false);
+          selectedSummaryIdRef.current = sid;
+          selectedRelationIdRef.current = null;
+          hasActiveSelectionRef.current = false;
+          setSelectedSummaryId(sid);
+          setSelectedRelationId(null);
+          setHasActiveSelection(false);
+          setMultiSelectedIds(new Set());
+          setSelectionSwitchTick((t) => t + 1);
+          focusCanvas();
+        },
+        onStartEdit: (sid) => {
+          if (editingIdRef.current) commitActiveEditor(false);
+          openSummaryEditor(sid, undefined, true);
+        },
         onUpdateSummary: (sid, text) => applyMutation((prev) => updateSummary(prev, sid, { text })),
-        onDeleteSummary: (sid) => applyMutation((prev) => deleteSummary(prev, sid)),
+        onDeleteSummary: (sid) => {
+          setSelectedSummaryId((cur) => (cur === sid ? null : cur));
+          applyMutation((prev) => deleteSummary(prev, sid));
+        },
       },
     }));
 
@@ -1562,6 +1713,8 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
     editingId,
     editingNoteId,
     editingDraft,
+    selectedSummaryId,
+    openSummaryEditor,
     searchMatchSet,
     currentSearchMatchId,
     relationSourceId,
@@ -1633,40 +1786,60 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
 
     const crossEdges: Edge<RelationEdgeData>[] = doc.relations
       .filter((r) => layoutResult.nodeMap.has(r.fromNodeId) && layoutResult.nodeMap.has(r.toNodeId))
-      .map((r) => ({
-        id: `rel-${r.id}`,
-        source: r.fromNodeId,
-        target: r.toNodeId,
-        sourceHandle: 'rel-top',
-        targetHandle: 'rel-top-target',
-        type: 'mindmapRelation',
-        zIndex: r.id === selectedRelationId ? 30 : 15,
-        data: {
-          relationId: r.id,
-          label: r.label,
-          color: r.color,
-          dashed: r.dashed,
-          strokeWidth: r.strokeWidth,
-          startMarker: r.startMarker,
-          endMarker: r.endMarker,
-          control1: r.control1,
-          control2: r.control2,
-          isSelected: r.id === selectedRelationId,
-          readOnly: isReadOnly,
-          onSelectRelation: (rid) => {
-            setSelectedRelationId(rid);
-            setHasActiveSelection(false);
-            setMultiSelectedIds(new Set());
-            setSelectionSwitchTick((t) => t + 1);
+      .map((r) => {
+        const fromLn = layoutResult.nodeMap.get(r.fromNodeId)!;
+        const toLn = layoutResult.nodeMap.get(r.toNodeId)!;
+        const fromMeasured = rawMeasuredRef.current[r.fromNodeId];
+        const toMeasured = rawMeasuredRef.current[r.toNodeId];
+        return {
+          id: `rel-${r.id}`,
+          source: r.fromNodeId,
+          target: r.toNodeId,
+          sourceHandle: 'rel-top',
+          targetHandle: 'rel-top-target',
+          type: 'mindmapRelation',
+          zIndex: r.id === selectedRelationId ? 30 : 15,
+          data: {
+            relationId: r.id,
+            label: r.label,
+            labelOrientation: r.labelOrientation,
+            color: r.color,
+            dashed: r.dashed,
+            strokeWidth: r.strokeWidth,
+            startMarker: r.startMarker,
+            endMarker: r.endMarker,
+            control1: r.control1,
+            control2: r.control2,
+            fromRect: {
+              x: fromLn.x,
+              y: fromLn.y,
+              width: fromMeasured?.width ?? fromLn.width,
+              height: fromMeasured?.height ?? fromLn.height,
+            },
+            toRect: {
+              x: toLn.x,
+              y: toLn.y,
+              width: toMeasured?.width ?? toLn.width,
+              height: toMeasured?.height ?? toLn.height,
+            },
+            isSelected: r.id === selectedRelationId,
+            readOnly: isReadOnly,
+            onSelectRelation: (rid) => {
+              setSelectedRelationId(rid);
+              setSelectedSummaryId(null);
+              setHasActiveSelection(false);
+              setMultiSelectedIds(new Set());
+              setSelectionSwitchTick((t) => t + 1);
+            },
+            onUpdateRelation: (rid, patch) =>
+              applyMutation((prev) => updateRelation(prev, rid, patch)),
+            onDeleteRelation: (rid) => {
+              setSelectedRelationId((cur) => (cur === rid ? null : cur));
+              applyMutation((prev) => deleteRelation(prev, rid));
+            },
           },
-          onUpdateRelation: (rid, patch) =>
-            applyMutation((prev) => updateRelation(prev, rid, patch)),
-          onDeleteRelation: (rid) => {
-            setSelectedRelationId((cur) => (cur === rid ? null : cur));
-            applyMutation((prev) => deleteRelation(prev, rid));
-          },
-        },
-      }));
+        };
+      });
 
     return [...treeEdges, ...crossEdges];
   }, [
@@ -1730,6 +1903,13 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
   const selectedRelation = useMemo(
     () => (selectedRelationId ? doc.relations.find((r) => r.id === selectedRelationId) ?? null : null),
     [doc.relations, selectedRelationId]
+  );
+  const selectedSummary = useMemo(
+    () =>
+      selectedSummaryId
+        ? (doc.summaries ?? []).find((s) => s.id === selectedSummaryId) ?? null
+        : null,
+    [doc.summaries, selectedSummaryId]
   );
   const hasBoundaryOnSelected = Boolean(
     selectedNode && (doc.boundaries ?? []).some((b) => b.nodeId === selectedNode.id)
@@ -2427,39 +2607,64 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
                 const srcLn = layoutResult.nodeMap.get(relationSourceId);
                 if (!srcLn) return null;
                 const vp = getViewport();
-                const srcCenterX = (srcLn.x + srcLn.width / 2) * vp.zoom + vp.x;
-                const srcCenterY = (srcLn.y + srcLn.height / 2) * vp.zoom + vp.y;
-                const srcLeft = srcLn.x * vp.zoom + vp.x;
-                const srcRight = (srcLn.x + srcLn.width) * vp.zoom + vp.x;
-                const srcTop = srcLn.y * vp.zoom + vp.y;
+                const srcMeasured = rawMeasuredRef.current[srcLn.id];
+                const srcRectScreen = {
+                  x: srcLn.x * vp.zoom + vp.x,
+                  y: srcLn.y * vp.zoom + vp.y,
+                  width: (srcMeasured?.width ?? srcLn.width) * vp.zoom,
+                  height: (srcMeasured?.height ?? srcLn.height) * vp.zoom,
+                };
+                const srcCenterX = srcRectScreen.x + srcRectScreen.width / 2;
+                const srcCenterY = srcRectScreen.y + srcRectScreen.height / 2;
 
                 const hoveredLn =
                   hoveredRelationTargetId && hoveredRelationTargetId !== relationSourceId
                     ? layoutResult.nodeMap.get(hoveredRelationTargetId)
                     : undefined;
-                const endX = hoveredLn
-                  ? (hoveredLn.x + hoveredLn.width / 2) * vp.zoom + vp.x
-                  : (relationCursorPos?.x ?? srcCenterX + 80);
-                const endY = hoveredLn
-                  ? hoveredLn.y * vp.zoom + vp.y
-                  : (relationCursorPos?.y ?? srcTop - 40);
 
-                // 根据终点方位平滑选择起点出口，避免僵硬折角
-                const dx = endX - srcCenterX;
-                const dy = endY - srcCenterY;
-                let startX = srcCenterX;
-                let startY = srcTop;
-                if (Math.abs(dx) > Math.abs(dy) * 1.4 && dy > -20) {
-                  startX = dx < 0 ? srcLeft : srcRight;
-                  startY = srcCenterY;
+                let startX: number;
+                let startY: number;
+                let endX: number;
+                let endY: number;
+                let c1x: number;
+                let c1y: number;
+                let c2x: number;
+                let c2y: number;
+
+                if (hoveredLn) {
+                  const dstMeasured = rawMeasuredRef.current[hoveredLn.id];
+                  const dstRectScreen = {
+                    x: hoveredLn.x * vp.zoom + vp.x,
+                    y: hoveredLn.y * vp.zoom + vp.y,
+                    width: (dstMeasured?.width ?? hoveredLn.width) * vp.zoom,
+                    height: (dstMeasured?.height ?? hoveredLn.height) * vp.zoom,
+                  };
+                  const defaults = computeDefaultRelationControls(srcRectScreen, dstRectScreen);
+                  const dstCenterX = dstRectScreen.x + dstRectScreen.width / 2;
+                  const dstCenterY = dstRectScreen.y + dstRectScreen.height / 2;
+                  c1x = srcCenterX + defaults.c1.dx;
+                  c1y = srcCenterY + defaults.c1.dy;
+                  c2x = dstCenterX + defaults.c2.dx;
+                  c2y = dstCenterY + defaults.c2.dy;
+                  const sPt = intersectRayWithRect(srcRectScreen, c1x, c1y, 2);
+                  const ePt = intersectRayWithRect(dstRectScreen, c2x, c2y, 2);
+                  startX = sPt.x;
+                  startY = sPt.y;
+                  endX = ePt.x;
+                  endY = ePt.y;
+                } else {
+                  endX = relationCursorPos?.x ?? srcCenterX + 80;
+                  endY = relationCursorPos?.y ?? srcCenterY - 60;
+                  const dist = Math.hypot(endX - srcCenterX, endY - srcCenterY);
+                  const arch = Math.max(40, Math.min(160, dist * 0.36));
+                  c1x = srcCenterX + (endX - srcCenterX) * 0.25;
+                  c1y = srcCenterY + (endY - srcCenterY) * 0.25 - arch * 0.35;
+                  c2x = endX - (endX - srcCenterX) * 0.25;
+                  c2y = endY - (endY - srcCenterY) * 0.25 - arch * 0.2;
+                  const sPt = intersectRayWithRect(srcRectScreen, c1x, c1y, 2);
+                  startX = sPt.x;
+                  startY = sPt.y;
                 }
-
-                const dist = Math.hypot(endX - startX, endY - startY);
-                const arch = Math.max(48, Math.min(180, dist * 0.42));
-                const c1x = startX + (endX - startX) * 0.22;
-                const c1y = Math.min(startY, endY) - arch * 0.45;
-                const c2x = endX - (endX - startX) * 0.28;
-                const c2y = endY - (hoveredLn ? arch * 0.65 : arch * 0.22);
                 const previewPath = `M ${startX} ${startY} C ${c1x} ${c1y}, ${c2x} ${c2y}, ${endX} ${endY}`;
 
                 return (
@@ -2537,13 +2742,30 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
               }}
               onCompositionStart={(e) => {
                 if (isReadOnly) return;
-                imeComposingRef.current = true;
                 if (!editingIdRef.current) {
+                  if (selectedSummaryIdRef.current) {
+                    imeComposingRef.current = true;
+                    const sid = selectedSummaryIdRef.current;
+                    editingTargetKindRef.current = 'summary';
+                    editingIdRef.current = sid;
+                    setEditingId(sid);
+                    setEditingDraft(e.currentTarget.value);
+                    positionImeProxy(sid, 'summary');
+                    return;
+                  }
+                  if (selectedRelationIdRef.current || !hasActiveSelectionRef.current) {
+                    e.currentTarget.value = '';
+                    return;
+                  }
+                  imeComposingRef.current = true;
                   const targetId = selectedIdRef.current;
+                  editingTargetKindRef.current = 'node';
                   editingIdRef.current = targetId;
                   setEditingId(targetId);
                   setEditingDraft(e.currentTarget.value);
-                  positionImeProxy(targetId);
+                  positionImeProxy(targetId, 'node');
+                } else {
+                  imeComposingRef.current = true;
                 }
               }}
               onCompositionUpdate={(e) => {
@@ -2561,14 +2783,33 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
                 const val = e.currentTarget.value;
                 if (!editingIdRef.current) {
                   if (!val) return;
+                  if (selectedSummaryIdRef.current) {
+                    const sid = selectedSummaryIdRef.current;
+                    editingTargetKindRef.current = 'summary';
+                    editingIdRef.current = sid;
+                    setEditingId(sid);
+                    setEditingDraft(val);
+                    positionImeProxy(sid, 'summary');
+                    return;
+                  }
+                  if (selectedRelationIdRef.current || !hasActiveSelectionRef.current) {
+                    e.currentTarget.value = '';
+                    return;
+                  }
                   const targetId = selectedIdRef.current;
+                  editingTargetKindRef.current = 'node';
                   editingIdRef.current = targetId;
                   setEditingId(targetId);
                   setEditingDraft(val);
-                  positionImeProxy(targetId);
+                  positionImeProxy(targetId, 'node');
                   return;
                 }
                 setEditingDraft(val);
+              }}
+              onScroll={(e) => {
+                if (e.currentTarget.scrollTop !== 0) {
+                  e.currentTarget.scrollTop = 0;
+                }
               }}
               onBlur={() => {
                 if (editingIdRef.current) {
@@ -2578,10 +2819,6 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
               className="selectable-text bg-transparent outline-none placeholder:font-normal placeholder:text-current placeholder:opacity-60"
               style={{
                 position: 'absolute',
-                left: 0,
-                top: 0,
-                width: '64px',
-                height: '24px',
                 opacity: editingId ? 1 : 0,
                 pointerEvents: editingId ? 'auto' : 'none',
                 zIndex: editingId ? 25 : -1,
@@ -2624,6 +2861,7 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
                 setContextMenu(null);
                 setHasActiveSelection(false);
                 setSelectedRelationId(null);
+                setSelectedSummaryId(null);
                 if (relationSourceId) {
                   setRelationSourceId(null);
                   setRelationCursorPos(null);
@@ -2677,6 +2915,7 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
                 }
 
                 setSelectedRelationId(null);
+                setSelectedSummaryId(null);
 
                 // Shift / Ctrl 多选支持
                 if (e.shiftKey || e.ctrlKey || e.metaKey) {
@@ -2741,6 +2980,15 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
               }}
               proOptions={{ hideAttribution: true }}
             >
+              <style>{`
+                .react-flow__node-mindmapNode,
+                .react-flow__node-mindmapNode:hover,
+                .react-flow__node-mindmapNode.selected,
+                .react-flow__node-mindmapSummary,
+                .react-flow__node-mindmapBoundary {
+                  box-shadow: none !important;
+                }
+              `}</style>
               <Background
                 variant={BackgroundVariant.Dots}
                 gap={22}
@@ -2959,6 +3207,7 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
             canvasBg={doc.canvasBg}
             readOnly={isReadOnly}
             selectedRelation={selectedRelation}
+            selectedSummary={selectedSummary}
             selectedNode={hasActiveSelection && selectedNode ? selectedNode : null}
             selectionSwitchTick={selectionSwitchTick}
             isSelectedNodeRoot={Boolean(
@@ -3122,6 +3371,16 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
               setSelectedRelationId((cur) => (cur === rid ? null : cur));
               applyMutation((prev) => deleteRelation(prev, rid));
             }}
+            onUpdateSummaryStyle={(sid, stylePatch) =>
+              applyMutation((prev) => updateSummaryStyle(prev, sid, stylePatch))
+            }
+            onResetSummaryStyle={(sid) =>
+              applyMutation((prev) => updateSummary(prev, sid, { style: undefined }))
+            }
+            onDeleteSummary={(sid) => {
+              setSelectedSummaryId((cur) => (cur === sid ? null : cur));
+              applyMutation((prev) => deleteSummary(prev, sid));
+            }}
             onClose={() => setShowThemePanel(false)}
           />
         )}
@@ -3177,26 +3436,36 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
           />
         )}
 
-        {/* 底部纯图标样式悬浮条：仅导图模式下选中节点后浮现，窄屏自动向左避让右下角缩放块 */}
-        {viewMode === 'map' && hasActiveSelection && selectedNode && !isReadOnly && (
+        {/* 底部纯图标样式悬浮条：导图模式下统一复用一份工具条，按选中对象（节点 / 概要 / 连接线）显示通用功能图标 */}
+        {viewMode === 'map' &&
+          !isReadOnly &&
+          (selectedRelation || selectedSummary || (hasActiveSelection && selectedNode)) && (
           <MindmapBottomBar
             stageWidth={stageWidth}
             reservedRightWidth={reservedZoomW}
-            node={selectedNode}
-            isRoot={selectedNode.id === doc.rootId || selectedNode.id === effectiveFocusRoot}
-            multiSelectCount={multiSelectedIds.size}
+            node={hasActiveSelection && selectedNode ? selectedNode : null}
+            summary={selectedSummary}
+            relation={selectedRelation}
+            isRoot={Boolean(
+              selectedNode &&
+                (selectedNode.id === doc.rootId || selectedNode.id === effectiveFocusRoot)
+            )}
+            multiSelectCount={hasActiveSelection ? multiSelectedIds.size : 0}
             allMultiSelectedHaveTask={
+              hasActiveSelection &&
               multiSelectedIds.size > 1 &&
               Array.from(multiSelectedIds).every((id) => Boolean(doc.nodes[id]?.task))
             }
             hasBoundary={hasBoundaryOnSelected}
             isRelationMode={Boolean(relationSourceId)}
             linkSuggestions={linkSuggestions}
-            onUpdateNode={(patch) =>
-              applyMutation((prev) => updateNode(prev, selectedNode.id, patch))
-            }
+            onUpdateNode={(patch) => {
+              if (!selectedNode) return;
+              applyMutation((prev) => updateNode(prev, selectedNode.id, patch));
+            }}
             onBatchUpdateStyle={handleBatchUpdateStyle}
             onBatchToggleMarker={(markerId) => {
+              if (!selectedNode) return;
               const targets =
                 multiSelectedIds.size > 1 ? Array.from(multiSelectedIds) : [selectedNode.id];
               applyMutation((prev) => {
@@ -3213,14 +3482,32 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
                 return { ...prev, nodes: nextNodes };
               });
             }}
-            onCopy={() => handleCopy(selectedNode.id)}
-            onPaste={() => void handlePaste(selectedNode.id)}
+            onUpdateSummaryStyle={(sid, stylePatch) =>
+              applyMutation((prev) => updateSummaryStyle(prev, sid, stylePatch))
+            }
+            onResetSummaryStyle={(sid) =>
+              applyMutation((prev) => updateSummary(prev, sid, { style: undefined }))
+            }
+            onDeleteSummary={(sid) => {
+              setSelectedSummaryId((cur) => (cur === sid ? null : cur));
+              applyMutation((prev) => deleteSummary(prev, sid));
+            }}
+            onUpdateRelation={(rid, patch) =>
+              applyMutation((prev) => updateRelation(prev, rid, patch))
+            }
+            onDeleteRelation={(rid) => {
+              setSelectedRelationId((cur) => (cur === rid ? null : cur));
+              applyMutation((prev) => deleteRelation(prev, rid));
+            }}
+            onCopy={() => selectedNode && handleCopy(selectedNode.id)}
+            onPaste={() => selectedNode && void handlePaste(selectedNode.id)}
             hasClipboard={Boolean(clipboardRef.current)}
-            onAddChild={() => handleAddChild(selectedNode.id)}
-            onAddSibling={() => handleAddSibling(selectedNode.id)}
-            onInsertParent={() => handleInsertParent(selectedNode.id)}
-            onEditDescription={() => openNoteEditor(selectedNode.id)}
+            onAddChild={() => selectedNode && handleAddChild(selectedNode.id)}
+            onAddSibling={() => selectedNode && handleAddSibling(selectedNode.id)}
+            onInsertParent={() => selectedNode && handleInsertParent(selectedNode.id)}
+            onEditDescription={() => selectedNode && openNoteEditor(selectedNode.id)}
             onToggleTask={() => {
+              if (!selectedNode) return;
               if (multiSelectedIds.size > 1) {
                 const targets = Array.from(multiSelectedIds);
                 const allHave = targets.every((id) => Boolean(docRef.current.nodes[id]?.task));
@@ -3236,18 +3523,21 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
               }
             }}
             onStartRelation={() =>
+              selectedNode &&
               setRelationSourceId((cur) => (cur ? null : selectedNode.id))
             }
-            onAddSummary={() => handleAddSummaryForNode(selectedNode.id)}
+            onAddSummary={() => selectedNode && handleAddSummaryForNode(selectedNode.id)}
             onToggleBoundary={() =>
+              selectedNode &&
               applyMutation((prev) => toggleBoundary(prev, selectedNode.id))
             }
             onFocusBranch={() => {
+              if (!selectedNode) return;
               setFocusRootId(selectedNode.id);
               setTimeout(() => void fitView({ padding: 0.25, maxZoom: 1 }), 60);
             }}
-            onDeleteSingle={() => handleDeleteSingle(selectedNode.id)}
-            onDeleteSubtree={() => handleDeleteSubtree(selectedNode.id)}
+            onDeleteSingle={() => selectedNode && handleDeleteSingle(selectedNode.id)}
+            onDeleteSubtree={() => selectedNode && handleDeleteSubtree(selectedNode.id)}
           />
         )}
       </div>

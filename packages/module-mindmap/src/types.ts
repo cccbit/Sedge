@@ -78,6 +78,7 @@ export interface MindmapNode {
 }
 
 export type MindmapRelationMarker = 'none' | 'dot' | 'arrow';
+export type MindmapRelationLabelOrientation = 'horizontal' | 'aligned';
 
 export interface MindmapRelationPointOffset {
   dx: number;
@@ -89,6 +90,8 @@ export interface MindmapRelation {
   fromNodeId: string;
   toNodeId: string;
   label?: string;
+  /** 连接文字方向：horizontal 水平（默认），aligned 跟随线条切线角度 */
+  labelOrientation?: MindmapRelationLabelOrientation;
   color?: string;
   dashed?: boolean;
   strokeWidth?: number;
@@ -100,12 +103,35 @@ export interface MindmapRelation {
   control2?: MindmapRelationPointOffset;
 }
 
+export type MindmapSummaryBorderStyle = 'none' | 'solid' | 'dashed';
+
+export interface MindmapSummaryStyle {
+  shape?: MindmapNodeShape;
+  borderStyle?: MindmapSummaryBorderStyle;
+  borderColor?: string;
+  /** 概要背景色，'transparent' 表示无背景 */
+  fillColor?: string;
+  textColor?: string;
+  highlightColor?: string;
+  bold?: boolean;
+  italic?: boolean;
+  underline?: boolean;
+  strikethrough?: boolean;
+  /** 括号线条虚实 */
+  bracketDash?: MindmapLineDash;
+  /** 括号两端形状 */
+  bracketMarker?: MindmapLineMarker;
+  /** 括号线条颜色 */
+  bracketColor?: string;
+}
+
 export interface MindmapSummary {
   id: string;
   parentId: string;
   startIndex: number;
   endIndex: number;
   text: string;
+  style?: MindmapSummaryStyle;
 }
 
 export interface MindmapBoundary {

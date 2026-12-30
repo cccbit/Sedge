@@ -259,7 +259,6 @@ export const MindmapNodeCard: React.FC<NodeProps<Node<CustomNodeData>>> = React.
         callbacksRef.current.onOpenContextMenu(node.id, e.clientX, e.clientY);
       }}
       style={{
-        minWidth: isRoot ? '148px' : '96px',
         maxWidth: '320px',
         backgroundColor: resolvedBg,
         color: resolvedFg,
@@ -281,10 +280,12 @@ export const MindmapNodeCard: React.FC<NodeProps<Node<CustomNodeData>>> = React.
             ? `border px-2 py-1 ${
                 isDark ? 'hover:bg-white/[0.06]' : 'hover:bg-slate-900/[0.04]'
               }`
-            : 'border px-3.5 py-2'
-      } transition-[box-shadow,transform,background-color] select-none ${
-        isRoot ? 'shadow-md' : depth === 1 ? 'shadow-sm' : ''
-      } ${isSelected ? 'ring-2 ring-blue-500/45' : ''} ${
+            : isRoot
+              ? 'border px-5 py-2.5'
+              : 'border px-3.5 py-2'
+      } shadow-none transition-[box-shadow,transform,background-color] select-none ${
+        isSelected ? 'ring-2 ring-blue-500/45' : ''
+      } ${
         isMultiSelected && !isSelected ? 'ring-2 ring-blue-400/50' : ''
       } ${isSearchMatch && !isCurrentSearchMatch ? 'ring-2 ring-amber-400/60' : ''} ${
         isCurrentSearchMatch ? 'ring-2 ring-amber-500 shadow-[0_0_0_3px_rgba(245,158,11,0.28)]' : ''
@@ -330,8 +331,8 @@ export const MindmapNodeCard: React.FC<NodeProps<Node<CustomNodeData>>> = React.
       <Handle id="rel-top-target" type="target" position={Position.Top} className="!opacity-0 !w-1 !h-1 !pointer-events-none" />
       <Handle id="rel-bottom" type="target" position={Position.Bottom} className="!opacity-0 !w-1 !h-1 !pointer-events-none" />
 
-      {/* 节点主内容行：居中排布（有子待办的父节点优先展示扇形进度圆环；叶子待办节点展示勾选框） */}
-      <div className="flex items-center justify-center gap-1.5">
+      {/* 节点主内容行：自适应宽度 + 对称内边距 + 内部统一左对齐（单行天然居中，带描述/多行自然左对齐） */}
+      <div className="flex items-center justify-start gap-1.5">
         {taskProgress && taskProgress.total > 0 ? (
           renderTaskProgressPie(taskProgress.done, taskProgress.total)
         ) : (
@@ -365,7 +366,7 @@ export const MindmapNodeCard: React.FC<NodeProps<Node<CustomNodeData>>> = React.
           </div>
         )}
 
-        <div className="min-w-0 text-center" data-node-text-box={node.id}>
+        <div className="min-w-0 text-left" data-node-text-box={node.id}>
           {isEditing ? (
             <div
               aria-hidden="true"
@@ -410,7 +411,7 @@ export const MindmapNodeCard: React.FC<NodeProps<Node<CustomNodeData>>> = React.
       </div>
 
       {/* 节点描述文字（左侧分支色竖线 + 无边框内联编辑或展示） */}
-      {(isEditingNote || (node.note && !isEditing)) && (
+      {(isEditingNote || Boolean(node.note)) && (
         <div
           onDoubleClick={(e) => {
             if (readOnly || isEditingNote) return;
@@ -452,7 +453,13 @@ export const MindmapNodeCard: React.FC<NodeProps<Node<CustomNodeData>>> = React.
                 onKeyDown={(e) => {
                   e.stopPropagation();
                   if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-                  if (e.key === 'Enter' && !e.shiftKey) {
+                  if (e.key === 'Enter' && e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey) {
+                    e.preventDefault();
+                    finishNoteEdit(e.currentTarget.value, false);
+                    requestAnimationFrame(() => {
+                      callbacksRef.current.onStartEdit(node.id);
+                    });
+                  } else if (e.key === 'Enter' && !e.shiftKey) {
                     e.preventDefault();
                     finishNoteEdit(e.currentTarget.value, true);
                   } else if (e.key === 'Escape') {
@@ -528,32 +535,68 @@ export const MindmapNodeCard: React.FC<NodeProps<Node<CustomNodeData>>> = React.
       )}
 
       {/* 分支折叠/展开徽标 */}
-      {node.childrenIds.length > 0 && (
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            callbacksRef.current.onToggleCollapse(node.id);
-          }}
-          title={node.collapsed ? '展开分支' : '折叠分支'}
-          style={{ borderColor: branchColor }}
-          className={`nodrag absolute z-10 flex h-5 min-w-5 items-center justify-center rounded-full border px-1 text-[10px] font-semibold shadow-sm transition-opacity cursor-pointer ${
-            isDark
-              ? 'bg-slate-800 text-slate-100'
-              : 'bg-[var(--bg-surface)] text-[var(--fg-secondary)]'
-          } ${
-            node.collapsed ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
-          } ${
-            isOrgDown
-              ? '-bottom-3 left-1/2 -translate-x-1/2'
-              : side === 'left'
-                ? '-left-3 top-1/2 -translate-y-1/2'
-                : '-right-3 top-1/2 -translate-y-1/2'
-          }`}
-        >
-          {node.collapsed ? `+${hiddenCount}` : '−'}
-        </button>
-      )}
+      {node.childrenIds.length > 0 && (() => {
+        const isDarkHex = (hex: string): boolean => {
+          const clean = hex.trim();
+          if (!/^#[0-9a-fA-F]{6}$/.test(clean)) return false;
+          const r = parseInt(clean.slice(1, 3), 16);
+          const g = parseInt(clean.slice(3, 5), 16);
+          const b = parseInt(clean.slice(5, 7), 16);
+          return 0.299 * r + 0.587 * g + 0.114 * b < 78;
+        };
+        const rawTone = isRoot
+          ? isLightHex(rootBg)
+            ? rootBorder && !isLightHex(rootBorder)
+              ? rootBorder
+              : '#475569'
+            : rootBg
+          : branchColor;
+        const collapseTone = isDark
+          ? isDarkHex(rawTone)
+            ? '#CBD5E1'
+            : rawTone
+          : isLightHex(rawTone)
+            ? '#475569'
+            : rawTone;
+
+        return (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              callbacksRef.current.onToggleCollapse(node.id);
+            }}
+            title={node.collapsed ? '展开分支' : '折叠分支'}
+            style={
+              node.collapsed
+                ? {
+                    backgroundColor: collapseTone,
+                    borderColor: collapseTone,
+                    color: isLightHex(collapseTone) ? '#0F172A' : '#FFFFFF',
+                  }
+                : {
+                    borderColor: collapseTone,
+                    color: collapseTone,
+                  }
+            }
+            className={`nodrag absolute z-10 flex items-center justify-center rounded-full border-[1.5px] font-semibold leading-none transition-all hover:scale-115 cursor-pointer before:content-[''] before:absolute before:-inset-2 ${
+              node.collapsed
+                ? 'h-[15px] min-w-[15px] px-1 text-[9.5px] opacity-100'
+                : `h-[12px] w-[12px] ${
+                    isDark ? 'bg-slate-900' : 'bg-white'
+                  } opacity-0 group-hover:opacity-100`
+            } ${
+              isOrgDown
+                ? '-bottom-[16px] left-1/2 -translate-x-1/2'
+                : side === 'left'
+                  ? '-left-[16px] top-1/2 -translate-y-1/2'
+                  : '-right-[16px] top-1/2 -translate-y-1/2'
+            }`}
+          >
+            {node.collapsed ? hiddenCount : null}
+          </button>
+        );
+      })()}
 
       {/* 悬停快速添加子节点（+）按钮 */}
       {!readOnly && !node.collapsed && !isEditing && (
@@ -564,24 +607,24 @@ export const MindmapNodeCard: React.FC<NodeProps<Node<CustomNodeData>>> = React.
             callbacksRef.current.onQuickAddChild(node.id);
           }}
           title="添加子节点"
-          className={`nodrag absolute z-10 flex h-4.5 w-4.5 items-center justify-center rounded-full opacity-0 transition-all hover:scale-110 group-hover:opacity-100 cursor-pointer ${
+          className={`nodrag absolute z-10 flex h-[18px] w-[18px] items-center justify-center rounded-full opacity-0 transition-all hover:scale-110 group-hover:opacity-100 cursor-pointer before:content-[''] before:absolute before:-inset-2 ${
             isDark
-              ? 'border border-white/80 bg-white text-slate-900 shadow-[0_2px_8px_rgba(0,0,0,0.45)]'
-              : 'bg-[var(--accent)] text-[var(--accent-fg)] shadow-sm'
+              ? 'border border-white/80 bg-white text-slate-900'
+              : 'bg-[var(--accent)] text-[var(--accent-fg)]'
           } ${
             isSelected ? 'opacity-95' : ''
           } ${
             isOrgDown
               ? node.childrenIds.length > 0
-                ? '-bottom-8 left-1/2 -translate-x-1/2'
-                : '-bottom-3 left-1/2 -translate-x-1/2'
+                ? '-bottom-[38px] left-1/2 -translate-x-1/2'
+                : '-bottom-[22px] left-1/2 -translate-x-1/2'
               : side === 'left'
                 ? node.childrenIds.length > 0
-                  ? '-left-8 top-1/2 -translate-y-1/2'
-                  : '-left-3 top-1/2 -translate-y-1/2'
+                  ? '-left-[38px] top-1/2 -translate-y-1/2'
+                  : '-left-[22px] top-1/2 -translate-y-1/2'
                 : node.childrenIds.length > 0
-                  ? '-right-8 top-1/2 -translate-y-1/2'
-                  : '-right-3 top-1/2 -translate-y-1/2'
+                  ? '-right-[38px] top-1/2 -translate-y-1/2'
+                  : '-right-[22px] top-1/2 -translate-y-1/2'
           }`}
         >
           <Plus className="h-3 w-3 stroke-[2.5]" />

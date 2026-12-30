@@ -1,3 +1,7 @@
+import {
+  computeDefaultRelationControls,
+  intersectRayWithRect,
+} from './components/MindmapOverlays';
 import type { MindmapLayoutResult } from './layout';
 import { MINDMAP_MARKER_MAP } from './markers';
 import { getMindmapColorPreset } from './model';
@@ -146,7 +150,10 @@ export function buildMindmapSvg(
             ? `M ${sx} ${sy} Q ${sx} ${ty} ${tx} ${ty}`
             : `M ${sx} ${sy} Q ${sx + (tx - sx) * 0.15} ${ty} ${tx} ${ty}`;
       } else if (resolvedEdgeStyle === 'step') {
-        const r = Math.min(18, Math.abs(tx - sx) / 2.2, Math.abs(ty - sy) / 2);
+        const r =
+          e.side === 'down'
+            ? Math.min(18, Math.abs(ty - sy) / 2.2, Math.abs(tx - sx))
+            : Math.min(18, Math.abs(tx - sx) / 2.2, Math.abs(ty - sy));
         if (r < 1) {
           d =
             e.side === 'down'
@@ -155,11 +162,11 @@ export function buildMindmapSvg(
         } else if (e.side === 'down') {
           const dirX = tx >= sx ? 1 : -1;
           const dirY = ty >= sy ? 1 : -1;
-          d = `M ${sx} ${sy} L ${sx} ${midY - dirY * r} Q ${sx} ${midY} ${sx + dirX * r} ${midY} L ${tx - dirX * r} ${midY} Q ${tx} ${midY} ${tx} ${midY + dirY * r} L ${tx} ${ty}`;
+          d = `M ${sx} ${sy} L ${sx} ${midY} L ${tx - dirX * r} ${midY} Q ${tx} ${midY} ${tx} ${midY + dirY * r} L ${tx} ${ty}`;
         } else {
           const dirX = tx >= sx ? 1 : -1;
           const dirY = ty >= sy ? 1 : -1;
-          d = `M ${sx} ${sy} L ${midX - dirX * r} ${sy} Q ${midX} ${sy} ${midX} ${sy + dirY * r} L ${midX} ${ty - dirY * r} Q ${midX} ${ty} ${midX + dirX * r} ${ty} L ${tx} ${ty}`;
+          d = `M ${sx} ${sy} L ${midX} ${sy} L ${midX} ${ty - dirY * r} Q ${midX} ${ty} ${midX + dirX * r} ${ty} L ${tx} ${ty}`;
         }
       } else {
         d =
@@ -171,27 +178,45 @@ export function buildMindmapSvg(
     })
     .join('\n');
 
-  // 3. 跨分支关联线层
+  // 3. 跨分支关联线层（与画布一致：360° 沿节点外框动态交点 + 三次贝塞尔曲线）
   const relationsSvg = doc.relations
     .map((r) => {
       const s = layout.nodeMap.get(r.fromNodeId);
       const t = layout.nodeMap.get(r.toNodeId);
       if (!s || !t) return '';
-      const sx = s.x + s.width / 2 + ox;
-      const sy = s.y + oy;
-      const tx = t.x + t.width / 2 + ox;
-      const ty = t.y + t.height + oy;
-      const cy = Math.min(sy, ty) - 44;
-      const color = r.color || '#F59E0B';
-      const dash = r.dashed === false ? '' : ' stroke-dasharray="6 4"';
-      const lx = (sx + tx) / 2;
-      const ly = (sy + ty) / 2 - 18;
+      const fromRect = { x: s.x + ox, y: s.y + oy, width: s.width, height: s.height };
+      const toRect = { x: t.x + ox, y: t.y + oy, width: t.width, height: t.height };
+      const defaults = computeDefaultRelationControls(fromRect, toRect);
+      const c1 = r.control1 ?? defaults.c1;
+      const c2 = r.control2 ?? defaults.c2;
+      const c1x = fromRect.x + fromRect.width / 2 + c1.dx;
+      const c1y = fromRect.y + fromRect.height / 2 + c1.dy;
+      const c2x = toRect.x + toRect.width / 2 + c2.dx;
+      const c2y = toRect.y + toRect.height / 2 + c2.dy;
+      const startPt = intersectRayWithRect(fromRect, c1x, c1y, 2);
+      const endPt = intersectRayWithRect(toRect, c2x, c2y, 2);
+      const color = r.color || '#94A3B8';
+      const sw = r.strokeWidth ?? 2;
+      const dash = r.dashed === false ? '' : ' stroke-dasharray="6 5"';
+      const lx = Math.round(0.125 * startPt.x + 0.375 * c1x + 0.375 * c2x + 0.125 * endPt.x);
+      const ly = Math.round(0.125 * startPt.y + 0.375 * c1y + 0.375 * c2y + 0.125 * endPt.y);
+      let rotateAttr = '';
+      if (r.labelOrientation === 'aligned') {
+        const tanX = endPt.x - startPt.x + (c2x - c1x);
+        const tanY = endPt.y - startPt.y + (c2y - c1y);
+        if (Math.hypot(tanX, tanY) > 0.01) {
+          let deg = (Math.atan2(tanY, tanX) * 180) / Math.PI;
+          if (deg > 90) deg -= 180;
+          else if (deg < -90) deg += 180;
+          rotateAttr = ` transform="rotate(${Math.round(deg * 10) / 10} ${lx} ${ly - 6})"`;
+        }
+      }
       const labelXml = r.label
-        ? `    <text x="${lx}" y="${ly}" text-anchor="middle" font-family="system-ui, sans-serif" font-size="11" fill="${escapeXml(color)}">${escapeXml(r.label)}</text>`
+        ? `    <text x="${lx}" y="${ly - 6}"${rotateAttr} text-anchor="middle" font-family="system-ui, sans-serif" font-size="11" fill="${escapeXml(color)}">${escapeXml(r.label)}</text>`
         : '';
       return [
         `  <g>`,
-        `    <path d="M ${sx} ${sy} Q ${lx} ${cy}, ${tx} ${ty}" fill="none" stroke="${escapeXml(color)}" stroke-width="1.75"${dash} marker-end="url(#rel-arrow)" />`,
+        `    <path d="M ${startPt.x} ${startPt.y} C ${c1x} ${c1y}, ${c2x} ${c2y}, ${endPt.x} ${endPt.y}" fill="none" stroke="${escapeXml(color)}" stroke-width="${sw}"${dash} marker-end="url(#rel-arrow)" />`,
         labelXml,
         `  </g>`,
       ]

@@ -3,12 +3,14 @@ import { buildPresentationSlides } from '../components/MindmapPresentationModal'
 import { buildMindmapSvg } from '../export-media';
 import { MindmapHistoryStack } from '../history';
 import {
+  clipboardTreesToPlainText,
   extractTextFromZip,
   freemindToMindmap,
   markdownOutlineToMindmap,
   mindmapToMarkdownOutline,
   mindmapToOpml,
   opmlToMindmap,
+  parsePlainTextToClipboardTrees,
   xmindJsonToMindmap,
 } from '../io';
 import { computeMindmapLayout, findDirectionalNeighbor } from '../layout';
@@ -429,5 +431,43 @@ describe('module-mindmap domain engine', () => {
     expect(validateExternalUrl('ftp://example.com').valid).toBe(false);
     expect(validateExternalUrl('https://not a url').valid).toBe(false);
     expect(validateExternalUrl('https://invalidhost').valid).toBe(false);
+  });
+
+  it('parses Feishu-style vertical-bar description lines into node note on paste', () => {
+    // 1. 单节点 + 全角竖线描述
+    const single = parsePlainTextToClipboardTrees('节点文字\n｜ 这里是描述文字');
+    expect(single).toHaveLength(1);
+    expect(single[0]?.text).toBe('节点文字');
+    expect(single[0]?.note).toBe('这里是描述文字');
+
+    // 2. 嵌套多级 + 多行描述（兼容全角 ｜ 与半角 |）
+    const nested = parsePlainTextToClipboardTrees(
+      [
+        '主节点',
+        '｜ 主描述第一行',
+        '| 主描述第二行',
+        '  子节点A',
+        '  ｜ 子描述A',
+        '  子节点B',
+      ].join('\n')
+    );
+    expect(nested).toHaveLength(1);
+    expect(nested[0]?.text).toBe('主节点');
+    expect(nested[0]?.note).toBe('主描述第一行\n主描述第二行');
+    expect(nested[0]?.children).toHaveLength(2);
+    expect(nested[0]?.children[0]?.text).toBe('子节点A');
+    expect(nested[0]?.children[0]?.note).toBe('子描述A');
+    expect(nested[0]?.children[1]?.text).toBe('子节点B');
+
+    // 3. 反向序列化为纯文本后再解析应无损保留描述
+    const roundTrip = parsePlainTextToClipboardTrees(clipboardTreesToPlainText(nested));
+    expect(roundTrip[0]?.text).toBe('主节点');
+    expect(roundTrip[0]?.note).toBe('主描述第一行\n主描述第二行');
+    expect(roundTrip[0]?.children[0]?.note).toBe('子描述A');
+
+    // 4. 首行就是竖线时（无前序节点）安全降级为普通节点不丢内容
+    const leadingBar = parsePlainTextToClipboardTrees('｜ 单独一行');
+    expect(leadingBar).toHaveLength(1);
+    expect(leadingBar[0]?.text).toBe('｜ 单独一行');
   });
 });

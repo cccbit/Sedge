@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   EdgeLabelRenderer,
   useReactFlow,
@@ -14,8 +14,10 @@ import type {
   MindmapLineDash,
   MindmapLineMarker,
   MindmapRelation,
+  MindmapRelationLabelOrientation,
   MindmapRelationMarker,
   MindmapRelationPointOffset,
+  MindmapSummaryStyle,
 } from '../types';
 
 /**
@@ -42,7 +44,7 @@ export const MindmapBoundaryNode: React.FC<NodeProps<Node<BoundaryNodeData>>> = 
       >
         <div
           style={{ backgroundColor: boundary.color }}
-          className="pointer-events-auto absolute -top-3 left-3 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium text-white shadow-xs"
+          className="pointer-events-auto absolute -top-3 left-3 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium text-white"
         >
           <span>{boundary.label || '外框'}</span>
           {!readOnly && (
@@ -70,17 +72,31 @@ MindmapBoundaryNode.displayName = 'MindmapBoundaryNode';
  */
 export interface SummaryNodeData extends Record<string, unknown> {
   summary: LayoutedSummary;
+  summaryStyle?: MindmapSummaryStyle;
+  isSelected?: boolean;
+  isEditing?: boolean;
+  editingDraft?: string;
   isDark: boolean;
   readOnly: boolean;
+  onSelectSummary: (summaryId: string) => void;
+  onStartEdit: (summaryId: string) => void;
   onUpdateSummary: (summaryId: string, text: string) => void;
   onDeleteSummary: (summaryId: string) => void;
 }
 
 export const MindmapSummaryNode: React.FC<NodeProps<Node<SummaryNodeData>>> = React.memo(
   ({ data }) => {
-    const { summary, isDark, readOnly, onUpdateSummary, onDeleteSummary } = data;
-    const [editing, setEditing] = useState(false);
-    const [draft, setDraft] = useState(summary.text);
+    const {
+      summary,
+      summaryStyle,
+      isSelected = false,
+      isEditing = false,
+      editingDraft,
+      isDark,
+      readOnly,
+      onSelectSummary,
+      onStartEdit,
+    } = data;
 
     const w = summary.braceWidth;
     const h = summary.braceHeight;
@@ -97,6 +113,28 @@ export const MindmapSummaryNode: React.FC<NodeProps<Node<SummaryNodeData>>> = Re
       pathD = `M 2 0 C 2 ${h * 0.7}, ${midX} ${h * 0.35}, ${midX} ${h} C ${midX} ${h * 0.35}, ${w - 2} ${h * 0.7}, ${w - 2} 0`;
     }
 
+    const bracketColor = summaryStyle?.bracketColor ?? summary.branchColor;
+    const bracketDash = getDashArray(summaryStyle?.bracketDash);
+    const bracketMarker = summaryStyle?.bracketMarker ?? 'none';
+    const bracketMarkerId = `mm-sum-marker-${summary.id}`;
+
+    const shape = summaryStyle?.shape ?? 'rounded';
+    const borderStyle = summaryStyle?.borderStyle ?? 'solid';
+    const isUnderline = shape === 'underline';
+    const resolvedBorderColor = summaryStyle?.borderColor ?? summary.branchColor;
+    const resolvedFill =
+      summaryStyle?.fillColor === 'transparent'
+        ? 'transparent'
+        : (summaryStyle?.fillColor ?? (isUnderline ? 'transparent' : isDark ? '#1E293B' : '#FFFFFF'));
+    const resolvedTextColor = summaryStyle?.textColor ?? undefined;
+
+    const shapeRadiusClass =
+      shape === 'pill'
+        ? 'rounded-full'
+        : shape === 'rectangle' || isUnderline
+          ? 'rounded-none'
+          : 'rounded-lg';
+
     const labelOffsetStyle: React.CSSProperties =
       summary.side === 'right'
         ? { left: `${w + 8}px`, top: `${Math.max(0, h / 2 - 15)}px` }
@@ -110,70 +148,130 @@ export const MindmapSummaryNode: React.FC<NodeProps<Node<SummaryNodeData>>> = Re
         className="pointer-events-none relative"
       >
         <svg width={w} height={h} className="overflow-visible">
+          {bracketMarker !== 'none' && (
+            <defs>
+              <marker
+                id={bracketMarkerId}
+                markerWidth="8"
+                markerHeight="8"
+                refX="4"
+                refY="4"
+                orient="auto-start-reverse"
+                markerUnits="strokeWidth"
+              >
+                {bracketMarker === 'arrow' ? (
+                  <path d="M 1 1.5 L 7 4 L 1 6.5 L 2.5 4 Z" fill={bracketColor} />
+                ) : (
+                  <circle cx="4" cy="4" r="2.2" fill={bracketColor} />
+                )}
+              </marker>
+            </defs>
+          )}
+          {/* 括号宽热区：点击括号本身也可直接选中概要 */}
           <path
             d={pathD}
             fill="none"
-            stroke={summary.branchColor}
+            stroke="transparent"
+            strokeWidth={14}
+            className="nodrag nopan pointer-events-auto cursor-pointer"
+            onClick={(e) => {
+              e.stopPropagation();
+              onSelectSummary(summary.id);
+            }}
+          />
+          {isSelected && (
+            <path
+              d={pathD}
+              fill="none"
+              stroke="#6366F1"
+              strokeOpacity={0.28}
+              strokeWidth={6}
+              strokeLinecap="round"
+              className="pointer-events-none"
+            />
+          )}
+          <path
+            d={pathD}
+            fill="none"
+            stroke={bracketColor}
             strokeWidth={2}
+            strokeDasharray={bracketDash}
             strokeLinecap="round"
+            markerStart={bracketMarker !== 'none' ? `url(#${bracketMarkerId})` : undefined}
+            markerEnd={bracketMarker !== 'none' ? `url(#${bracketMarkerId})` : undefined}
+            className="pointer-events-none"
           />
         </svg>
 
         <div
           style={{
             ...labelOffsetStyle,
-            borderColor: summary.branchColor,
-            backgroundColor: isDark ? '#1E293B' : '#FFFFFF',
+            borderColor: borderStyle === 'none' && !isUnderline ? 'transparent' : resolvedBorderColor,
+            borderStyle: isUnderline
+              ? 'solid'
+              : borderStyle === 'none'
+                ? 'solid'
+                : borderStyle,
+            backgroundColor: resolvedFill,
+            color: resolvedTextColor,
+            ...(isUnderline
+              ? {
+                  borderTopWidth: 0,
+                  borderLeftWidth: 0,
+                  borderRightWidth: 0,
+                  borderBottomWidth: 2,
+                }
+              : {}),
+          }}
+          onClick={(e) => {
+            e.stopPropagation();
+            onSelectSummary(summary.id);
           }}
           onDoubleClick={(e) => {
             e.stopPropagation();
             if (!readOnly) {
-              setDraft(summary.text);
-              setEditing(true);
+              onStartEdit(summary.id);
             }
           }}
-          className="nodrag group pointer-events-auto absolute flex min-w-[72px] max-w-[180px] items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-medium text-[var(--fg-primary)] shadow-sm"
+          className={`nodrag nopan group pointer-events-auto absolute flex w-max min-w-[48px] max-w-[240px] items-center justify-center ${shapeRadiusClass} ${
+            isUnderline ? 'border-b-2 px-2 py-1' : 'border px-2.5 py-1'
+          } text-xs font-medium text-[var(--fg-primary)] cursor-pointer transition-[box-shadow,background-color] ${
+            isSelected ? 'ring-2 ring-blue-500/45' : ''
+          }`}
         >
-          {editing ? (
-            <input
-              autoFocus
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              onBlur={() => {
-                setEditing(false);
-                if (draft.trim() && draft.trim() !== summary.text) {
-                  onUpdateSummary(summary.id, draft.trim());
+          <div className="min-w-0 text-center" data-summary-text-box={summary.id}>
+            {isEditing ? (
+              <div
+                aria-hidden="true"
+                className={`invisible whitespace-pre-wrap break-words leading-snug ${
+                  summaryStyle?.bold ? 'font-bold' : 'font-medium'
+                } ${summaryStyle?.italic ? 'italic' : ''}`}
+              >
+                {editingDraft ? `${editingDraft}\u200b` : '输入文字'}
+              </div>
+            ) : !summary.text ? (
+              <span className="block text-center font-normal leading-snug text-[var(--fg-muted)]/60">
+                输入文字
+              </span>
+            ) : (
+              <span
+                style={
+                  summaryStyle?.highlightColor
+                    ? { backgroundColor: summaryStyle.highlightColor }
+                    : undefined
                 }
-              }}
-              onKeyDown={(e) => {
-                e.stopPropagation();
-                if (e.key === 'Enter') {
-                  setEditing(false);
-                  if (draft.trim() && draft.trim() !== summary.text) {
-                    onUpdateSummary(summary.id, draft.trim());
-                  }
-                } else if (e.key === 'Escape') {
-                  setEditing(false);
-                }
-              }}
-              className="selectable-text w-24 bg-transparent text-xs outline-none"
-            />
-          ) : (
-            <span className="truncate">{summary.text}</span>
-          )}
-          {!readOnly && !editing && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onDeleteSummary(summary.id);
-              }}
-              title="删除概要"
-              className="rounded p-0.5 text-[var(--fg-muted)] opacity-0 hover:bg-[var(--danger-soft)] hover:text-[var(--danger)] group-hover:opacity-100"
-            >
-              <Trash2 className="h-3 w-3" />
-            </button>
-          )}
+                className={`block truncate text-center leading-snug ${
+                  summaryStyle?.highlightColor ? 'rounded px-1' : ''
+                } ${summaryStyle?.bold ? 'font-bold' : 'font-medium'} ${
+                  summaryStyle?.italic ? 'italic' : ''
+                } ${summaryStyle?.underline ? 'underline' : ''} ${
+                  summaryStyle?.strikethrough ? 'line-through' : ''
+                }`}
+              >
+                {summary.text}
+              </span>
+            )}
+          </div>
         </div>
       </div>
     );
@@ -290,7 +388,9 @@ export const MindmapBranchEdge: React.FC<EdgeProps<Edge<BranchEdgeData>>> = ({
       ? `M ${sourceX} ${sourceY} L ${sourceX} ${midY} L ${targetX} ${midY} L ${targetX} ${targetY}`
       : `M ${sourceX} ${sourceY} L ${midX} ${sourceY} L ${midX} ${targetY} L ${targetX} ${targetY}`;
   } else if (edgeStyle === 'step') {
-    const r = Math.min(18, Math.abs(dx) / 2.2, Math.abs(dy) / 2);
+    const r = isDown
+      ? Math.min(18, Math.abs(dy) / 2.2, Math.abs(dx))
+      : Math.min(18, Math.abs(dx) / 2.2, Math.abs(dy));
     if (r < 1) {
       d = isDown
         ? `M ${sourceX} ${sourceY} L ${sourceX} ${midY} L ${targetX} ${midY} L ${targetX} ${targetY}`
@@ -298,11 +398,11 @@ export const MindmapBranchEdge: React.FC<EdgeProps<Edge<BranchEdgeData>>> = ({
     } else if (isDown) {
       const dirX = dx >= 0 ? 1 : -1;
       const dirY = dy >= 0 ? 1 : -1;
-      d = `M ${sourceX} ${sourceY} L ${sourceX} ${midY - dirY * r} Q ${sourceX} ${midY} ${sourceX + dirX * r} ${midY} L ${targetX - dirX * r} ${midY} Q ${targetX} ${midY} ${targetX} ${midY + dirY * r} L ${targetX} ${targetY}`;
+      d = `M ${sourceX} ${sourceY} L ${sourceX} ${midY} L ${targetX - dirX * r} ${midY} Q ${targetX} ${midY} ${targetX} ${midY + dirY * r} L ${targetX} ${targetY}`;
     } else {
       const dirX = dx >= 0 ? 1 : -1;
       const dirY = dy >= 0 ? 1 : -1;
-      d = `M ${sourceX} ${sourceY} L ${midX - dirX * r} ${sourceY} Q ${midX} ${sourceY} ${midX} ${sourceY + dirY * r} L ${midX} ${targetY - dirY * r} Q ${midX} ${targetY} ${midX + dirX * r} ${targetY} L ${targetX} ${targetY}`;
+      d = `M ${sourceX} ${sourceY} L ${midX} ${sourceY} L ${midX} ${targetY - dirY * r} Q ${midX} ${targetY} ${midX + dirX * r} ${targetY} L ${targetX} ${targetY}`;
     }
   } else if (edgeStyle === 'bevel-step') {
     if (isDown) {
@@ -406,9 +506,71 @@ export const MindmapTreeEdge: React.FC<EdgeProps<Edge<TreeEdgeData>>> = ({
 /**
  * 可编辑连接线（支持选中高亮、双贝塞尔控制柄实时拖拽塑形、起终点箭头/圆点、双击编辑标签与删除）
  */
+export interface RectBox {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * 求从矩形中心指向目标点 (targetX, targetY) 的射线与外扩 pad 后的矩形边框的交点。
+ * 用于连接线起止点随控制点 360° 沿节点外框平滑滑动，避免穿透节点文字。
+ */
+export function intersectRayWithRect(
+  rect: RectBox,
+  targetX: number,
+  targetY: number,
+  pad = 2
+): { x: number; y: number } {
+  const cx = rect.x + rect.width / 2;
+  const cy = rect.y + rect.height / 2;
+  const hw = Math.max(1, rect.width / 2 + pad);
+  const hh = Math.max(1, rect.height / 2 + pad);
+  const dx = targetX - cx;
+  const dy = targetY - cy;
+  if (Math.abs(dx) < 0.001 && Math.abs(dy) < 0.001) {
+    return { x: cx, y: cy - hh };
+  }
+  const scale = 1 / Math.max(Math.abs(dx) / hw, Math.abs(dy) / hh);
+  return {
+    x: cx + dx * scale,
+    y: cy + dy * scale,
+  };
+}
+
+/**
+ * 根据起止节点矩形相对方位，生成自然的默认贝塞尔控制点（相对于各自节点中心偏移）
+ */
+export function computeDefaultRelationControls(
+  fromRect: RectBox,
+  toRect: RectBox
+): { c1: MindmapRelationPointOffset; c2: MindmapRelationPointOffset } {
+  const fcx = fromRect.x + fromRect.width / 2;
+  const fcy = fromRect.y + fromRect.height / 2;
+  const tcx = toRect.x + toRect.width / 2;
+  const tcy = toRect.y + toRect.height / 2;
+  const dx = tcx - fcx;
+  const dy = tcy - fcy;
+  const dist = Math.hypot(dx, dy);
+  const arch = Math.max(64, Math.min(200, dist * 0.42));
+  // 主要呈上下排列时向右外侧自然起弧，主要呈左右排列时向上自然起弧
+  if (Math.abs(dy) > Math.abs(dx) * 1.35) {
+    return {
+      c1: { dx: arch, dy: 0 },
+      c2: { dx: arch, dy: 0 },
+    };
+  }
+  return {
+    c1: { dx: 0, dy: -arch },
+    c2: { dx: 0, dy: -arch },
+  };
+}
+
 export interface RelationEdgeData extends Record<string, unknown> {
   relationId: string;
   label?: string;
+  labelOrientation?: MindmapRelationLabelOrientation;
   color?: string;
   dashed?: boolean;
   strokeWidth?: number;
@@ -416,6 +578,8 @@ export interface RelationEdgeData extends Record<string, unknown> {
   endMarker?: MindmapRelationMarker;
   control1?: MindmapRelationPointOffset;
   control2?: MindmapRelationPointOffset;
+  fromRect?: RectBox;
+  toRect?: RectBox;
   isSelected?: boolean;
   readOnly: boolean;
   onSelectRelation: (relationId: string) => void;
@@ -436,6 +600,9 @@ export const MindmapRelationEdge: React.FC<EdgeProps<Edge<RelationEdgeData>>> = 
   const { getViewport } = useReactFlow();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(data?.label ?? '');
+  const [isHovered, setIsHovered] = useState(false);
+  const labelRef = useRef<HTMLDivElement | null>(null);
+  const [labelBox, setLabelBox] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
   const [dragControl, setDragControl] = useState<{
     which: 'c1' | 'c2';
     dx: number;
@@ -446,29 +613,78 @@ export const MindmapRelationEdge: React.FC<EdgeProps<Edge<RelationEdgeData>>> = 
     setDraft(data?.label ?? '');
   }, [data?.label]);
 
-  const dist = Math.hypot(targetX - sourceX, targetY - sourceY);
-  const defaultArch = Math.max(72, Math.min(220, dist * 0.45));
-  const defaultC1: MindmapRelationPointOffset = { dx: 0, dy: -defaultArch };
-  const defaultC2: MindmapRelationPointOffset = { dx: 0, dy: -defaultArch };
+  const trimmedLabel = (data?.label ?? '').trim();
+  const hasLabel = trimmedLabel.length > 0;
+  const displayLabel = editing ? draft : trimmedLabel;
+
+  useLayoutEffect(() => {
+    const el = labelRef.current;
+    if (!el || !hasLabel) {
+      setLabelBox((prev) => (prev.w === 0 && prev.h === 0 ? prev : { w: 0, h: 0 }));
+      return;
+    }
+    const w = el.offsetWidth;
+    const h = el.offsetHeight;
+    setLabelBox((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
+  }, [displayLabel, hasLabel, editing, data?.isSelected, isHovered]);
+
+  const fromRect = data?.fromRect;
+  const toRect = data?.toRect;
+  const fromCenterX = fromRect ? fromRect.x + fromRect.width / 2 : sourceX;
+  const fromCenterY = fromRect ? fromRect.y + fromRect.height / 2 : sourceY;
+  const toCenterX = toRect ? toRect.x + toRect.width / 2 : targetX;
+  const toCenterY = toRect ? toRect.y + toRect.height / 2 : targetY;
+
+  const fallbackDist = Math.hypot(toCenterX - fromCenterX, toCenterY - fromCenterY);
+  const fallbackArch = Math.max(72, Math.min(220, fallbackDist * 0.45));
+  const defaults =
+    fromRect && toRect
+      ? computeDefaultRelationControls(fromRect, toRect)
+      : {
+          c1: { dx: 0, dy: -fallbackArch },
+          c2: { dx: 0, dy: -fallbackArch },
+        };
 
   const activeC1 =
     dragControl?.which === 'c1'
       ? { dx: dragControl.dx, dy: dragControl.dy }
-      : (data?.control1 ?? defaultC1);
+      : (data?.control1 ?? defaults.c1);
   const activeC2 =
     dragControl?.which === 'c2'
       ? { dx: dragControl.dx, dy: dragControl.dy }
-      : (data?.control2 ?? defaultC2);
+      : (data?.control2 ?? defaults.c2);
 
-  const c1x = sourceX + activeC1.dx;
-  const c1y = sourceY + activeC1.dy;
-  const c2x = targetX + activeC2.dx;
-  const c2y = targetY + activeC2.dy;
+  const c1x = fromCenterX + activeC1.dx;
+  const c1y = fromCenterY + activeC1.dy;
+  const c2x = toCenterX + activeC2.dx;
+  const c2y = toCenterY + activeC2.dy;
 
-  const edgePath = `M ${sourceX} ${sourceY} C ${c1x} ${c1y}, ${c2x} ${c2y}, ${targetX} ${targetY}`;
-  // 三次贝塞尔曲线 t=0.5 中点坐标
-  const labelX = 0.125 * sourceX + 0.375 * c1x + 0.375 * c2x + 0.125 * targetX;
-  const labelY = 0.125 * sourceY + 0.375 * c1y + 0.375 * c2y + 0.125 * targetY;
+  // 起止点沿节点外边框 360° 动态滑动，始终指向各自控制点，绝不穿透节点文字
+  const startPt = fromRect
+    ? intersectRayWithRect(fromRect, c1x, c1y, 2)
+    : { x: sourceX, y: sourceY };
+  const endPt = toRect
+    ? intersectRayWithRect(toRect, c2x, c2y, 2)
+    : { x: targetX, y: targetY };
+
+  const edgePath = `M ${startPt.x} ${startPt.y} C ${c1x} ${c1y}, ${c2x} ${c2y}, ${endPt.x} ${endPt.y}`;
+  // 三次贝塞尔曲线 t=0.5 中点坐标与切线角度（自动翻转避免文字倒立）
+  const labelX = 0.125 * startPt.x + 0.375 * c1x + 0.375 * c2x + 0.125 * endPt.x;
+  const labelY = 0.125 * startPt.y + 0.375 * c1y + 0.375 * c2y + 0.125 * endPt.y;
+  const labelOrientation: MindmapRelationLabelOrientation =
+    data?.labelOrientation ?? 'horizontal';
+  let labelAngleDeg = 0;
+  if (labelOrientation === 'aligned') {
+    const tanX = endPt.x - startPt.x + (c2x - c1x);
+    const tanY = endPt.y - startPt.y + (c2y - c1y);
+    if (Math.hypot(tanX, tanY) > 0.01) {
+      let deg = (Math.atan2(tanY, tanX) * 180) / Math.PI;
+      if (deg > 90) deg -= 180;
+      else if (deg < -90) deg += 180;
+      labelAngleDeg = Math.round(deg * 10) / 10;
+    }
+  }
+  const appliedLabelAngle = editing ? 0 : labelAngleDeg;
 
   const strokeColor = data?.color || '#94A3B8';
   const strokeWidth = data?.strokeWidth ?? 2;
@@ -480,8 +696,19 @@ export const MindmapRelationEdge: React.FC<EdgeProps<Edge<RelationEdgeData>>> = 
 
   const startMarkerId = `mm-rel-start-${relId}`;
   const endMarkerId = `mm-rel-end-${relId}`;
+  const labelMaskId = `mm-rel-mask-${relId}`;
 
-  const startDragHandle = (which: 'c1' | 'c2', e: React.MouseEvent) => {
+  // 常态下有文字时在文字区域镂空隔开连线，鼠标悬停或无文字时显示完整连线（与白板连线一致）
+  const shouldKnockoutLine = hasLabel && !isHovered && !editing;
+  const fallbackLabelW = Math.max(24, Math.min(180, displayLabel.length * 12 + 10));
+  const holeW = (labelBox.w > 0 ? labelBox.w : fallbackLabelW) + 8;
+  const holeH = (labelBox.h > 0 ? labelBox.h : 20) + 2;
+  const maskMinX = Math.min(startPt.x, endPt.x, c1x, c2x, labelX) - 120;
+  const maskMinY = Math.min(startPt.y, endPt.y, c1y, c2y, labelY) - 120;
+  const maskW = Math.max(startPt.x, endPt.x, c1x, c2x, labelX) + 120 - maskMinX;
+  const maskH = Math.max(startPt.y, endPt.y, c1y, c2y, labelY) + 120 - maskMinY;
+
+  const startDragHandle = (which: 'c1' | 'c2', e: React.PointerEvent) => {
     if (!data || data.readOnly) return;
     e.stopPropagation();
     e.preventDefault();
@@ -490,7 +717,8 @@ export const MindmapRelationEdge: React.FC<EdgeProps<Edge<RelationEdgeData>>> = 
     const base = which === 'c1' ? activeC1 : activeC2;
     let latest = { dx: base.dx, dy: base.dy };
 
-    const onMove = (ev: MouseEvent) => {
+    const onMove = (ev: PointerEvent) => {
+      ev.stopPropagation();
       const zoom = getViewport().zoom || 1;
       latest = {
         dx: Math.round(base.dx + (ev.clientX - startClientX) / zoom),
@@ -500,8 +728,9 @@ export const MindmapRelationEdge: React.FC<EdgeProps<Edge<RelationEdgeData>>> = 
     };
 
     const onUp = () => {
-      window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onUp);
+      window.removeEventListener('pointermove', onMove, true);
+      window.removeEventListener('pointerup', onUp, true);
+      window.removeEventListener('pointercancel', onUp, true);
       setDragControl(null);
       data.onUpdateRelation(
         data.relationId,
@@ -509,8 +738,9 @@ export const MindmapRelationEdge: React.FC<EdgeProps<Edge<RelationEdgeData>>> = 
       );
     };
 
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
+    window.addEventListener('pointermove', onMove, true);
+    window.addEventListener('pointerup', onUp, true);
+    window.addEventListener('pointercancel', onUp, true);
   };
 
   return (
@@ -550,18 +780,53 @@ export const MindmapRelationEdge: React.FC<EdgeProps<Edge<RelationEdgeData>>> = 
             )}
           </marker>
         )}
+        {shouldKnockoutLine && (
+          <mask
+            id={labelMaskId}
+            maskUnits="userSpaceOnUse"
+            x={maskMinX}
+            y={maskMinY}
+            width={maskW}
+            height={maskH}
+          >
+            <rect x={maskMinX} y={maskMinY} width={maskW} height={maskH} fill="white" />
+            <rect
+              x={labelX - holeW / 2}
+              y={labelY - holeH / 2}
+              width={holeW}
+              height={holeH}
+              rx={holeH / 2}
+              fill="black"
+              transform={
+                appliedLabelAngle !== 0
+                  ? `rotate(${appliedLabelAngle} ${labelX} ${labelY})`
+                  : undefined
+              }
+            />
+          </mask>
+        )}
       </defs>
 
-      {/* 宽命中热区，方便点击选中连接线 */}
+      {/* 宽命中热区，方便点击选中、悬停显示完整连线与双击直接输入文字 */}
       <path
         d={edgePath}
         fill="none"
         stroke="transparent"
         strokeWidth={18}
         className="cursor-pointer"
+        onMouseEnter={() => setIsHovered(true)}
+        onMouseLeave={() => setIsHovered(false)}
         onClick={(e) => {
           e.stopPropagation();
           data?.onSelectRelation(relId);
+        }}
+        onDoubleClick={(e) => {
+          e.stopPropagation();
+          if (data && !data.readOnly) {
+            data.onSelectRelation(relId);
+            setDraft(data.label ?? '');
+            setEditing(true);
+          }
         }}
       />
 
@@ -574,6 +839,7 @@ export const MindmapRelationEdge: React.FC<EdgeProps<Edge<RelationEdgeData>>> = 
           strokeOpacity={0.28}
           strokeWidth={strokeWidth + 6}
           strokeLinecap="round"
+          mask={shouldKnockoutLine ? `url(#${labelMaskId})` : undefined}
           className="pointer-events-none"
         />
       )}
@@ -588,138 +854,158 @@ export const MindmapRelationEdge: React.FC<EdgeProps<Edge<RelationEdgeData>>> = 
         strokeLinecap="round"
         markerStart={startMarker !== 'none' ? `url(#${startMarkerId})` : undefined}
         markerEnd={endMarker !== 'none' ? `url(#${endMarkerId})` : undefined}
+        mask={shouldKnockoutLine ? `url(#${labelMaskId})` : undefined}
         className="pointer-events-none transition-[stroke,stroke-width] duration-150"
       />
 
-      {/* 选中态贝塞尔双控制杆与可拖拽手柄 */}
+      {/* 选中态贝塞尔双控制杆（可拖拽手柄提升至 EdgeLabelRenderer 顶层 DOM，避免被节点遮挡或误触拖节点） */}
       {isSelected && !data?.readOnly && (
-        <g className="nodrag nopan">
+        <g className="pointer-events-none">
           <line
-            x1={sourceX}
-            y1={sourceY}
+            x1={startPt.x}
+            y1={startPt.y}
             x2={c1x}
             y2={c1y}
             stroke="#4F46E5"
             strokeWidth={1.25}
-            className="pointer-events-none"
           />
           <line
-            x1={targetX}
-            y1={targetY}
+            x1={endPt.x}
+            y1={endPt.y}
             x2={c2x}
             y2={c2y}
             stroke="#4F46E5"
             strokeWidth={1.25}
-            className="pointer-events-none"
           />
           <circle
-            cx={sourceX}
-            cy={sourceY}
+            cx={startPt.x}
+            cy={startPt.y}
             r={3.5}
             fill="#FFFFFF"
             stroke="#4F46E5"
             strokeWidth={1.5}
-            className="pointer-events-none"
           />
           <circle
-            cx={targetX}
-            cy={targetY}
+            cx={endPt.x}
+            cy={endPt.y}
             r={3.5}
             fill="#FFFFFF"
             stroke="#4F46E5"
             strokeWidth={1.5}
-            className="pointer-events-none"
-          />
-          <rect
-            x={c1x - 4.5}
-            y={c1y - 4.5}
-            width={9}
-            height={9}
-            rx={1.5}
-            fill="#FFFFFF"
-            stroke="#4F46E5"
-            strokeWidth={1.5}
-            onMouseDown={(e) => startDragHandle('c1', e)}
-            className="cursor-grab active:cursor-grabbing"
-          />
-          <rect
-            x={c2x - 4.5}
-            y={c2y - 4.5}
-            width={9}
-            height={9}
-            rx={1.5}
-            fill="#FFFFFF"
-            stroke="#4F46E5"
-            strokeWidth={1.5}
-            onMouseDown={(e) => startDragHandle('c2', e)}
-            className="cursor-grab active:cursor-grabbing"
           />
         </g>
       )}
 
       {data && (
         <EdgeLabelRenderer>
-          <div
-            style={{
-              position: 'absolute',
-              transform: `translate(-50%, -50%) translate(${labelX}px,${labelY}px)`,
-              pointerEvents: 'all',
-            }}
-            onClick={(e) => {
-              e.stopPropagation();
-              data.onSelectRelation(data.relationId);
-            }}
-            className={`nodrag nopan group flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] transition-colors cursor-pointer ${
-              isSelected
-                ? 'border border-indigo-400/70 bg-[var(--bg-elevated)]/95 text-[var(--fg-primary)] shadow-sm'
-                : 'bg-[var(--bg-elevated)]/85 text-[var(--fg-muted)] hover:text-[var(--fg-primary)]'
-            }`}
-            onDoubleClick={(e) => {
-              e.stopPropagation();
-              if (!data.readOnly) {
-                setDraft(data.label ?? '');
-                setEditing(true);
-              }
-            }}
-          >
-            {editing ? (
-              <input
-                autoFocus
-                value={draft}
-                placeholder="连接"
-                onChange={(e) => setDraft(e.target.value)}
-                onBlur={() => {
-                  setEditing(false);
-                  data.onUpdateRelation(data.relationId, { label: draft.trim() || undefined });
-                }}
-                onKeyDown={(e) => {
-                  e.stopPropagation();
-                  if (e.key === 'Enter') {
-                    setEditing(false);
-                    data.onUpdateRelation(data.relationId, { label: draft.trim() || undefined });
-                  } else if (e.key === 'Escape') {
-                    setEditing(false);
-                  }
-                }}
-                className="selectable-text w-20 bg-transparent text-[11px] text-[var(--fg-primary)] outline-none"
-              />
-            ) : (
-              <span className="max-w-[120px] truncate">{data.label || '连接'}</span>
-            )}
-            {!data.readOnly && !editing && (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  data.onDeleteRelation(data.relationId);
-                }}
-                title="删除连接"
-                className="rounded-full p-0.5 text-[var(--fg-muted)] opacity-0 hover:bg-[var(--danger-soft)] hover:text-[var(--danger)] group-hover:opacity-100 cursor-pointer"
-              >
-                <Trash2 className="h-2.5 w-2.5" />
-              </button>
-            )}
-          </div>
+          {isSelected && !data.readOnly && (
+            <>
+              {(
+                [
+                  { which: 'c1' as const, x: c1x, y: c1y },
+                  { which: 'c2' as const, x: c2x, y: c2y },
+                ] as const
+              ).map(({ which, x, y }) => (
+                <div
+                  key={which}
+                  style={{
+                    position: 'absolute',
+                    transform: `translate(-50%, -50%) translate(${x}px,${y}px)`,
+                    pointerEvents: 'all',
+                    zIndex: 1000,
+                  }}
+                  onPointerDown={(e) => startDragHandle(which, e)}
+                  onMouseDown={(e) => {
+                    e.stopPropagation();
+                    e.preventDefault();
+                  }}
+                  onClick={(e) => e.stopPropagation()}
+                  className="nodrag nopan group/ctrl flex h-7 w-7 items-center justify-center cursor-grab active:cursor-grabbing"
+                  title="拖拽调节连接线弧度"
+                >
+                  <span
+                    className={`block h-2.5 w-2.5 rounded-[2px] border-[1.75px] border-indigo-600 transition-transform ${
+                      dragControl?.which === which
+                        ? 'scale-125 bg-indigo-100'
+                        : 'bg-white group-hover/ctrl:scale-125 group-hover/ctrl:bg-indigo-50'
+                    }`}
+                  />
+                </div>
+              ))}
+            </>
+          )}
+          {(hasLabel || editing) && (
+            <div
+              ref={labelRef}
+              style={{
+                position: 'absolute',
+                transform: `translate(-50%, -50%) translate(${labelX}px,${labelY}px)${
+                  appliedLabelAngle !== 0 ? ` rotate(${appliedLabelAngle}deg)` : ''
+                }`,
+                pointerEvents: 'all',
+                zIndex: editing ? 1001 : isSelected ? 999 : undefined,
+              }}
+              onMouseEnter={() => setIsHovered(true)}
+              onMouseLeave={() => setIsHovered(false)}
+              onPointerDown={(e) => {
+                if (editing) e.stopPropagation();
+              }}
+              onMouseDown={(e) => {
+                if (editing) e.stopPropagation();
+              }}
+              onClick={(e) => {
+                e.stopPropagation();
+                data.onSelectRelation(data.relationId);
+              }}
+              onDoubleClick={(e) => {
+                e.stopPropagation();
+                if (!data.readOnly) {
+                  setDraft(data.label ?? '');
+                  setEditing(true);
+                }
+              }}
+              className={`nodrag nopan flex items-center justify-center text-center transition-colors ${
+                editing
+                  ? 'rounded-[2px] border-[1.5px] border-[#2563EB] bg-[var(--bg-elevated)] px-2 py-0.5 text-[12px] leading-snug text-[var(--fg-primary)]'
+                  : 'cursor-pointer rounded px-1.5 py-0.5 text-[12px] leading-snug text-[var(--fg-primary)] bg-transparent'
+              }`}
+            >
+              {editing ? (
+                <div className="relative inline-block min-w-[36px] max-w-[200px] text-center">
+                  <span
+                    aria-hidden="true"
+                    className="invisible block whitespace-pre text-center"
+                  >
+                    {draft || '输入文本'}
+                  </span>
+                  <input
+                    autoFocus
+                    value={draft}
+                    placeholder="输入文本"
+                    onChange={(e) => setDraft(e.target.value)}
+                    onBlur={() => {
+                      setEditing(false);
+                      data.onUpdateRelation(data.relationId, { label: draft.trim() || undefined });
+                    }}
+                    onKeyDown={(e) => {
+                      e.stopPropagation();
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        setEditing(false);
+                        data.onUpdateRelation(data.relationId, { label: draft.trim() || undefined });
+                      } else if (e.key === 'Escape') {
+                        e.preventDefault();
+                        setEditing(false);
+                      }
+                    }}
+                    className="selectable-text absolute inset-0 h-full w-full bg-transparent text-center text-[12px] leading-snug text-[var(--fg-primary)] placeholder:text-[var(--fg-muted)]/60 outline-none"
+                  />
+                </div>
+              ) : (
+                <span className="max-w-[200px] truncate text-center">{trimmedLabel}</span>
+              )}
+            </div>
+          )}
         </EdgeLabelRenderer>
       )}
     </>

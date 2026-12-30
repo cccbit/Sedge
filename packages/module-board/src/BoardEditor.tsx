@@ -4678,7 +4678,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
       const geom = resolveConnectorGeometry(el, docRef.current.elements);
       const baseLabel = el.label ?? '';
       const value = initialChar ? `${baseLabel}${initialChar}` : baseLabel;
-      const labelW = Math.max(64, estimateBoardLabelWidth(value || '标签', 12) + 16);
+      const labelW = Math.max(44, estimateBoardLabelWidth(value || '输入文本', 12) + 16);
       const centerX = geom.labelPosition.x * zoom + vx;
       const screenW = labelW * zoom;
       setTextEdit({
@@ -5367,7 +5367,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
         return { ...prev, value: nextVal, width: nextW };
       }
       if (prev.elementType === 'connector') {
-        const nextW = Math.max(64, estimateBoardLabelWidth(nextVal || '标签', 12) + 16) * prev.zoom;
+        const nextW = Math.max(44, estimateBoardLabelWidth(nextVal || '输入文本', 12) + 16) * prev.zoom;
         const centerX = prev.centerX ?? prev.x + prev.width / 2;
         return { ...prev, value: nextVal, width: nextW, x: centerX - nextW / 2 };
       }
@@ -9273,6 +9273,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
           type="text"
           autoFocus
           value={textEdit.value}
+          placeholder={textEdit.elementType === 'connector' ? '输入文本' : undefined}
           onMouseDown={() => setTextContextMenu(null)}
           onContextMenu={handleTextEditContextMenu}
           onFocus={(e) => {
@@ -9326,11 +9327,16 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
             fontFamily: 'var(--font-ui)',
             color: textEdit.color,
             textAlign: textEdit.align,
-            backgroundColor: 'transparent',
+            backgroundColor:
+              textEdit.elementType === 'connector' ? 'var(--bg-elevated)' : 'transparent',
             transform: textEdit.rotation ? `rotate(${textEdit.rotation}deg)` : undefined,
             transformOrigin: '0 0',
           }}
-          className="selectable-text z-30 border-0 outline-none shadow-none"
+          className={`selectable-text z-30 outline-none shadow-none ${
+            textEdit.elementType === 'connector'
+              ? 'rounded-[2px] border-[1.5px] border-[#2563EB] placeholder:text-[var(--fg-muted)]/60'
+              : 'border-0'
+          }`}
         />
       ) : textEdit.elementType === 'text' ||
         textEdit.elementType === 'sticky' ||

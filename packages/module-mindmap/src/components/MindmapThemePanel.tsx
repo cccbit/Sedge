@@ -37,6 +37,9 @@ import type {
   MindmapNodeStyle,
   MindmapRelation,
   MindmapRelationMarker,
+  MindmapSummary,
+  MindmapSummaryBorderStyle,
+  MindmapSummaryStyle,
 } from '../types';
 
 export interface MindmapThemePanelProps {
@@ -51,7 +54,9 @@ export interface MindmapThemePanelProps {
   readonly readOnly: boolean;
   /** 当前选中的连接线（优先级高于节点，选中时第二 Tab 自动变为「连接线样式」） */
   readonly selectedRelation: MindmapRelation | null;
-  /** 当前选中的节点（未选连接线且有选中节点时，第二 Tab 自动变为「主题样式」） */
+  /** 当前选中的概要（选中时第二 Tab 自动变为「概要样式」） */
+  readonly selectedSummary?: MindmapSummary | null;
+  /** 当前选中的节点（未选连接线和概要且有选中节点时，第二 Tab 自动变为「主题样式」） */
   readonly selectedNode: MindmapNode | null;
   /** 每次画布主动选中节点或连接线时递增，用于驱动已打开的面板自动切到上下文 Tab */
   readonly selectionSwitchTick?: number;
@@ -76,6 +81,12 @@ export interface MindmapThemePanelProps {
     patch: Partial<Omit<MindmapRelation, 'id' | 'fromNodeId' | 'toNodeId'>>
   ) => void;
   readonly onDeleteRelation: (relationId: string) => void;
+  readonly onUpdateSummaryStyle?: (
+    summaryId: string,
+    patch: Partial<MindmapSummaryStyle>
+  ) => void;
+  readonly onResetSummaryStyle?: (summaryId: string) => void;
+  readonly onDeleteSummary?: (summaryId: string) => void;
   readonly onClose: () => void;
 }
 
@@ -96,7 +107,20 @@ type SubPanelKey =
   | 'nodeBranchEndMarker'
   | 'nodeBranchLineWidth'
   | 'nodeBranchLineColor'
+  | 'relLabelOrientation'
+  | 'relDash'
+  | 'relStartMarker'
+  | 'relEndMarker'
+  | 'relWidth'
   | 'relColor'
+  | 'summaryShape'
+  | 'summaryBorderStyle'
+  | 'summaryBorderColor'
+  | 'summaryFill'
+  | 'summaryTextColor'
+  | 'summaryBracketDash'
+  | 'summaryBracketMarker'
+  | 'summaryBracketColor'
   | 'nodeShape'
   | 'nodeFill'
   | 'nodeBorder'
@@ -352,6 +376,7 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
   canvasBg,
   readOnly,
   selectedRelation,
+  selectedSummary = null,
   selectedNode,
   selectionSwitchTick = 0,
   isSelectedNodeRoot = false,
@@ -372,18 +397,28 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
   onResetSelectedNodeStyle,
   onUpdateRelation,
   onDeleteRelation,
+  onUpdateSummaryStyle,
+  onResetSummaryStyle,
+  onDeleteSummary,
   onClose,
 }) => {
-  const hasContext = Boolean(selectedRelation || selectedNode);
-  const contextKind: 'relation' | 'node' | 'none' = selectedRelation
+  const hasContext = Boolean(selectedRelation || selectedSummary || selectedNode);
+  const contextKind: 'relation' | 'summary' | 'node' | 'none' = selectedRelation
     ? 'relation'
-    : selectedNode
-      ? 'node'
-      : 'none';
-  const contextTabLabel = contextKind === 'relation' ? '连接线样式' : '主题样式';
+    : selectedSummary
+      ? 'summary'
+      : selectedNode
+        ? 'node'
+        : 'none';
+  const contextTabLabel =
+    contextKind === 'relation'
+      ? '连接线样式'
+      : contextKind === 'summary'
+        ? '概要样式'
+        : '主题样式';
 
   const [activeTab, setActiveTab] = useState<'global' | 'context'>(() =>
-    selectedRelation ? 'context' : 'global'
+    selectedRelation || selectedSummary ? 'context' : 'global'
   );
   const [relLabelDraft, setRelLabelDraft] = useState(selectedRelation?.label ?? '');
   const [openSub, setOpenSub] = useState<SubPanelKey>(null);
@@ -471,13 +506,13 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
     updateSubPanelTop();
   }, [openSub, customColors.length, updateSubPanelTop]);
 
-  // 面板已打开时：选中节点自动切到「主题样式」，绘制完/选中连接线自动切到「连接线样式」；清空选中切回「全局样式」
+  // 面板已打开时：选中节点自动切到「主题样式」，选中连接线切到「连接线样式」，选中概要切到「概要样式」；清空选中切回「全局样式」
   useEffect(() => {
     setOpenSub(null);
     if (selectedRelation) {
       setRelLabelDraft(selectedRelation.label ?? '');
     }
-    if (!selectedRelation && !selectedNode) {
+    if (!selectedRelation && !selectedSummary && !selectedNode) {
       setActiveTab('global');
       prevSwitchTickRef.current = selectionSwitchTick;
       return;
@@ -486,7 +521,7 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
       prevSwitchTickRef.current = selectionSwitchTick;
       setActiveTab('context');
     }
-  }, [selectedRelation, selectedNode, selectionSwitchTick]);
+  }, [selectedRelation, selectedSummary, selectedNode, selectionSwitchTick]);
 
   const effectiveTab: 'global' | 'context' =
     activeTab === 'context' && hasContext ? 'context' : 'global';
@@ -1006,22 +1041,516 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
               </div>
             )}
 
+            {openSub === 'relLabelOrientation' && selectedRelation && (
+              <div className="w-32 space-y-1">
+                {(
+                  [
+                    { value: 'horizontal', label: '水平' },
+                    { value: 'aligned', label: '跟随线条' },
+                  ] as const
+                ).map((opt) => {
+                  const active =
+                    (selectedRelation.labelOrientation ?? 'horizontal') === opt.value;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      disabled={readOnly}
+                      onClick={() =>
+                        onUpdateRelation(selectedRelation.id, {
+                          labelOrientation: opt.value,
+                        })
+                      }
+                      className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[11.5px] cursor-pointer ${
+                        active
+                          ? 'bg-[var(--accent)]/12 font-medium text-[var(--accent)]'
+                          : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)]'
+                      }`}
+                    >
+                      <span>{opt.label}</span>
+                      {active && <Check className="h-3.5 w-3.5" />}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {openSub === 'relDash' && selectedRelation && (
+              <div className="w-36 space-y-1">
+                {(
+                  [
+                    { dashed: false, dashId: 'solid' as const, label: '实线' },
+                    { dashed: true, dashId: 'dashed' as const, label: '虚线' },
+                  ] as const
+                ).map((opt) => {
+                  const active = (selectedRelation.dashed !== false) === opt.dashed;
+                  return (
+                    <button
+                      key={opt.label}
+                      type="button"
+                      disabled={readOnly}
+                      onClick={() =>
+                        onUpdateRelation(selectedRelation.id, { dashed: opt.dashed })
+                      }
+                      className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[11.5px] cursor-pointer ${
+                        active
+                          ? 'bg-[var(--accent)]/12 font-medium text-[var(--accent)]'
+                          : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)]'
+                      }`}
+                    >
+                      <span>{opt.label}</span>
+                      {renderDashPreview(opt.dashId)}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {(openSub === 'relStartMarker' || openSub === 'relEndMarker') && selectedRelation && (
+              <div className="w-36 space-y-1">
+                {MARKER_OPTIONS.map((opt) => {
+                  const isStart = openSub === 'relStartMarker';
+                  const currentVal = isStart
+                    ? (selectedRelation.startMarker ?? 'none')
+                    : (selectedRelation.endMarker ?? 'arrow');
+                  const active = currentVal === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      disabled={readOnly}
+                      onClick={() =>
+                        onUpdateRelation(
+                          selectedRelation.id,
+                          isStart ? { startMarker: opt.id } : { endMarker: opt.id }
+                        )
+                      }
+                      className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[11.5px] cursor-pointer ${
+                        active
+                          ? 'bg-[var(--accent)]/12 font-medium text-[var(--accent)]'
+                          : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)]'
+                      }`}
+                    >
+                      <span>{opt.label}</span>
+                      {renderMarkerPreview(opt.id, isStart)}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {openSub === 'relWidth' && selectedRelation && (
+              <div className="w-32 space-y-1">
+                {STROKE_WIDTH_OPTIONS.map((opt) => {
+                  const active = (selectedRelation.strokeWidth ?? 2) === opt.value;
+                  return (
+                    <button
+                      key={opt.label}
+                      type="button"
+                      disabled={readOnly}
+                      onClick={() =>
+                        onUpdateRelation(selectedRelation.id, { strokeWidth: opt.value })
+                      }
+                      className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[11.5px] cursor-pointer ${
+                        active
+                          ? 'bg-[var(--accent)]/12 font-medium text-[var(--accent)]'
+                          : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)]'
+                      }`}
+                    >
+                      <span>{opt.label}</span>
+                      <span
+                        style={{ height: `${opt.value}px` }}
+                        className="w-7 rounded-full bg-current"
+                      />
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
             {openSub === 'relColor' && selectedRelation && (
-              <div className="grid w-36 grid-cols-4 gap-1.5">
-                {RELATION_COLORS.map((c) => (
+              <div className="w-48 space-y-2">
+                <div className="grid grid-cols-5 gap-1.5">
+                  {NODE_BORDER_SWATCHES.map((c) => {
+                    const active =
+                      (selectedRelation.color ?? '#94A3B8').toLowerCase() === c.toLowerCase();
+                    return (
+                      <button
+                        key={c}
+                        type="button"
+                        disabled={readOnly}
+                        onClick={() => onUpdateRelation(selectedRelation.id, { color: c })}
+                        style={{ backgroundColor: c }}
+                        className={`h-6 w-6 rounded-full border border-black/15 transition-transform hover:scale-110 cursor-pointer ${
+                          active ? 'ring-2 ring-[var(--accent)] ring-offset-1' : ''
+                        }`}
+                      />
+                    );
+                  })}
+                </div>
+                {!readOnly && (
+                  <MindmapCustomColorSection
+                    customColors={customColors}
+                    activeColor={selectedRelation.color ?? '#94A3B8'}
+                    columns={5}
+                    swatchShape="circle"
+                    isPickerOpen={customPickerOpen}
+                    onPickerOpenChange={setCustomPickerOpen}
+                    onDraggingChange={(dragging) => {
+                      customPickerDraggingRef.current = dragging;
+                    }}
+                    onApplyColor={(hex) =>
+                      onUpdateRelation(selectedRelation.id, { color: hex })
+                    }
+                    onCommitCustomColor={handleCommitCustomColor}
+                    onDeleteColor={handleDeleteCustomColor}
+                  />
+                )}
+              </div>
+            )}
+
+            {openSub === 'summaryShape' && selectedSummary && onUpdateSummaryStyle && (
+              <div className="grid w-40 grid-cols-2 gap-1">
+                {SHAPE_OPTIONS.map((opt) => (
                   <button
-                    key={c}
+                    key={opt.id}
                     type="button"
                     disabled={readOnly}
-                    onClick={() => onUpdateRelation(selectedRelation.id, { color: c })}
-                    style={{ backgroundColor: c }}
-                    className={`h-6 w-6 rounded-full border border-black/15 transition-transform hover:scale-110 cursor-pointer ${
-                      (selectedRelation.color ?? '#94A3B8') === c
+                    onClick={() => onUpdateSummaryStyle(selectedSummary.id, { shape: opt.id })}
+                    className={`rounded-lg border py-1.5 text-center text-[11px] transition-colors cursor-pointer ${
+                      (selectedSummary.style?.shape ?? 'rounded') === opt.id
+                        ? 'border-[var(--accent)] bg-[var(--accent)]/12 font-medium text-[var(--accent)]'
+                        : 'border-[var(--border-subtle)] text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {openSub === 'summaryBorderStyle' && selectedSummary && onUpdateSummaryStyle && (
+              <div className="w-36 space-y-1">
+                {(
+                  [
+                    { id: 'none' as MindmapSummaryBorderStyle, label: '无边框' },
+                    { id: 'solid' as MindmapSummaryBorderStyle, label: '实线' },
+                    { id: 'dashed' as MindmapSummaryBorderStyle, label: '虚线' },
+                  ] as const
+                ).map((opt) => {
+                  const active = (selectedSummary.style?.borderStyle ?? 'solid') === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      disabled={readOnly}
+                      onClick={() =>
+                        onUpdateSummaryStyle(selectedSummary.id, { borderStyle: opt.id })
+                      }
+                      className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[11.5px] cursor-pointer ${
+                        active
+                          ? 'bg-[var(--accent)]/12 font-medium text-[var(--accent)]'
+                          : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)]'
+                      }`}
+                    >
+                      <span>{opt.label}</span>
+                      <span
+                        className={`h-3.5 w-6 rounded-[3px] ${
+                          opt.id === 'none'
+                            ? 'border border-dashed border-[var(--border-subtle)] opacity-40'
+                            : opt.id === 'dashed'
+                              ? 'border border-dashed border-current'
+                              : 'border border-current'
+                        }`}
+                      />
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {openSub === 'summaryBorderColor' && selectedSummary && onUpdateSummaryStyle && (
+              <div className="w-48 space-y-2">
+                <div className="grid grid-cols-5 gap-1.5">
+                  {NODE_BORDER_SWATCHES.map((c) => {
+                    const active =
+                      selectedSummary.style?.borderColor?.toLowerCase() === c.toLowerCase();
+                    return (
+                      <button
+                        key={c}
+                        type="button"
+                        disabled={readOnly}
+                        onClick={() =>
+                          onUpdateSummaryStyle(selectedSummary.id, { borderColor: c })
+                        }
+                        style={{ backgroundColor: c }}
+                        className={`h-6 w-6 rounded-full border border-black/15 transition-transform hover:scale-110 cursor-pointer ${
+                          active ? 'ring-2 ring-[var(--accent)] ring-offset-1' : ''
+                        }`}
+                      />
+                    );
+                  })}
+                </div>
+                {!readOnly && (
+                  <MindmapCustomColorSection
+                    customColors={customColors}
+                    activeColor={selectedSummary.style?.borderColor ?? curPreset.branches[0]}
+                    columns={5}
+                    swatchShape="circle"
+                    isPickerOpen={customPickerOpen}
+                    onPickerOpenChange={setCustomPickerOpen}
+                    onDraggingChange={(dragging) => {
+                      customPickerDraggingRef.current = dragging;
+                    }}
+                    onApplyColor={(hex) =>
+                      onUpdateSummaryStyle(selectedSummary.id, { borderColor: hex })
+                    }
+                    onCommitCustomColor={handleCommitCustomColor}
+                    onDeleteColor={handleDeleteCustomColor}
+                  />
+                )}
+                {selectedSummary.style?.borderColor && (
+                  <button
+                    type="button"
+                    disabled={readOnly}
+                    onClick={() =>
+                      onUpdateSummaryStyle(selectedSummary.id, { borderColor: undefined })
+                    }
+                    className="flex w-full items-center justify-center gap-1 rounded-lg border border-[var(--border-subtle)] py-1 text-[11px] text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    跟随分支色
+                  </button>
+                )}
+              </div>
+            )}
+
+            {openSub === 'summaryFill' && selectedSummary && onUpdateSummaryStyle && (
+              <div className="w-48 space-y-2">
+                <div className="grid grid-cols-5 gap-1.5">
+                  <button
+                    type="button"
+                    disabled={readOnly}
+                    title="无背景"
+                    onClick={() =>
+                      onUpdateSummaryStyle(selectedSummary.id, { fillColor: 'transparent' })
+                    }
+                    className={`relative flex h-6 w-6 items-center justify-center rounded-md border border-[var(--border-strong)] bg-[var(--bg-elevated)] transition-transform hover:scale-110 cursor-pointer ${
+                      selectedSummary.style?.fillColor === 'transparent'
                         ? 'ring-2 ring-[var(--accent)] ring-offset-1'
                         : ''
                     }`}
+                  >
+                    <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+                      <path d="M3 11L11 3" stroke="#94A3B8" strokeWidth="1.5" strokeLinecap="round" />
+                    </svg>
+                  </button>
+                  {NODE_FILL_SWATCHES.map((c) => {
+                    const active =
+                      selectedSummary.style?.fillColor?.toLowerCase() === c.toLowerCase();
+                    return (
+                      <button
+                        key={c}
+                        type="button"
+                        disabled={readOnly}
+                        onClick={() =>
+                          onUpdateSummaryStyle(selectedSummary.id, { fillColor: c })
+                        }
+                        style={{ backgroundColor: c }}
+                        className={`h-6 w-6 rounded-md border border-black/15 transition-transform hover:scale-110 cursor-pointer ${
+                          active ? 'ring-2 ring-[var(--accent)] ring-offset-1' : ''
+                        }`}
+                      />
+                    );
+                  })}
+                </div>
+                {!readOnly && (
+                  <MindmapCustomColorSection
+                    customColors={customColors}
+                    activeColor={
+                      selectedSummary.style?.fillColor &&
+                      selectedSummary.style.fillColor !== 'transparent'
+                        ? selectedSummary.style.fillColor
+                        : '#FFFFFF'
+                    }
+                    columns={5}
+                    swatchShape="rounded"
+                    isPickerOpen={customPickerOpen}
+                    onPickerOpenChange={setCustomPickerOpen}
+                    onDraggingChange={(dragging) => {
+                      customPickerDraggingRef.current = dragging;
+                    }}
+                    onApplyColor={(hex) =>
+                      onUpdateSummaryStyle(selectedSummary.id, { fillColor: hex })
+                    }
+                    onCommitCustomColor={handleCommitCustomColor}
+                    onDeleteColor={handleDeleteCustomColor}
                   />
-                ))}
+                )}
+              </div>
+            )}
+
+            {openSub === 'summaryTextColor' && selectedSummary && onUpdateSummaryStyle && (
+              <div className="w-48 space-y-2">
+                <div className="grid grid-cols-5 gap-1.5">
+                  {NODE_BORDER_SWATCHES.map((c) => {
+                    const active =
+                      selectedSummary.style?.textColor?.toLowerCase() === c.toLowerCase();
+                    return (
+                      <button
+                        key={c}
+                        type="button"
+                        disabled={readOnly}
+                        onClick={() =>
+                          onUpdateSummaryStyle(selectedSummary.id, { textColor: c })
+                        }
+                        style={{ backgroundColor: c }}
+                        className={`h-6 w-6 rounded-full border border-black/15 transition-transform hover:scale-110 cursor-pointer ${
+                          active ? 'ring-2 ring-[var(--accent)] ring-offset-1' : ''
+                        }`}
+                      />
+                    );
+                  })}
+                </div>
+                {!readOnly && (
+                  <MindmapCustomColorSection
+                    customColors={customColors}
+                    activeColor={selectedSummary.style?.textColor ?? '#0F172A'}
+                    columns={5}
+                    swatchShape="circle"
+                    isPickerOpen={customPickerOpen}
+                    onPickerOpenChange={setCustomPickerOpen}
+                    onDraggingChange={(dragging) => {
+                      customPickerDraggingRef.current = dragging;
+                    }}
+                    onApplyColor={(hex) =>
+                      onUpdateSummaryStyle(selectedSummary.id, { textColor: hex })
+                    }
+                    onCommitCustomColor={handleCommitCustomColor}
+                    onDeleteColor={handleDeleteCustomColor}
+                  />
+                )}
+                {selectedSummary.style?.textColor && (
+                  <button
+                    type="button"
+                    disabled={readOnly}
+                    onClick={() =>
+                      onUpdateSummaryStyle(selectedSummary.id, { textColor: undefined })
+                    }
+                    className="flex w-full items-center justify-center gap-1 rounded-lg border border-[var(--border-subtle)] py-1 text-[11px] text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    恢复默认
+                  </button>
+                )}
+              </div>
+            )}
+
+            {openSub === 'summaryBracketDash' && selectedSummary && onUpdateSummaryStyle && (
+              <div className="w-36 space-y-1">
+                {LINE_DASH_OPTIONS.map((opt) => {
+                  const active = (selectedSummary.style?.bracketDash ?? 'solid') === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      disabled={readOnly}
+                      onClick={() =>
+                        onUpdateSummaryStyle(selectedSummary.id, { bracketDash: opt.id })
+                      }
+                      className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[11.5px] cursor-pointer ${
+                        active
+                          ? 'bg-[var(--accent)]/12 font-medium text-[var(--accent)]'
+                          : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)]'
+                      }`}
+                    >
+                      <span>{opt.label}</span>
+                      {renderDashPreview(opt.id)}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {openSub === 'summaryBracketMarker' && selectedSummary && onUpdateSummaryStyle && (
+              <div className="w-36 space-y-1">
+                {MARKER_OPTIONS.map((opt) => {
+                  const active = (selectedSummary.style?.bracketMarker ?? 'none') === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      disabled={readOnly}
+                      onClick={() =>
+                        onUpdateSummaryStyle(selectedSummary.id, { bracketMarker: opt.id })
+                      }
+                      className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[11.5px] cursor-pointer ${
+                        active
+                          ? 'bg-[var(--accent)]/12 font-medium text-[var(--accent)]'
+                          : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)]'
+                      }`}
+                    >
+                      <span>{opt.label}</span>
+                      {renderMarkerPreview(opt.id, false)}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {openSub === 'summaryBracketColor' && selectedSummary && onUpdateSummaryStyle && (
+              <div className="w-48 space-y-2">
+                <div className="grid grid-cols-5 gap-1.5">
+                  {NODE_BORDER_SWATCHES.map((c) => {
+                    const active =
+                      selectedSummary.style?.bracketColor?.toLowerCase() === c.toLowerCase();
+                    return (
+                      <button
+                        key={c}
+                        type="button"
+                        disabled={readOnly}
+                        onClick={() =>
+                          onUpdateSummaryStyle(selectedSummary.id, { bracketColor: c })
+                        }
+                        style={{ backgroundColor: c }}
+                        className={`h-6 w-6 rounded-full border border-black/15 transition-transform hover:scale-110 cursor-pointer ${
+                          active ? 'ring-2 ring-[var(--accent)] ring-offset-1' : ''
+                        }`}
+                      />
+                    );
+                  })}
+                </div>
+                {!readOnly && (
+                  <MindmapCustomColorSection
+                    customColors={customColors}
+                    activeColor={selectedSummary.style?.bracketColor ?? curPreset.branches[0]}
+                    columns={5}
+                    swatchShape="circle"
+                    isPickerOpen={customPickerOpen}
+                    onPickerOpenChange={setCustomPickerOpen}
+                    onDraggingChange={(dragging) => {
+                      customPickerDraggingRef.current = dragging;
+                    }}
+                    onApplyColor={(hex) =>
+                      onUpdateSummaryStyle(selectedSummary.id, { bracketColor: hex })
+                    }
+                    onCommitCustomColor={handleCommitCustomColor}
+                    onDeleteColor={handleDeleteCustomColor}
+                  />
+                )}
+                {selectedSummary.style?.bracketColor && (
+                  <button
+                    type="button"
+                    disabled={readOnly}
+                    onClick={() =>
+                      onUpdateSummaryStyle(selectedSummary.id, { bracketColor: undefined })
+                    }
+                    className="flex w-full items-center justify-center gap-1 rounded-lg border border-[var(--border-subtle)] py-1 text-[11px] text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    跟随分支色
+                  </button>
+                )}
               </div>
             )}
 
@@ -1359,157 +1888,143 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
             )}
           </>
         ) : contextKind === 'relation' && selectedRelation ? (
-          /* 连接线样式 Tab（紧凑版） */
-          <div className="space-y-2.5 px-1">
-            <div>
-              <div className="mb-1 text-[10.5px] font-medium text-[var(--fg-muted)]">连接文字</div>
-              <input
-                value={relLabelDraft}
-                disabled={readOnly}
-                placeholder="连接"
-                onChange={(e) => setRelLabelDraft(e.target.value)}
-                onBlur={() =>
-                  onUpdateRelation(selectedRelation.id, {
-                    label: relLabelDraft.trim() || undefined,
-                  })
-                }
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
+          /* 连接线样式 Tab（与分支线面板样式完全统一） */
+          <>
+            {/* 文字 */}
+            <div className="space-y-0.5">
+              <div className="px-2.5 pb-0.5 text-[11px] font-medium text-[var(--fg-muted)]">
+                文字
+              </div>
+              <div className="px-2.5 py-1">
+                <input
+                  value={relLabelDraft}
+                  disabled={readOnly}
+                  placeholder="输入连接文字"
+                  onChange={(e) => setRelLabelDraft(e.target.value)}
+                  onBlur={() =>
                     onUpdateRelation(selectedRelation.id, {
                       label: relLabelDraft.trim() || undefined,
-                    });
+                    })
                   }
-                }}
-                className="selectable-text w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-app)] px-2 py-1 text-xs text-[var(--fg-primary)] outline-none focus:border-[var(--accent)]"
-              />
-            </div>
-
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] text-[var(--fg-muted)]">线条虚实</span>
-              <div className="grid w-32 grid-cols-2 gap-1">
-                {[
-                  { dashed: true, label: '虚线' },
-                  { dashed: false, label: '实线' },
-                ].map((opt) => {
-                  const active = (selectedRelation.dashed !== false) === opt.dashed;
-                  return (
-                    <button
-                      key={opt.label}
-                      type="button"
-                      disabled={readOnly}
-                      onClick={() => onUpdateRelation(selectedRelation.id, { dashed: opt.dashed })}
-                      className={`rounded-md border py-1 text-[11px] cursor-pointer ${
-                        active
-                          ? 'border-[var(--accent)] bg-[var(--accent)]/10 font-medium text-[var(--accent)]'
-                          : 'border-[var(--border-subtle)] text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)]'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] text-[var(--fg-muted)]">线条粗细</span>
-              <div className="grid w-32 grid-cols-3 gap-1">
-                {STROKE_WIDTH_OPTIONS.map((opt) => {
-                  const active = (selectedRelation.strokeWidth ?? 2) === opt.value;
-                  return (
-                    <button
-                      key={opt.label}
-                      type="button"
-                      disabled={readOnly}
-                      onClick={() =>
-                        onUpdateRelation(selectedRelation.id, { strokeWidth: opt.value })
-                      }
-                      className={`rounded-md border py-1 text-[11px] cursor-pointer ${
-                        active
-                          ? 'border-[var(--accent)] bg-[var(--accent)]/10 font-medium text-[var(--accent)]'
-                          : 'border-[var(--border-subtle)] text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)]'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] text-[var(--fg-muted)]">起点形状</span>
-              <div className="grid w-32 grid-cols-3 gap-1">
-                {MARKER_OPTIONS.map((opt) => {
-                  const active = (selectedRelation.startMarker ?? 'none') === opt.id;
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      disabled={readOnly}
-                      onClick={() =>
-                        onUpdateRelation(selectedRelation.id, { startMarker: opt.id })
-                      }
-                      className={`rounded-md border py-1 text-[11px] cursor-pointer ${
-                        active
-                          ? 'border-[var(--accent)] bg-[var(--accent)]/10 font-medium text-[var(--accent)]'
-                          : 'border-[var(--border-subtle)] text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)]'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] text-[var(--fg-muted)]">终点形状</span>
-              <div className="grid w-32 grid-cols-3 gap-1">
-                {MARKER_OPTIONS.map((opt) => {
-                  const active = (selectedRelation.endMarker ?? 'arrow') === opt.id;
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      disabled={readOnly}
-                      onClick={() =>
-                        onUpdateRelation(selectedRelation.id, { endMarker: opt.id })
-                      }
-                      className={`rounded-md border py-1 text-[11px] cursor-pointer ${
-                        active
-                          ? 'border-[var(--accent)] bg-[var(--accent)]/10 font-medium text-[var(--accent)]'
-                          : 'border-[var(--border-subtle)] text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)]'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            <button
-              type="button"
-              disabled={readOnly}
-              onMouseEnter={(e) => openSubPanel('relColor', e.currentTarget)}
-              onMouseLeave={scheduleSubClose}
-              onClick={(e) => openSubPanel('relColor', e.currentTarget)}
-              className={rowBtnCls(openSub === 'relColor')}
-            >
-              <span>线条颜色</span>
-              <span className="flex items-center gap-1.5">
-                <span
-                  style={{ backgroundColor: selectedRelation.color ?? '#94A3B8' }}
-                  className="h-4 w-6 rounded border border-black/15"
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      onUpdateRelation(selectedRelation.id, {
+                        label: relLabelDraft.trim() || undefined,
+                      });
+                    }
+                  }}
+                  className="selectable-text w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-app)] px-2.5 py-1.5 text-[12px] text-[var(--fg-primary)] outline-none focus:border-[var(--accent)]"
                 />
-                <ChevronRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
-              </span>
-            </button>
+              </div>
+              <button
+                type="button"
+                disabled={readOnly}
+                onMouseEnter={(e) => openSubPanel('relLabelOrientation', e.currentTarget)}
+                onMouseLeave={scheduleSubClose}
+                onClick={(e) => openSubPanel('relLabelOrientation', e.currentTarget)}
+                className={rowBtnCls(openSub === 'relLabelOrientation')}
+              >
+                <span>文字方向</span>
+                <span className="flex items-center gap-1.5 text-[11.5px] text-[var(--fg-muted)]">
+                  <span>
+                    {(selectedRelation.labelOrientation ?? 'horizontal') === 'aligned'
+                      ? '跟随线条'
+                      : '水平'}
+                  </span>
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </span>
+              </button>
+            </div>
+
+            <div className="h-px bg-[var(--border-subtle)]" />
+
+            {/* 连接线 */}
+            <div className="space-y-0.5">
+              <div className="px-2.5 pb-0.5 text-[11px] font-medium text-[var(--fg-muted)]">
+                连接线
+              </div>
+              <button
+                type="button"
+                disabled={readOnly}
+                onMouseEnter={(e) => openSubPanel('relDash', e.currentTarget)}
+                onMouseLeave={scheduleSubClose}
+                onClick={(e) => openSubPanel('relDash', e.currentTarget)}
+                className={rowBtnCls(openSub === 'relDash')}
+              >
+                <span>线条虚实</span>
+                <span className="flex items-center gap-1.5 text-[var(--fg-muted)]">
+                  {renderDashPreview(selectedRelation.dashed === false ? 'solid' : 'dashed')}
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </span>
+              </button>
+              <button
+                type="button"
+                disabled={readOnly}
+                onMouseEnter={(e) => openSubPanel('relStartMarker', e.currentTarget)}
+                onMouseLeave={scheduleSubClose}
+                onClick={(e) => openSubPanel('relStartMarker', e.currentTarget)}
+                className={rowBtnCls(openSub === 'relStartMarker')}
+              >
+                <span>起点形状</span>
+                <span className="flex items-center gap-1.5 text-[var(--fg-muted)]">
+                  {renderMarkerPreview(selectedRelation.startMarker ?? 'none', true)}
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </span>
+              </button>
+              <button
+                type="button"
+                disabled={readOnly}
+                onMouseEnter={(e) => openSubPanel('relEndMarker', e.currentTarget)}
+                onMouseLeave={scheduleSubClose}
+                onClick={(e) => openSubPanel('relEndMarker', e.currentTarget)}
+                className={rowBtnCls(openSub === 'relEndMarker')}
+              >
+                <span>终点形状</span>
+                <span className="flex items-center gap-1.5 text-[var(--fg-muted)]">
+                  {renderMarkerPreview(selectedRelation.endMarker ?? 'arrow', false)}
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </span>
+              </button>
+              <button
+                type="button"
+                disabled={readOnly}
+                onMouseEnter={(e) => openSubPanel('relWidth', e.currentTarget)}
+                onMouseLeave={scheduleSubClose}
+                onClick={(e) => openSubPanel('relWidth', e.currentTarget)}
+                className={rowBtnCls(openSub === 'relWidth')}
+              >
+                <span>线条粗细</span>
+                <span className="flex items-center gap-1.5 text-[11.5px] text-[var(--fg-muted)]">
+                  <span>
+                    {STROKE_WIDTH_OPTIONS.find(
+                      (w) => w.value === (selectedRelation.strokeWidth ?? 2)
+                    )?.label ?? '中'}
+                  </span>
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </span>
+              </button>
+              <button
+                type="button"
+                disabled={readOnly}
+                onMouseEnter={(e) => openSubPanel('relColor', e.currentTarget)}
+                onMouseLeave={scheduleSubClose}
+                onClick={(e) => openSubPanel('relColor', e.currentTarget)}
+                className={rowBtnCls(openSub === 'relColor')}
+              >
+                <span>线条颜色</span>
+                <span className="flex items-center gap-1.5">
+                  <span
+                    style={{ backgroundColor: selectedRelation.color ?? '#94A3B8' }}
+                    className="h-4 w-7 rounded border border-black/15"
+                  />
+                  <ChevronRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                </span>
+              </button>
+            </div>
 
             {!readOnly && (
-              <div className="flex items-center gap-1.5 border-t border-[var(--border-subtle)] pt-2">
+              <div className="flex items-center gap-1.5 border-t border-[var(--border-subtle)] px-2.5 pt-3">
                 {(selectedRelation.control1 || selectedRelation.control2) && (
                   <button
                     type="button"
@@ -1519,23 +2034,232 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
                         control2: undefined,
                       })
                     }
-                    className="flex flex-1 items-center justify-center gap-1 rounded-lg border border-[var(--border-subtle)] py-1.5 text-[11px] text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                    className="flex flex-1 items-center justify-center gap-1 rounded-lg border border-[var(--border-subtle)] py-1.5 text-[11.5px] text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
                   >
-                    <RotateCcw className="h-3 w-3" />
+                    <RotateCcw className="h-3.5 w-3.5" />
                     重置弧度
                   </button>
                 )}
                 <button
                   type="button"
                   onClick={() => onDeleteRelation(selectedRelation.id)}
-                  className="flex flex-1 items-center justify-center gap-1 rounded-lg border border-[var(--danger)]/30 py-1.5 text-[11px] font-medium text-[var(--danger)] hover:bg-[var(--danger-soft)] cursor-pointer"
+                  className="flex flex-1 items-center justify-center gap-1 rounded-lg border border-[var(--danger)]/30 py-1.5 text-[11.5px] font-medium text-[var(--danger)] hover:bg-[var(--danger-soft)] cursor-pointer"
                 >
-                  <Trash2 className="h-3 w-3" />
+                  <Trash2 className="h-3.5 w-3.5" />
                   删除连接
                 </button>
               </div>
             )}
-          </div>
+          </>
+        ) : contextKind === 'summary' && selectedSummary ? (
+          /* 概要样式 Tab（对照参考图：形状样式 + 括号样式） */
+          <>
+            {/* 形状样式 */}
+            <div className="space-y-0.5">
+              <div className="px-2.5 pb-0.5 text-[11px] font-medium text-[var(--fg-muted)]">
+                形状样式
+              </div>
+              <button
+                type="button"
+                disabled={readOnly}
+                onMouseEnter={(e) => openSubPanel('summaryShape', e.currentTarget)}
+                onMouseLeave={scheduleSubClose}
+                onClick={(e) => openSubPanel('summaryShape', e.currentTarget)}
+                className={rowBtnCls(openSub === 'summaryShape')}
+              >
+                <span>形状</span>
+                <span className="flex items-center gap-1.5 text-[var(--fg-muted)]">
+                  <span
+                    className={`h-4 w-7 border border-current ${
+                      (selectedSummary.style?.shape ?? 'rounded') === 'pill'
+                        ? 'rounded-full'
+                        : (selectedSummary.style?.shape ?? 'rounded') === 'rectangle'
+                          ? 'rounded-none'
+                          : (selectedSummary.style?.shape ?? 'rounded') === 'underline'
+                            ? 'rounded-none border-x-0 border-t-0 border-b-2'
+                            : 'rounded-[4px]'
+                    }`}
+                  />
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </span>
+              </button>
+              <button
+                type="button"
+                disabled={readOnly}
+                onMouseEnter={(e) => openSubPanel('summaryBorderStyle', e.currentTarget)}
+                onMouseLeave={scheduleSubClose}
+                onClick={(e) => openSubPanel('summaryBorderStyle', e.currentTarget)}
+                className={rowBtnCls(openSub === 'summaryBorderStyle')}
+              >
+                <span>边框</span>
+                <span className="flex items-center gap-1.5 text-[var(--fg-muted)]">
+                  <span
+                    className={`h-4 w-7 ${
+                      (selectedSummary.style?.borderStyle ?? 'solid') === 'none'
+                        ? 'rounded-[2px] border border-dashed border-[var(--border-subtle)] opacity-45'
+                        : (selectedSummary.style?.borderStyle ?? 'solid') === 'dashed'
+                          ? 'rounded-[2px] border border-dashed border-current'
+                          : 'rounded-[2px] border border-current'
+                    }`}
+                  />
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </span>
+              </button>
+              <button
+                type="button"
+                disabled={readOnly}
+                onMouseEnter={(e) => openSubPanel('summaryBorderColor', e.currentTarget)}
+                onMouseLeave={scheduleSubClose}
+                onClick={(e) => openSubPanel('summaryBorderColor', e.currentTarget)}
+                className={rowBtnCls(openSub === 'summaryBorderColor')}
+              >
+                <span>边框色</span>
+                <span className="flex items-center gap-1.5">
+                  <span
+                    style={{
+                      backgroundColor:
+                        selectedSummary.style?.borderColor ?? curPreset.branches[0],
+                    }}
+                    className="h-4 w-7 rounded border border-black/15"
+                  />
+                  <ChevronRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                </span>
+              </button>
+              <button
+                type="button"
+                disabled={readOnly}
+                onMouseEnter={(e) => openSubPanel('summaryFill', e.currentTarget)}
+                onMouseLeave={scheduleSubClose}
+                onClick={(e) => openSubPanel('summaryFill', e.currentTarget)}
+                className={rowBtnCls(openSub === 'summaryFill')}
+              >
+                <span>背景色</span>
+                <span className="flex items-center gap-1.5">
+                  {selectedSummary.style?.fillColor === 'transparent' ? (
+                    <span className="flex h-4 w-7 items-center justify-center rounded border border-[var(--border-strong)] bg-[var(--bg-elevated)]">
+                      <svg width="12" height="12" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+                        <path
+                          d="M3 11L11 3"
+                          stroke="#94A3B8"
+                          strokeWidth="1.5"
+                          strokeLinecap="round"
+                        />
+                      </svg>
+                    </span>
+                  ) : (
+                    <span
+                      style={{
+                        backgroundColor: selectedSummary.style?.fillColor ?? '#FFFFFF',
+                      }}
+                      className="h-4 w-7 rounded border border-black/15"
+                    />
+                  )}
+                  <ChevronRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                </span>
+              </button>
+              <button
+                type="button"
+                disabled={readOnly}
+                onMouseEnter={(e) => openSubPanel('summaryTextColor', e.currentTarget)}
+                onMouseLeave={scheduleSubClose}
+                onClick={(e) => openSubPanel('summaryTextColor', e.currentTarget)}
+                className={rowBtnCls(openSub === 'summaryTextColor')}
+              >
+                <span>文字颜色</span>
+                <span className="flex items-center gap-1.5">
+                  <span
+                    style={{
+                      backgroundColor: selectedSummary.style?.textColor ?? '#334155',
+                    }}
+                    className="h-4 w-7 rounded border border-black/15"
+                  />
+                  <ChevronRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                </span>
+              </button>
+            </div>
+
+            <div className="h-px bg-[var(--border-subtle)]" />
+
+            {/* 括号样式 */}
+            <div className="space-y-0.5">
+              <div className="px-2.5 pb-0.5 text-[11px] font-medium text-[var(--fg-muted)]">
+                括号样式
+              </div>
+              <button
+                type="button"
+                disabled={readOnly}
+                onMouseEnter={(e) => openSubPanel('summaryBracketDash', e.currentTarget)}
+                onMouseLeave={scheduleSubClose}
+                onClick={(e) => openSubPanel('summaryBracketDash', e.currentTarget)}
+                className={rowBtnCls(openSub === 'summaryBracketDash')}
+              >
+                <span>线条虚实</span>
+                <span className="flex items-center gap-1.5 text-[var(--fg-muted)]">
+                  {renderDashPreview(selectedSummary.style?.bracketDash ?? 'solid')}
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </span>
+              </button>
+              <button
+                type="button"
+                disabled={readOnly}
+                onMouseEnter={(e) => openSubPanel('summaryBracketMarker', e.currentTarget)}
+                onMouseLeave={scheduleSubClose}
+                onClick={(e) => openSubPanel('summaryBracketMarker', e.currentTarget)}
+                className={rowBtnCls(openSub === 'summaryBracketMarker')}
+              >
+                <span>两端形状</span>
+                <span className="flex items-center gap-1.5 text-[var(--fg-muted)]">
+                  {renderMarkerPreview(selectedSummary.style?.bracketMarker ?? 'none', false)}
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </span>
+              </button>
+              <button
+                type="button"
+                disabled={readOnly}
+                onMouseEnter={(e) => openSubPanel('summaryBracketColor', e.currentTarget)}
+                onMouseLeave={scheduleSubClose}
+                onClick={(e) => openSubPanel('summaryBracketColor', e.currentTarget)}
+                className={rowBtnCls(openSub === 'summaryBracketColor')}
+              >
+                <span>线条颜色</span>
+                <span className="flex items-center gap-1.5">
+                  <span
+                    style={{
+                      backgroundColor:
+                        selectedSummary.style?.bracketColor ?? curPreset.branches[0],
+                    }}
+                    className="h-4 w-7 rounded border border-black/15"
+                  />
+                  <ChevronRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                </span>
+              </button>
+            </div>
+
+            {!readOnly && (
+              <div className="flex items-center gap-1.5 border-t border-[var(--border-subtle)] px-2.5 pt-3">
+                {selectedSummary.style && onResetSummaryStyle && (
+                  <button
+                    type="button"
+                    onClick={() => onResetSummaryStyle(selectedSummary.id)}
+                    className="flex flex-1 items-center justify-center gap-1 rounded-lg border border-[var(--border-subtle)] py-1.5 text-[11.5px] text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    恢复默认
+                  </button>
+                )}
+                {onDeleteSummary && (
+                  <button
+                    type="button"
+                    onClick={() => onDeleteSummary(selectedSummary.id)}
+                    className="flex flex-1 items-center justify-center gap-1 rounded-lg border border-[var(--danger)]/30 py-1.5 text-[11.5px] font-medium text-[var(--danger)] hover:bg-[var(--danger-soft)] cursor-pointer"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    删除概要
+                  </button>
+                )}
+              </div>
+            )}
+          </>
         ) : (
           /* 主题样式 Tab（紧凑版） */
           selectedNode && (
@@ -1807,38 +2531,43 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
       {/* 全局样式底部栏：保存为默认样式 / 应用默认样式（参考图） */}
       {effectiveTab === 'global' && !readOnly && (
         <div className="grid shrink-0 grid-cols-2 divide-x divide-[var(--border-subtle)] border-t border-[var(--border-subtle)]">
-          <button
-            type="button"
-            onClick={() => {
-              const next: MindmapDefaultStyle = {
-                layout,
-                layoutDensity,
-                colorPresetId,
-                ...(canvasBg ? { canvasBg } : {}),
-                edgeStyle,
-                ...(branchLineColor ? { branchLineColor } : {}),
-                ...(branchLineStyle ? { branchLineStyle } : {}),
-                ...(rainbowLines ? { rainbowLines } : {}),
-              };
-              saveMindmapDefaultStyle(next);
-              setSavedDefault(next);
-              setJustSaved(true);
-              window.setTimeout(() => setJustSaved(false), 1800);
-            }}
-            className="flex items-center justify-center gap-1.5 py-2.5 text-[11px] text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
-          >
-            {justSaved ? (
-              <>
-                <Check className="h-3.5 w-3.5 text-emerald-500" />
-                <span className="text-emerald-600 dark:text-emerald-400">已保存默认</span>
-              </>
-            ) : (
-              <>
-                <Palette className="h-3.5 w-3.5" />
-                <span>保存为默认样式</span>
-              </>
-            )}
-          </button>
+          <div className="group/save-default relative">
+            <button
+              type="button"
+              onClick={() => {
+                const next: MindmapDefaultStyle = {
+                  layout,
+                  layoutDensity,
+                  colorPresetId,
+                  ...(canvasBg ? { canvasBg } : {}),
+                  edgeStyle,
+                  ...(branchLineColor ? { branchLineColor } : {}),
+                  ...(branchLineStyle ? { branchLineStyle } : {}),
+                  ...(rainbowLines ? { rainbowLines } : {}),
+                };
+                saveMindmapDefaultStyle(next);
+                setSavedDefault(next);
+                setJustSaved(true);
+                window.setTimeout(() => setJustSaved(false), 1800);
+              }}
+              className="flex w-full items-center justify-center gap-1.5 rounded-bl-2xl py-2.5 text-[11px] text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
+            >
+              {justSaved ? (
+                <>
+                  <Check className="h-3.5 w-3.5 text-emerald-500" />
+                  <span className="text-emerald-600 dark:text-emerald-400">已保存默认</span>
+                </>
+              ) : (
+                <>
+                  <Palette className="h-3.5 w-3.5" />
+                  <span>保存为默认样式</span>
+                </>
+              )}
+            </button>
+            <div className="pointer-events-none invisible absolute bottom-full left-2 z-40 mb-2 w-max max-w-[252px] rounded-lg bg-[#1F2329] px-2.5 py-1.5 text-[11px] leading-snug text-white opacity-0 shadow-[var(--shadow-md)] transition-opacity duration-150 group-hover/save-default:visible group-hover/save-default:opacity-100">
+              保存当前样式后新建思维导图时会默认使用
+            </div>
+          </div>
           <button
             type="button"
             disabled={!savedDefault}

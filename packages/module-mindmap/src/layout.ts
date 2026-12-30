@@ -81,7 +81,7 @@ export function estimateNodeSize(
   const fontSize = node.style?.fontSize ?? (depth === 0 ? 15 : depth === 1 ? 13.5 : 13);
   const scale = fontSize / 13.5;
   const maxTextWidth = 240;
-  const lines = (node.text || '节点').split('\n');
+  const lines = (node.text || '输入文字').split('\n');
   let maxVisualWidth = 0;
   let totalLines = 0;
 
@@ -132,7 +132,7 @@ export function estimateNodeSize(
 
   return {
     width: Math.max(
-      depth === 0 ? 148 : 96,
+      depth === 0 ? 64 : 40,
       Math.min(
         320,
         Math.ceil(Math.max(maxVisualWidth + inlinePrefixWidth, noteWidth, metaMinWidth) + paddingX)
