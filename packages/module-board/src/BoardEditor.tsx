@@ -38,6 +38,7 @@ import {
   Paintbrush,
   Pencil,
   Pill,
+  Printer,
   RectangleHorizontal,
   Redo2,
   Scan,
@@ -234,6 +235,7 @@ export interface BoardActionRequest {
     | 'import-drawio'
     | 'open-export-image'
     | 'open-export-pdf'
+    | 'print-board'
     | 'copy-image-clipboard'
     | 'export-png'
     | 'export-selection-png'
@@ -2465,6 +2467,119 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
     triggerBrowserDownload,
   ]);
 
+  const handlePrintBoard = useCallback(async () => {
+    if (Object.keys(docRef.current.elements).length === 0) {
+      showQuickCopyNotice('当前画板暂无可打印内容');
+      return;
+    }
+    const rendered = renderExportCompositeCanvas({
+      scope: 'all',
+      background: 'white',
+      includeGrid: false,
+      scale: 2,
+      padding: 32,
+      maxDim: 4096,
+    });
+    if (!rendered) {
+      showQuickCopyNotice('打印准备失败，请重试');
+      return;
+    }
+
+    const dataUrl = rendered.canvas.toDataURL('image/png');
+    const orientation = rendered.widthPx >= rendered.heightPx ? 'landscape' : 'portrait';
+    const printTitle = docRef.current.title?.trim() || '白板';
+
+    // 采用主窗口 @media print 隔离层，避免 Windows WebView2 使用隐藏 iframe 打印后焦点锁死
+    document.getElementById('sedge-board-print-root')?.remove();
+    document.getElementById('sedge-board-print-style')?.remove();
+
+    const styleEl = document.createElement('style');
+    styleEl.id = 'sedge-board-print-style';
+    styleEl.textContent = `
+      #sedge-board-print-root { display: none; }
+      @page { size: ${orientation}; margin: 10mm; }
+      @media print {
+        html[data-sedge-board-printing="true"] body > :not(#sedge-board-print-root) {
+          display: none !important;
+        }
+        html[data-sedge-board-printing="true"],
+        html[data-sedge-board-printing="true"] body {
+          margin: 0 !important;
+          padding: 0 !important;
+          width: 100% !important;
+          height: 100% !important;
+          overflow: visible !important;
+          background: #ffffff !important;
+        }
+        html[data-sedge-board-printing="true"] #sedge-board-print-root {
+          display: flex !important;
+          align-items: center;
+          justify-content: center;
+          width: 100%;
+          height: 100%;
+          background: #ffffff;
+        }
+        html[data-sedge-board-printing="true"] #sedge-board-print-root img {
+          display: block;
+          max-width: 100%;
+          max-height: 100vh;
+          width: auto;
+          height: auto;
+          object-fit: contain;
+        }
+      }
+    `;
+
+    const printRoot = document.createElement('div');
+    printRoot.id = 'sedge-board-print-root';
+    const img = document.createElement('img');
+    img.src = dataUrl;
+    img.alt = printTitle;
+    printRoot.appendChild(img);
+
+    document.head.appendChild(styleEl);
+    document.body.appendChild(printRoot);
+    document.documentElement.setAttribute('data-sedge-board-printing', 'true');
+
+    const prevDocTitle = document.title;
+    document.title = printTitle;
+
+    let cleaned = false;
+    const cleanup = () => {
+      if (cleaned) return;
+      cleaned = true;
+      document.title = prevDocTitle;
+      document.documentElement.removeAttribute('data-sedge-board-printing');
+      printRoot.remove();
+      styleEl.remove();
+      window.focus();
+    };
+
+    try {
+      if (!img.complete) {
+        await new Promise<void>((resolve) => {
+          img.onload = () => resolve();
+          img.onerror = () => resolve();
+        });
+      }
+      await new Promise<void>((resolve) => {
+        const onAfterPrint = () => {
+          cleanup();
+          resolve();
+        };
+        window.addEventListener('afterprint', onAfterPrint, { once: true });
+        window.print();
+        window.setTimeout(() => {
+          window.removeEventListener('afterprint', onAfterPrint);
+          cleanup();
+          resolve();
+        }, 200);
+      });
+    } catch {
+      cleanup();
+    }
+  }, [renderExportCompositeCanvas, showQuickCopyNotice]);
+
   const toggleQuickCreate = useCallback(() => {
     setQuickCreateOpen((prev) => {
       const next = !prev;
@@ -2599,6 +2714,8 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
       openExportModal('image');
     } else if (toolbarActionRequest.type === 'open-export-pdf') {
       openExportModal('pdf');
+    } else if (toolbarActionRequest.type === 'print-board') {
+      void handlePrintBoard();
     } else if (toolbarActionRequest.type === 'copy-image-clipboard') {
       void handleQuickCopyToClipboard();
     } else if (toolbarActionRequest.type === 'export-png') {
@@ -2638,6 +2755,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
     }
   }, [
     emitDocChange,
+    handlePrintBoard,
     handleQuickCopyToClipboard,
     handleRedo,
     handleUndo,
@@ -3843,19 +3961,34 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
         if (isDragSized) created = { ...created, width: Math.round(Math.max(120, dragW)), height: Math.round(Math.max(90, dragH)) };
       } else if (draftCreate.tool === 'shape-rect') {
         const variant = activeShapeVariant;
+        const def = getShapeDefinition(variant);
         created = createShapeElement(
-          Math.round(isDragSized ? minX : cx - 90),
-          Math.round(isDragSized ? minY : cy - 42),
+          Math.round(isDragSized ? minX : cx - def.defaultWidth / 2),
+          Math.round(isDragSized ? minY : cy - def.defaultHeight / 2),
           nextZ,
           variant,
           defaultLabelForShape(variant)
         );
         if (isDragSized) created = { ...created, width: Math.round(Math.max(60, dragW)), height: Math.round(Math.max(40, dragH)) };
       } else if (draftCreate.tool === 'shape-ellipse') {
-        created = createShapeElement(Math.round(isDragSized ? minX : cx - 95), Math.round(isDragSized ? minY : cy - 38), nextZ, 'ellipse', '状态');
+        const def = getShapeDefinition('ellipse');
+        created = createShapeElement(
+          Math.round(isDragSized ? minX : cx - def.defaultWidth / 2),
+          Math.round(isDragSized ? minY : cy - def.defaultHeight / 2),
+          nextZ,
+          'ellipse',
+          '状态'
+        );
         if (isDragSized) created = { ...created, width: Math.round(Math.max(60, dragW)), height: Math.round(Math.max(40, dragH)) };
       } else if (draftCreate.tool === 'shape-diamond') {
-        created = createShapeElement(Math.round(isDragSized ? minX : cx - 80), Math.round(isDragSized ? minY : cy - 55), nextZ, 'diamond', '判断条件');
+        const def = getShapeDefinition('diamond');
+        created = createShapeElement(
+          Math.round(isDragSized ? minX : cx - def.defaultWidth / 2),
+          Math.round(isDragSized ? minY : cy - def.defaultHeight / 2),
+          nextZ,
+          'diamond',
+          '判断条件'
+        );
         if (isDragSized) created = { ...created, width: Math.round(Math.max(70, dragW)), height: Math.round(Math.max(50, dragH)) };
       } else if (draftCreate.tool === 'section') {
         created = createSectionElement(Math.round(isDragSized ? minX : cx - 220), Math.round(isDragSized ? minY : cy - 150), getMinZIndex(doc.elements));
@@ -5029,12 +5162,13 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
         commitLabel = '新增便签';
       } else if (payload.kind === 'shape') {
         setActiveShapeVariant(payload.variant);
+        const def = getShapeDefinition(payload.variant);
         created = createShapeElement(
-          Math.round(worldX - 90),
-          Math.round(worldY - 42),
+          Math.round(worldX - def.defaultWidth / 2),
+          Math.round(worldY - def.defaultHeight / 2),
           nextZ,
           payload.variant,
-          getShapeDefinition(payload.variant).defaultText
+          def.defaultText
         );
         commitLabel = '新增图形';
       } else if (payload.kind === 'line') {
@@ -5198,7 +5332,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
       newNode = createShapeElement(0, 0, nextZ, 'rounded-rect', '模块节点');
     }
 
-    const gap = 96;
+    const gap = 76;
     let nx = sourceEl.x;
     let ny = sourceEl.y;
     if (targetWorldPoint) {
@@ -7984,6 +8118,17 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
                   className="flex w-full items-center rounded-md px-2.5 py-1.5 text-left text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
                 >
                   导出 PDF…
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setExportMenuOpen(false);
+                    void handlePrintBoard();
+                  }}
+                  className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                >
+                  <Printer className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                  <span>打印</span>
                 </button>
                 <div className="my-1 h-px bg-[var(--border-subtle)]" />
                 <button

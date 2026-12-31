@@ -40,6 +40,7 @@ import {
   PanelLeftOpen,
   Paperclip,
   Presentation,
+  Printer,
   Redo2,
   Search,
   SlidersHorizontal,
@@ -784,6 +785,7 @@ export function StageViewer({
       | 'import-drawio'
       | 'open-export-image'
       | 'open-export-pdf'
+      | 'print-board'
       | 'copy-image-clipboard'
       | 'export-png'
       | 'export-selection-png'
@@ -2207,6 +2209,22 @@ export function StageViewer({
                       </div>
                     )}
                   </div>
+
+                    <button
+                      type="button"
+                      onMouseEnter={() => setPageMenuView('main')}
+                      onClick={() => {
+                        setBoardActionRequest((prev) => ({
+                          type: 'print-board',
+                          token: (prev?.token ?? 0) + 1,
+                        }));
+                        closePageMenu();
+                      }}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                    >
+                      <Printer className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                      <span>打印</span>
+                    </button>
                   </>
                 )}
 
