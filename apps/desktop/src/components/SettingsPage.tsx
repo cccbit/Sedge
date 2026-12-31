@@ -29,9 +29,11 @@ import { FontPicker } from './FontPicker';
 import {
   BUILTIN_SHORTCUT_ITEMS,
   SHORTCUT_DEFINITIONS,
+  eventToModifierParts,
   eventToShortcutCombo,
   formatShortcutParts,
   getEffectiveShortcuts,
+  isModifierOnlyKey,
   loadShortcutOverrides,
   saveShortcutOverrides,
   type ShortcutActionId,
@@ -246,15 +248,109 @@ export function SettingsPage({
     loadShortcutOverrides(),
   );
   const [recordingAction, setRecordingAction] = useState<ShortcutActionId | null>(null);
+  const [recordingModifiers, setRecordingModifiers] = useState<string[]>([]);
   const [shortcutError, setShortcutError] = useState<string | null>(null);
+  const [shortcutConflict, setShortcutConflict] = useState<{
+    actionId: ShortcutActionId;
+    conflictId: ShortcutActionId;
+    conflictLabel: string;
+    combo: string;
+  } | null>(null);
+  const [shortcutQuery, setShortcutQuery] = useState('');
   const [confirmClearHistory, setConfirmClearHistory] = useState(false);
   const [clearingHistory, setClearingHistory] = useState(false);
+  const recordingContainerRef = useRef<HTMLDivElement | null>(null);
 
   const effectiveShortcuts = useMemo(
     () => getEffectiveShortcuts(shortcutOverrides),
     [shortcutOverrides],
   );
   const hasCustomShortcuts = Object.keys(shortcutOverrides).length > 0;
+
+  const cancelRecording = useCallback(() => {
+    setRecordingAction(null);
+    setRecordingModifiers([]);
+    setShortcutError(null);
+    setShortcutConflict(null);
+  }, []);
+
+  const disableOneShortcut = useCallback(
+    (id: ShortcutActionId) => {
+      const next: ShortcutOverrides = { ...shortcutOverrides, [id]: '' };
+      setShortcutOverrides(next);
+      saveShortcutOverrides(next);
+      cancelRecording();
+      toast.success('已禁用该快捷键');
+    },
+    [shortcutOverrides, cancelRecording],
+  );
+
+  const resolveShortcutConflict = useCallback(() => {
+    if (!shortcutConflict) return;
+    const { actionId, conflictId, combo } = shortcutConflict;
+    const targetDef = SHORTCUT_DEFINITIONS.find((d) => d.id === actionId);
+    const next: ShortcutOverrides = { ...shortcutOverrides };
+    if (targetDef && combo === targetDef.defaultCombo) {
+      delete next[actionId];
+    } else {
+      next[actionId] = combo;
+    }
+    // 将原冲突项设为禁用，避免重复绑定
+    next[conflictId] = '';
+    setShortcutOverrides(next);
+    saveShortcutOverrides(next);
+    cancelRecording();
+    toast.success('已替换快捷键');
+  }, [shortcutConflict, shortcutOverrides, cancelRecording]);
+
+  const shortcutTokens = useMemo(
+    () =>
+      shortcutQuery
+        .trim()
+        .toLowerCase()
+        .split(/\s+/)
+        .filter(Boolean),
+    [shortcutQuery],
+  );
+
+  const filteredShortcutGroups = useMemo(() => {
+    if (shortcutTokens.length === 0) return CUSTOMIZABLE_SHORTCUT_GROUPS;
+    return CUSTOMIZABLE_SHORTCUT_GROUPS.map((group) => {
+      const items = group.items.filter((def) => {
+        const currentCombo = effectiveShortcuts[def.id];
+        const parts = formatShortcutParts(currentCombo);
+        const haystack = [
+          group.title,
+          def.label,
+          def.desc,
+          currentCombo || '未设置 禁用',
+          parts.join('+'),
+          parts.join(' '),
+          def.defaultCombo,
+        ]
+          .join(' ')
+          .toLowerCase();
+        return shortcutTokens.every((t) => haystack.includes(t));
+      });
+      return { ...group, items };
+    }).filter((g) => g.items.length > 0);
+  }, [shortcutTokens, effectiveShortcuts]);
+
+  const filteredBuiltinShortcuts = useMemo(() => {
+    if (shortcutTokens.length === 0) return BUILTIN_SHORTCUT_ITEMS;
+    return BUILTIN_SHORTCUT_ITEMS.filter((item) => {
+      const haystack = [
+        '编辑与排版 内置',
+        item.label,
+        item.desc,
+        item.keys.join('+'),
+        item.keys.join(' '),
+      ]
+        .join(' ')
+        .toLowerCase();
+      return shortcutTokens.every((t) => haystack.includes(t));
+    });
+  }, [shortcutTokens]);
 
   useEffect(() => {
     const win = window as unknown as { __sedgeRecordingShortcut?: boolean };
@@ -265,21 +361,51 @@ export function SettingsPage({
       e.preventDefault();
       e.stopPropagation();
       if (e.key === 'Escape') {
-        setRecordingAction(null);
+        cancelRecording();
+        return;
+      }
+      // 无修饰键按下 Backspace / Delete 直接禁用当前快捷键
+      if (
+        (e.key === 'Backspace' || e.key === 'Delete') &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        !e.shiftKey
+      ) {
+        const next: ShortcutOverrides = { ...shortcutOverrides, [recordingAction]: '' };
+        setShortcutOverrides(next);
+        saveShortcutOverrides(next);
+        cancelRecording();
+        toast.success('已禁用该快捷键');
+        return;
+      }
+      // 纯修饰键按下不报错，实时回显当前按住的修饰键
+      if (isModifierOnlyKey(e.key)) {
         setShortcutError(null);
+        setShortcutConflict(null);
+        setRecordingModifiers(eventToModifierParts(e));
         return;
       }
       const combo = eventToShortcutCombo(e);
       if (!combo) {
+        setRecordingModifiers([]);
+        setShortcutConflict(null);
         setShortcutError('请配合 Ctrl / Alt / ⌘ 或使用 F1–F12 功能键');
         return;
       }
-      // 冲突检测
+      // 冲突检测：提供行内一键替换入口
       const conflictDef = SHORTCUT_DEFINITIONS.find(
         (d) => d.id !== recordingAction && effectiveShortcuts[d.id] === combo,
       );
       if (conflictDef) {
-        setShortcutError(`与「${conflictDef.label}」冲突，请换一个组合键`);
+        setRecordingModifiers([]);
+        setShortcutError(null);
+        setShortcutConflict({
+          actionId: recordingAction,
+          conflictId: conflictDef.id,
+          conflictLabel: conflictDef.label,
+          combo,
+        });
         return;
       }
       const targetDef = SHORTCUT_DEFINITIONS.find((d) => d.id === recordingAction);
@@ -291,17 +417,44 @@ export function SettingsPage({
       }
       setShortcutOverrides(next);
       saveShortcutOverrides(next);
-      setRecordingAction(null);
-      setShortcutError(null);
+      cancelRecording();
       toast.success('快捷键已更新');
     };
 
+    const onKeyUp = (e: KeyboardEvent) => {
+      setRecordingModifiers(eventToModifierParts(e));
+    };
+
+    const onBlur = () => {
+      setRecordingModifiers([]);
+    };
+
+    const onMouseDown = (e: MouseEvent) => {
+      const container = recordingContainerRef.current;
+      if (container && e.target instanceof Node && container.contains(e.target)) {
+        return;
+      }
+      if (
+        e.target instanceof Element &&
+        e.target.closest('[data-shortcut-conflict-action="true"]')
+      ) {
+        return;
+      }
+      cancelRecording();
+    };
+
     window.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('keyup', onKeyUp, true);
+    window.addEventListener('blur', onBlur);
+    window.addEventListener('mousedown', onMouseDown, true);
     return () => {
       win.__sedgeRecordingShortcut = false;
       window.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('keyup', onKeyUp, true);
+      window.removeEventListener('blur', onBlur);
+      window.removeEventListener('mousedown', onMouseDown, true);
     };
-  }, [recordingAction, shortcutOverrides, effectiveShortcuts]);
+  }, [recordingAction, shortcutOverrides, effectiveShortcuts, cancelRecording]);
 
   const resetOneShortcut = useCallback(
     (id: ShortcutActionId) => {
@@ -309,19 +462,17 @@ export function SettingsPage({
       delete next[id];
       setShortcutOverrides(next);
       saveShortcutOverrides(next);
-      setShortcutError(null);
-      if (recordingAction === id) setRecordingAction(null);
+      if (recordingAction === id) cancelRecording();
     },
-    [recordingAction, shortcutOverrides],
+    [recordingAction, shortcutOverrides, cancelRecording],
   );
 
   const resetAllShortcuts = useCallback(() => {
     setShortcutOverrides({});
     saveShortcutOverrides({});
-    setRecordingAction(null);
-    setShortcutError(null);
+    cancelRecording();
     toast.success('已恢复全部默认快捷键');
-  }, []);
+  }, [cancelRecording]);
 
   const appThemeMode = useWorkspaceStore((s) => s.appThemeMode);
   const setAppThemeMode = useWorkspaceStore((s) => s.setAppThemeMode);
@@ -1721,7 +1872,7 @@ export function SettingsPage({
           {/* 4. 快捷键 */}
           {activeSection === 'shortcuts' && (
             <>
-              <div className="mb-6 flex items-center justify-between gap-4">
+              <div className="mb-4 flex items-center justify-between gap-4">
                 <h1 className="text-[1.375rem] font-bold tracking-tight text-[var(--fg-primary)]">
                   快捷键
                 </h1>
@@ -1733,94 +1884,230 @@ export function SettingsPage({
                 )}
               </div>
 
-              {shortcutError && (
-                <div className="mb-4 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[12.5px] text-[var(--warning)]">
-                  {shortcutError}
-                </div>
-              )}
+              <div className="relative mb-5 flex items-center">
+                <Search className="pointer-events-none absolute left-3 h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                <input
+                  type="text"
+                  value={shortcutQuery}
+                  onChange={(e) => setShortcutQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape' && shortcutQuery) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setShortcutQuery('');
+                    }
+                  }}
+                  placeholder="搜索快捷键名称、说明或按键（如 Ctrl+K）…"
+                  aria-label="搜索快捷键"
+                  className="h-9 w-full rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] pl-9 pr-8 text-[13px] text-[var(--fg-primary)] placeholder:text-[var(--fg-muted)]/75 outline-none transition-colors focus:border-[var(--accent)]"
+                />
+                {shortcutQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setShortcutQuery('')}
+                    title="清空搜索"
+                    aria-label="清空搜索"
+                    className="absolute right-2 flex h-5 w-5 items-center justify-center rounded text-[var(--fg-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
 
-              {CUSTOMIZABLE_SHORTCUT_GROUPS.map((group, idx) => (
-                <div key={group.title} className={idx > 0 ? 'mt-7' : ''}>
-                  <h2 className="mb-2.5 text-[0.8125rem] font-semibold text-[var(--fg-primary)]">
-                    {group.title}
-                  </h2>
-                  <SettingsCard>
-                    {group.items.map((def) => {
-                      const isRecording = recordingAction === def.id;
-                      const currentCombo = effectiveShortcuts[def.id];
-                      const isModified = currentCombo !== def.defaultCombo;
-                      const parts = formatShortcutParts(currentCombo);
-                      return (
-                        <SettingsRow key={def.id} title={def.label} description={def.desc}>
-                          <div className="flex items-center gap-1.5">
-                            {isModified && !isRecording && (
+              {filteredShortcutGroups.length === 0 && filteredBuiltinShortcuts.length === 0 ? (
+                <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-[var(--border-default)] bg-[var(--bg-surface)]/50 px-4 py-12 text-center">
+                  <Search className="mb-2.5 h-5 w-5 text-[var(--fg-muted)]/70" />
+                  <p className="text-[13px] font-medium text-[var(--fg-primary)]">
+                    未找到匹配的快捷键
+                  </p>
+                  <p className="mt-1 text-[12px] text-[var(--fg-muted)]">
+                    试试搜索功能名称或组合键（例如「打印」「搜索」「Ctrl+K」）
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setShortcutQuery('')}
+                    className="mt-3 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-3 py-1 text-[12px] font-medium text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
+                  >
+                    清空搜索
+                  </button>
+                </div>
+              ) : (
+                <>
+                  {filteredShortcutGroups.map((group, idx) => (
+                    <div key={group.title} className={idx > 0 ? 'mt-7' : ''}>
+                      <h2 className="mb-2.5 text-[0.8125rem] font-semibold text-[var(--fg-primary)]">
+                        {group.title}
+                      </h2>
+                      <SettingsCard>
+                        {group.items.map((def) => {
+                          const isRecording = recordingAction === def.id;
+                          const currentCombo = effectiveShortcuts[def.id];
+                          const isDisabled = currentCombo.length === 0;
+                          const isModified = currentCombo !== def.defaultCombo;
+                          const parts = formatShortcutParts(currentCombo);
+                          const rowConflict =
+                            isRecording && shortcutConflict?.actionId === def.id
+                              ? shortcutConflict
+                              : null;
+                          const rowError = isRecording ? shortcutError : null;
+                          const rowDescription = rowConflict ? (
+                            <span
+                              data-shortcut-conflict-action="true"
+                              className="inline-flex items-center gap-2 text-[var(--warning)]"
+                            >
+                              <span>与「{rowConflict.conflictLabel}」冲突</span>
                               <button
                                 type="button"
-                                title="恢复默认"
-                                onClick={() => resetOneShortcut(def.id)}
-                                className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--fg-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
+                                onClick={resolveShortcutConflict}
+                                className="rounded bg-[var(--accent)] px-1.5 py-0.5 text-[11px] font-medium leading-none text-[var(--accent-fg)] transition-opacity hover:opacity-90 cursor-pointer"
                               >
-                                <RotateCcw className="h-3.5 w-3.5" />
+                                替换
                               </button>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setShortcutError(null);
-                                setRecordingAction(isRecording ? null : def.id);
-                              }}
-                              className={`inline-flex h-8 min-w-[96px] items-center justify-center gap-1 rounded-lg border px-2.5 transition-colors cursor-pointer ${
-                                isRecording
-                                  ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
-                                  : isModified
-                                  ? 'border-[var(--accent)]/40 bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)]'
-                                  : 'border-[var(--border-default)] bg-[var(--bg-surface)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)]'
-                              }`}
+                            </span>
+                          ) : rowError ? (
+                            <span className="text-[var(--warning)]">{rowError}</span>
+                          ) : (
+                            def.desc
+                          );
+                          return (
+                            <SettingsRow
+                              key={def.id}
+                              title={def.label}
+                              description={rowDescription}
                             >
-                              {isRecording ? (
-                                <span className="text-[12px] font-medium whitespace-nowrap">
-                                  请按下快捷键…
-                                </span>
-                              ) : (
-                                parts.map((k, kIdx) => (
-                                  <kbd
-                                    key={`${def.id}-${k}-${kIdx}`}
-                                    className="inline-flex min-w-[22px] items-center justify-center rounded border border-[var(--border-subtle)] bg-[var(--bg-muted)]/75 px-1.5 py-0.5 font-mono text-[11.5px] font-medium text-[var(--fg-primary)]"
+                              <div
+                                ref={isRecording ? recordingContainerRef : undefined}
+                                className="flex items-center gap-1.5"
+                              >
+                                {!isRecording && isModified && (
+                                  <button
+                                    type="button"
+                                    title="恢复默认"
+                                    aria-label="恢复默认"
+                                    onClick={() => resetOneShortcut(def.id)}
+                                    className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--fg-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
                                   >
-                                    {k}
-                                  </kbd>
-                                ))
-                              )}
-                            </button>
-                          </div>
-                        </SettingsRow>
-                      );
-                    })}
-                  </SettingsCard>
-                </div>
-              ))}
-
-              <div className="mt-7">
-                <h2 className="mb-2.5 text-[0.8125rem] font-semibold text-[var(--fg-primary)]">
-                  编辑与排版（内置）
-                </h2>
-                <SettingsCard>
-                  {BUILTIN_SHORTCUT_ITEMS.map((item) => (
-                    <SettingsRow key={item.label} title={item.label} description={item.desc}>
-                      <div className="flex items-center gap-1">
-                        {item.keys.map((k) => (
-                          <kbd
-                            key={k}
-                            className="inline-flex min-w-[26px] items-center justify-center rounded-md border border-[var(--border-default)] bg-[var(--bg-muted)]/70 px-2 py-0.5 font-mono text-[11.5px] font-medium text-[var(--fg-primary)]"
-                          >
-                            {k}
-                          </kbd>
-                        ))}
-                      </div>
-                    </SettingsRow>
+                                    <RotateCcw className="h-3.5 w-3.5" />
+                                  </button>
+                                )}
+                                {isRecording && !isDisabled && (
+                                  <button
+                                    type="button"
+                                    title="禁用快捷键 (Backspace)"
+                                    aria-label="禁用快捷键"
+                                    onClick={() => disableOneShortcut(def.id)}
+                                    className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--fg-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--danger)] cursor-pointer"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </button>
+                                )}
+                                {isRecording && (
+                                  <button
+                                    type="button"
+                                    title="取消录制 (Esc)"
+                                    aria-label="取消录制"
+                                    onClick={cancelRecording}
+                                    className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--fg-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
+                                  >
+                                    <X className="h-3.5 w-3.5" />
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  title={
+                                    isRecording
+                                      ? '按下组合键（Esc 取消，Backspace 禁用）'
+                                      : '点击修改快捷键'
+                                  }
+                                  onClick={() => {
+                                    if (isRecording) {
+                                      cancelRecording();
+                                    } else {
+                                      setShortcutError(null);
+                                      setShortcutConflict(null);
+                                      setRecordingModifiers([]);
+                                      setRecordingAction(def.id);
+                                    }
+                                  }}
+                                  className={`inline-flex h-8 w-[140px] shrink-0 items-center justify-center gap-1 rounded-lg border px-2 whitespace-nowrap transition-colors cursor-pointer ${
+                                    isRecording
+                                      ? rowError || rowConflict
+                                        ? 'border-amber-500/70 bg-amber-500/10 text-[var(--warning)]'
+                                        : 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)] ring-2 ring-[var(--accent)]/15'
+                                      : isModified
+                                      ? 'border-[var(--accent)]/40 bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)]'
+                                      : 'border-[var(--border-default)] bg-[var(--bg-surface)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)]'
+                                  }`}
+                                >
+                                  {isRecording ? (
+                                    recordingModifiers.length > 0 ? (
+                                      <span className="inline-flex items-center gap-1">
+                                        {recordingModifiers.map((m) => (
+                                          <kbd
+                                            key={m}
+                                            className="inline-flex min-w-[22px] items-center justify-center rounded border border-[var(--accent)]/35 bg-[var(--bg-surface)] px-1.5 py-0.5 font-mono text-[11.5px] font-medium text-[var(--accent)]"
+                                          >
+                                            {m}
+                                          </kbd>
+                                        ))}
+                                        <span className="animate-pulse font-mono text-[11.5px] opacity-80">
+                                          + …
+                                        </span>
+                                      </span>
+                                    ) : (
+                                      <span className="inline-flex items-center gap-1.5 text-[12px] font-medium whitespace-nowrap">
+                                        <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-current" />
+                                        按下组合键…
+                                      </span>
+                                    )
+                                  ) : isDisabled ? (
+                                    <span className="text-[12px] text-[var(--fg-muted)]">
+                                      未设置
+                                    </span>
+                                  ) : (
+                                    parts.map((k, kIdx) => (
+                                      <kbd
+                                        key={`${def.id}-${k}-${kIdx}`}
+                                        className="inline-flex min-w-[22px] items-center justify-center rounded border border-[var(--border-subtle)] bg-[var(--bg-muted)]/75 px-1.5 py-0.5 font-mono text-[11.5px] font-medium text-[var(--fg-primary)]"
+                                      >
+                                        {k}
+                                      </kbd>
+                                    ))
+                                  )}
+                                </button>
+                              </div>
+                            </SettingsRow>
+                          );
+                        })}
+                      </SettingsCard>
+                    </div>
                   ))}
-                </SettingsCard>
-              </div>
+
+                  {filteredBuiltinShortcuts.length > 0 && (
+                    <div className={filteredShortcutGroups.length > 0 ? 'mt-7' : ''}>
+                      <h2 className="mb-2.5 text-[0.8125rem] font-semibold text-[var(--fg-primary)]">
+                        编辑与排版（内置）
+                      </h2>
+                      <SettingsCard>
+                        {filteredBuiltinShortcuts.map((item) => (
+                          <SettingsRow key={item.label} title={item.label} description={item.desc}>
+                            <div className="flex items-center gap-1">
+                              {item.keys.map((k) => (
+                                <kbd
+                                  key={k}
+                                  className="inline-flex min-w-[26px] items-center justify-center rounded-md border border-[var(--border-default)] bg-[var(--bg-muted)]/70 px-2 py-0.5 font-mono text-[11.5px] font-medium text-[var(--fg-primary)]"
+                                >
+                                  {k}
+                                </kbd>
+                              ))}
+                            </div>
+                          </SettingsRow>
+                        ))}
+                      </SettingsCard>
+                    </div>
+                  )}
+                </>
+              )}
             </>
           )}
 

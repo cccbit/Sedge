@@ -46,7 +46,7 @@ export function SettingsRow({
   return (
     <div
       data-settings-row=""
-      className="flex items-center justify-between gap-6 px-5 py-4 transition-colors duration-300"
+      className="flex items-center justify-between gap-6 border-[var(--border-subtle)] px-5 py-4 transition-[background-color] duration-300"
     >
       <div className="min-w-0 flex-1">
         <div className="text-[length:var(--text-base)] font-medium text-[var(--fg-primary)]">

@@ -2473,16 +2473,6 @@ export function StageViewer({
                     <span>删除</span>
                   </button>
                 )}
-
-                {docStats && (
-                  <div
-                    onMouseEnter={() => setPageMenuView('main')}
-                    className="mt-1 border-t border-[var(--border-subtle)] px-2.5 pb-0.5 pt-1.5 text-[11px] text-[var(--fg-muted)]"
-                  >
-                    字数 {docStats.wordCount} · 字符 {docStats.charCount} · 约{' '}
-                    {docStats.readingMinutes} 分钟阅读
-                  </div>
-                )}
               </div>
             </div>
           )}

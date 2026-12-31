@@ -106,7 +106,7 @@ export function loadShortcutOverrides(): ShortcutOverrides {
     const validIds = new Set<string>(SHORTCUT_DEFINITIONS.map((d) => d.id));
     const result: ShortcutOverrides = {};
     for (const [key, value] of Object.entries(parsed)) {
-      if (validIds.has(key) && typeof value === 'string' && value.trim().length > 0) {
+      if (validIds.has(key) && typeof value === 'string') {
         result[key as ShortcutActionId] = value.trim().toLowerCase();
       }
     }
@@ -135,12 +135,38 @@ export function getEffectiveShortcuts(
   return map;
 }
 
-function normalizeKeyName(key: string): string | null {
-  if (!key) return null;
+export function isModifierOnlyKey(key: string): boolean {
   const lower = key.toLowerCase();
-  if (lower === 'control' || lower === 'meta' || lower === 'alt' || lower === 'shift') {
-    return null;
+  return (
+    lower === 'control' ||
+    lower === 'meta' ||
+    lower === 'alt' ||
+    lower === 'shift' ||
+    lower === 'os'
+  );
+}
+
+/**
+ * 提取当前按住的修饰键显示标签，供快捷键录制态实时回显（如 ["Ctrl", "Shift"]）。
+ */
+export function eventToModifierParts(e: KeyboardEvent): string[] {
+  const isMac = isMacPlatform();
+  const parts: string[] = [];
+  if (e.ctrlKey || e.metaKey) parts.push(isMac ? '⌘' : 'Ctrl');
+  if (e.altKey) parts.push(isMac ? '⌥' : 'Alt');
+  if (e.shiftKey) parts.push(isMac ? '⇧' : 'Shift');
+  return parts;
+}
+
+function normalizeKeyName(key: string, code?: string): string | null {
+  if (!key) return null;
+  if (isModifierOnlyKey(key)) return null;
+  // 处理 Shift+数字/字母 或 Mac Option 组合下 e.key 变为符号/特殊字符的问题
+  if (code) {
+    if (/^Digit[0-9]$/.test(code)) return code.slice(5);
+    if (/^Key[A-Z]$/.test(code)) return code.slice(3).toLowerCase();
   }
+  const lower = key.toLowerCase();
   if (lower === ' ') return 'space';
   if (lower === 'arrowup') return 'up';
   if (lower === 'arrowdown') return 'down';
@@ -154,7 +180,7 @@ function normalizeKeyName(key: string): string | null {
  * 返回 null 表示仅为修饰键或不符合安全规范（避免把普通字母键绑定导致无法打字）。
  */
 export function eventToShortcutCombo(e: KeyboardEvent): string | null {
-  const key = normalizeKeyName(e.key);
+  const key = normalizeKeyName(e.key, e.code);
   if (!key) return null;
 
   const hasMod = e.ctrlKey || e.metaKey;
@@ -181,7 +207,7 @@ export function matchesShortcut(e: KeyboardEvent, combo: string): boolean {
   const expectAlt = parts.includes('alt');
   const expectShift = parts.includes('shift');
   const keyToken = parts[parts.length - 1];
-  const actualKey = normalizeKeyName(e.key);
+  const actualKey = normalizeKeyName(e.key, e.code);
 
   if (!keyToken || actualKey !== keyToken) return false;
   const actualMod = e.ctrlKey || e.metaKey;
