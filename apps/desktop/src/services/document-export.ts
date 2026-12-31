@@ -1,4 +1,5 @@
 import { extractAssetSubPathFromRef } from '@sedge/core';
+import { loadUiTypographySettings } from '../components/settings-typography';
 
 export type MarkdownExportScope = 'text-only' | 'all';
 
@@ -599,10 +600,6 @@ const SHARED_EXPORT_CSS = `
   hr { border: none; border-top: 1px solid #e5e7eb; margin: 18px 0; }
   a { color: #2563eb; text-decoration: underline; }
   @media print {
-    @page {
-      size: A4;
-      margin: 0;
-    }
     html, body {
       margin: 0;
       padding: 0;
@@ -610,7 +607,7 @@ const SHARED_EXPORT_CSS = `
     }
     .export-page {
       max-width: none;
-      padding: 0 16mm;
+      padding: 0;
     }
     .export-print-shell {
       width: 100%;
@@ -641,8 +638,17 @@ const SHARED_EXPORT_CSS = `
       color: #8c93a0;
       letter-spacing: 0.02em;
     }
-    pre, blockquote, .export-callout, table:not(.export-print-shell), figure {
+    blockquote, .export-callout, .sedge-callout, figure {
+      break-inside: avoid;
       page-break-inside: avoid;
+    }
+    h1, h2, h3, h4, h5, h6 {
+      break-after: avoid;
+      page-break-after: avoid;
+    }
+    p, li {
+      orphans: 3;
+      widows: 3;
     }
   }
 `;
@@ -716,6 +722,9 @@ xmlns="http://www.w3.org/TR/REC-html40">
 </html>`;
 }
 
+/** 用于防止异步挂载并发（如 React StrictMode 双挂载）时旧 cleanup 误删新挂载的 data-sedge-printing 属性 */
+let activePrintLayerToken = 0;
+
 /**
  * 挂载 `@media print` 专属打印隔离层并等待图片解码完成。
  * 返回 `cleanup()` 供原生 `PrintToPdf` 或 `window.print()` 结束后恢复主界面。
@@ -726,12 +735,41 @@ export async function mountPrintDocumentLayer(params: {
   readonly title: string;
   readonly resolveAssetUrl?: (assetSubPath: string) => Promise<string | null>;
 }): Promise<{ cleanup: () => void }> {
+  const token = ++activePrintLayerToken;
   const bodyHtml = await buildExportBodyHtml(params);
+  if (token !== activePrintLayerToken) {
+    return { cleanup: () => {} };
+  }
   const safeTitle = escapeHtml(params.title || '未命名文档');
 
   // 清理可能残留的旧打印节点
   document.getElementById('sedge-print-root')?.remove();
   document.getElementById('sedge-print-style')?.remove();
+
+  const printSettings = loadUiTypographySettings();
+  const allowTableSplit = printSettings.printTableAllowSplit !== false;
+  const repeatTableHeader = allowTableSplit && printSettings.printTableRepeatHeader !== false;
+  const allowCodeSplit = printSettings.printCodeBlockAllowSplit !== false;
+
+  const dynamicPaginationCss = `
+    @media print {
+      table:not(.export-print-shell) {
+        break-inside: ${allowTableSplit ? 'auto' : 'avoid'};
+        page-break-inside: ${allowTableSplit ? 'auto' : 'avoid'};
+      }
+      table:not(.export-print-shell) tr {
+        break-inside: avoid;
+        page-break-inside: avoid;
+      }
+      table:not(.export-print-shell) thead {
+        display: ${repeatTableHeader ? 'table-header-group' : 'table-row-group'};
+      }
+      pre {
+        break-inside: ${allowCodeSplit ? 'auto' : 'avoid'};
+        page-break-inside: ${allowCodeSplit ? 'auto' : 'avoid'};
+      }
+    }
+  `;
 
   const styleEl = document.createElement('style');
   styleEl.id = 'sedge-print-style';
@@ -759,29 +797,16 @@ export async function mountPrintDocumentLayer(params: {
       background: #ffffff;
     }
     ${SHARED_EXPORT_CSS}
+    ${dynamicPaginationCss}
   `;
 
   const printRoot = document.createElement('div');
   printRoot.id = 'sedge-print-root';
   printRoot.innerHTML = `
-    <div class="export-print-footer" aria-hidden="true">
-      <span>Sedge</span>
-      <span>${safeTitle}</span>
-    </div>
-    <table class="export-print-shell">
-      <thead><tr><td><div class="export-print-header-space"></div></td></tr></thead>
-      <tbody>
-        <tr>
-          <td>
-            <article class="export-page">
-              <h1 class="export-doc-title">${safeTitle}</h1>
-              ${bodyHtml}
-            </article>
-          </td>
-        </tr>
-      </tbody>
-      <tfoot><tr><td><div class="export-print-footer-space"></div></td></tr></tfoot>
-    </table>
+    <article class="export-page">
+      <h1 class="export-doc-title">${safeTitle}</h1>
+      ${bodyHtml}
+    </article>
   `;
 
   document.head.appendChild(styleEl);
@@ -795,11 +820,14 @@ export async function mountPrintDocumentLayer(params: {
   const cleanup = () => {
     if (cleaned) return;
     cleaned = true;
-    document.title = prevDocTitle;
-    document.documentElement.removeAttribute('data-sedge-printing');
     printRoot.remove();
     styleEl.remove();
-    window.focus();
+    // 仅当当前仍是最新活跃挂载时，才移除全局标记并恢复标题
+    if (token === activePrintLayerToken) {
+      document.title = prevDocTitle;
+      document.documentElement.removeAttribute('data-sedge-printing');
+      window.focus();
+    }
   };
 
   try {
@@ -815,6 +843,10 @@ export async function mountPrintDocumentLayer(params: {
             })
       )
     );
+    if (token !== activePrintLayerToken) {
+      cleanup();
+      return { cleanup: () => {} };
+    }
     return { cleanup };
   } catch (err) {
     cleanup();
@@ -848,6 +880,100 @@ export async function printDocumentToPdf(params: {
         resolve();
       }, 200);
     });
+  } catch (err) {
+    cleanup();
+    throw err;
+  }
+}
+
+/**
+ * 挂载白板/图片类单页 `@media print` 专属打印隔离层并等待图片解码完成。
+ * 与 `mountPrintDocumentLayer` 共用 `#sedge-print-root` 与 `data-sedge-printing="true"` 机制，
+ * 可直接接入统一的 `PrintPreviewDialog`。
+ */
+export async function mountPrintImageLayer(params: {
+  readonly dataUrl: string;
+  readonly title: string;
+}): Promise<{ cleanup: () => void }> {
+  const token = ++activePrintLayerToken;
+  document.getElementById('sedge-print-root')?.remove();
+  document.getElementById('sedge-print-style')?.remove();
+
+  const styleEl = document.createElement('style');
+  styleEl.id = 'sedge-print-style';
+  styleEl.textContent = `
+    #sedge-print-root { display: none; }
+    @media print {
+      html[data-sedge-printing="true"] body > :not(#sedge-print-root) {
+        display: none !important;
+      }
+      html[data-sedge-printing="true"],
+      html[data-sedge-printing="true"] body {
+        margin: 0 !important;
+        padding: 0 !important;
+        width: 100% !important;
+        height: 100% !important;
+        overflow: visible !important;
+        background: #ffffff !important;
+      }
+      html[data-sedge-printing="true"] #sedge-print-root {
+        display: flex !important;
+        align-items: center;
+        justify-content: center;
+        width: 100%;
+        height: 100%;
+        background: #ffffff;
+      }
+      html[data-sedge-printing="true"] #sedge-print-root img {
+        display: block;
+        max-width: 100%;
+        max-height: 100vh;
+        width: auto;
+        height: auto;
+        object-fit: contain;
+      }
+    }
+  `;
+
+  const printRoot = document.createElement('div');
+  printRoot.id = 'sedge-print-root';
+  const img = document.createElement('img');
+  img.src = params.dataUrl;
+  img.alt = params.title || '白板';
+  printRoot.appendChild(img);
+
+  document.head.appendChild(styleEl);
+  document.body.appendChild(printRoot);
+  document.documentElement.setAttribute('data-sedge-printing', 'true');
+
+  const prevDocTitle = document.title;
+  document.title = params.title || '未命名白板';
+
+  let cleaned = false;
+  const cleanup = () => {
+    if (cleaned) return;
+    cleaned = true;
+    printRoot.remove();
+    styleEl.remove();
+    if (token === activePrintLayerToken) {
+      document.title = prevDocTitle;
+      document.documentElement.removeAttribute('data-sedge-printing');
+      window.focus();
+    }
+  };
+
+  try {
+    if (!img.complete) {
+      await new Promise<void>((resolve) => {
+        img.onload = () => resolve();
+        img.onerror = () => resolve();
+      });
+    }
+    if (token !== activePrintLayerToken) {
+      cleanup();
+      return { cleanup: () => {} };
+    }
+    return { cleanup };
   } catch (err) {
     cleanup();
     throw err;

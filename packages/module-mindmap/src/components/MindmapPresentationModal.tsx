@@ -1,9 +1,12 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Check,
   ChevronLeft,
   ChevronRight,
   List,
+  Maximize2,
+  Minimize2,
   Sparkles,
   StickyNote,
   X,
@@ -74,6 +77,8 @@ export interface MindmapPresentationModalProps {
   readonly open: boolean;
   readonly doc: MindmapDocumentV1;
   readonly isDark: boolean;
+  readonly getWindowFullscreen?: () => Promise<boolean>;
+  readonly setWindowFullscreen?: (fullscreen: boolean) => Promise<void>;
   readonly onClose: () => void;
 }
 
@@ -81,6 +86,8 @@ export const MindmapPresentationModal: React.FC<MindmapPresentationModalProps> =
   open,
   doc,
   isDark,
+  getWindowFullscreen,
+  setWindowFullscreen,
   onClose,
 }) => {
   const slides = useMemo(() => buildPresentationSlides(doc), [doc]);
@@ -88,6 +95,71 @@ export const MindmapPresentationModal: React.FC<MindmapPresentationModalProps> =
   const [stepMode, setStepMode] = useState(false);
   const [revealedCount, setRevealedCount] = useState(0);
   const [showToc, setShowToc] = useState(false);
+  const [isScreenFullscreen, setIsScreenFullscreen] = useState(false);
+  const [stageScale, setStageScale] = useState(1);
+
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const wasFullscreenOnOpenRef = useRef(false);
+  const enteredByPresentationRef = useRef(false);
+
+  const readFullscreen = useCallback(async (): Promise<boolean> => {
+    if (getWindowFullscreen) {
+      try {
+        return await getWindowFullscreen();
+      } catch {
+        return false;
+      }
+    }
+    return typeof document !== 'undefined' && Boolean(document.fullscreenElement);
+  }, [getWindowFullscreen]);
+
+  const applyFullscreen = useCallback(
+    async (next: boolean): Promise<void> => {
+      if (setWindowFullscreen) {
+        await setWindowFullscreen(next);
+        return;
+      }
+      if (typeof document === 'undefined') return;
+      if (next) {
+        if (!document.fullscreenElement) {
+          await document.documentElement.requestFullscreen?.();
+        }
+      } else if (document.fullscreenElement) {
+        await document.exitFullscreen?.();
+      }
+    },
+    [setWindowFullscreen]
+  );
+
+  const restoreFullscreenIfEntered = useCallback(() => {
+    if (enteredByPresentationRef.current && !wasFullscreenOnOpenRef.current) {
+      enteredByPresentationRef.current = false;
+      setIsScreenFullscreen(false);
+      void applyFullscreen(false).catch(() => {});
+    }
+  }, [applyFullscreen]);
+
+  const handleClose = useCallback(() => {
+    restoreFullscreenIfEntered();
+    onClose();
+  }, [restoreFullscreenIfEntered, onClose]);
+
+  const handleToggleScreenFullscreen = useCallback(async () => {
+    const next = !isScreenFullscreen;
+    try {
+      await applyFullscreen(next);
+      setIsScreenFullscreen(next);
+      if (next) {
+        if (!wasFullscreenOnOpenRef.current) {
+          enteredByPresentationRef.current = true;
+        }
+      } else {
+        enteredByPresentationRef.current = false;
+      }
+    } catch {
+      // 忽略系统或浏览器全屏请求被拒的情况
+    }
+  }, [applyFullscreen, isScreenFullscreen]);
 
   const safeIdx = Math.min(index, Math.max(0, slides.length - 1));
   const currentSlide = slides[safeIdx];
@@ -103,11 +175,68 @@ export const MindmapPresentationModal: React.FC<MindmapPresentationModalProps> =
   );
 
   useEffect(() => {
-    if (open) {
-      setIndex(0);
-      setRevealedCount(0);
+    if (!open) {
+      restoreFullscreenIfEntered();
+      return;
     }
+    setIndex(0);
+    setRevealedCount(0);
+    enteredByPresentationRef.current = false;
+    let cancelled = false;
+    void readFullscreen().then((fs) => {
+      if (cancelled) return;
+      wasFullscreenOnOpenRef.current = fs;
+      setIsScreenFullscreen(fs);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, readFullscreen, restoreFullscreenIfEntered]);
+
+  // 组件意外卸载时同样无损还原由演示开启的系统全屏
+  useEffect(() => {
+    return () => {
+      restoreFullscreenIfEntered();
+    };
+  }, [restoreFullscreenIfEntered]);
+
+  // 监听主舞台容器尺寸，按基准画布（1120×640）等比缩放幻灯片内容以适配小窗与 2K/4K 大屏
+  useEffect(() => {
+    if (!open) return;
+    const el = stageRef.current;
+    if (!el) return;
+    const BASE_STAGE_WIDTH = 1120;
+    const BASE_STAGE_HEIGHT = 640;
+    const updateScale = (w: number, h: number) => {
+      if (w <= 0 || h <= 0) return;
+      const availW = Math.max(320, w - 80);
+      const availH = Math.max(240, h - 48);
+      const raw = Math.min(availW / BASE_STAGE_WIDTH, availH / BASE_STAGE_HEIGHT);
+      const clamped = Math.round(Math.max(0.68, Math.min(2.2, raw)) * 100) / 100;
+      setStageScale(clamped);
+    };
+    const rect = el.getBoundingClientRect();
+    updateScale(rect.width, rect.height);
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver((entries) => {
+      const cr = entries[0]?.contentRect;
+      if (cr) updateScale(cr.width, cr.height);
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
   }, [open]);
+
+  // 浏览器环境下同步用户通过系统手势/按钮退出全屏的状态
+  useEffect(() => {
+    if (!open || setWindowFullscreen || typeof document === 'undefined') return;
+    const onFsChange = () => {
+      const fs = Boolean(document.fullscreenElement);
+      setIsScreenFullscreen(fs);
+      if (!fs) enteredByPresentationRef.current = false;
+    };
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, [open, setWindowFullscreen]);
 
   useEffect(() => {
     setRevealedCount(stepMode ? 1 : children.length);
@@ -118,7 +247,13 @@ export const MindmapPresentationModal: React.FC<MindmapPresentationModalProps> =
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
-        onClose();
+        handleClose();
+      } else if (
+        e.key === 'F11' ||
+        ((e.key === 'f' || e.key === 'F') && !e.ctrlKey && !e.metaKey && !e.altKey)
+      ) {
+        e.preventDefault();
+        void handleToggleScreenFullscreen();
       } else if (e.key === 'ArrowRight' || e.key === ' ' || e.key === 'Enter') {
         e.preventDefault();
         if (stepMode && revealedCount < children.length) {
@@ -139,24 +274,36 @@ export const MindmapPresentationModal: React.FC<MindmapPresentationModalProps> =
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose, safeIdx, slides.length, stepMode, revealedCount, children.length]);
+  }, [
+    open,
+    handleClose,
+    handleToggleScreenFullscreen,
+    safeIdx,
+    slides.length,
+    stepMode,
+    revealedCount,
+    children.length,
+  ]);
 
   if (!open || !currentSlide || !currentNode) return null;
 
   const progressPct = slides.length > 1 ? ((safeIdx + 1) / slides.length) * 100 : 100;
   const visibleChildren = stepMode ? children.slice(0, revealedCount) : children;
 
-  return (
+  const modalNode = (
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="思维导图演示模式"
-      className={`fixed inset-0 z-50 flex flex-col overflow-hidden ${
+      aria-label="思维导图演示放映"
+      className={`fixed inset-0 z-[var(--z-modal,1000)] flex flex-col overflow-hidden ${
         isDark ? 'bg-slate-950 text-slate-100' : 'bg-slate-50 text-slate-900'
       }`}
     >
-      {/* 顶部控制栏 */}
-      <div className="flex h-14 shrink-0 items-center justify-between px-6">
+      {/* 顶部控制栏（窗口内演示时空白处支持拖动软件窗口） */}
+      <div
+        {...(!isScreenFullscreen ? { 'data-tauri-drag-region': '' } : {})}
+        className="flex h-14 shrink-0 items-center justify-between px-6 select-none"
+      >
         <div className="flex items-center gap-2 text-xs text-[var(--fg-muted)]">
           {currentSlide.breadcrumb.length > 0 ? (
             currentSlide.breadcrumb.map((seg, i) => (
@@ -174,7 +321,7 @@ export const MindmapPresentationModal: React.FC<MindmapPresentationModalProps> =
           <button
             type="button"
             onClick={() => setStepMode((v) => !v)}
-            className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition-colors ${
+            className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
               stepMode
                 ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
                 : isDark
@@ -189,7 +336,7 @@ export const MindmapPresentationModal: React.FC<MindmapPresentationModalProps> =
           <button
             type="button"
             onClick={() => setShowToc((v) => !v)}
-            className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium ${
+            className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium cursor-pointer ${
               isDark
                 ? 'bg-slate-800 text-slate-300 hover:bg-slate-700'
                 : 'bg-white text-slate-600 shadow-xs hover:bg-slate-100'
@@ -201,9 +348,34 @@ export const MindmapPresentationModal: React.FC<MindmapPresentationModalProps> =
 
           <button
             type="button"
-            onClick={onClose}
+            onClick={() => void handleToggleScreenFullscreen()}
+            title={isScreenFullscreen ? '退出屏幕全屏 (F11 / F)' : '切换屏幕全屏 (F11 / F)'}
+            className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+              isScreenFullscreen
+                ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
+                : isDark
+                  ? 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                  : 'bg-white text-slate-600 shadow-xs hover:bg-slate-100'
+            }`}
+          >
+            {isScreenFullscreen ? (
+              <>
+                <Minimize2 className="h-3.5 w-3.5" />
+                退出全屏
+              </>
+            ) : (
+              <>
+                <Maximize2 className="h-3.5 w-3.5" />
+                全屏
+              </>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={handleClose}
             title="退出演示 (Esc)"
-            className={`rounded-full p-2 ${
+            className={`rounded-full p-2 cursor-pointer ${
               isDark ? 'bg-slate-800 text-slate-300 hover:bg-slate-700' : 'bg-white text-slate-600 shadow-xs hover:bg-slate-100'
             }`}
           >
@@ -213,8 +385,15 @@ export const MindmapPresentationModal: React.FC<MindmapPresentationModalProps> =
       </div>
 
       {/* 主舞台内容 */}
-      <div className="relative flex flex-1 items-center justify-center overflow-y-auto px-10 py-6">
-        <div className="w-full max-w-5xl">
+      <div className="relative flex-1 overflow-hidden">
+        <div
+          ref={stageRef}
+          className="sedge-scroll flex h-full w-full flex-col overflow-y-auto px-10 py-6"
+        >
+          <div
+            style={{ zoom: stageScale }}
+            className="mx-auto my-auto w-full max-w-5xl"
+          >
           {currentSlide.isCover ? (
             <div className="flex flex-col items-center text-center">
               <div
@@ -355,6 +534,7 @@ export const MindmapPresentationModal: React.FC<MindmapPresentationModalProps> =
               )}
             </div>
           )}
+          </div>
         </div>
 
         {/* 右侧目录抽屉 */}
@@ -408,7 +588,7 @@ export const MindmapPresentationModal: React.FC<MindmapPresentationModalProps> =
           />
         </div>
         <div className="flex items-center justify-between text-xs text-[var(--fg-muted)]">
-          <span>← / → 或 Space 翻页 · Esc 退出演示</span>
+          <span>← / → 或 Space 翻页 · F11 / F 切换屏幕全屏 · Esc 退出演示</span>
           <div className="flex items-center gap-2">
             <button
               type="button"
@@ -440,4 +620,6 @@ export const MindmapPresentationModal: React.FC<MindmapPresentationModalProps> =
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modalNode, document.body) : modalNode;
 };

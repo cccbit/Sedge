@@ -44,7 +44,10 @@ export function SettingsRow({
   children: React.ReactNode;
 }) {
   return (
-    <div className="flex items-center justify-between gap-6 px-5 py-4">
+    <div
+      data-settings-row=""
+      className="flex items-center justify-between gap-6 px-5 py-4 transition-colors duration-300"
+    >
       <div className="min-w-0 flex-1">
         <div className="text-[length:var(--text-base)] font-medium text-[var(--fg-primary)]">
           {title}
@@ -88,12 +91,22 @@ export function SettingsSwitch({
   checked,
   onChange,
   ariaLabel,
+  disabled,
 }: {
   checked: boolean;
   onChange: (next: boolean) => void;
   ariaLabel: string;
+  disabled?: boolean;
 }) {
-  return <Switch checked={checked} onCheckedChange={onChange} ariaLabel={ariaLabel} size="md" />;
+  return (
+    <Switch
+      checked={checked}
+      onCheckedChange={onChange}
+      ariaLabel={ariaLabel}
+      disabled={disabled}
+      size="md"
+    />
+  );
 }
 
 export function SettingsActionButton({

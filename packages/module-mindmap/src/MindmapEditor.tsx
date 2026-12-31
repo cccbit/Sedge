@@ -28,6 +28,7 @@ import {
   MoreHorizontal,
   Palette,
   Presentation,
+  Printer,
   Redo2,
   Search,
   Spline,
@@ -142,6 +143,7 @@ export type MindmapToolbarActionType =
   | 'open-export-outline'
   | 'open-export-image'
   | 'open-export-pdf'
+  | 'print-mindmap'
   | 'copy-image-clipboard'
   | 'open-presentation'
   | 'open-shortcuts';
@@ -180,6 +182,9 @@ export interface MindmapEditorProps {
     readonly ext: 'opml' | 'md';
     readonly content: string;
   }) => Promise<void> | void;
+  /** 宿主提供窗口系统级全屏查询与切换能力（未提供时演示模式自动回退到浏览器 Fullscreen API） */
+  readonly getWindowFullscreen?: () => Promise<boolean>;
+  readonly setWindowFullscreen?: (fullscreen: boolean) => Promise<void>;
 }
 
 const HIGHLIGHT_SHORTCUT_MAP: Readonly<Record<string, string | undefined>> = {
@@ -217,6 +222,8 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
   onChange,
   onOpenLink,
   onSaveExport,
+  getWindowFullscreen,
+  setWindowFullscreen,
 }) => {
   const isDark = colorScheme === 'dark';
   const { fitView, getViewport, setCenter, zoomIn, zoomOut, zoomTo } = useReactFlow();
@@ -291,18 +298,44 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
   const [zoomMenuOpen, setZoomMenuOpen] = useState(false);
   const [stageWidth, setStageWidth] = useState(1200);
   const zoomMenuCloseTimerRef = useRef<number | null>(null);
+  const pendingInitialFitRef = useRef<boolean>(true);
+  const lastFitSizeRef = useRef<{ w: number; h: number } | null>(null);
 
   useEffect(() => {
     const el = containerRef.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
+    let rafId: number | null = null;
+    const scheduleAutoFitIfNeeded = (w: number, h: number) => {
+      if (!pendingInitialFitRef.current || w < 120 || h < 120) return;
+      const last = lastFitSizeRef.current;
+      // 仅在首次拿到有效尺寸，或容器在用户操作前明显变大（如从隐藏/小窗展开）时重新居中适配
+      if (last && w <= last.w + 40 && h <= last.h + 40) return;
+      lastFitSizeRef.current = { w, h };
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        if (!pendingInitialFitRef.current) return;
+        void fitView({ padding: 0.28, maxZoom: 1 });
+      });
+    };
     const ro = new ResizeObserver((entries) => {
-      const w = entries[0]?.contentRect.width;
+      const rect = entries[0]?.contentRect;
+      const w = rect?.width;
+      const h = rect?.height;
       if (typeof w === 'number' && w > 0) setStageWidth(Math.round(w));
+      if (typeof w === 'number' && typeof h === 'number') {
+        scheduleAutoFitIfNeeded(w, h);
+      }
     });
     ro.observe(el);
-    setStageWidth(Math.round(el.getBoundingClientRect().width) || 1200);
-    return () => ro.disconnect();
-  }, []);
+    const initialRect = el.getBoundingClientRect();
+    setStageWidth(Math.round(initialRect.width) || 1200);
+    scheduleAutoFitIfNeeded(initialRect.width, initialRect.height);
+    return () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      ro.disconnect();
+    };
+  }, [fitView]);
 
   const isCompactZoom = stageWidth < 760;
   const reservedZoomW = isCompactZoom ? 112 : 204;
@@ -367,7 +400,15 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
     historyRef.current.clear();
     setHistoryTick((t) => t + 1);
     if (pathChanged) {
-      setTimeout(() => void fitView({ padding: 0.28, maxZoom: 1 }), 60);
+      pendingInitialFitRef.current = true;
+      lastFitSizeRef.current = null;
+      setTimeout(() => {
+        if (!pendingInitialFitRef.current) return;
+        const rect = containerRef.current?.getBoundingClientRect();
+        if (!rect || rect.width < 120 || rect.height < 120) return;
+        lastFitSizeRef.current = { w: rect.width, h: rect.height };
+        void fitView({ padding: 0.28, maxZoom: 1 });
+      }, 60);
     }
   }, [relativePath, contentRevision, rawContent]);
 
@@ -2086,7 +2127,8 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
         });
         break;
       case 'open-export-pdf':
-        printMindmapSvgAsPdf(buildMindmapSvg(curDoc, curLayout, isDark), curDoc.title);
+      case 'print-mindmap':
+        printMindmapSvgAsPdf(buildMindmapSvg(curDoc, curLayout, false), curDoc.title);
         break;
       case 'copy-image-clipboard':
         void copySvgAsPngToClipboard(buildMindmapSvg(curDoc, curLayout, isDark), 2).catch(() => {});
@@ -2377,7 +2419,7 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
                       className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[var(--fg-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
                     >
                       <Presentation className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
-                      <span>全屏演示</span>
+                      <span>演示放映</span>
                     </button>
                     {!isReadOnly && (
                       <button
@@ -2446,7 +2488,7 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
                               type="button"
                               onClick={() => {
                                 printMindmapSvgAsPdf(
-                                  buildMindmapSvg(doc, layoutResult, isDark),
+                                  buildMindmapSvg(doc, layoutResult, false),
                                   doc.title
                                 );
                                 setFallbackMenuOpen(false);
@@ -2477,6 +2519,20 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
                         </div>
                       )}
                     </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        printMindmapSvgAsPdf(
+                          buildMindmapSvg(doc, layoutResult, false),
+                          doc.title
+                        );
+                        setFallbackMenuOpen(false);
+                      }}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[var(--fg-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                    >
+                      <Printer className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                      <span>打印</span>
+                    </button>
                     <div className="my-1 h-px bg-[var(--border-subtle)]" />
                     <button
                       type="button"
@@ -2838,7 +2894,8 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
               nodeTypes={NODE_TYPES}
               edgeTypes={EDGE_TYPES}
               onNodesChange={handleNodesChange}
-              onMoveStart={() => {
+              onMoveStart={(event) => {
+                if (event) pendingInitialFitRef.current = false;
                 if (editingIdRef.current) commitActiveEditor(false);
               }}
               onMove={(_, vp) => {
@@ -3561,11 +3618,13 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
       {/* 快捷键速查弹窗 */}
       <MindmapShortcutDialog open={showShortcuts} onOpenChange={setShowShortcuts} />
 
-      {/* 全屏演示模式 */}
+      {/* 演示放映模式 */}
       <MindmapPresentationModal
         open={showPresentation}
         doc={doc}
         isDark={isDark}
+        getWindowFullscreen={getWindowFullscreen}
+        setWindowFullscreen={setWindowFullscreen}
         onClose={() => {
           setShowPresentation(false);
           focusCanvas();

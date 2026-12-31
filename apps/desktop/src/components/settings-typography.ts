@@ -54,6 +54,9 @@ export interface UiTypographySettings {
   readonly typewriterMode?: boolean;
   readonly focusParagraphMode?: boolean;
   readonly smoothCaret?: boolean;
+  readonly printTableAllowSplit?: boolean;
+  readonly printTableRepeatHeader?: boolean;
+  readonly printCodeBlockAllowSplit?: boolean;
 }
 
 const UI_TYPOGRAPHY_STORAGE_KEY = 'sedge_ui_typography_v2';
@@ -193,6 +196,9 @@ const DEFAULT_UI_TYPOGRAPHY_SETTINGS: UiTypographySettings = {
   typewriterMode: false,
   focusParagraphMode: false,
   smoothCaret: false,
+  printTableAllowSplit: true,
+  printTableRepeatHeader: true,
+  printCodeBlockAllowSplit: true,
 };
 
 export function loadUiTypographySettings(): UiTypographySettings {
@@ -316,6 +322,9 @@ export function loadUiTypographySettings(): UiTypographySettings {
       typewriterMode: parsed.typewriterMode === true,
       focusParagraphMode: parsed.focusParagraphMode === true,
       smoothCaret: parsed.smoothCaret === true,
+      printTableAllowSplit: parsed.printTableAllowSplit !== false,
+      printTableRepeatHeader: parsed.printTableRepeatHeader !== false,
+      printCodeBlockAllowSplit: parsed.printCodeBlockAllowSplit !== false,
     };
   } catch {
     return { ...DEFAULT_UI_TYPOGRAPHY_SETTINGS };

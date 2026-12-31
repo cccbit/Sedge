@@ -53,6 +53,72 @@ export function buildMindmapSvg(
     maxY = Math.max(maxY, s.braceY + s.braceHeight, s.labelY + 34);
   }
 
+  // 预计算跨分支关联线（世界坐标）并将其贝塞尔曲线极值与标签纳入画布包围盒，防止导出/打印裁切
+  const computedRelations = doc.relations
+    .map((r, idx) => {
+      const s = layout.nodeMap.get(r.fromNodeId);
+      const t = layout.nodeMap.get(r.toNodeId);
+      if (!s || !t) return null;
+      const fromRect = { x: s.x, y: s.y, width: s.width, height: s.height };
+      const toRect = { x: t.x, y: t.y, width: t.width, height: t.height };
+      const defaults = computeDefaultRelationControls(fromRect, toRect);
+      const c1 = r.control1 ?? defaults.c1;
+      const c2 = r.control2 ?? defaults.c2;
+      const c1x = fromRect.x + fromRect.width / 2 + c1.dx;
+      const c1y = fromRect.y + fromRect.height / 2 + c1.dy;
+      const c2x = toRect.x + toRect.width / 2 + c2.dx;
+      const c2y = toRect.y + toRect.height / 2 + c2.dy;
+      const startPt = intersectRayWithRect(fromRect, c1x, c1y, 2);
+      const endPt = intersectRayWithRect(toRect, c2x, c2y, 2);
+      const sw = r.strokeWidth ?? 2;
+      const margin = sw + 8;
+
+      for (let step = 0; step <= 24; step += 1) {
+        const u = step / 24;
+        const mu = 1 - u;
+        const bx =
+          mu * mu * mu * startPt.x +
+          3 * mu * mu * u * c1x +
+          3 * mu * u * u * c2x +
+          u * u * u * endPt.x;
+        const by =
+          mu * mu * mu * startPt.y +
+          3 * mu * mu * u * c1y +
+          3 * mu * u * u * c2y +
+          u * u * u * endPt.y;
+        minX = Math.min(minX, bx - margin);
+        minY = Math.min(minY, by - margin);
+        maxX = Math.max(maxX, bx + margin);
+        maxY = Math.max(maxY, by + margin);
+      }
+
+      const lx = Math.round(0.125 * startPt.x + 0.375 * c1x + 0.375 * c2x + 0.125 * endPt.x);
+      const ly = Math.round(0.125 * startPt.y + 0.375 * c1y + 0.375 * c2y + 0.125 * endPt.y);
+      if (r.label) {
+        const halfLabelW = Math.max(24, r.label.length * 7);
+        minX = Math.min(minX, lx - halfLabelW);
+        maxX = Math.max(maxX, lx + halfLabelW);
+        minY = Math.min(minY, ly - 22);
+        maxY = Math.max(maxY, ly + 12);
+      }
+
+      return {
+        idx,
+        relation: r,
+        startPt,
+        endPt,
+        c1x,
+        c1y,
+        c2x,
+        c2y,
+        lx,
+        ly,
+        color: r.color || '#94A3B8',
+        sw,
+      };
+    })
+    .filter((item): item is NonNullable<typeof item> => item !== null);
+
   const pad = 48;
   const width = Math.ceil(maxX - minX + pad * 2);
   const height = Math.ceil(maxY - minY + pad * 2);
@@ -179,44 +245,45 @@ export function buildMindmapSvg(
     .join('\n');
 
   // 3. 跨分支关联线层（与画布一致：360° 沿节点外框动态交点 + 三次贝塞尔曲线）
-  const relationsSvg = doc.relations
-    .map((r) => {
-      const s = layout.nodeMap.get(r.fromNodeId);
-      const t = layout.nodeMap.get(r.toNodeId);
-      if (!s || !t) return '';
-      const fromRect = { x: s.x + ox, y: s.y + oy, width: s.width, height: s.height };
-      const toRect = { x: t.x + ox, y: t.y + oy, width: t.width, height: t.height };
-      const defaults = computeDefaultRelationControls(fromRect, toRect);
-      const c1 = r.control1 ?? defaults.c1;
-      const c2 = r.control2 ?? defaults.c2;
-      const c1x = fromRect.x + fromRect.width / 2 + c1.dx;
-      const c1y = fromRect.y + fromRect.height / 2 + c1.dy;
-      const c2x = toRect.x + toRect.width / 2 + c2.dx;
-      const c2y = toRect.y + toRect.height / 2 + c2.dy;
-      const startPt = intersectRayWithRect(fromRect, c1x, c1y, 2);
-      const endPt = intersectRayWithRect(toRect, c2x, c2y, 2);
-      const color = r.color || '#94A3B8';
-      const sw = r.strokeWidth ?? 2;
+  const relationMarkersSvg = computedRelations
+    .map(
+      ({ idx, color }) =>
+        `    <marker id="rel-arrow-${idx}" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">\n` +
+        `      <path d="M 0 1 L 10 5 L 0 9 z" fill="${escapeXml(color)}" />\n` +
+        `    </marker>`
+    )
+    .join('\n');
+
+  const relationsSvg = computedRelations
+    .map(({ idx, relation: r, startPt, endPt, c1x, c1y, c2x, c2y, lx, ly, color, sw }) => {
+      const sx = startPt.x + ox;
+      const sy = startPt.y + oy;
+      const ex = endPt.x + ox;
+      const ey = endPt.y + oy;
+      const p1x = c1x + ox;
+      const p1y = c1y + oy;
+      const p2x = c2x + ox;
+      const p2y = c2y + oy;
+      const labelX = lx + ox;
+      const labelY = ly + oy;
       const dash = r.dashed === false ? '' : ' stroke-dasharray="6 5"';
-      const lx = Math.round(0.125 * startPt.x + 0.375 * c1x + 0.375 * c2x + 0.125 * endPt.x);
-      const ly = Math.round(0.125 * startPt.y + 0.375 * c1y + 0.375 * c2y + 0.125 * endPt.y);
       let rotateAttr = '';
       if (r.labelOrientation === 'aligned') {
-        const tanX = endPt.x - startPt.x + (c2x - c1x);
-        const tanY = endPt.y - startPt.y + (c2y - c1y);
+        const tanX = ex - sx + (p2x - p1x);
+        const tanY = ey - sy + (p2y - p1y);
         if (Math.hypot(tanX, tanY) > 0.01) {
           let deg = (Math.atan2(tanY, tanX) * 180) / Math.PI;
           if (deg > 90) deg -= 180;
           else if (deg < -90) deg += 180;
-          rotateAttr = ` transform="rotate(${Math.round(deg * 10) / 10} ${lx} ${ly - 6})"`;
+          rotateAttr = ` transform="rotate(${Math.round(deg * 10) / 10} ${labelX} ${labelY - 6})"`;
         }
       }
       const labelXml = r.label
-        ? `    <text x="${lx}" y="${ly - 6}"${rotateAttr} text-anchor="middle" font-family="system-ui, sans-serif" font-size="11" fill="${escapeXml(color)}">${escapeXml(r.label)}</text>`
+        ? `    <text x="${labelX}" y="${labelY - 6}"${rotateAttr} text-anchor="middle" font-family="system-ui, sans-serif" font-size="11" fill="${escapeXml(color)}">${escapeXml(r.label)}</text>`
         : '';
       return [
         `  <g>`,
-        `    <path d="M ${startPt.x} ${startPt.y} C ${c1x} ${c1y}, ${c2x} ${c2y}, ${endPt.x} ${endPt.y}" fill="none" stroke="${escapeXml(color)}" stroke-width="${sw}"${dash} marker-end="url(#rel-arrow)" />`,
+        `    <path d="M ${sx} ${sy} C ${p1x} ${p1y}, ${p2x} ${p2y}, ${ex} ${ey}" fill="none" stroke="${escapeXml(color)}" stroke-width="${sw}"${dash} marker-end="url(#rel-arrow-${idx})" />`,
         labelXml,
         `  </g>`,
       ]
@@ -325,11 +392,7 @@ export function buildMindmapSvg(
 
   return [
     `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">`,
-    `  <defs>`,
-    `    <marker id="rel-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">`,
-    `      <path d="M 0 1 L 10 5 L 0 9 z" fill="#F59E0B" />`,
-    `    </marker>`,
-    `  </defs>`,
+    relationMarkersSvg ? `  <defs>\n${relationMarkersSvg}\n  </defs>` : '',
     `  <rect width="100%" height="100%" fill="${bg}" />`,
     boundariesSvg,
     edgesSvg,
@@ -392,18 +455,34 @@ export async function copySvgAsPngToClipboard(svgString: string, scale = 2): Pro
 }
 
 /**
- * 打开干净的打印视图，供用户打印或另存为 PDF
+ * 打开打印预览（桌面端优先唤起统一 PrintPreviewDialog，浏览器环境回退到新窗口打印）
  */
 export function printMindmapSvgAsPdf(svgString: string, title: string): void {
+  const safeTitle = title?.trim() || '思维导图';
+  if (typeof window !== 'undefined') {
+    const dataUrl = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgString)}`;
+    const previewEvent = new CustomEvent('sedge:open-print-preview', {
+      cancelable: true,
+      detail: {
+        kind: 'image',
+        dataUrl,
+        title: safeTitle,
+      },
+    });
+    if (!window.dispatchEvent(previewEvent)) {
+      return;
+    }
+  }
+
   const win = window.open('', '_blank', 'width=1024,height=768');
   if (!win) return;
-  const safeTitle = escapeXml(title || '思维导图');
+  const escapedTitle = escapeXml(safeTitle);
   win.document.open();
   win.document.write(`<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8" />
-  <title>${safeTitle}</title>
+  <title>${escapedTitle}</title>
   <style>
     @page { size: landscape; margin: 12mm; }
     html, body { margin: 0; padding: 0; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; background: #fff; }

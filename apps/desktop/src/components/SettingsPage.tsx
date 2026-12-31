@@ -1,6 +1,5 @@
 ﻿import React, { memo, useCallback, useEffect, useMemo, useRef, useState, useTransition } from 'react';
 import {
-  ArrowLeft,
   Cloud,
   Info,
   Keyboard,
@@ -115,6 +114,91 @@ const SETTINGS_NAV: Array<{
   { id: 'shortcuts', label: '快捷键', icon: Keyboard },
   { id: 'trash', label: '回收站', icon: Trash2 },
   { id: 'about', label: '关于', icon: Info },
+];
+
+interface SettingsSearchEntry {
+  readonly id: string;
+  readonly section: SettingsSectionId;
+  readonly sectionLabel: string;
+  readonly label: string;
+  readonly matchText: string;
+  readonly keywords: string;
+}
+
+const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
+  // 通用
+  { id: 'general-startup', section: 'general', sectionLabel: '通用', label: '启动时打开', matchText: '启动时打开', keywords: '默认页面 上次文档 文档文件夹 启动' },
+  { id: 'general-close', section: 'general', sectionLabel: '通用', label: '关闭行为', matchText: '关闭行为', keywords: '关闭窗口 托盘 退出 最小化' },
+  { id: 'general-autolaunch', section: 'general', sectionLabel: '通用', label: '开机自动启动', matchText: '开机自动启动', keywords: '自启 开机 启动' },
+  { id: 'general-mintray', section: 'general', sectionLabel: '通用', label: '启动时最小化到托盘', matchText: '启动时最小化到托盘', keywords: '托盘 后台 启动' },
+  { id: 'general-workspace', section: 'general', sectionLabel: '通用', label: '知识库目录', matchText: '知识库目录', keywords: '工作空间 切换目录 路径 本地文件夹' },
+  { id: 'general-index', section: 'general', sectionLabel: '通用', label: 'SQLite 本地派生索引', matchText: 'SQLite 本地派生索引', keywords: '重建索引 分词 搜索索引 sqlite' },
+  { id: 'general-assets', section: 'general', sectionLabel: '通用', label: '附件库与孤立清理', matchText: '附件库与孤立清理', keywords: '附件 图片 资源 清理 孤立' },
+  { id: 'general-print-table-split', section: 'general', sectionLabel: '通用', label: '表格允许跨页显示', matchText: '表格允许跨页显示', keywords: '打印 导出 pdf 分页 表格 跨页 留白' },
+  { id: 'general-print-table-header', section: 'general', sectionLabel: '通用', label: '跨页表格自动重复表头', matchText: '跨页表格自动重复表头', keywords: '打印 导出 pdf 分页 表格 表头 重复' },
+  { id: 'general-print-code-split', section: 'general', sectionLabel: '通用', label: '长代码块允许跨页显示', matchText: '长代码块允许跨页显示', keywords: '打印 导出 pdf 分页 代码块 跨页' },
+  // 外观
+  { id: 'appearance-theme', section: 'appearance', sectionLabel: '外观', label: '外观', matchText: '外观', keywords: '深色 浅色 暗黑 夜间 跟随系统 主题 theme dark light' },
+  { id: 'appearance-accent', section: 'appearance', sectionLabel: '外观', label: '高亮色', matchText: '高亮色', keywords: '主题色 强调色 颜色 accent color' },
+  { id: 'appearance-opacity', section: 'appearance', sectionLabel: '外观', label: '窗口透明度', matchText: '窗口透明度', keywords: '透明 毛玻璃 磨砂 云母 背景 opacity glass' },
+  { id: 'appearance-emoji', section: 'appearance', sectionLabel: '外观', label: '表情样式', matchText: '表情样式', keywords: 'emoji 图标 表情' },
+  { id: 'appearance-uifont', section: 'appearance', sectionLabel: '外观', label: '界面字体', matchText: '界面字体', keywords: '字体 ui font' },
+  { id: 'appearance-uisize', section: 'appearance', sectionLabel: '外观', label: '界面字号', matchText: '界面字号', keywords: '字号 字体大小 缩放 界面' },
+  { id: 'appearance-tree-guides', section: 'appearance', sectionLabel: '外观', label: '启用树形结构连接线', matchText: '启用树形结构连接线', keywords: '侧边栏 目录树 缩进线 连接线' },
+  { id: 'appearance-doc-theme', section: 'appearance', sectionLabel: '外观', label: '文档主题', matchText: '文档主题', keywords: '排版 配色 版心 风格 markdown' },
+  { id: 'appearance-doc-font', section: 'appearance', sectionLabel: '外观', label: '文档字体', matchText: '文档字体', keywords: '正文字体 标题字体 字体 font' },
+  { id: 'appearance-code-font', section: 'appearance', sectionLabel: '外观', label: '代码字体', matchText: '代码字体', keywords: '等宽字体 代码块 monospace code font' },
+  { id: 'appearance-doc-size', section: 'appearance', sectionLabel: '外观', label: '正文字号', matchText: '正文字号', keywords: '文档字号 字体大小 px' },
+  { id: 'appearance-line-height', section: 'appearance', sectionLabel: '外观', label: '行高', matchText: '行高', keywords: '行距 排版 line height' },
+  { id: 'appearance-para-spacing', section: 'appearance', sectionLabel: '外观', label: '段间距', matchText: '段间距', keywords: '段落间距 排版 spacing' },
+  { id: 'appearance-page-width', section: 'appearance', sectionLabel: '外观', label: '默认页宽', matchText: '默认页宽', keywords: '宽屏 窄屏 版心 宽度' },
+  { id: 'appearance-doc-title', section: 'appearance', sectionLabel: '外观', label: '标题', matchText: '标题', keywords: '文档标题 样式 居中 左对齐' },
+  { id: 'appearance-created', section: 'appearance', sectionLabel: '外观', label: '显示创建时间', matchText: '显示创建时间', keywords: '文档信息 日期 时间' },
+  { id: 'appearance-updated', section: 'appearance', sectionLabel: '外观', label: '显示最近修改时间', matchText: '显示最近修改时间', keywords: '文档信息 更新时间 修改时间' },
+  { id: 'appearance-props', section: 'appearance', sectionLabel: '外观', label: '文档属性', matchText: '文档属性', keywords: 'frontmatter 属性 面板' },
+  { id: 'appearance-outline', section: 'appearance', sectionLabel: '外观', label: '文档大纲', matchText: '文档大纲', keywords: '目录 标题大纲 左侧 右侧 outline toc' },
+  { id: 'appearance-board-toolbar', section: 'appearance', sectionLabel: '外观', label: '工具条位置', matchText: '工具条位置', keywords: '白板 画布 工具栏 底部 左侧' },
+  // 编辑
+  { id: 'editor-link-format', section: 'editor', sectionLabel: '编辑', label: '新建双链写入格式', matchText: '新建双链写入格式', keywords: '双链 wikilink markdown 链接' },
+  { id: 'editor-click-bottom', section: 'editor', sectionLabel: '编辑', label: '点击底部空白快速换行', matchText: '点击底部空白快速换行', keywords: '底部 空白 换行 段落' },
+  { id: 'editor-table-stripe', section: 'editor', sectionLabel: '编辑', label: '表格中启用条纹行', matchText: '表格中启用条纹行', keywords: '表格 斑马纹 条纹' },
+  { id: 'editor-slash-dunhao', section: 'editor', sectionLabel: '编辑', label: '启用顿号快捷插入', matchText: '启用顿号快捷插入', keywords: '斜杠菜单 顿号 快捷命令' },
+  { id: 'editor-typewriter', section: 'editor', sectionLabel: '编辑', label: '打字机模式', matchText: '打字机模式', keywords: '居中 专注 写作 typewriter' },
+  { id: 'editor-focus', section: 'editor', sectionLabel: '编辑', label: '段落聚焦', matchText: '段落聚焦', keywords: '专注 高亮 当前段 focus' },
+  { id: 'editor-smooth-caret', section: 'editor', sectionLabel: '编辑', label: '平滑光标', matchText: '平滑光标', keywords: '光标 动画 caret' },
+  { id: 'editor-code-wrap', section: 'editor', sectionLabel: '编辑', label: '代码块自动换行', matchText: '代码块自动换行', keywords: '代码 折行 wrap' },
+  { id: 'editor-code-indent', section: 'editor', sectionLabel: '编辑', label: '代码缩进', matchText: '代码缩进', keywords: 'tab 空格 缩进 indent' },
+  { id: 'editor-history-auto', section: 'editor', sectionLabel: '编辑', label: '自动保存历史版本', matchText: '自动保存历史版本', keywords: '历史版本 快照 自动保存' },
+  { id: 'editor-history-interval', section: 'editor', sectionLabel: '编辑', label: '自动保存间隔', matchText: '自动保存间隔', keywords: '历史版本 频率 分钟' },
+  { id: 'editor-history-keep', section: 'editor', sectionLabel: '编辑', label: '保留数量', matchText: '保留数量', keywords: '历史版本 数量 上限' },
+  { id: 'editor-history-clear', section: 'editor', sectionLabel: '编辑', label: '清除本机历史版本记录', matchText: '清除本机历史版本记录', keywords: '历史版本 清理 删除' },
+  { id: 'editor-db-header', section: 'editor', sectionLabel: '编辑', label: '数据库头部信息', matchText: '数据库头部信息', keywords: '多维表格 数据库 标题 描述' },
+  // 同步
+  { id: 'sync-cloud', section: 'sync', sectionLabel: '同步', label: '同步与备份', matchText: '同步', keywords: '云同步 webdav s3 快照 zip 备份 冲突合并 sync backup' },
+  // 快捷键（动态汇总全部可自定义与内置快捷键）
+  ...SHORTCUT_DEFINITIONS.map((def) => ({
+    id: `shortcut-${def.id}`,
+    section: 'shortcuts' as const,
+    sectionLabel: '快捷键',
+    label: def.label,
+    matchText: def.label,
+    keywords: `${def.desc} ${def.group} ${def.defaultCombo} 快捷键 shortcut`,
+  })),
+  ...BUILTIN_SHORTCUT_ITEMS.map((item, idx) => ({
+    id: `shortcut-builtin-${idx}`,
+    section: 'shortcuts' as const,
+    sectionLabel: '快捷键',
+    label: item.label,
+    matchText: item.label,
+    keywords: `${item.desc} ${item.keys.join(' ')} 内置 快捷键 shortcut`,
+  })),
+  // 回收站
+  { id: 'trash-cleanup', section: 'trash', sectionLabel: '回收站', label: '自动清理已删除文档', matchText: '自动清理已删除文档', keywords: '回收站 过期 清理 还原 彻底删除 trash' },
+  // 关于
+  { id: 'about-version', section: 'about', sectionLabel: '关于', label: 'Sedge', matchText: 'Sedge', keywords: '版本 关于 协议 开源 gpl 技术栈 about' },
+  { id: 'about-storage', section: 'about', sectionLabel: '关于', label: '数据存储', matchText: '数据存储', keywords: '本地优先 文件格式' },
+  { id: 'about-license', section: 'about', sectionLabel: '关于', label: '开源协议', matchText: '开源协议', keywords: 'gpl 许可证 license' },
+  { id: 'about-stack', section: 'about', sectionLabel: '关于', label: '技术栈', matchText: '技术栈', keywords: 'tauri react typescript sqlite' },
 ];
 
 const THEME_SEGMENT_OPTIONS: Array<{ value: AppThemeMode; label: string }> = [
@@ -271,6 +355,41 @@ export function SettingsPage({
     trashAutoCleanupDays > 0 ? String(trashAutoCleanupDays) : '30'
   );
   const [trashQuery, setTrashQuery] = useState('');
+  const [settingsQuery, setSettingsQuery] = useState('');
+  const contentScrollRef = useRef<HTMLDivElement | null>(null);
+  const pendingScrollMatchRef = useRef<string | null>(null);
+  const highlightTimerRef = useRef<number | null>(null);
+
+  const filteredSettingsItems = useMemo(() => {
+    const kw = settingsQuery.trim().toLowerCase();
+    if (!kw) return [];
+    const tokens = kw.split(/\s+/).filter(Boolean);
+    return SETTINGS_SEARCH_INDEX.filter((entry) => {
+      const haystack = `${entry.label} ${entry.sectionLabel} ${entry.keywords}`.toLowerCase();
+      return tokens.every((t) => haystack.includes(t));
+    });
+  }, [settingsQuery]);
+
+  const scrollAndHighlightSetting = useCallback((matchText: string) => {
+    const container = contentScrollRef.current;
+    if (!container) return;
+    const rows = Array.from(container.querySelectorAll<HTMLElement>('[data-settings-row]'));
+    const target = rows.find((row) => row.textContent?.includes(matchText));
+    if (!target) {
+      container.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+    target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    if (highlightTimerRef.current !== null) {
+      window.clearTimeout(highlightTimerRef.current);
+    }
+    rows.forEach((r) => r.classList.remove('bg-[var(--accent-soft)]'));
+    target.classList.add('bg-[var(--accent-soft)]');
+    highlightTimerRef.current = window.setTimeout(() => {
+      target.classList.remove('bg-[var(--accent-soft)]');
+      highlightTimerRef.current = null;
+    }, 1400);
+  }, []);
 
   const handleSelectSection = useCallback((sectionId: SettingsSectionId) => {
     setSelectedSection(sectionId);
@@ -281,6 +400,40 @@ export function SettingsPage({
       setActiveSection(sectionId);
     });
   }, []);
+
+  const handleSelectSearchEntry = useCallback(
+    (entry: SettingsSearchEntry) => {
+      if (activeSection === entry.section) {
+        pendingScrollMatchRef.current = null;
+        scrollAndHighlightSetting(entry.matchText);
+      } else {
+        pendingScrollMatchRef.current = entry.matchText;
+        handleSelectSection(entry.section);
+      }
+    },
+    [activeSection, handleSelectSection, scrollAndHighlightSetting]
+  );
+
+  useEffect(() => {
+    const pending = pendingScrollMatchRef.current;
+    if (!pending) return;
+    pendingScrollMatchRef.current = null;
+    const rafId = window.requestAnimationFrame(() => {
+      scrollAndHighlightSetting(pending);
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [activeSection, scrollAndHighlightSetting]);
+
+  useEffect(() => {
+    if (!open) {
+      setSettingsQuery('');
+      pendingScrollMatchRef.current = null;
+      if (highlightTimerRef.current !== null) {
+        window.clearTimeout(highlightTimerRef.current);
+        highlightTimerRef.current = null;
+      }
+    }
+  }, [open]);
 
   // 打开设置页时在空闲期后台静默扫描回收站，避免切换回收站 Tab 时同步阻塞卡顿
   useEffect(() => {
@@ -401,14 +554,22 @@ export function SettingsPage({
     [allDocumentThemes, activeDocThemeId]
   );
 
+  const backdropMouseDownRef = useRef(false);
+
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      if (document.querySelector('[data-radix-dialog-content]')) return;
+      if (settingsQuery.trim()) {
+        setSettingsQuery('');
+        return;
+      }
+      onClose();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, onClose]);
+  }, [open, onClose, settingsQuery]);
 
   useEffect(() => {
     const onAppearanceChanged = (e: Event) => {
@@ -496,62 +657,129 @@ export function SettingsPage({
   const activeSizeBucket = uiTypo.fontSize <= 15 ? 15 : uiTypo.fontSize >= 18 ? 18 : 16;
 
   return (
-    <div className="sedge-settings-enter sedge-app-shell absolute inset-0 z-30 flex min-h-0 overflow-hidden">
-      {/* 左侧毛玻璃设置导航栏（与主侧栏统一默认宽度 244px，切换无跳动） */}
-      <aside className="sedge-sidebar-glass flex w-[244px] shrink-0 flex-col border-r border-[var(--border-subtle)] px-3 py-3">
-        <div
-          data-tauri-drag-region
-          className="mb-3 flex items-center gap-1.5 px-1"
+    <div
+      className="fixed inset-0 z-[var(--z-modal)] flex items-center justify-center bg-[var(--backdrop-overlay)] p-6"
+      onMouseDown={(e) => {
+        backdropMouseDownRef.current = e.target === e.currentTarget;
+      }}
+      onClick={(e) => {
+        if (backdropMouseDownRef.current && e.target === e.currentTarget) {
+          onClose();
+        }
+        backdropMouseDownRef.current = false;
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="设置"
+        className="sedge-settings-enter sedge-app-shell relative flex h-[min(780px,calc(100vh-48px))] w-[min(1040px,calc(100vw-48px))] min-h-0 overflow-hidden rounded-[var(--radius-xl)] border border-[var(--border-default)] shadow-[var(--shadow-xl)]"
+      >
+        <button
+          type="button"
+          onClick={onClose}
+          title="关闭 (Esc)"
+          aria-label="关闭"
+          className="absolute right-3.5 top-3.5 z-10 rounded-[var(--radius-sm)] p-1 text-[var(--fg-muted)] transition-colors duration-[var(--duration-fast)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
         >
-          <button
-            type="button"
-            onClick={onClose}
-            title="返回工作空间"
-            aria-label="返回工作空间"
-            className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--sidebar-icon)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
-          >
-            <ArrowLeft className="h-4 w-4" />
-          </button>
-          <span
-            data-tauri-drag-region
-            className="select-none text-[0.9375rem] font-semibold text-[var(--fg-primary)]"
-          >
-            设置
-          </span>
-        </div>
+          <X className="h-4 w-4" strokeWidth={1.75} />
+        </button>
 
-        <nav className="space-y-0.5">
-          {SETTINGS_NAV.map((item) => {
-            const Icon = item.icon;
-            const active = selectedSection === item.id;
-            return (
+        {/* 左侧实色设置导航栏（保持既有 244px 宽度与视觉风格） */}
+        <aside className="flex w-[244px] shrink-0 flex-col border-r border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-3 py-4">
+          <div className="mb-3 flex items-center px-2.5">
+            <span className="select-none text-[0.9375rem] font-semibold text-[var(--fg-primary)]">
+              设置
+            </span>
+          </div>
+
+          <div className="relative mb-3 flex items-center">
+            <Search className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-[var(--fg-muted)]" />
+            <input
+              type="text"
+              value={settingsQuery}
+              onChange={(e) => setSettingsQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && filteredSettingsItems.length > 0) {
+                  e.preventDefault();
+                  handleSelectSearchEntry(filteredSettingsItems[0]!);
+                }
+              }}
+              placeholder="搜索设置…"
+              aria-label="搜索设置"
+              className="h-8 w-full rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] pl-8 pr-7 text-[12.5px] text-[var(--fg-primary)] placeholder:text-[var(--fg-muted)]/75 outline-none transition-colors focus:border-[var(--accent)]"
+            />
+            {settingsQuery && (
               <button
-                key={item.id}
                 type="button"
-                onClick={() => handleSelectSection(item.id)}
-                className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm transition-colors cursor-pointer ${
-                  active
-                    ? 'bg-[var(--bg-active)] font-medium text-[var(--fg-primary)]'
-                    : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
-                }`}
+                onClick={() => setSettingsQuery('')}
+                title="清空搜索"
+                aria-label="清空搜索"
+                className="absolute right-1.5 flex h-5 w-5 items-center justify-center rounded text-[var(--fg-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
               >
-                <Icon className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
-                <span className="flex-1">{item.label}</span>
-                {item.id === 'trash' && trashItems.length > 0 && (
-                  <span className="rounded-full bg-[var(--bg-active)] px-1.5 py-0.5 text-xs font-medium text-[var(--fg-muted)]">
-                    {trashItems.length}
-                  </span>
-                )}
+                <X className="h-3 w-3" />
               </button>
-            );
-          })}
-        </nav>
-      </aside>
+            )}
+          </div>
 
-      {/* 右侧大留白卡片式设置详情区（顶部保留可拖动区域，使用 bg-app 底板衬托 surface 卡片层次） */}
-      <div className="flex min-w-0 flex-1 flex-col bg-[var(--bg-app)]">
-        <div data-tauri-drag-region className="h-10 shrink-0" />
-        <div className="sedge-scroll flex-1 overflow-y-auto px-10 pb-8 pt-2">
+          <nav className="sedge-scroll flex-1 space-y-0.5 overflow-y-auto">
+            {settingsQuery.trim() ? (
+              filteredSettingsItems.length > 0 ? (
+                filteredSettingsItems.map((entry) => (
+                  <button
+                    key={entry.id}
+                    type="button"
+                    onClick={() => handleSelectSearchEntry(entry)}
+                    className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-sm text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
+                  >
+                    <span className="min-w-0 truncate text-[13px] font-medium text-[var(--fg-primary)]">
+                      {entry.label}
+                    </span>
+                    <span className="shrink-0 rounded bg-[var(--bg-active)] px-1.5 py-0.5 text-[11px] text-[var(--fg-muted)]">
+                      {entry.sectionLabel}
+                    </span>
+                  </button>
+                ))
+              ) : (
+                <div className="px-2.5 py-6 text-center text-xs text-[var(--fg-muted)]">
+                  未找到相关设置项
+                </div>
+              )
+            ) : (
+              SETTINGS_NAV.map((item) => {
+                const Icon = item.icon;
+                const active = selectedSection === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => handleSelectSection(item.id)}
+                    className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-[var(--bg-active)] font-medium text-[var(--fg-primary)]'
+                        : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
+                    }`}
+                  >
+                    <Icon className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
+                    <span className="flex-1">{item.label}</span>
+                    {item.id === 'trash' && trashItems.length > 0 && (
+                      <span className="rounded-full bg-[var(--bg-active)] px-1.5 py-0.5 text-xs font-medium text-[var(--fg-muted)]">
+                        {trashItems.length}
+                      </span>
+                    )}
+                  </button>
+                );
+              })
+            )}
+          </nav>
+        </aside>
+
+        {/* 右侧大留白卡片式设置详情区（使用 bg-app 底板衬托 surface 卡片层次） */}
+        <div className="flex min-w-0 flex-1 flex-col bg-[var(--bg-app)]">
+          <div
+            ref={contentScrollRef}
+            className="sedge-scroll flex-1 overflow-y-auto px-10 pb-8 pt-7"
+          >
           <div className="mx-auto max-w-[680px]">
           {/* 1. 通用 */}
           {activeSection === 'general' && (
@@ -690,6 +918,47 @@ export function SettingsPage({
                   description={`当前知识库共包含 ${assets.length} 个本地图片与附件，可清理未引用文件。`}
                 >
                   <SettingsActionButton onClick={onOpenAssets}>管理附件</SettingsActionButton>
+                </SettingsRow>
+              </SettingsCard>
+
+              <h2 className="mb-2.5 mt-7 text-[0.8125rem] font-semibold text-[var(--fg-primary)]">
+                打印与导出
+              </h2>
+              <SettingsCard>
+                <SettingsRow
+                  title="表格允许跨页显示"
+                  description="开启后表格可紧跟正文跨页续排，避免页面底部大面积留白，同时保证单行不被切开。"
+                >
+                  <SettingsSwitch
+                    checked={uiTypo.printTableAllowSplit !== false}
+                    onChange={(printTableAllowSplit) => updateUiTypo({ printTableAllowSplit })}
+                    ariaLabel="表格允许跨页显示"
+                  />
+                </SettingsRow>
+
+                <SettingsRow
+                  title="跨页表格自动重复表头"
+                  description="表格跨到下一页时，在页顶自动重复显示表头行（需开启「表格允许跨页显示」）。"
+                >
+                  <SettingsSwitch
+                    checked={uiTypo.printTableRepeatHeader !== false}
+                    disabled={uiTypo.printTableAllowSplit === false}
+                    onChange={(printTableRepeatHeader) => updateUiTypo({ printTableRepeatHeader })}
+                    ariaLabel="跨页表格自动重复表头"
+                  />
+                </SettingsRow>
+
+                <SettingsRow
+                  title="长代码块允许跨页显示"
+                  description="开启后长代码块可跨页自然续排；关闭则尽量保持整块在同一页。"
+                >
+                  <SettingsSwitch
+                    checked={uiTypo.printCodeBlockAllowSplit !== false}
+                    onChange={(printCodeBlockAllowSplit) =>
+                      updateUiTypo({ printCodeBlockAllowSplit })
+                    }
+                    ariaLabel="长代码块允许跨页显示"
+                  />
                 </SettingsRow>
               </SettingsCard>
             </>
@@ -1826,6 +2095,7 @@ export function SettingsPage({
               </SettingsCard>
             </>
           )}
+          </div>
         </div>
         </div>
       </div>

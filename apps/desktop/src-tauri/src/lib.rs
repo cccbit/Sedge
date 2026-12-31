@@ -4,6 +4,7 @@ pub mod clipboard;
 pub mod fs_vault;
 pub mod index_db;
 pub mod models;
+pub mod print;
 pub mod watcher;
 
 use crate::models::{
@@ -54,7 +55,7 @@ struct CanRenameWorkspaceResult {
 
 /// 进程内本次导出文件白名单：仅允许打开/定位由本次运行导出命令成功写入的路径，杜绝放开任意库外路径访问
 #[derive(Default)]
-struct ExportedFilesState {
+pub struct ExportedFilesState {
     paths: Mutex<std::collections::HashSet<PathBuf>>,
 }
 
@@ -76,7 +77,7 @@ impl ExportedFilesState {
         }
     }
 
-    fn register(&self, path: &Path) {
+    pub(crate) fn register(&self, path: &Path) {
         let key = Self::normalize_key(path);
         if let Ok(mut set) = self.paths.lock() {
             set.insert(key);
@@ -1667,6 +1668,13 @@ pub fn run() {
             clipboard::clipboard_read_text,
             clipboard::clipboard_read_rich,
             clipboard::clipboard_write_text,
+            print::list_system_printers,
+            print::prepare_print_worker_content,
+            print::close_print_worker,
+            print::render_print_preview_pdf,
+            print::export_current_page_to_pdf_with_options,
+            print::print_current_page_to_printer,
+            print::show_system_print_dialog,
         ])
         .run(tauri::generate_context!())
         .expect("启动 Sedge 桌面应用失败");

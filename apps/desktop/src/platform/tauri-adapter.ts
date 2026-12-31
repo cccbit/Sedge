@@ -30,6 +30,32 @@ export function isTauriRuntime(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 }
 
+export async function getWindowFullscreen(): Promise<boolean> {
+  if (isTauriRuntime()) {
+    try {
+      return await getCurrentWindow().isFullscreen();
+    } catch {
+      return false;
+    }
+  }
+  return typeof document !== 'undefined' && Boolean(document.fullscreenElement);
+}
+
+export async function setWindowFullscreen(fullscreen: boolean): Promise<void> {
+  if (isTauriRuntime()) {
+    await getCurrentWindow().setFullscreen(fullscreen);
+    return;
+  }
+  if (typeof document === 'undefined') return;
+  if (fullscreen) {
+    if (!document.fullscreenElement) {
+      await document.documentElement.requestFullscreen?.();
+    }
+  } else if (document.fullscreenElement) {
+    await document.exitFullscreen?.();
+  }
+}
+
 export interface DocVersionEntry {
   readonly id: string;
   readonly createdAtMs: number;
@@ -123,8 +149,80 @@ export async function pickSavePdfDialog(defaultFileName: string): Promise<string
   return typeof selected === 'string' ? selected : null;
 }
 
+export interface SystemPrinterInfo {
+  readonly name: string;
+  readonly isDefault: boolean;
+}
+
+export interface NativePrintOptions {
+  readonly orientation?: 'portrait' | 'landscape';
+  readonly pageWidth?: number;
+  readonly pageHeight?: number;
+  readonly scaleFactor?: number;
+  readonly marginTop?: number;
+  readonly marginBottom?: number;
+  readonly marginLeft?: number;
+  readonly marginRight?: number;
+  readonly pageRanges?: string;
+  readonly shouldPrintBackgrounds?: boolean;
+  readonly shouldPrintHeaderAndFooter?: boolean;
+  readonly printerName?: string;
+}
+
 export async function exportCurrentPageToPdf(targetPath: string): Promise<string> {
   return invoke<string>('export_current_page_to_pdf', { targetPath });
+}
+
+export async function listSystemPrinters(): Promise<SystemPrinterInfo[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<SystemPrinterInfo[]>('list_system_printers');
+}
+
+export async function preparePrintWorkerContent(params: {
+  title: string;
+  css: string;
+  bodyHtml: string;
+  stylesheetHrefs: string[];
+}): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke<void>('prepare_print_worker_content', params);
+}
+
+export async function closePrintWorker(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke<void>('close_print_worker');
+}
+
+export async function renderPrintPreviewPdf(options: NativePrintOptions): Promise<string> {
+  return invoke<string>('render_print_preview_pdf', { options });
+}
+
+export async function exportCurrentPageToPdfWithOptions(
+  targetPath: string,
+  options?: NativePrintOptions
+): Promise<string> {
+  return invoke<string>('export_current_page_to_pdf_with_options', {
+    targetPath,
+    options: options ?? null,
+  });
+}
+
+export async function printCurrentPageToPrinter(options: NativePrintOptions): Promise<void> {
+  return invoke<void>('print_current_page_to_printer', { options });
+}
+
+export async function showSystemPrintDialog(): Promise<void> {
+  return invoke<void>('show_system_print_dialog');
+}
+
+export async function writeExportedPdfBytes(
+  targetPath: string,
+  bytesBase64: string
+): Promise<string> {
+  return invoke<string>('write_exported_binary_file', {
+    targetPath,
+    bytesBase64,
+  });
 }
 
 export async function exportMarkdownWithDialog(

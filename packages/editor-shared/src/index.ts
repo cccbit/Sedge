@@ -40,6 +40,8 @@ export type {
   PdfAttachmentPreviewProps,
   TextAttachmentPreviewProps,
 } from './AttachmentPreview';
+export { PdfPagesCanvasViewer } from './PdfPagesCanvasViewer';
+export type { PdfPagesCanvasViewerProps } from './PdfPagesCanvasViewer';
 export {
   CALLOUT_TITLES,
   VIDEO_TAG_GLOBAL_RE,

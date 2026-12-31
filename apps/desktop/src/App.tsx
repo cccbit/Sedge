@@ -1429,11 +1429,7 @@ export function App() {
         {sidebarOpen && (
           <aside
             style={{ width: `${sidebarWidth}px` }}
-            className={
-              settingsOpen
-                ? 'hidden'
-                : 'relative flex shrink-0 flex-col bg-transparent'
-            }
+            className="relative flex shrink-0 flex-col bg-transparent"
           >
             {/* 侧栏最顶部一行（与右侧窗口顶栏 h-10 齐平，支持拖拽窗口，左对齐空间名放置收起侧栏与全局搜索按钮） */}
             <div
@@ -2415,13 +2411,7 @@ export function App() {
           )}
 
           {/* 中部多标签与分屏主内容舞台（顶部工具栏与左侧栏底色一致，主画布左上角内嵌圆角） */}
-          <main
-            className={
-              settingsOpen
-                ? 'hidden'
-                : 'flex min-w-0 flex-1 flex-col overflow-hidden bg-transparent'
-            }
-          >
+          <main className="flex min-w-0 flex-1 flex-col overflow-hidden bg-transparent">
             <div
               data-tauri-drag-region
               className="relative z-30 flex h-10 min-w-0 shrink-0 items-center bg-transparent"
@@ -2739,7 +2729,7 @@ export function App() {
             </div>
           </main>
 
-          {/* 独立软件设置页面：从左往右平滑展开 */}
+          {/* 软件设置大尺寸弹窗 */}
           <SettingsPage
             open={settingsOpen}
             onClose={() => setSettingsOpen(false)}

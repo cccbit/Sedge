@@ -87,20 +87,18 @@ import {
   exportBoardBinaryWithDialog,
   exportBoardSvgWithDialog,
   exportCsvWithDialog,
-  exportCurrentPageToPdf,
   exportMarkdownWithAssetsDialog,
   exportMarkdownWithDialog,
   exportMindmapWithDialog,
   exportWordWithDialog,
+  getWindowFullscreen,
   isTauriRuntime,
   openAssetWithDefaultApp,
-  pickSavePdfDialog,
   revealNodeInExplorer,
+  setWindowFullscreen,
 } from '../platform/tauri-adapter';
 import {
   buildWordDocumentHtml,
-  mountPrintDocumentLayer,
-  printDocumentToPdf,
   rewriteMarkdownAssetsForBundle,
   stripMarkdownMediaAndAttachments,
   type MarkdownExportScope,
@@ -109,6 +107,7 @@ import { createExportToast } from '../services/export-toast';
 import { getPlatformAdapter } from '../platform';
 import { DocumentInfoDrawer } from './DocumentInfoDrawer';
 import { VersionHistoryDrawer } from './VersionHistoryDrawer';
+import { PrintPreviewDialog, type PrintPreviewSource } from './PrintPreviewDialog';
 
 async function saveMindmapExportWithCard(payload: {
   readonly fileName: string;
@@ -603,6 +602,8 @@ const EmbeddedDocumentFrame: React.FC<EmbeddedDocumentFrameProps> = ({
             onChange={handleChange}
             onOpenLink={onOpenLink}
             onSaveExport={isTauriRuntime() ? saveMindmapExportWithCard : undefined}
+            getWindowFullscreen={getWindowFullscreen}
+            setWindowFullscreen={setWindowFullscreen}
           />
         ) : resolvedKind === 'markdown' ? (
           <div className="sedge-scroll flex min-h-0 flex-1 flex-col overflow-y-auto">
@@ -754,6 +755,7 @@ export function StageViewer({
   const [pageMenuView, setPageMenuView] = useState<'main' | 'page-settings' | 'view' | 'export' | 'split' | 'board-grid'>('main');
   const [markdownExportDialogOpen, setMarkdownExportDialogOpen] = useState(false);
   const [markdownExportScope, setMarkdownExportScope] = useState<MarkdownExportScope>('text-only');
+  const [printPreviewSource, setPrintPreviewSource] = useState<PrintPreviewSource | null>(null);
   const [exporting, setExporting] = useState(false);
   const pageMenuRef = useRef<HTMLDivElement | null>(null);
   const [findReplaceRequest, setFindReplaceRequest] = useState<{
@@ -829,6 +831,7 @@ export function StageViewer({
       | 'open-export-outline'
       | 'open-export-image'
       | 'open-export-pdf'
+      | 'print-mindmap'
       | 'copy-image-clipboard'
       | 'open-presentation'
       | 'open-shortcuts';
@@ -1238,64 +1241,34 @@ export function StageViewer({
     }
   };
 
-  const handleExportPdf = async () => {
-    if (exporting || (contentKind !== 'document' && contentKind !== 'markdown')) return;
-    setExporting(true);
-    const fileName = `${title || '未命名文档'}.pdf`;
-    const exportToast = createExportToast(fileName);
-    let cleanupLayer: (() => void) | null = null;
-    try {
-      if (isTauriRuntime()) {
-        const targetPath = await pickSavePdfDialog(fileName);
-        if (!targetPath) {
-          exportToast.cancel();
-          return;
-        }
-        exportToast.start();
-        const layer = await mountPrintDocumentLayer({
-          contentKind,
-          content,
-          title: title || '未命名文档',
-          resolveAssetUrl,
-        });
-        cleanupLayer = layer.cleanup;
-        try {
-          const savedPath = await exportCurrentPageToPdf(targetPath);
-          exportToast.success({ savedPath });
-          return;
-        } catch (nativeErr) {
-          if (String(nativeErr).includes('UNSUPPORTED_PLATFORM_PDF')) {
-            cleanupLayer();
-            cleanupLayer = null;
-            await printDocumentToPdf({
-              contentKind,
-              content,
-              title: title || '未命名文档',
-              resolveAssetUrl,
-            });
-            exportToast.success({ fileName, allowOpen: false });
-            return;
-          }
-          throw nativeErr;
-        }
-      }
+  useEffect(() => {
+    const onOpenPrintPreview = (e: Event) => {
+      if (e.defaultPrevented) return;
+      const state = useWorkspaceStore.getState();
+      const targetPath =
+        state.activePane === 'right' && state.splitTabPath
+          ? state.splitTabPath
+          : state.activeTabPath;
+      const matchesPane = Boolean(isSplitPane) === (state.activePane === 'right' && Boolean(state.splitTabPath));
+      if (!matchesPane || relativePath !== targetPath) return;
 
-      exportToast.start();
-      await printDocumentToPdf({
-        contentKind,
-        content,
-        title: title || '未命名文档',
-        resolveAssetUrl,
-      });
-      exportToast.success({ fileName, allowOpen: false });
-    } catch (err) {
-      exportToast.error(err, () => {
-        void handleExportPdf();
-      });
-    } finally {
-      cleanupLayer?.();
-      setExporting(false);
-    }
+      const detail = (e as CustomEvent<PrintPreviewSource>).detail;
+      if (!detail) return;
+      e.preventDefault();
+      setPrintPreviewSource(detail);
+    };
+    window.addEventListener('sedge:open-print-preview', onOpenPrintPreview);
+    return () => window.removeEventListener('sedge:open-print-preview', onOpenPrintPreview);
+  }, [isSplitPane, relativePath]);
+
+  const handleExportPdf = () => {
+    if (contentKind !== 'document' && contentKind !== 'markdown') return;
+    setPrintPreviewSource({
+      kind: contentKind,
+      content,
+      title: title || '未命名文档',
+      resolveAssetUrl,
+    });
   };
 
   const handleExportWord = async () => {
@@ -1917,6 +1890,19 @@ export function StageViewer({
                       type="button"
                       onMouseEnter={() => setPageMenuView('main')}
                       onClick={() => {
+                        closePageMenu();
+                        handleExportPdf();
+                      }}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                    >
+                      <Printer className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                      <span>打印</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onMouseEnter={() => setPageMenuView('main')}
+                      onClick={() => {
                         if (contentKind === 'document') {
                           void handleRequestConvertDocToMd(content);
                         } else {
@@ -2279,7 +2265,7 @@ export function StageViewer({
                       className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
                     >
                       <Presentation className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                      <span>全屏演示</span>
+                      <span>演示放映</span>
                     </button>
 
                     <div
@@ -2396,6 +2382,22 @@ export function StageViewer({
                         </div>
                       )}
                     </div>
+
+                    <button
+                      type="button"
+                      onMouseEnter={() => setPageMenuView('main')}
+                      onClick={() => {
+                        setMindmapActionRequest((prev) => ({
+                          type: 'print-mindmap',
+                          token: (prev?.token ?? 0) + 1,
+                        }));
+                        closePageMenu();
+                      }}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                    >
+                      <Printer className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                      <span>打印</span>
+                    </button>
 
                     <button
                       type="button"
@@ -3269,6 +3271,8 @@ export function StageViewer({
               onChange={(nextJson) => updateDocumentDraft(relativePath, nextJson)}
               onOpenLink={handleOpenLink}
               onSaveExport={isTauriRuntime() ? saveMindmapExportWithCard : undefined}
+              getWindowFullscreen={getWindowFullscreen}
+              setWindowFullscreen={setWindowFullscreen}
             />
           </Suspense>
         </div>
@@ -3433,6 +3437,18 @@ export function StageViewer({
           setVersionHistoryOpen(false);
         }}
       />
+
+      {/* 应用内真 PDF 打印预览与系统打印弹窗（Portal 到 body） */}
+      {printPreviewSource &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <PrintPreviewDialog
+            open
+            source={printPreviewSource}
+            onClose={() => setPrintPreviewSource(null)}
+          />,
+          document.body
+        )}
 
       {/* 导出 Markdown 设置弹窗（Portal 到 body，避免被父级层叠上下文限制导致标签栏透出） */}
       {markdownExportDialogOpen &&

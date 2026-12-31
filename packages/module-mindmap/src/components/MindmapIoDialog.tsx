@@ -201,7 +201,10 @@ export const MindmapIoDialog: React.FC<MindmapIoDialogProps> = ({
               <Button
                 variant="secondary"
                 size="xs"
-                onClick={() => printMindmapSvgAsPdf(buildMindmapSvg(doc, layout, isDark), doc.title)}
+                onClick={() => {
+                  printMindmapSvgAsPdf(buildMindmapSvg(doc, layout, false), doc.title);
+                  onOpenChange(false);
+                }}
               >
                 <Printer className="mr-1 h-3.5 w-3.5" />
                 打印 / PDF

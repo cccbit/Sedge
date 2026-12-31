@@ -339,19 +339,19 @@ textarea,
   max-width: var(--sedge-doc-max-width, 760px);
 }
 
-@keyframes sedge-slide-in-left {
+@keyframes sedge-settings-modal-in {
   from {
     opacity: 0;
-    transform: translateX(-28px);
+    transform: scale(0.98);
   }
   to {
     opacity: 1;
-    transform: translateX(0);
+    transform: scale(1);
   }
 }
 
 .sedge-settings-enter {
-  animation: sedge-slide-in-left 200ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: sedge-settings-modal-in 150ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 /* 纤细滚动条（WebView2 / Chromium 直接生效） */

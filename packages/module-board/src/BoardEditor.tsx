@@ -2106,13 +2106,14 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
             restoredNodes.push(() => shape.fill(prevFill));
           }
         }
-        layer.x(0);
-        layer.y(0);
+        // 将目标包围盒左上角对齐到 (0, 0) 并以 x/y = 0 导出，避免 Konva bufferCanvas 对负坐标阴影图元的硬裁剪
+        layer.x(-bounds.minX);
+        layer.y(-bounds.minY);
         layer.scaleX(1);
         layer.scaleY(1);
         sceneCanvas = layer.toCanvas({
-          x: bounds.minX,
-          y: bounds.minY,
+          x: 0,
+          y: 0,
           width: bounds.width,
           height: bounds.height,
           pixelRatio: effectiveScale,
@@ -2188,22 +2189,72 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
   // 打开导出弹窗时自动同步默认范围（有选中默认选中区域，否则全部内容）
   const openExportModal = useCallback(
     (kind: BoardExportModalKind) => {
-      const defaultScope: BoardExportScope = selectedIds.length > 0 ? 'selection' : 'all';
-      if (kind === 'image') {
-        setImageExportPrefs((prev) => ({
-          ...prev,
-          scope: prev.scope === 'selection' && selectedIds.length === 0 ? 'all' : defaultScope,
-        }));
-      } else {
+      if (kind === 'pdf') {
+        if (Object.keys(docRef.current.elements).length === 0) {
+          showQuickCopyNotice('当前画板暂无可打印内容');
+          return;
+        }
+        const hasSelection = selectedIds.length > 0;
+        const initialScope: BoardExportScope = hasSelection ? 'selection' : 'all';
+        const renderBoardPreviewImage = (opts: {
+          scope: BoardExportScope;
+          background: 'white' | 'dark';
+          includeGrid: boolean;
+        }) => {
+          const out = renderExportCompositeCanvas({
+            scope: opts.scope,
+            background: opts.background,
+            includeGrid: opts.includeGrid,
+            scale: 2,
+            padding: 32,
+            maxDim: 4096,
+          });
+          return out ? out.canvas.toDataURL('image/png') : null;
+        };
+        const initialDataUrl = renderBoardPreviewImage({
+          scope: initialScope,
+          background: 'white',
+          includeGrid: false,
+        });
+        if (initialDataUrl) {
+          const printTitle = docRef.current.title?.trim() || '白板';
+          const previewEvent = new CustomEvent('sedge:open-print-preview', {
+            cancelable: true,
+            detail: {
+              kind: 'image',
+              dataUrl: initialDataUrl,
+              title: printTitle,
+              boardOptions: {
+                hasSelection,
+                initialScope,
+                initialBackground: 'white' as const,
+                initialIncludeGrid: false,
+                renderImage: renderBoardPreviewImage,
+              },
+            },
+          });
+          if (!window.dispatchEvent(previewEvent)) {
+            return;
+          }
+        }
         setPdfExportPrefs((prev) => ({
           ...prev,
-          scope: prev.scope === 'selection' && selectedIds.length === 0 ? 'all' : defaultScope,
+          scope: prev.scope === 'selection' && selectedIds.length === 0 ? 'all' : initialScope,
         }));
+        setExportCopied(false);
+        setExportModalKind('pdf');
+        return;
       }
+
+      const defaultScope: BoardExportScope = selectedIds.length > 0 ? 'selection' : 'all';
+      setImageExportPrefs((prev) => ({
+        ...prev,
+        scope: prev.scope === 'selection' && selectedIds.length === 0 ? 'all' : defaultScope,
+      }));
       setExportCopied(false);
       setExportModalKind(kind);
     },
-    [selectedIds.length]
+    [renderExportCompositeCanvas, selectedIds.length, showQuickCopyNotice]
   );
 
   const collectSvgImageDataUrls = useCallback(
@@ -2579,8 +2630,25 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
       showQuickCopyNotice('当前画板暂无可打印内容');
       return;
     }
+    const hasSelection = selectedIds.length > 0;
+    const initialScope: BoardExportScope = hasSelection ? 'selection' : 'all';
+    const renderBoardPreviewImage = (opts: {
+      scope: BoardExportScope;
+      background: 'white' | 'dark';
+      includeGrid: boolean;
+    }) => {
+      const out = renderExportCompositeCanvas({
+        scope: opts.scope,
+        background: opts.background,
+        includeGrid: opts.includeGrid,
+        scale: 2,
+        padding: 32,
+        maxDim: 4096,
+      });
+      return out ? out.canvas.toDataURL('image/png') : null;
+    };
     const rendered = renderExportCompositeCanvas({
-      scope: 'all',
+      scope: initialScope,
       background: 'white',
       includeGrid: false,
       scale: 2,
@@ -2596,7 +2664,27 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
     const orientation = rendered.widthPx >= rendered.heightPx ? 'landscape' : 'portrait';
     const printTitle = docRef.current.title?.trim() || '白板';
 
-    // 采用主窗口 @media print 隔离层，避免 Windows WebView2 使用隐藏 iframe 打印后焦点锁死
+    // 优先交由桌面端统一的 PrintPreviewDialog 打开真 PDF 预览与系统打印弹窗
+    const previewEvent = new CustomEvent('sedge:open-print-preview', {
+      cancelable: true,
+      detail: {
+        kind: 'image',
+        dataUrl,
+        title: printTitle,
+        boardOptions: {
+          hasSelection,
+          initialScope,
+          initialBackground: 'white' as const,
+          initialIncludeGrid: false,
+          renderImage: renderBoardPreviewImage,
+        },
+      },
+    });
+    if (!window.dispatchEvent(previewEvent)) {
+      return;
+    }
+
+    // 独立浏览器兜底：采用主窗口 @media print 隔离层，避免 Windows WebView2 使用隐藏 iframe 打印后焦点锁死
     document.getElementById('sedge-board-print-root')?.remove();
     document.getElementById('sedge-board-print-style')?.remove();
 

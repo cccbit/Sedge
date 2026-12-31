@@ -39,6 +39,8 @@ export {
   richDocumentToMarkdownWithReport,
   extractRichDocumentSemanticView,
 } from './converter';
+export { PdfPagesCanvasViewer } from '@sedge/editor-shared';
+export type { PdfPagesCanvasViewerProps } from '@sedge/editor-shared';
 export type { LossyConversionWarning, RichDocToMarkdownResult } from './converter';
 export {
   computeBlockSemanticHash,
