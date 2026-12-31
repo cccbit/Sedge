@@ -22,7 +22,13 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { computeAssetRelativePath, extractAssetSubPathFromRef, getRevealInFileManagerLabel } from '@sedge/core';
+import {
+  computeAssetRelativePath,
+  extractAssetSubPathFromRef,
+  getRevealInFileManagerLabel,
+  hasNativeClipboardAdapter,
+  readClipboardRich,
+} from '@sedge/core';
 import { PILL_COLORS } from './DatabaseCards';
 import { AnchoredPopover } from './DatabasePopover';
 import {
@@ -1028,19 +1034,76 @@ const AttachmentPickerCell: React.FC<{
     };
   }, [open, meta.disabled]);
 
-  // 附件面板展开时支持 Ctrl+V / Cmd+V 直接粘贴剪贴板截图或文件
+  // 附件面板展开时支持 Ctrl+V / Cmd+V 直接粘贴剪贴板截图或本地文件
   useEffect(() => {
     if (!open || meta.disabled) return;
-    const onPaste = (e: ClipboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (
+
+    const normalizePastedFiles = (files: File[]): File[] => {
+      const now = new Date();
+      const pad = (n: number) => String(n).padStart(2, '0');
+      const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+      return files.map((file, idx) => {
+        const isGenericName =
+          !file.name || /^(image|pasted-\d+)\.(png|jpe?g|webp|gif|bmp)$/i.test(file.name);
+        if (!isGenericName) return file;
+        const ext = file.type?.split('/')[1]?.replace('jpeg', 'jpg') || 'png';
+        const suffix = files.length > 1 ? `-${idx + 1}` : '';
+        return new File([file], `screenshot-${stamp}${suffix}.${ext}`, {
+          type: file.type || 'image/png',
+        });
+      });
+    };
+
+    const isEditableTarget = (target: HTMLElement | null): boolean =>
+      Boolean(
         target &&
-        (target.tagName === 'INPUT' ||
-          target.tagName === 'TEXTAREA' ||
-          target.isContentEditable)
-      ) {
-        return;
-      }
+          (target.tagName === 'INPUT' ||
+            target.tagName === 'TEXTAREA' ||
+            target.isContentEditable)
+      );
+
+    // 桌面端通过 keydown + 原生系统剪贴板接管 Ctrl+V，规避 WebView2 无焦点时不触发 paste 事件及拿不到资源管理器文件的问题
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!hasNativeClipboardAdapter()) return;
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
+      if (e.key.toLowerCase() !== 'v') return;
+      if (isEditableTarget(e.target as HTMLElement | null)) return;
+
+      e.preventDefault();
+      e.stopPropagation();
+      void (async () => {
+        try {
+          const rich = await readClipboardRich();
+          if (rich.filePaths && rich.filePaths.length > 0) {
+            window.dispatchEvent(
+              new CustomEvent('sedge://import-pasted-assets', {
+                detail: {
+                  paths: rich.filePaths,
+                  onSelect: (subPath: string) => appendRef.current(subPath),
+                },
+              })
+            );
+            return;
+          }
+          if (rich.imageFiles && rich.imageFiles.length > 0) {
+            window.dispatchEvent(
+              new CustomEvent('sedge://import-pasted-assets', {
+                detail: {
+                  files: normalizePastedFiles(rich.imageFiles),
+                  onSelect: (subPath: string) => appendRef.current(subPath),
+                },
+              })
+            );
+          }
+        } catch {
+          // 读取系统剪贴板失败时静默忽略
+        }
+      })();
+    };
+
+    const onPaste = (e: ClipboardEvent) => {
+      if (hasNativeClipboardAdapter()) return;
+      if (isEditableTarget(e.target as HTMLElement | null)) return;
       const clipboard = e.clipboardData;
       if (!clipboard) return;
       const files: File[] = [];
@@ -1061,31 +1124,20 @@ const AttachmentPickerCell: React.FC<{
       e.preventDefault();
       e.stopPropagation();
 
-      const now = new Date();
-      const pad = (n: number) => String(n).padStart(2, '0');
-      const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
-      const normalizedFiles = files.map((file, idx) => {
-        const isGenericName =
-          !file.name || /^image\.(png|jpe?g|webp|gif|bmp)$/i.test(file.name);
-        if (!isGenericName) return file;
-        const ext = file.type?.split('/')[1]?.replace('jpeg', 'jpg') || 'png';
-        const suffix = files.length > 1 ? `-${idx + 1}` : '';
-        return new File([file], `screenshot-${stamp}${suffix}.${ext}`, {
-          type: file.type || 'image/png',
-        });
-      });
-
       window.dispatchEvent(
         new CustomEvent('sedge://import-pasted-assets', {
           detail: {
-            files: normalizedFiles,
+            files: normalizePastedFiles(files),
             onSelect: (subPath: string) => appendRef.current(subPath),
           },
         })
       );
     };
+
+    window.addEventListener('keydown', onKeyDown, true);
     window.addEventListener('paste', onPaste, true);
     return () => {
+      window.removeEventListener('keydown', onKeyDown, true);
       window.removeEventListener('paste', onPaste, true);
     };
   }, [open, meta.disabled]);

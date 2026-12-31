@@ -55,7 +55,12 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import { computeAssetRelativePath } from '@sedge/core';
+import {
+  computeAssetRelativePath,
+  hasNativeClipboardAdapter,
+  readClipboardRich,
+  readClipboardText,
+} from '@sedge/core';
 import {
   drawConnectorArrowHead,
   drawRoundedPolylinePath,
@@ -463,6 +468,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
   const exportCopiedTimerRef = useRef<number | null>(null);
   const rotateCleanupRef = useRef<(() => void) | null>(null);
   const clipboardRef = useRef<BoardClipboardPayload>({ nodes: [], connectors: [] });
+  const preferInternalPasteRef = useRef<boolean>(false);
 
   const [exportModalKind, setExportModalKind] = useState<BoardExportModalKind | null>(null);
   const [mermaidModal, setMermaidModal] = useState<{
@@ -536,6 +542,14 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
   const transformSnapshotRef = useRef<{
     elementsBefore: Record<string, BoardElement>;
     touchedIds: Set<string>;
+  } | null>(null);
+  const [liveTransformBox, setLiveTransformBox] = useState<{
+    elementId: string;
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    rotation: number;
   } | null>(null);
   const rotateDragRef = useRef<{
     center: { x: number; y: number };
@@ -1826,6 +1840,99 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
     [commitElementsChange, onUploadAsset, readOnlyReason, relativePath]
   );
 
+  const insertPastedTextElement = useCallback(
+    (rawText: string, worldAnchor: { x: number; y: number }): boolean => {
+      if (readOnlyReason) return false;
+      const text = rawText.replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim();
+      if (!text) return false;
+      const base = createTextElement(0, 0, getNextZIndex(docRef.current.elements), text);
+      const measured = measureTextBoxWorldSize(base.text, base.fontSize, base.fontWeight);
+      const created: BoardTextElement = {
+        ...base,
+        x: Math.round(worldAnchor.x - measured.width / 2),
+        y: Math.round(worldAnchor.y - measured.height / 2),
+        width: measured.width,
+        height: measured.height,
+      };
+      commitElementsChange(
+        '粘贴文本',
+        (prev) => ({ ...prev, elements: { ...prev.elements, [created.id]: created } }),
+        [created.id]
+      );
+      setSelectedIds([created.id]);
+      return true;
+    },
+    [commitElementsChange, readOnlyReason]
+  );
+
+  const pasteExternalClipboardAt = useCallback(
+    async (worldAnchor: { x: number; y: number }): Promise<boolean> => {
+      if (readOnlyReason) return false;
+      try {
+        const rich = await readClipboardRich();
+        if (rich.imageFiles && rich.imageFiles.length > 0 && onUploadAsset) {
+          await uploadAndInsertImages(rich.imageFiles, {
+            x: Math.round(worldAnchor.x - 140),
+            y: Math.round(worldAnchor.y - 95),
+          });
+          return true;
+        }
+        if (rich.filePaths && rich.filePaths.length > 0 && onUploadAsset) {
+          const imagePaths = rich.filePaths.filter((p) =>
+            /\.(png|jpe?g|webp|gif|bmp|svg)$/i.test(p)
+          );
+          if (imagePaths.length > 0) {
+            let insertOffset = 0;
+            window.dispatchEvent(
+              new CustomEvent('sedge://import-pasted-assets', {
+                detail: {
+                  paths: imagePaths,
+                  onSelect: (assetSubPath: string, fileName: string) => {
+                    const relRef = computeAssetRelativePath(relativePath, assetSubPath);
+                    const offset = insertOffset * 24;
+                    insertOffset += 1;
+                    const createdIdHolder: { id: string } = { id: '' };
+                    commitElementsChange(
+                      '插入图片附件',
+                      (prev) => {
+                        const imgEl = createImageElement(
+                          Math.round(worldAnchor.x - 140 + offset),
+                          Math.round(worldAnchor.y - 95 + offset),
+                          getNextZIndex(prev.elements),
+                          relRef,
+                          fileName
+                        );
+                        createdIdHolder.id = imgEl.id;
+                        return { ...prev, elements: { ...prev.elements, [imgEl.id]: imgEl } };
+                      },
+                      undefined
+                    );
+                    if (createdIdHolder.id) setSelectedIds([createdIdHolder.id]);
+                  },
+                },
+              })
+            );
+            return true;
+          }
+        }
+        if (rich.text && rich.text.trim()) {
+          return insertPastedTextElement(rich.text, worldAnchor);
+        }
+      } catch {
+        // 读取系统剪贴板失败时静默忽略
+      }
+      return false;
+    },
+    [
+      commitElementsChange,
+      insertPastedTextElement,
+      onUploadAsset,
+      readOnlyReason,
+      relativePath,
+      uploadAndInsertImages,
+    ]
+  );
+
   const showQuickCopyNotice = useCallback((msg: string) => {
     setQuickCopyNotice(msg);
     if (quickCopyTimerRef.current) {
@@ -3097,12 +3204,29 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
           void handleQuickCopyToClipboard();
         } else if (selectedIds.length > 0) {
           clipboardRef.current = collectClipboardPayload(selectedIds, docRef.current.elements);
+          preferInternalPasteRef.current = true;
         }
       } else if (mod && key === 'v') {
-        if (
+        const hasInternal =
           clipboardRef.current.nodes.length > 0 ||
-          clipboardRef.current.connectors.length > 0
-        ) {
+          clipboardRef.current.connectors.length > 0;
+        if (preferInternalPasteRef.current && hasInternal) {
+          e.preventDefault();
+          pasteClipboardPayload(clipboardRef.current);
+        } else if (hasNativeClipboardAdapter()) {
+          e.preventDefault();
+          const vp = docRef.current.viewport;
+          const centerWorld = {
+            x: (stageSize.width / 2 - vp.x) / vp.zoom,
+            y: (stageSize.height / 2 - vp.y) / vp.zoom,
+          };
+          void (async () => {
+            const pastedExternal = await pasteExternalClipboardAt(centerWorld);
+            if (!pastedExternal && hasInternal) {
+              pasteClipboardPayload(clipboardRef.current);
+            }
+          })();
+        } else if (hasInternal) {
           e.preventDefault();
           pasteClipboardPayload(clipboardRef.current);
         }
@@ -3202,7 +3326,8 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
       }
     };
     const onPaste = (e: ClipboardEvent) => {
-      if (textEdit || readOnlyReason || !onUploadAsset) return;
+      if (hasNativeClipboardAdapter()) return;
+      if (textEdit || readOnlyReason) return;
       const target = e.target as HTMLElement | null;
       if (
         target &&
@@ -3213,23 +3338,36 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
       ) {
         return;
       }
+      const vp = docRef.current.viewport;
+      const centerWorld = {
+        x: (stageSize.width / 2 - vp.x) / vp.zoom,
+        y: (stageSize.height / 2 - vp.y) / vp.zoom,
+      };
       const items = Array.from(e.clipboardData?.items ?? []);
       const imageFiles = items
         .filter((item) => item.type.startsWith('image/'))
         .map((item) => item.getAsFile())
         .filter((f): f is File => Boolean(f));
-      if (imageFiles.length === 0) return;
-      e.preventDefault();
-      const vp = docRef.current.viewport;
-      const centerWorld = {
-        x: (stageSize.width / 2 - vp.x) / vp.zoom - 140,
-        y: (stageSize.height / 2 - vp.y) / vp.zoom - 95,
-      };
-      void uploadAndInsertImages(imageFiles, centerWorld);
+      if (imageFiles.length > 0 && onUploadAsset) {
+        e.preventDefault();
+        void uploadAndInsertImages(imageFiles, {
+          x: Math.round(centerWorld.x - 140),
+          y: Math.round(centerWorld.y - 95),
+        });
+        return;
+      }
+      const plainText = e.clipboardData?.getData('text/plain') ?? '';
+      if (plainText.trim()) {
+        e.preventDefault();
+        insertPastedTextElement(plainText, centerWorld);
+      }
     };
     const onKeyUp = (e: KeyboardEvent) => {
       if (e.code === 'Space') setSpacePressed(false);
       if (e.key === 'Shift') setShiftPressed(false);
+    };
+    const onWindowFocus = () => {
+      preferInternalPasteRef.current = false;
     };
     const onWindowBlurOrMouseUp = () => {
       setSpacePressed(false);
@@ -3248,12 +3386,14 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
     window.addEventListener('paste', onPaste);
+    window.addEventListener('focus', onWindowFocus);
     window.addEventListener('blur', onWindowBlurOrMouseUp);
     window.addEventListener('mouseup', onWindowBlurOrMouseUp);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('paste', onPaste);
+      window.removeEventListener('focus', onWindowFocus);
       window.removeEventListener('blur', onWindowBlurOrMouseUp);
       window.removeEventListener('mouseup', onWindowBlurOrMouseUp);
     };
@@ -3269,9 +3409,11 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
     handlePasteStyle,
     handleRedo,
     handleUndo,
+    insertPastedTextElement,
     onUploadAsset,
     openMindmapNodeEditor,
     pasteClipboardPayload,
+    pasteExternalClipboardAt,
     readOnlyReason,
     selectedIds,
     selectedMindmapNode,
@@ -4449,6 +4591,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
 
   const handleTransformEnd = (el: BoardElement, e: Konva.KonvaEventObject<Event>) => {
     if (readOnlyReason) return;
+    setLiveTransformBox(null);
     const node = e.target;
     const scaleX = node.scaleX();
     const scaleY = node.scaleY();
@@ -5627,7 +5770,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
       }
       if (action === 'paste') {
         try {
-          const clipText = await navigator.clipboard.readText();
+          const clipText = await readClipboardText();
           if (!clipText) return;
           editor.insertText(clipText);
         } catch {
@@ -5666,7 +5809,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
     }
     if (action === 'paste') {
       try {
-        const clipText = await navigator.clipboard.readText();
+        const clipText = await readClipboardText();
         if (!clipText) return;
         const normalized = textEdit.singleLine ? clipText.replace(/[\r\n]+/g, ' ') : clipText;
         const nextVal = inputEl.value.slice(0, start) + normalized + inputEl.value.slice(end);
@@ -5969,7 +6112,21 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
     let maxX = Number.NEGATIVE_INFINITY;
     let maxY = Number.NEGATIVE_INFINITY;
 
-    for (const el of selectedElements) {
+    for (const rawEl of selectedElements) {
+      const liveBox =
+        liveTransformBox && liveTransformBox.elementId === rawEl.id
+          ? liveTransformBox
+          : null;
+      const el: BoardElement = liveBox
+        ? {
+            ...rawEl,
+            x: liveBox.x,
+            y: liveBox.y,
+            width: liveBox.width,
+            height: liveBox.height,
+            rotation: liveBox.rotation,
+          }
+        : rawEl;
       if (el.type === 'connector') {
         const geom = resolveConnectorGeometry(el, doc.elements);
         for (let i = 0; i < geom.points.length; i += 2) {
@@ -6009,7 +6166,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
       right: maxX * zoom + vx,
       bottom: maxY * zoom + vy,
     };
-  }, [selectedElements, doc.elements, doc.viewport]);
+  }, [selectedElements, doc.elements, doc.viewport, liveTransformBox]);
 
   const selectedHasImage = useMemo(
     () => selectedElements.some((el) => el.type === 'image' || el.type === 'mermaid'),
@@ -6328,15 +6485,30 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
   const handleCopySelected = () => {
     if (selectedIds.length === 0) return;
     clipboardRef.current = collectClipboardPayload(selectedIds, docRef.current.elements);
+    preferInternalPasteRef.current = true;
   };
 
   const handlePasteClipboard = () => {
-    if (
+    const hasInternal =
       clipboardRef.current.nodes.length > 0 ||
-      clipboardRef.current.connectors.length > 0
-    ) {
+      clipboardRef.current.connectors.length > 0;
+    if (preferInternalPasteRef.current && hasInternal) {
       pasteClipboardPayload(clipboardRef.current);
+      return;
     }
+    const vp = docRef.current.viewport;
+    const anchorScreenX = contextMenu ? contextMenu.x : stageSize.width / 2;
+    const anchorScreenY = contextMenu ? contextMenu.y : stageSize.height / 2;
+    const worldAnchor = {
+      x: (anchorScreenX - vp.x) / vp.zoom,
+      y: (anchorScreenY - vp.y) / vp.zoom,
+    };
+    void (async () => {
+      const pastedExternal = await pasteExternalClipboardAt(worldAnchor);
+      if (!pastedExternal && hasInternal) {
+        pasteClipboardPayload(clipboardRef.current);
+      }
+    })();
   };
 
   const handleDuplicateSelected = () => {
@@ -8291,16 +8463,25 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
               ) {
                 return null;
               }
+              const liveBox =
+                liveTransformBox && liveTransformBox.elementId === host.id
+                  ? liveTransformBox
+                  : null;
+              const hostX = liveBox ? liveBox.x : host.x;
+              const hostY = liveBox ? liveBox.y : host.y;
+              const hostW = liveBox ? liveBox.width : host.width;
+              const hostH = liveBox ? liveBox.height : host.height;
+              const hostRot = liveBox ? liveBox.rotation : (host.rotation ?? 0);
               const offset = 14 / doc.viewport.zoom;
               const r = 5.5 / doc.viewport.zoom;
               const sides: ReadonlyArray<{ side: Exclude<AnchorSide, 'auto'>; x: number; y: number }> = [
-                { side: 'top', x: host.width / 2, y: -offset },
-                { side: 'right', x: host.width + offset, y: host.height / 2 },
-                { side: 'bottom', x: host.width / 2, y: host.height + offset },
-                { side: 'left', x: -offset, y: host.height / 2 },
+                { side: 'top', x: hostW / 2, y: -offset },
+                { side: 'right', x: hostW + offset, y: hostH / 2 },
+                { side: 'bottom', x: hostW / 2, y: hostH + offset },
+                { side: 'left', x: -offset, y: hostH / 2 },
               ];
               return (
-                <Group x={host.x} y={host.y} rotation={host.rotation ?? 0}>
+                <Group x={hostX} y={hostY} rotation={hostRot}>
                   {sides.map((s) => (
                     <Circle
                       key={s.side}
@@ -9134,6 +9315,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
             !readOnlyReason &&
             !spacePressed &&
             draggingIds.size === 0 &&
+            !liveTransformBox &&
             !marquee &&
             !draftCreate &&
             !textEdit &&
@@ -9275,26 +9457,55 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
             }}
             onTransform={() => {
               const tr = transformerRef.current;
-              const active = textTransformAnchorRef.current;
-              const isSide =
-                active === 'middle-left' ||
-                active === 'middle-right' ||
-                active === 'top-center' ||
-                active === 'bottom-center';
-              if (!tr || !isSide || selectedElements.length !== 1) return;
+              if (!tr || selectedElements.length !== 1) return;
               const target = selectedElements[0];
-              if (
-                !target ||
-                (target.type !== 'text' && target.type !== 'sticky' && target.type !== 'shape')
-              ) {
-                return;
-              }
+              if (!target) return;
               const nodes = tr.nodes();
               const node = nodes[0] as Konva.Group | undefined;
               if (!node) return;
 
               const curEl = docRef.current.elements[target.id];
               if (!curEl) return;
+
+              const active = textTransformAnchorRef.current;
+              const isSide =
+                active === 'middle-left' ||
+                active === 'middle-right' ||
+                active === 'top-center' ||
+                active === 'bottom-center';
+              const shouldReflowLive =
+                isSide &&
+                (curEl.type === 'text' || curEl.type === 'sticky' || curEl.type === 'shape');
+
+              if (!shouldReflowLive) {
+                const rawSx = node.scaleX();
+                const rawSy = node.scaleY();
+                if (curEl.type === 'table') {
+                  setLiveTransformBox({
+                    elementId: curEl.id,
+                    x: curEl.x + node.x(),
+                    y: curEl.y + node.y(),
+                    width: curEl.width * Math.abs(rawSx),
+                    height: curEl.height * Math.abs(rawSy),
+                    rotation: curEl.rotation ?? 0,
+                  });
+                } else {
+                  const rot = node.rotation();
+                  const rad = (rot * Math.PI) / 180;
+                  const localOffsetX = rawSx < 0 ? curEl.width * rawSx : 0;
+                  const localOffsetY = rawSy < 0 ? curEl.height * rawSy : 0;
+                  setLiveTransformBox({
+                    elementId: curEl.id,
+                    x: node.x() + localOffsetX * Math.cos(rad) - localOffsetY * Math.sin(rad),
+                    y: node.y() + localOffsetX * Math.sin(rad) + localOffsetY * Math.cos(rad),
+                    width: curEl.width * Math.abs(rawSx),
+                    height: curEl.height * Math.abs(rawSy),
+                    rotation: rot,
+                  });
+                }
+                return;
+              }
+              setLiveTransformBox(null);
               const sx = Math.abs(node.scaleX());
               const sy = Math.abs(node.scaleY());
               if (Math.abs(sx - 1) < 0.001 && Math.abs(sy - 1) < 0.001) return;
@@ -9375,6 +9586,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
             onTransformEnd={() => {
               const tr = transformerRef.current;
               textTransformAnchorRef.current = '';
+              setLiveTransformBox(null);
               if (tr && selectedElements.length === 1) {
                 const t = selectedElements[0]?.type;
                 if (t === 'text' || t === 'sticky' || t === 'shape' || t === 'mindmap') {
@@ -9762,7 +9974,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
           selectedCount={selectedElements.length}
           allLocked={allSelectedLocked}
           hasGroup={hasSelectedGroup}
-          canPaste={clipboardRef.current.nodes.length > 0 || clipboardRef.current.connectors.length > 0}
+          canPaste={!readOnlyReason}
           onClose={() => setContextMenu(null)}
           onCopy={handleCopySelected}
           onPaste={handlePasteClipboard}

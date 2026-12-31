@@ -36,6 +36,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
+import { readClipboardText } from '@sedge/core';
 import { MindmapBottomBar } from './components/MindmapBottomBar';
 import { MindmapContextMenu } from './components/MindmapContextMenu';
 import { MindmapIoDialog, type IoModalMode } from './components/MindmapIoDialog';
@@ -1113,7 +1114,7 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
       if (readOnlyReason) return;
       let trees: MindmapClipboardTree[] = [];
       try {
-        const sysText = await navigator.clipboard?.readText();
+        const sysText = await readClipboardText();
         if (sysText && sysText.trim()) {
           if (clipboardRef.current && clipboardRef.current.plainText === sysText) {
             trees = clipboardRef.current.trees;

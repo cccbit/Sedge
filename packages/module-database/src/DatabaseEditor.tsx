@@ -60,6 +60,7 @@ import {
   AUTO_UNTITLED_CHANGED_EVENT,
   formatAutoUntitledDisplayName,
   isAutoUntitledPath,
+  readClipboardText,
 } from '@sedge/core';
 import {
   importCsvIntoDatabase,
@@ -6416,8 +6417,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                       minCol: activeCell!.colIndex,
                       maxCol: activeCell!.colIndex,
                     };
-                    void navigator.clipboard
-                      ?.readText()
+                    void readClipboardText()
                       .then((rawText) => {
                         if (!rawText) return;
                         const normalizedLines = rawText

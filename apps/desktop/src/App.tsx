@@ -1301,27 +1301,45 @@ export function App() {
     const onImportPasted = (e: Event) => {
       const custom = e as CustomEvent<{
         files?: File[];
+        paths?: string[];
         onSelect?: (assetSubPath: string, fileName: string) => void;
       }>;
       const files = custom.detail?.files;
+      const paths = custom.detail?.paths;
       const onSelect = custom.detail?.onSelect;
-      if (!files || files.length === 0 || !onSelect) return;
+      if (((!files || files.length === 0) && (!paths || paths.length === 0)) || !onSelect) return;
       if (!rootPath) {
         toast.error('工作空间未初始化');
         return;
       }
       void (async () => {
         try {
-          for (const file of files) {
-            const bytesBase64 = await fileToBase64(file);
-            const savedSubPath = await uploadAsset({
-              fileName: file.name,
-              mimeType: file.type || 'application/octet-stream',
-              bytesBase64,
-            });
-            onSelect(savedSubPath, file.name);
+          let importedCount = 0;
+          if (paths && paths.length > 0 && isTauriRuntime()) {
+            const { invoke } = await import('@tauri-apps/api/core');
+            const savedList = await invoke<
+              Array<{ assetPath: string; fileName: string; mimeType: string; sizeBytes: number }>
+            >('import_local_assets', { rootPath, filePaths: paths });
+            for (const saved of savedList) {
+              onSelect(saved.assetPath, saved.fileName);
+              importedCount += 1;
+            }
+          } else if (files && files.length > 0) {
+            for (const file of files) {
+              const bytesBase64 = await fileToBase64(file);
+              const savedSubPath = await uploadAsset({
+                fileName: file.name,
+                mimeType: file.type || 'application/octet-stream',
+                bytesBase64,
+              });
+              onSelect(savedSubPath, file.name);
+              importedCount += 1;
+            }
           }
-          toast.success(`已粘贴并自动归集 ${files.length} 个附件`);
+          if (importedCount > 0) {
+            void refreshAssets();
+            toast.success(`已粘贴并自动归集 ${importedCount} 个附件`);
+          }
         } catch (err) {
           toast.error(`粘贴附件失败：${String(err)}`);
         }
@@ -1332,7 +1350,7 @@ export function App() {
     return () => {
       window.removeEventListener('sedge://import-pasted-assets', onImportPasted);
     };
-  }, [rootPath, uploadAsset]);
+  }, [rootPath, uploadAsset, refreshAssets]);
 
   const handleOpenAssetManager = () => {
     assetPickCallbackRef.current = null;

@@ -80,6 +80,7 @@ import {
   extractAssetSubPathFromRef,
   formatAutoUntitledDisplayName,
   isAutoUntitledPath,
+  readClipboardText,
 } from '@sedge/core';
 import type { LinkSuggestionItem } from '@sedge/shared-types';
 import {
@@ -2253,20 +2254,6 @@ export function MarkdownEditor({
       canMoveUp: !lockedRef.current && blockRange.startLine > 1,
       canMoveDown: !lockedRef.current && blockRange.endLine < totalLines,
     });
-
-    // 动态检测剪贴板是否有内容：若明确为空则隐藏粘贴项
-    if (!lockedRef.current && navigator.clipboard && typeof navigator.clipboard.readText === 'function') {
-      void navigator.clipboard
-        .readText()
-        .then((clip) => {
-          if (!clip) {
-            setCtxMenu((prev) => (prev ? { ...prev, canPaste: false } : null));
-          }
-        })
-        .catch(() => {
-          // 权限受限时保持粘贴可见
-        });
-    }
   };
 
   // 右键常用操作实现
@@ -2307,7 +2294,7 @@ export function MarkdownEditor({
     closeCtxMenu();
     if (!view || lockedRef.current) return;
     try {
-      const rawText = await navigator.clipboard.readText();
+      const rawText = await readClipboardText();
       const text = rawText ? normalizeMarkdownPastedText(rawText) : '';
       if (text) {
         const { from, to } = view.state.selection.main;

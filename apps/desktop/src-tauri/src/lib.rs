@@ -1,5 +1,6 @@
 pub mod assets;
 pub mod backup;
+pub mod clipboard;
 pub mod fs_vault;
 pub mod index_db;
 pub mod models;
@@ -1556,38 +1557,6 @@ pub fn run() {
             let _ = tray_builder.build(app);
 
             if let Some(win) = app.get_webview_window("main") {
-                // Windows WebView2：默认自动同意剪贴板读取权限，避免右键或粘贴时弹出权限确认框
-                #[cfg(target_os = "windows")]
-                {
-                    let _ = win.with_webview(|webview| unsafe {
-                        use webview2_com::Microsoft::Web::WebView2::Win32::{
-                            COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ,
-                            COREWEBVIEW2_PERMISSION_STATE_ALLOW,
-                        };
-                        use webview2_com::PermissionRequestedEventHandler;
-
-                        if let Ok(core) = webview.controller().CoreWebView2() {
-                            let mut token = Default::default();
-                            let handler = PermissionRequestedEventHandler::create(Box::new(
-                                move |_webview, args| {
-                                    if let Some(args) = args {
-                                        let mut kind = Default::default();
-                                        if args.PermissionKind(&mut kind).is_ok()
-                                            && kind == COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ
-                                        {
-                                            let _ = args.SetState(
-                                                COREWEBVIEW2_PERMISSION_STATE_ALLOW,
-                                            );
-                                        }
-                                    }
-                                    Ok(())
-                                },
-                            ));
-                            let _ = core.add_PermissionRequested(&handler, &mut token);
-                        }
-                    });
-                }
-
                 // Windows：使用 window-vibrancy apply_acrylic（SetWindowCompositionAttribute）
                 // 避免 Windows 11 DWMWA_SYSTEMBACKDROP_TYPE 在窗口失焦时自动退化为纯色
                 #[cfg(target_os = "windows")]
@@ -1695,6 +1664,9 @@ pub fn run() {
             open_asset_with_default_app,
             open_external_url,
             send_system_notification,
+            clipboard::clipboard_read_text,
+            clipboard::clipboard_read_rich,
+            clipboard::clipboard_write_text,
         ])
         .run(tauri::generate_context!())
         .expect("启动 Sedge 桌面应用失败");

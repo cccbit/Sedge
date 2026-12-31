@@ -102,6 +102,8 @@ import {
   formatAutoUntitledDisplayName,
   inferContentKindFromPath,
   isAutoUntitledPath,
+  readClipboardRich,
+  readClipboardText,
   stripContentExtension,
 } from '@sedge/core';
 import { CONTENT_KIND_META, type ContentKind, type LinkSuggestionItem } from '@sedge/shared-types';
@@ -3735,64 +3737,44 @@ export function RichDocumentEditor({
     closeCtxMenu();
     if (!editor || !editor.isEditable) return;
     try {
-      if (navigator.clipboard && typeof navigator.clipboard.read === 'function') {
-        const items = await navigator.clipboard.read();
-        const imageFiles: File[] = [];
-        let htmlContent = '';
-        let plainContent = '';
+      const rich = await readClipboardRich();
+      const imageFiles = rich.imageFiles ?? [];
+      const htmlContent = rich.html ?? '';
+      const plainContent = rich.text ?? '';
 
-        for (const item of items) {
-          const imageType = item.types.find((t) => t.startsWith('image/'));
-          if (imageType) {
-            const blob = await item.getType(imageType);
-            const ext = imageType.split('/')[1]?.split(';')[0] || 'png';
-            imageFiles.push(new File([blob], `pasted-${Date.now()}.${ext}`, { type: imageType }));
-            continue;
-          }
-          if (!htmlContent && item.types.includes('text/html')) {
-            const blob = await item.getType('text/html');
-            htmlContent = await blob.text();
-          }
-          if (!plainContent && item.types.includes('text/plain')) {
-            const blob = await item.getType('text/plain');
-            plainContent = await blob.text();
-          }
-        }
-
-        const tsvTableHtml = plainContent ? parseTsvToHtmlTable(plainContent) : null;
-        if (
-          imageFiles.length > 0 &&
-          (tsvTableHtml || /<table\b/i.test(htmlContent))
-        ) {
-          if (tsvTableHtml && (!/<table\b/i.test(htmlContent) || htmlContent.includes('data-lark-html-role') || htmlContent.includes('lark-doc'))) {
-            editor.chain().focus().insertContent(tsvTableHtml).run();
-            return;
-          }
-        } else if (imageFiles.length > 0) {
-          void uploadHandlerRef.current(imageFiles);
-          return;
-        }
-        if (htmlContent.trim()) {
-          const cleanedHtml = normalizePastedHtml(htmlContent);
-          if (cleanedHtml.trim()) {
-            editor.chain().focus().insertContent(cleanedHtml).run();
-            return;
-          }
-        }
-        if (tsvTableHtml) {
+      const tsvTableHtml = plainContent ? parseTsvToHtmlTable(plainContent) : null;
+      if (
+        imageFiles.length > 0 &&
+        (tsvTableHtml || /<table\b/i.test(htmlContent))
+      ) {
+        if (tsvTableHtml && (!/<table\b/i.test(htmlContent) || htmlContent.includes('data-lark-html-role') || htmlContent.includes('lark-doc'))) {
           editor.chain().focus().insertContent(tsvTableHtml).run();
           return;
         }
-        if (plainContent) {
-          insertPlainTextLines(plainContent, true);
+      } else if (imageFiles.length > 0) {
+        void uploadHandlerRef.current(imageFiles);
+        return;
+      }
+      if (htmlContent.trim()) {
+        const cleanedHtml = normalizePastedHtml(htmlContent);
+        if (cleanedHtml.trim()) {
+          editor.chain().focus().insertContent(cleanedHtml).run();
           return;
         }
       }
-      const text = await navigator.clipboard.readText();
+      if (tsvTableHtml) {
+        editor.chain().focus().insertContent(tsvTableHtml).run();
+        return;
+      }
+      if (plainContent) {
+        insertPlainTextLines(plainContent, true);
+        return;
+      }
+      const text = await readClipboardText();
       insertPlainTextLines(text, true);
     } catch {
       try {
-        const text = await navigator.clipboard.readText();
+        const text = await readClipboardText();
         insertPlainTextLines(text, true);
       } catch {
         editor.commands.focus();
@@ -3805,7 +3787,7 @@ export function RichDocumentEditor({
     closeCtxMenu();
     if (!editor || !editor.isEditable) return;
     try {
-      const text = await navigator.clipboard.readText();
+      const text = await readClipboardText();
       insertPlainTextLines(text);
     } catch {
       editor.commands.focus();

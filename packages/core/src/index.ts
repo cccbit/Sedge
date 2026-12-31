@@ -8,3 +8,4 @@ export * from './data-api/guard';
 export * from './data-api/service';
 export * from './sync';
 export * from './platform';
+export * from './clipboard';
