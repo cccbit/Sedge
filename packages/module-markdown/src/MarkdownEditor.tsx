@@ -155,6 +155,10 @@ export interface MarkdownEditorProps {
   }) => void;
   /** 外部请求插入本地视频或文件 */
   readonly insertMediaRequest?: { kind: 'video' | 'file'; token: number } | null;
+  /** 外部请求执行撤销或重做（供宿主顶部工具栏按钮调用） */
+  readonly historyActionRequest?: { type: 'undo' | 'redo'; token: number } | null;
+  /** 撤销/重做可用状态变更回调 */
+  readonly onHistoryStateChange?: (state: { canUndo: boolean; canRedo: boolean }) => void;
   /** 是否作为内嵌文档渲染（隐藏标题/日期/属性并收紧间距） */
   readonly embedded?: boolean;
   /** 可选受控编辑模式：live（实时预览）或 source（纯源码） */
@@ -353,10 +357,19 @@ export function MarkdownEditor({
   formatActionRequest,
   onFormatActionResult,
   insertMediaRequest,
+  historyActionRequest,
+  onHistoryStateChange,
   embedded = false,
   editorMode: controlledMode,
   onEditorModeChange,
 }: MarkdownEditorProps) {
+  const onHistoryStateChangeRef = useRef(onHistoryStateChange);
+  onHistoryStateChangeRef.current = onHistoryStateChange;
+  const lastHistoryActionTokenRef = useRef<number>(0);
+  const lastHistoryStateRef = useRef<{ canUndo: boolean; canRedo: boolean }>({
+    canUndo: false,
+    canRedo: false,
+  });
   const [internalMode, setInternalMode] = useState<MarkdownEditorMode>('live');
   const activeMode: MarkdownEditorMode = controlledMode ?? internalMode;
   const activeModeRef = useRef<MarkdownEditorMode>(activeMode);
@@ -566,6 +579,25 @@ export function MarkdownEditor({
   const sessionRef = useRef(session);
   sessionRef.current = session;
 
+  const emitHistoryState = () => {
+    const canUndo = sessionRef.current.canUndo();
+    const canRedo = sessionRef.current.canRedo();
+    if (
+      lastHistoryStateRef.current.canUndo !== canUndo ||
+      lastHistoryStateRef.current.canRedo !== canRedo
+    ) {
+      lastHistoryStateRef.current = { canUndo, canRedo };
+      onHistoryStateChangeRef.current?.({ canUndo, canRedo });
+    }
+  };
+
+  useEffect(() => {
+    const canUndo = session.canUndo();
+    const canRedo = session.canRedo();
+    lastHistoryStateRef.current = { canUndo, canRedo };
+    onHistoryStateChangeRef.current?.({ canUndo, canRedo });
+  }, [session]);
+
   const getViewportScrollRatio = () => {
     const vp = scrollViewportRef.current;
     if (!vp) return 0;
@@ -619,6 +651,7 @@ export function MarkdownEditor({
 
       requestAnimationFrame(() => restoreViewportScrollRatio(restored.entry.scrollRatio));
       callbacksRef.current.onChange(nextMd);
+      emitHistoryState();
     } finally {
       applyingSessionHistoryRef.current = false;
     }
@@ -628,6 +661,21 @@ export function MarkdownEditor({
   handleSessionUndoRef.current = () => applySessionRestore('undo');
   const handleSessionRedoRef = useRef<() => boolean>(() => false);
   handleSessionRedoRef.current = () => applySessionRestore('redo');
+
+  // 外部触发撤销/重做（供宿主顶部工具栏按钮调用）
+  useEffect(() => {
+    if (!historyActionRequest || locked) return;
+    if (historyActionRequest.token === lastHistoryActionTokenRef.current) return;
+    lastHistoryActionTokenRef.current = historyActionRequest.token;
+    if (historyActionRequest.type === 'undo') {
+      applySessionRestore('undo');
+    } else {
+      applySessionRestore('redo');
+    }
+    if (activeModeRef.current === 'source') {
+      viewRef.current?.focus();
+    }
+  }, [historyActionRequest, locked]);
 
   const [iconPickerOpen, setIconPickerOpen] = useState(false);
   const headerPickerRef = useRef<HTMLDivElement | null>(null);
@@ -2024,6 +2072,7 @@ export function MarkdownEditor({
                   cursorOffset: update.state.selection.main.head,
                   scrollRatio: getViewportScrollRatio(),
                 });
+                emitHistoryState();
               }
               if (!applyingSessionHistoryRef.current) {
                 callbacksRef.current.onChange(nextDoc);
@@ -2179,6 +2228,7 @@ export function MarkdownEditor({
     }
     if (content !== sessionRef.current.getMarkdown()) {
       const reset = sessionRef.current.resetExternal(content);
+      emitHistoryState();
       if (activeModeRef.current === 'live') {
         unifiedPreviewRef.current?.applyDocJson(reset.doc, { scrollIntoView: false });
       }
@@ -2762,6 +2812,7 @@ export function MarkdownEditor({
                 const entry = markdownEditorStateCache.get(callbacksRef.current.relativePath);
                 if (entry) entry.lastSyncedText = nextMd;
                 callbacksRef.current.onChange(nextMd);
+                emitHistoryState();
               }}
               onOpenLink={(target) => callbacksRef.current.onOpenLink(target)}
               onUploadAsset={onUploadAsset}

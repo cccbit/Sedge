@@ -774,6 +774,17 @@ export function StageViewer({
     type: 'copy-markdown' | 'export-csv' | 'import-csv' | 'search' | 'undo' | 'redo';
     token: number;
   } | null>(null);
+  const [textHistoryRequest, setTextHistoryRequest] = useState<{
+    type: 'undo' | 'redo';
+    token: number;
+  } | null>(null);
+  const [textHistoryState, setTextHistoryState] = useState({
+    canUndo: false,
+    canRedo: false,
+  });
+  useEffect(() => {
+    setTextHistoryState({ canUndo: false, canRedo: false });
+  }, [relativePath]);
   const [databaseToolbarState, setDatabaseToolbarState] = useState({
     searchExpanded: false,
     canUndo: false,
@@ -2499,7 +2510,11 @@ export function StageViewer({
         {isTextDocument && (
           <div aria-hidden="true" className="sedge-page-toolbar-backdrop" />
         )}
-        <div className="pointer-events-auto relative z-10 flex h-11 items-center justify-between gap-3 px-5">
+        <div
+          className={`pointer-events-auto relative z-10 flex items-center justify-between gap-3 px-5 ${
+            isTextDocument ? 'h-10' : 'h-11'
+          }`}
+        >
           {/* 左侧：文档路径面包屑与当前文档名 */}
           <div className="flex min-w-0 flex-1 items-center gap-1 text-[13px]">
             {parentFolderSegments.length > 0 && (() => {
@@ -2614,45 +2629,145 @@ export function StageViewer({
             )}
           </div>
 
-          {/* 右侧：页面快捷操作按钮 + 更多设置 */}
-          <div className="flex shrink-0 items-center gap-1">
-            {contentKind === 'database' && (
-              <>
-                {!databaseToolbarState.readOnly && (
-                  <>
-                    <button
-                      type="button"
-                      title="撤销 (Ctrl+Z)"
-                      aria-label="撤销"
-                      disabled={!databaseToolbarState.canUndo}
-                      onClick={() =>
-                        setDatabaseActionRequest((prev) => ({
-                          type: 'undo',
-                          token: (prev?.token ?? 0) + 1,
-                        }))
-                      }
-                      className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--sidebar-icon)] transition-colors hover:bg-[var(--bg-hover)] disabled:pointer-events-none disabled:opacity-35 cursor-pointer"
-                    >
-                      <Undo2 className="h-4 w-4" strokeWidth={1.75} />
-                    </button>
-                    <button
-                      type="button"
-                      title="重做 (Ctrl+Y)"
-                      aria-label="重做"
-                      disabled={!databaseToolbarState.canRedo}
-                      onClick={() =>
-                        setDatabaseActionRequest((prev) => ({
-                          type: 'redo',
-                          token: (prev?.token ?? 0) + 1,
-                        }))
-                      }
-                      className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--sidebar-icon)] transition-colors hover:bg-[var(--bg-hover)] disabled:pointer-events-none disabled:opacity-35 cursor-pointer"
-                    >
-                      <Redo2 className="h-4 w-4" strokeWidth={1.75} />
-                    </button>
-                  </>
-                )}
+          {/* 右侧：统一三组划分（第一组：编辑历史｜第二组：内容专属区域｜第三组：通用更多操作） */}
+          {(() => {
+            const historyGroup =
+              contentKind === 'database' && !databaseToolbarState.readOnly ? (
+                <>
+                  <button
+                    type="button"
+                    title="撤销 (Ctrl+Z)"
+                    aria-label="撤销"
+                    disabled={!databaseToolbarState.canUndo}
+                    onClick={() =>
+                      setDatabaseActionRequest((prev) => ({
+                        type: 'undo',
+                        token: (prev?.token ?? 0) + 1,
+                      }))
+                    }
+                    className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--sidebar-icon)] transition-colors hover:bg-[var(--bg-hover)] disabled:pointer-events-none disabled:opacity-35 cursor-pointer"
+                  >
+                    <Undo2 className="h-4 w-4" strokeWidth={1.75} />
+                  </button>
+                  <button
+                    type="button"
+                    title="重做 (Ctrl+Y)"
+                    aria-label="重做"
+                    disabled={!databaseToolbarState.canRedo}
+                    onClick={() =>
+                      setDatabaseActionRequest((prev) => ({
+                        type: 'redo',
+                        token: (prev?.token ?? 0) + 1,
+                      }))
+                    }
+                    className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--sidebar-icon)] transition-colors hover:bg-[var(--bg-hover)] disabled:pointer-events-none disabled:opacity-35 cursor-pointer"
+                  >
+                    <Redo2 className="h-4 w-4" strokeWidth={1.75} />
+                  </button>
+                </>
+              ) : contentKind === 'board' && !boardToolbarState.readOnly ? (
+                <>
+                  <button
+                    type="button"
+                    title="撤销 (Ctrl+Z)"
+                    aria-label="撤销"
+                    disabled={!boardToolbarState.canUndo}
+                    onClick={() =>
+                      setBoardActionRequest((prev) => ({
+                        type: 'undo',
+                        token: (prev?.token ?? 0) + 1,
+                      }))
+                    }
+                    className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--sidebar-icon)] transition-colors hover:bg-[var(--bg-hover)] disabled:pointer-events-none disabled:opacity-35 cursor-pointer"
+                  >
+                    <Undo2 className="h-4 w-4" strokeWidth={1.75} />
+                  </button>
+                  <button
+                    type="button"
+                    title="重做 (Ctrl+Y)"
+                    aria-label="重做"
+                    disabled={!boardToolbarState.canRedo}
+                    onClick={() =>
+                      setBoardActionRequest((prev) => ({
+                        type: 'redo',
+                        token: (prev?.token ?? 0) + 1,
+                      }))
+                    }
+                    className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--sidebar-icon)] transition-colors hover:bg-[var(--bg-hover)] disabled:pointer-events-none disabled:opacity-35 cursor-pointer"
+                  >
+                    <Redo2 className="h-4 w-4" strokeWidth={1.75} />
+                  </button>
+                </>
+              ) : contentKind === 'mindmap' && !mindmapToolbarState.readOnly ? (
+                <>
+                  <button
+                    type="button"
+                    title="撤销 (Ctrl+Z)"
+                    aria-label="撤销"
+                    disabled={!mindmapToolbarState.canUndo}
+                    onClick={() =>
+                      setMindmapActionRequest((prev) => ({
+                        type: 'undo',
+                        token: (prev?.token ?? 0) + 1,
+                      }))
+                    }
+                    className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--sidebar-icon)] transition-colors hover:bg-[var(--bg-hover)] disabled:pointer-events-none disabled:opacity-35 cursor-pointer"
+                  >
+                    <Undo2 className="h-4 w-4" strokeWidth={1.75} />
+                  </button>
+                  <button
+                    type="button"
+                    title="重做 (Ctrl+Y)"
+                    aria-label="重做"
+                    disabled={!mindmapToolbarState.canRedo}
+                    onClick={() =>
+                      setMindmapActionRequest((prev) => ({
+                        type: 'redo',
+                        token: (prev?.token ?? 0) + 1,
+                      }))
+                    }
+                    className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--sidebar-icon)] transition-colors hover:bg-[var(--bg-hover)] disabled:pointer-events-none disabled:opacity-35 cursor-pointer"
+                  >
+                    <Redo2 className="h-4 w-4" strokeWidth={1.75} />
+                  </button>
+                </>
+              ) : isTextDocument && !isPageLocked && !isReadOnlyMirror ? (
+                <>
+                  <button
+                    type="button"
+                    title="撤销 (Ctrl+Z)"
+                    aria-label="撤销"
+                    disabled={!textHistoryState.canUndo}
+                    onClick={() =>
+                      setTextHistoryRequest((prev) => ({
+                        type: 'undo',
+                        token: (prev?.token ?? 0) + 1,
+                      }))
+                    }
+                    className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--sidebar-icon)] transition-colors hover:bg-[var(--bg-hover)] disabled:pointer-events-none disabled:opacity-35 cursor-pointer"
+                  >
+                    <Undo2 className="h-4 w-4" strokeWidth={1.75} />
+                  </button>
+                  <button
+                    type="button"
+                    title="重做 (Ctrl+Y)"
+                    aria-label="重做"
+                    disabled={!textHistoryState.canRedo}
+                    onClick={() =>
+                      setTextHistoryRequest((prev) => ({
+                        type: 'redo',
+                        token: (prev?.token ?? 0) + 1,
+                      }))
+                    }
+                    className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--sidebar-icon)] transition-colors hover:bg-[var(--bg-hover)] disabled:pointer-events-none disabled:opacity-35 cursor-pointer"
+                  >
+                    <Redo2 className="h-4 w-4" strokeWidth={1.75} />
+                  </button>
+                </>
+              ) : null;
 
+            const contentGroup =
+              contentKind === 'database' ? (
                 <button
                   type="button"
                   title="表内搜索"
@@ -2671,253 +2786,186 @@ export function StageViewer({
                 >
                   <Search className="h-4 w-4" strokeWidth={1.75} />
                 </button>
-
-                <span className="mx-1 h-4 w-px bg-[var(--border-subtle)]" aria-hidden="true" />
-              </>
-            )}
-
-            {contentKind === 'board' && !boardToolbarState.readOnly && (
-              <>
-                <button
-                  type="button"
-                  title="撤销 (Ctrl+Z)"
-                  aria-label="撤销"
-                  disabled={!boardToolbarState.canUndo}
-                  onClick={() =>
-                    setBoardActionRequest((prev) => ({
-                      type: 'undo',
-                      token: (prev?.token ?? 0) + 1,
-                    }))
-                  }
-                  className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--sidebar-icon)] transition-colors hover:bg-[var(--bg-hover)] disabled:pointer-events-none disabled:opacity-35 cursor-pointer"
-                >
-                  <Undo2 className="h-4 w-4" strokeWidth={1.75} />
-                </button>
-                <button
-                  type="button"
-                  title="重做 (Ctrl+Y)"
-                  aria-label="重做"
-                  disabled={!boardToolbarState.canRedo}
-                  onClick={() =>
-                    setBoardActionRequest((prev) => ({
-                      type: 'redo',
-                      token: (prev?.token ?? 0) + 1,
-                    }))
-                  }
-                  className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--sidebar-icon)] transition-colors hover:bg-[var(--bg-hover)] disabled:pointer-events-none disabled:opacity-35 cursor-pointer"
-                >
-                  <Redo2 className="h-4 w-4" strokeWidth={1.75} />
-                </button>
-                <span className="mx-1 h-4 w-px bg-[var(--border-subtle)]" aria-hidden="true" />
-              </>
-            )}
-
-            {contentKind === 'mindmap' && (
-              <>
-                {!mindmapToolbarState.readOnly && (
-                  <>
-                    <button
-                      type="button"
-                      title="撤销 (Ctrl+Z)"
-                      aria-label="撤销"
-                      disabled={!mindmapToolbarState.canUndo}
-                      onClick={() =>
-                        setMindmapActionRequest((prev) => ({
-                          type: 'undo',
-                          token: (prev?.token ?? 0) + 1,
-                        }))
-                      }
-                      className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--sidebar-icon)] transition-colors hover:bg-[var(--bg-hover)] disabled:pointer-events-none disabled:opacity-35 cursor-pointer"
-                    >
-                      <Undo2 className="h-4 w-4" strokeWidth={1.75} />
-                    </button>
-                    <button
-                      type="button"
-                      title="重做 (Ctrl+Y)"
-                      aria-label="重做"
-                      disabled={!mindmapToolbarState.canRedo}
-                      onClick={() =>
-                        setMindmapActionRequest((prev) => ({
-                          type: 'redo',
-                          token: (prev?.token ?? 0) + 1,
-                        }))
-                      }
-                      className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--sidebar-icon)] transition-colors hover:bg-[var(--bg-hover)] disabled:pointer-events-none disabled:opacity-35 cursor-pointer"
-                    >
-                      <Redo2 className="h-4 w-4" strokeWidth={1.75} />
-                    </button>
-                  </>
-                )}
-
-                <button
-                  type="button"
-                  title="导图搜索 (Ctrl+F)"
-                  aria-label="导图搜索"
-                  onClick={() =>
-                    setMindmapActionRequest((prev) => ({
-                      type: 'search',
-                      token: (prev?.token ?? 0) + 1,
-                    }))
-                  }
-                  className={`flex h-7 w-7 items-center justify-center rounded-md text-[var(--sidebar-icon)] transition-colors cursor-pointer ${
-                    mindmapToolbarState.searchExpanded
-                      ? 'bg-[var(--bg-hover)] text-[var(--fg-primary)]'
-                      : 'hover:bg-[var(--bg-hover)]'
-                  }`}
-                >
-                  <Search className="h-4 w-4" strokeWidth={1.75} />
-                </button>
-
-                <div className="relative">
+              ) : contentKind === 'board' ? null : contentKind === 'mindmap' ? (
+                <>
                   <button
                     type="button"
-                    title="展开/折叠主题"
-                    aria-label="展开/折叠主题"
-                    onClick={() => setMindmapExpandMenuOpen((v) => !v)}
-                    className={`flex h-7 w-7 items-center justify-center rounded-md text-[var(--sidebar-icon)] transition-colors cursor-pointer ${
-                      mindmapExpandMenuOpen
-                        ? 'bg-[var(--bg-hover)] text-[var(--fg-primary)]'
-                        : 'hover:bg-[var(--bg-hover)]'
-                    }`}
-                  >
-                    <svg
-                      width="16"
-                      height="16"
-                      viewBox="0 0 18 18"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="1.65"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    >
-                      <line x1="2.5" y1="5" x2="8.5" y2="5" />
-                      <line x1="2.5" y1="9" x2="8.5" y2="9" />
-                      <line x1="2.5" y1="13" x2="8.5" y2="13" />
-                      <path d="M11.5 6.8L13.5 4.8L15.5 6.8" />
-                      <path d="M11.5 11.2L13.5 13.2L15.5 11.2" />
-                    </svg>
-                  </button>
-                  {mindmapExpandMenuOpen && (
-                    <>
-                      <div
-                        className="fixed inset-0 z-30"
-                        onClick={() => setMindmapExpandMenuOpen(false)}
-                      />
-                      <div className="absolute top-full right-0 z-40 mt-1.5 w-52 space-y-0.5 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 text-[13px] shadow-[var(--shadow-md)]">
-                        {(
-                          [
-                            {
-                              label: '全部主题',
-                              shortcut: 'Alt+Shift+.',
-                              type: 'expand-level-all' as const,
-                            },
-                            {
-                              label: '1 级主题',
-                              shortcut: 'Ctrl+Alt+1',
-                              type: 'expand-level-1' as const,
-                            },
-                            {
-                              label: '2 级主题',
-                              shortcut: 'Ctrl+Alt+2',
-                              type: 'expand-level-2' as const,
-                            },
-                            {
-                              label: '3 级主题',
-                              shortcut: 'Ctrl+Alt+3',
-                              type: 'expand-level-3' as const,
-                            },
-                          ]
-                        ).map((opt) => (
-                          <button
-                            key={opt.type}
-                            type="button"
-                            onClick={() => {
-                              setMindmapActionRequest((prev) => ({
-                                type: opt.type,
-                                token: (prev?.token ?? 0) + 1,
-                              }));
-                              setMindmapExpandMenuOpen(false);
-                            }}
-                            className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
-                          >
-                            <span>{opt.label}</span>
-                            <span className="text-[11px] text-[var(--fg-muted)]">
-                              {opt.shortcut}
-                            </span>
-                          </button>
-                        ))}
-                      </div>
-                    </>
-                  )}
-                </div>
-
-                {mindmapToolbarState.viewMode === 'map' && (
-                  <button
-                    type="button"
-                    title="全局主题设置"
-                    aria-label="全局主题设置"
+                    title="导图搜索 (Ctrl+F)"
+                    aria-label="导图搜索"
                     onClick={() =>
                       setMindmapActionRequest((prev) => ({
-                        type: 'toggle-theme',
+                        type: 'search',
                         token: (prev?.token ?? 0) + 1,
                       }))
                     }
                     className={`flex h-7 w-7 items-center justify-center rounded-md text-[var(--sidebar-icon)] transition-colors cursor-pointer ${
-                      mindmapToolbarState.themePanelOpen
+                      mindmapToolbarState.searchExpanded
                         ? 'bg-[var(--bg-hover)] text-[var(--fg-primary)]'
                         : 'hover:bg-[var(--bg-hover)]'
                     }`}
                   >
-                    <Palette className="h-4 w-4" strokeWidth={1.75} />
+                    <Search className="h-4 w-4" strokeWidth={1.75} />
                   </button>
+
+                  <div className="relative">
+                    <button
+                      type="button"
+                      title="展开/折叠主题"
+                      aria-label="展开/折叠主题"
+                      onClick={() => setMindmapExpandMenuOpen((v) => !v)}
+                      className={`flex h-7 w-7 items-center justify-center rounded-md text-[var(--sidebar-icon)] transition-colors cursor-pointer ${
+                        mindmapExpandMenuOpen
+                          ? 'bg-[var(--bg-hover)] text-[var(--fg-primary)]'
+                          : 'hover:bg-[var(--bg-hover)]'
+                      }`}
+                    >
+                      <svg
+                        width="16"
+                        height="16"
+                        viewBox="0 0 18 18"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.65"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      >
+                        <line x1="2.5" y1="5" x2="8.5" y2="5" />
+                        <line x1="2.5" y1="9" x2="8.5" y2="9" />
+                        <line x1="2.5" y1="13" x2="8.5" y2="13" />
+                        <path d="M11.5 6.8L13.5 4.8L15.5 6.8" />
+                        <path d="M11.5 11.2L13.5 13.2L15.5 11.2" />
+                      </svg>
+                    </button>
+                    {mindmapExpandMenuOpen && (
+                      <>
+                        <div
+                          className="fixed inset-0 z-30"
+                          onClick={() => setMindmapExpandMenuOpen(false)}
+                        />
+                        <div className="absolute top-full right-0 z-40 mt-1.5 w-52 space-y-0.5 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 text-[13px] shadow-[var(--shadow-md)]">
+                          {(
+                            [
+                              {
+                                label: '全部主题',
+                                shortcut: 'Alt+Shift+.',
+                                type: 'expand-level-all' as const,
+                              },
+                              {
+                                label: '1 级主题',
+                                shortcut: 'Ctrl+Alt+1',
+                                type: 'expand-level-1' as const,
+                              },
+                              {
+                                label: '2 级主题',
+                                shortcut: 'Ctrl+Alt+2',
+                                type: 'expand-level-2' as const,
+                              },
+                              {
+                                label: '3 级主题',
+                                shortcut: 'Ctrl+Alt+3',
+                                type: 'expand-level-3' as const,
+                              },
+                            ]
+                          ).map((opt) => (
+                            <button
+                              key={opt.type}
+                              type="button"
+                              onClick={() => {
+                                setMindmapActionRequest((prev) => ({
+                                  type: opt.type,
+                                  token: (prev?.token ?? 0) + 1,
+                                }));
+                                setMindmapExpandMenuOpen(false);
+                              }}
+                              className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                            >
+                              <span>{opt.label}</span>
+                              <span className="text-[11px] text-[var(--fg-muted)]">
+                                {opt.shortcut}
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      </>
+                    )}
+                  </div>
+
+                  {mindmapToolbarState.viewMode === 'map' && (
+                    <button
+                      type="button"
+                      title="全局主题设置"
+                      aria-label="全局主题设置"
+                      onClick={() =>
+                        setMindmapActionRequest((prev) => ({
+                          type: 'toggle-theme',
+                          token: (prev?.token ?? 0) + 1,
+                        }))
+                      }
+                      className={`flex h-7 w-7 items-center justify-center rounded-md text-[var(--sidebar-icon)] transition-colors cursor-pointer ${
+                        mindmapToolbarState.themePanelOpen
+                          ? 'bg-[var(--bg-hover)] text-[var(--fg-primary)]'
+                          : 'hover:bg-[var(--bg-hover)]'
+                      }`}
+                    >
+                      <Palette className="h-4 w-4" strokeWidth={1.75} />
+                    </button>
+                  )}
+                </>
+              ) : isTextDocument ? (
+                <>
+                  {contentKind === 'markdown' && (
+                    <button
+                      type="button"
+                      title={
+                        markdownMode === 'live'
+                          ? '切换到源码模式 (Ctrl+Shift+M)'
+                          : '切换到预览模式 (Ctrl+Shift+M)'
+                      }
+                      aria-label={markdownMode === 'live' ? '切换到源码模式' : '切换到预览模式'}
+                      onClick={() =>
+                        setMarkdownMode((prev) => (prev === 'live' ? 'source' : 'live'))
+                      }
+                      className={`flex h-7 items-center gap-1 rounded-md px-2 text-[12px] font-medium transition-colors cursor-pointer ${
+                        markdownMode === 'source'
+                          ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                          : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
+                      }`}
+                    >
+                      <FileCode2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+                      <span>{markdownMode === 'source' ? '源码' : '预览'}</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    title="查找 (Ctrl+F)"
+                    aria-label="查找"
+                    onClick={() =>
+                      setFindReplaceRequest({
+                        mode: 'find',
+                        token: Date.now(),
+                      })
+                    }
+                    className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--sidebar-icon)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                  >
+                    <Search className="h-4 w-4" strokeWidth={1.75} />
+                  </button>
+                </>
+              ) : null;
+
+            return (
+              <div className="flex shrink-0 items-center gap-1">
+                {historyGroup}
+                {historyGroup && contentGroup && (
+                  <span className="mx-1 h-4 w-px bg-[var(--border-subtle)]" aria-hidden="true" />
                 )}
-
-                <span className="mx-1 h-4 w-px bg-[var(--border-subtle)]" aria-hidden="true" />
-              </>
-            )}
-
-            {contentKind === 'markdown' && (
-              <button
-                type="button"
-                title={
-                  markdownMode === 'live'
-                    ? '切换到源码模式 (Ctrl+Shift+M)'
-                    : '切换到预览模式 (Ctrl+Shift+M)'
-                }
-                aria-label={markdownMode === 'live' ? '切换到源码模式' : '切换到预览模式'}
-                onClick={() =>
-                  setMarkdownMode((prev) => (prev === 'live' ? 'source' : 'live'))
-                }
-                className={`flex h-7 items-center gap-1 rounded-md px-2 text-[12px] font-medium transition-colors cursor-pointer ${
-                  markdownMode === 'source'
-                    ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-                    : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
-                }`}
-              >
-                <FileCode2 className="h-3.5 w-3.5" strokeWidth={1.75} />
-                <span>{markdownMode === 'source' ? '源码' : '预览'}</span>
-              </button>
-            )}
-
-            {isTextDocument && (
-              <button
-                type="button"
-                title="查找 (Ctrl+F)"
-                aria-label="查找"
-                onClick={() =>
-                  setFindReplaceRequest({
-                    mode: 'find',
-                    token: Date.now(),
-                  })
-                }
-                className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--sidebar-icon)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
-              >
-                <Search className="h-4 w-4" strokeWidth={1.75} />
-              </button>
-            )}
-
-            {pageMenuElement}
-          </div>
+                {contentGroup}
+                {(historyGroup || contentGroup) && (
+                  <span className="mx-1 h-4 w-px bg-[var(--border-subtle)]" aria-hidden="true" />
+                )}
+                {pageMenuElement}
+              </div>
+            );
+          })()}
         </div>
       </header>
 
@@ -3081,6 +3129,8 @@ export function StageViewer({
                   formatActionRequest={formatActionRequest}
                   onFormatActionResult={handleFormatActionResult}
                   insertMediaRequest={insertMediaRequest}
+                  historyActionRequest={textHistoryRequest}
+                  onHistoryStateChange={setTextHistoryState}
                   editorMode={markdownMode}
                   onEditorModeChange={setMarkdownMode}
                 />
@@ -3139,6 +3189,8 @@ export function StageViewer({
                     );
                   }}
                   onOpenAssetPicker={onOpenAssetPicker}
+                  historyActionRequest={textHistoryRequest}
+                  onHistoryStateChange={setTextHistoryState}
                   renderEmbeddedDocument={({
                     targetPath: embedPath,
                     contentKind: embedKind,

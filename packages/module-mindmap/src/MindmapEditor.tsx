@@ -2262,6 +2262,7 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
                 >
                   <Redo2 className="h-3.5 w-3.5" />
                 </button>
+                <div className="mx-0.5 h-4 w-px bg-[var(--border-subtle)]" aria-hidden="true" />
               </>
             )}
             <button

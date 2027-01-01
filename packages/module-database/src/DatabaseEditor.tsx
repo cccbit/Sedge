@@ -2899,24 +2899,6 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
           {!hideSearchAndHistoryControls && (
             <>
               <span className="mx-1 h-4 w-px shrink-0 bg-[var(--border-subtle)]" aria-hidden="true" />
-              <button
-                ref={searchAnchorRef}
-                type="button"
-                title="表内搜索"
-                aria-label="表内搜索"
-                onClick={() => {
-                  setSearchExpanded(true);
-                  requestAnimationFrame(() => searchInputRef.current?.focus());
-                }}
-                className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer ${
-                  searchExpanded
-                    ? 'bg-[var(--bg-active)] text-[var(--fg-primary)]'
-                    : 'text-[var(--sidebar-icon)]'
-                }`}
-              >
-                <Search className="h-3.5 w-3.5" />
-              </button>
-
               {!readOnlyReason && (
                 <>
                   <button
@@ -2939,24 +2921,46 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                   >
                     <Redo2 className="h-3.5 w-3.5" />
                   </button>
+                  <span className="mx-1 h-4 w-px shrink-0 bg-[var(--border-subtle)]" aria-hidden="true" />
                 </>
               )}
+
+              <button
+                ref={searchAnchorRef}
+                type="button"
+                title="表内搜索"
+                aria-label="表内搜索"
+                onClick={() => {
+                  setSearchExpanded(true);
+                  requestAnimationFrame(() => searchInputRef.current?.focus());
+                }}
+                className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer ${
+                  searchExpanded
+                    ? 'bg-[var(--bg-active)] text-[var(--fg-primary)]'
+                    : 'text-[var(--sidebar-icon)]'
+                }`}
+              >
+                <Search className="h-3.5 w-3.5" />
+              </button>
             </>
           )}
 
           {!hideMoreMenu && (
-            <button
-              ref={moreAnchorRef}
-              type="button"
-              title="更多操作"
-              aria-label="更多操作"
-              onClick={() => setOpenToolbarPanel((p) => (p === 'more' ? null : 'more'))}
-              className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[var(--sidebar-icon)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer ${
-                openToolbarPanel === 'more' ? 'bg-[var(--bg-active)] text-[var(--fg-primary)]' : ''
-              }`}
-            >
-              <MoreHorizontal className="h-4 w-4" />
-            </button>
+            <>
+              <span className="mx-1 h-4 w-px shrink-0 bg-[var(--border-subtle)]" aria-hidden="true" />
+              <button
+                ref={moreAnchorRef}
+                type="button"
+                title="更多操作"
+                aria-label="更多操作"
+                onClick={() => setOpenToolbarPanel((p) => (p === 'more' ? null : 'more'))}
+                className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[var(--sidebar-icon)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer ${
+                  openToolbarPanel === 'more' ? 'bg-[var(--bg-active)] text-[var(--fg-primary)]' : ''
+                }`}
+              >
+                <MoreHorizontal className="h-4 w-4" />
+              </button>
+            </>
           )}
         </div>
       </div>

@@ -758,6 +758,7 @@
 }
 .cm-live-table {
   width: 100%;
+  table-layout: fixed;
   border-collapse: collapse;
   font-size: 0.9em;
 }
@@ -766,6 +767,8 @@
   padding: 0.45rem 0.75rem;
   border-bottom: 1px solid var(--border-subtle);
   border-right: 1px solid var(--border-subtle);
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 .cm-live-table th:last-child,
 .cm-live-table td:last-child {
@@ -990,6 +993,7 @@
 
 .sedge-md-wysiwyg-content table {
   width: 100%;
+  table-layout: fixed;
   border-collapse: collapse;
   margin: 0.9em 0;
   font-size: 0.94em;
@@ -1002,6 +1006,8 @@
   padding: 0.48em 0.72em;
   vertical-align: top;
   min-width: 64px;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 .sedge-md-wysiwyg-content th {
   background: var(--bg-subtle, var(--bg-hover));

@@ -369,12 +369,13 @@ export function WorkspaceTabBar({
   const tabDensity: 'normal' | 'compact' | 'tight' | 'icon' =
     estimatedRegularWidth < 34
       ? 'icon'
-      : estimatedRegularWidth < 56
+      : estimatedRegularWidth < 72
         ? 'tight'
         : estimatedRegularWidth < 112
           ? 'compact'
           : 'normal';
-  const isActiveCloseOnly = estimatedRegularWidth < 46;
+  const isActiveCloseOnly = estimatedRegularWidth < 48;
+  const isTightIconOnly = tabDensity === 'tight' && estimatedRegularWidth < 60;
 
   const isIconDensity = tabDensity === 'icon' || tabDensity === 'tight';
   const btnSize = isIconDensity ? 24 : 28;
@@ -680,13 +681,6 @@ export function WorkspaceTabBar({
                     }
                     className={cn(
                       'group relative flex cursor-pointer items-center text-[0.8125rem] select-none',
-                      tabDensity === 'icon' || (isActiveCloseOnly && isActive && !tab.isPinned)
-                        ? 'justify-center px-0.5'
-                        : tabDensity === 'tight'
-                          ? 'gap-1 px-1.5'
-                          : tabDensity === 'compact'
-                            ? 'gap-1.5 px-2'
-                            : 'gap-1.5 px-2.5',
                       tab.isPinned
                         ? 'min-w-[26px] max-w-[140px] flex-[1_1_140px]'
                         : tabs.length === 1
@@ -745,6 +739,21 @@ export function WorkspaceTabBar({
                       </>
                     )}
 
+                    {/* 内部内容容器使用 overflow-hidden 裁切，确保关闭按钮和悬停底色绝不溢出标签边框，同时不影响外侧凹圆角 SVG */}
+                    <div
+                      className={cn(
+                        'relative flex h-full w-full min-w-0 items-center overflow-hidden',
+                        tabDensity === 'icon' || (isActiveCloseOnly && isActive && !tab.isPinned)
+                          ? 'justify-center px-0.5'
+                          : isTightIconOnly && isActive && !tab.isPinned
+                            ? 'justify-between gap-0.5 px-1'
+                            : tabDensity === 'tight'
+                              ? 'gap-1 px-1.5'
+                              : tabDensity === 'compact'
+                                ? 'gap-1.5 px-2'
+                                : 'gap-1.5 px-2.5'
+                      )}
+                    >
                     {/* 极窄激活态：当图标+标题+关闭按钮已无空间时，激活标签平滑切换为居中关闭按钮（对齐 Chrome） */}
                     {isActiveCloseOnly && isActive && !tab.isPinned ? (
                       <>
@@ -795,7 +804,7 @@ export function WorkspaceTabBar({
                           />
                         ) : null}
 
-                        {tabDensity !== 'icon' && (
+                        {tabDensity !== 'icon' && !(isTightIconOnly && isActive && !tab.isPinned) && (
                           <span
                             style={
                               tabDensity === 'tight'
@@ -834,7 +843,12 @@ export function WorkspaceTabBar({
                             <Pin className="h-3 w-3 text-[var(--accent)]" />
                           </span>
                         ) : isActive ? (
-                          <span className="relative flex h-5 w-5 shrink-0 items-center justify-center">
+                          <span
+                            className={cn(
+                              'relative flex shrink-0 items-center justify-center',
+                              tabDensity === 'tight' ? 'h-[18px] w-[18px]' : 'h-5 w-5'
+                            )}
+                          >
                             {tab.isDirty && (
                               <span
                                 title="有未保存的修改"
@@ -888,6 +902,7 @@ export function WorkspaceTabBar({
                         )}
                       </>
                     )}
+                    </div>
                   </div>
                 </ContextMenuTrigger>
 

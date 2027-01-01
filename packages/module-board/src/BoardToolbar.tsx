@@ -541,7 +541,7 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
         inlineStyles: cell.inlineStyles,
         blockType: cell.blockType,
         linkUrl: cell.linkUrl,
-        align: cell.align ?? 'left',
+        align: cell.align ?? 'center',
         onPatch: (patch) => onUpdateTableCell?.(patch),
       };
     }

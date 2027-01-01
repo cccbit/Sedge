@@ -491,7 +491,7 @@ export function createTableElement(
   cols = 3
 ): BoardTableElement {
   const safeRows = Math.max(1, Math.min(20, Math.floor(rows)));
-  const safeCols = Math.max(1, Math.min(12, Math.floor(cols)));
+  const safeCols = Math.max(1, Math.min(20, Math.floor(cols)));
   const colWidths = Array.from({ length: safeCols }, () => DEFAULT_TABLE_COL_WIDTH);
   const rowHeights = Array.from({ length: safeRows }, () => DEFAULT_TABLE_ROW_HEIGHT);
   const cells: BoardTableCell[][] = Array.from({ length: safeRows }, () =>

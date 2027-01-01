@@ -33,22 +33,22 @@ describe('BoardTableElement domain & rendering pipeline', () => {
     let tbl = createTableElement(100, 80, 1);
     expect(tbl.rowHeights).toHaveLength(3);
     expect(tbl.colWidths).toHaveLength(3);
-    expect(tbl.width).toBe(540);
-    expect(tbl.height).toBe(168);
+    expect(tbl.width).toBe(360);
+    expect(tbl.height).toBe(120);
 
     // 命中测试
     expect(hitTestTableCell(tbl, 10, 10)).toEqual({ row: 0, col: 0 });
-    expect(hitTestTableCell(tbl, 190, 70)).toEqual({ row: 1, col: 1 });
-    expect(getTableCellRect(tbl, 1, 2)).toEqual({ x: 360, y: 56, width: 180, height: 56 });
+    expect(hitTestTableCell(tbl, 150, 50)).toEqual({ row: 1, col: 1 });
+    expect(getTableCellRect(tbl, 1, 2)).toEqual({ x: 240, y: 40, width: 120, height: 40 });
 
     // 插入/删除行列
     tbl = insertTableRow(tbl, 1);
     expect(tbl.rowHeights).toHaveLength(4);
-    expect(tbl.height).toBe(224);
+    expect(tbl.height).toBe(160);
 
     tbl = insertTableCol(tbl, 3);
     expect(tbl.colWidths).toHaveLength(4);
-    expect(tbl.width).toBe(720);
+    expect(tbl.width).toBe(480);
 
     tbl = resizeTableCol(tbl, 0, 240);
     tbl = resizeTableRow(tbl, 0, 80);
@@ -74,8 +74,8 @@ describe('BoardTableElement domain & rendering pipeline', () => {
     const scaled = scaleTableElement(tbl, 1.5, 1.5, true);
     expect(scaled.fontSize).toBe(21);
     expect(scaled.cells[0]?.[0]?.fontSize).toBe(24);
-    expect(scaled.colWidths[0]).toBe(270);
-    expect(scaled.rowHeights[0]).toBe(84);
+    expect(scaled.colWidths[0]).toBe(180);
+    expect(scaled.rowHeights[0]).toBe(60);
   });
 
   it('persists rich cell styles, extracts semantic text and exports SVG cleanly', () => {
@@ -120,7 +120,7 @@ describe('BoardTableElement domain & rendering pipeline', () => {
     tbl = updateTableCell(tbl, 0, 1, { text: 'B1' });
     tbl = updateTableCell(tbl, 0, 2, { text: 'C1' });
     tbl = updateTableCell(tbl, 1, 0, { text: 'A2' });
-    tbl = resizeTableCol(tbl, 0, 120);
+    tbl = resizeTableCol(tbl, 0, 160);
     tbl = resizeTableRow(tbl, 1, 90);
 
     // 多格批量填色
@@ -136,7 +136,7 @@ describe('BoardTableElement domain & rendering pipeline', () => {
     // 整列移动：第 0 列移到第 2 列（列宽同步跟随）
     tbl = moveTableCol(tbl, 0, 2);
     expect(tbl.cells[0]?.map((c) => c.text)).toEqual(['B1', 'C1', 'A1']);
-    expect(tbl.colWidths[2]).toBe(120);
+    expect(tbl.colWidths[2]).toBe(160);
 
     // 整行移动：第 1 行移到第 0 行（行高同步跟随）
     tbl = moveTableRow(tbl, 1, 0);
@@ -172,8 +172,8 @@ describe('BoardTableElement domain & rendering pipeline', () => {
       col: 0,
       x: 0,
       y: 0,
-      width: 360,
-      height: 112,
+      width: 240,
+      height: 80,
     });
     expect(canMergeTableRange(tbl, range)).toBe(false);
     expect(canSplitTableRange(tbl, range)).toBe(true);

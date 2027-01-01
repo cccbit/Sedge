@@ -370,6 +370,73 @@ export interface DrawRichTextOptions {
   readonly backgroundColor?: string;
 }
 
+/** 测量富文本在给定可用宽度下自动折行后的总高度（与 drawRichTextOnCanvas 使用相同的换行规则） */
+export function measureWrappedRichTextHeight(opts: {
+  readonly text: string;
+  readonly width: number;
+  readonly fontSize: number;
+  readonly lineHeight: number;
+  readonly fontFamily: string;
+  readonly baseStyle: ResolvedInlineStyle;
+  readonly inlineStyles?: readonly BoardTextStyleRun[];
+}): number {
+  const fullText = opts.text || '';
+  if (!fullText) return opts.lineHeight;
+  const maxW = Math.max(12, opts.width);
+
+  let measureCtx: CanvasRenderingContext2D | null = null;
+  if (typeof document !== 'undefined') {
+    const canvas = document.createElement('canvas');
+    measureCtx = canvas.getContext('2d');
+  }
+
+  const estimateCharWidth = (ch: string, bold: boolean): number => {
+    const code = ch.charCodeAt(0);
+    const factor = bold ? 1.06 : 1;
+    if (code > 255) return opts.fontSize * factor;
+    if (ch === ' ') return opts.fontSize * 0.3 * factor;
+    return opts.fontSize * 0.56 * factor;
+  };
+
+  const segs = resolveTextStyleSegments(fullText.length, opts.baseStyle, opts.inlineStyles);
+  const rawLines = fullText.split('\n');
+  let globalOffset = 0;
+  let lineCount = 0;
+
+  for (const rawLine of rawLines) {
+    const lineStart = globalOffset;
+    const lineEnd = lineStart + rawLine.length;
+    globalOffset = lineEnd + 1;
+
+    if (rawLine.length === 0) {
+      lineCount += 1;
+      continue;
+    }
+
+    let curWidth = 0;
+    for (const seg of segs) {
+      if (seg.end <= lineStart || seg.start >= lineEnd) continue;
+      const s = Math.max(seg.start, lineStart);
+      const e = Math.min(seg.end, lineEnd);
+      const slice = fullText.slice(s, e);
+      if (measureCtx) {
+        measureCtx.font = `${seg.italic ? 'italic ' : ''}${seg.bold ? 'bold ' : ''}${opts.fontSize}px ${opts.fontFamily}`;
+      }
+      for (const ch of slice) {
+        const chW = measureCtx ? measureCtx.measureText(ch).width : estimateCharWidth(ch, seg.bold);
+        if (curWidth > 0 && curWidth + chW > maxW + 0.5) {
+          lineCount += 1;
+          curWidth = 0;
+        }
+        curWidth += chW;
+      }
+    }
+    lineCount += 1;
+  }
+
+  return Math.max(1, lineCount) * opts.lineHeight;
+}
+
 /** 在 Board 2D 上下文绘制支持局部粗体/斜体/下划线/删除线、文本背景高亮、自动折行与对齐的富文本 */
 export function drawRichTextOnCanvas(
   nativeCtx: CanvasRenderingContext2D,

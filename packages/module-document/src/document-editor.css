@@ -590,11 +590,19 @@
   pointer-events: none;
 }
 
+.sedge-rt-editor table {
+  table-layout: fixed;
+  width: 100%;
+  border-collapse: collapse;
+}
+
 .sedge-rt-editor table td,
 .sedge-rt-editor table th {
   position: relative;
   min-width: 72px;
   vertical-align: middle;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .sedge-rt-editor table td > p,

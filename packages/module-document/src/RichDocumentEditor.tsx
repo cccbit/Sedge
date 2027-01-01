@@ -310,6 +310,10 @@ export interface RichDocumentEditorProps {
   readonly onUndoOverride?: () => boolean;
   /** 可选覆盖 Mod+Shift+Z / Mod+Y 重做（供 Markdown 双模式统一历史栈接管） */
   readonly onRedoOverride?: () => boolean;
+  /** 外部请求执行撤销或重做（供宿主顶部工具栏按钮调用） */
+  readonly historyActionRequest?: { type: 'undo' | 'redo'; token: number } | null;
+  /** 撤销/重做可用状态变更回调 */
+  readonly onHistoryStateChange?: (state: { canUndo: boolean; canRedo: boolean }) => void;
 }
 
 interface SlashCommandItem {
@@ -386,8 +390,12 @@ interface TriggerPopupState {
   readonly maxHeight: number;
 }
 
+const LIST_BLOCK_TYPES = new Set(['orderedList', 'bulletList', 'taskList']);
+
 interface HoveredBlockState {
   readonly index: number;
+  /** 悬停在有序/无序/待办列表的某一项时，记录该顶层列表内的直接子项索引（0-based） */
+  readonly listItemIndex?: number;
   readonly pos: number;
   readonly top: number;
   readonly left: number;
@@ -937,6 +945,8 @@ export function RichDocumentEditor({
   onEditorReady,
   onUndoOverride,
   onRedoOverride,
+  historyActionRequest,
+  onHistoryStateChange,
 }: RichDocumentEditorProps) {
   const onDuplicateDocumentRef = useRef(onDuplicateDocument);
   onDuplicateDocumentRef.current = onDuplicateDocument;
@@ -950,6 +960,13 @@ export function RichDocumentEditor({
   onUndoOverrideRef.current = onUndoOverride;
   const onRedoOverrideRef = useRef(onRedoOverride);
   onRedoOverrideRef.current = onRedoOverride;
+  const onHistoryStateChangeRef = useRef(onHistoryStateChange);
+  onHistoryStateChangeRef.current = onHistoryStateChange;
+  const lastHistoryActionTokenRef = useRef<number>(0);
+  const lastHistoryStateRef = useRef<{ canUndo: boolean; canRedo: boolean }>({
+    canUndo: false,
+    canRedo: false,
+  });
   const title = useMemo(
     () => documentTitle ?? stripContentExtension(relativePath.split('/').pop() ?? relativePath),
     [documentTitle, relativePath]
@@ -2229,6 +2246,47 @@ export function RichDocumentEditor({
     onFormatActionResult?.({ type: formatActionRequest.type, count: affectedCount });
   }, [formatActionRequest, editor, effectiveReadOnly, onFormatActionResult]);
 
+  // 外部触发撤销/重做（供宿主顶部工具栏调用）
+  useEffect(() => {
+    if (!historyActionRequest || !editor || effectiveReadOnly) return;
+    if (historyActionRequest.token === lastHistoryActionTokenRef.current) return;
+    lastHistoryActionTokenRef.current = historyActionRequest.token;
+    if (historyActionRequest.type === 'undo') {
+      if (onUndoOverrideRef.current?.()) return;
+      editor.chain().focus().undo().run();
+    } else {
+      if (onRedoOverrideRef.current?.()) return;
+      editor.chain().focus().redo().run();
+    }
+  }, [historyActionRequest, editor, effectiveReadOnly]);
+
+  // 实时同步撤销/重做可用状态至宿主工具栏
+  useEffect(() => {
+    if (!editor) {
+      if (lastHistoryStateRef.current.canUndo || lastHistoryStateRef.current.canRedo) {
+        lastHistoryStateRef.current = { canUndo: false, canRedo: false };
+        onHistoryStateChangeRef.current?.({ canUndo: false, canRedo: false });
+      }
+      return;
+    }
+    const syncHistory = () => {
+      const canUndo = editor.can().undo();
+      const canRedo = editor.can().redo();
+      if (
+        lastHistoryStateRef.current.canUndo !== canUndo ||
+        lastHistoryStateRef.current.canRedo !== canRedo
+      ) {
+        lastHistoryStateRef.current = { canUndo, canRedo };
+        onHistoryStateChangeRef.current?.({ canUndo, canRedo });
+      }
+    };
+    syncHistory();
+    editor.on('transaction', syncHistory);
+    return () => {
+      editor.off('transaction', syncHistory);
+    };
+  }, [editor]);
+
   // 外部触发插入视频或文件（统一按附件处理）
   useEffect(() => {
     if (!insertMediaRequest || effectiveReadOnly) return;
@@ -2651,20 +2709,37 @@ export function RichDocumentEditor({
       setActiveBlockHighlightRect(null);
       return;
     }
+    const resolveTargetEls = () => {
+      const root = editor.view.dom as HTMLElement;
+      const topEl = root.children[hoveredBlock.index] as HTMLElement | undefined;
+      if (!topEl) return { topEl: undefined, target: undefined };
+      if (
+        hoveredBlock.listItemIndex !== undefined &&
+        (topEl.tagName === 'OL' || topEl.tagName === 'UL')
+      ) {
+        const listItems = Array.from(topEl.children).filter(
+          (el): el is HTMLElement => el.tagName === 'LI'
+        );
+        return { topEl, target: listItems[hoveredBlock.listItemIndex] ?? topEl };
+      }
+      return { topEl, target: topEl };
+    };
     const update = () => {
       const host = containerRef.current;
-      const root = editor.view.dom as HTMLElement;
-      const target = root.children[hoveredBlock.index] as HTMLElement | undefined;
-      if (!host || !target) {
+      const { topEl, target } = resolveTargetEls();
+      if (!host || !topEl || !target) {
         setActiveBlockHighlightRect(null);
         return;
       }
       const hostRect = host.getBoundingClientRect();
+      const topRect = topEl.getBoundingClientRect();
       const rect = target.getBoundingClientRect();
+      const effectiveLeft = hoveredBlock.listItemIndex !== undefined ? Math.min(rect.left, topRect.left) : rect.left;
+      const effectiveRight = Math.max(rect.right, topRect.right);
       const next = {
         top: Math.round(rect.top - hostRect.top - 2),
-        left: Math.round(rect.left - hostRect.left - 6),
-        width: Math.round(rect.width + 12),
+        left: Math.round(effectiveLeft - hostRect.left - 6),
+        width: Math.round(effectiveRight - effectiveLeft + 12),
         height: Math.round(rect.height + 4),
       };
       setActiveBlockHighlightRect((prev) =>
@@ -2682,9 +2757,7 @@ export function RichDocumentEditor({
     editor.on('transaction', update);
     const ro = new ResizeObserver(update);
     if (containerRef.current) ro.observe(containerRef.current);
-    const targetEl = (editor.view.dom as HTMLElement).children[hoveredBlock.index] as
-      | HTMLElement
-      | undefined;
+    const { target: targetEl } = resolveTargetEls();
     if (targetEl) ro.observe(targetEl);
     return () => {
       window.cancelAnimationFrame(rafId);
@@ -3253,25 +3326,72 @@ export function RichDocumentEditor({
     setBlockMenuOpen(false);
   };
 
-  const duplicateTopLevelBlock = (idx: number) => {
+  // 单个列表项重排事务：支持在原列表内重排，或拖出为独立顶层列表块（原子支持 Ctrl+Z）
+  const moveListItem = (
+    listIdx: number,
+    itemIdx: number,
+    destination:
+      | { readonly kind: 'within-list'; readonly insertBeforeItemIdx: number }
+      | { readonly kind: 'top-level'; readonly insertBeforeTopIdx: number }
+  ) => {
     if (!editor) return;
     const doc = editor.state.doc;
-    if (idx < 0 || idx >= doc.childCount) return;
-    let pos = 0;
-    for (let i = 0; i <= idx; i += 1) {
-      pos += doc.child(i).nodeSize;
+    if (listIdx < 0 || listIdx >= doc.childCount) return;
+    const listNode = doc.child(listIdx);
+    if (!LIST_BLOCK_TYPES.has(listNode.type.name) || itemIdx < 0 || itemIdx >= listNode.childCount) {
+      return;
     }
-    const cloned = doc.child(idx).toJSON() as Record<string, unknown>;
-    if (cloned.attrs && typeof cloned.attrs === 'object') {
-      cloned.attrs = { ...(cloned.attrs as Record<string, unknown>), blockId: null };
-    }
-    editor.chain().focus().insertContentAt(pos, cloned).run();
-    setBlockMenuOpen(false);
-  };
 
-  const closeBlockMenu = () => {
+    if (destination.kind === 'within-list') {
+      const { insertBeforeItemIdx } = destination;
+      if (insertBeforeItemIdx === itemIdx || insertBeforeItemIdx === itemIdx + 1) return;
+      const items: PMNode[] = [];
+      for (let j = 0; j < listNode.childCount; j += 1) {
+        items.push(listNode.child(j));
+      }
+      const [moved] = items.splice(itemIdx, 1);
+      if (!moved) return;
+      const toItemIdx = insertBeforeItemIdx > itemIdx ? insertBeforeItemIdx - 1 : insertBeforeItemIdx;
+      items.splice(Math.max(0, Math.min(toItemIdx, items.length)), 0, moved);
+      let listStart = 0;
+      for (let i = 0; i < listIdx; i += 1) { listStart += doc.child(i).nodeSize; }
+      const tr = editor.state.tr.replaceWith(
+        listStart,
+        listStart + listNode.nodeSize,
+        listNode.copy(Fragment.from(items))
+      );
+      editor.view.dispatch(tr);
+      setHoveredBlock(null);
+      setBlockMenuOpen(false);
+      return;
+    }
+
+    if (listNode.childCount <= 1) {
+      const toIdx =
+        destination.insertBeforeTopIdx > listIdx
+          ? destination.insertBeforeTopIdx - 1
+          : destination.insertBeforeTopIdx;
+      moveTopLevelBlock(listIdx, toIdx);
+      return;
+    }
+
+    const remainingItems: PMNode[] = [];
+    for (let j = 0; j < listNode.childCount; j += 1) {
+      if (j !== itemIdx) remainingItems.push(listNode.child(j));
+    }
+    const movedItem = listNode.child(itemIdx);
+    const remainingList = listNode.copy(Fragment.from(remainingItems));
+    const movedList = listNode.type.create({ ...listNode.attrs, blockId: null }, [movedItem]);
+    const nodes: PMNode[] = [];
+    for (let i = 0; i < doc.childCount; i += 1) {
+      nodes.push(i === listIdx ? remainingList : doc.child(i));
+    }
+    const safeInsertIdx = Math.max(0, Math.min(destination.insertBeforeTopIdx, nodes.length));
+    nodes.splice(safeInsertIdx, 0, movedList);
+    const tr = editor.state.tr.replaceWith(0, doc.content.size, nodes);
+    editor.view.dispatch(tr);
+    setHoveredBlock(null);
     setBlockMenuOpen(false);
-    setBlockSubmenu(null);
   };
 
   const getTopLevelBlockRange = (idx: number) => {
@@ -3284,6 +3404,62 @@ export function RichDocumentEditor({
     }
     const node = doc.child(idx);
     return { start, end: start + node.nodeSize, node };
+  };
+
+  const getBlockTargetRange = (idx: number, listItemIdx?: number) => {
+    const top = getTopLevelBlockRange(idx);
+    if (!top) return null;
+    if (
+      listItemIdx !== undefined &&
+      LIST_BLOCK_TYPES.has(top.node.type.name) &&
+      listItemIdx >= 0 &&
+      listItemIdx < top.node.childCount
+    ) {
+      let itemStart = top.start + 1;
+      for (let j = 0; j < listItemIdx; j += 1) {
+        itemStart += top.node.child(j).nodeSize;
+      }
+      const itemNode = top.node.child(listItemIdx);
+      return {
+        start: itemStart,
+        end: itemStart + itemNode.nodeSize,
+        node: itemNode,
+        isListItem: true as const,
+        listNode: top.node,
+        listStart: top.start,
+        listEnd: top.end,
+        listItemIndex: listItemIdx,
+        listItemCount: top.node.childCount,
+      };
+    }
+    return {
+      start: top.start,
+      end: top.end,
+      node: top.node,
+      isListItem: false as const,
+      listNode: null,
+      listStart: top.start,
+      listEnd: top.end,
+      listItemIndex: undefined,
+      listItemCount: 0,
+    };
+  };
+
+  const duplicateTopLevelBlock = (idx: number, listItemIdx?: number) => {
+    if (!editor) return;
+    const target = getBlockTargetRange(idx, listItemIdx);
+    if (!target) return;
+    const cloned = target.node.toJSON() as Record<string, unknown>;
+    if (cloned.attrs && typeof cloned.attrs === 'object') {
+      cloned.attrs = { ...(cloned.attrs as Record<string, unknown>), blockId: null };
+    }
+    editor.chain().focus().insertContentAt(target.end, cloned).run();
+    setBlockMenuOpen(false);
+  };
+
+  const closeBlockMenu = () => {
+    setBlockMenuOpen(false);
+    setBlockSubmenu(null);
   };
 
   const getBlockStyleMeta = (idx: number): { id: string; badge: React.ReactNode; label: string } => {
@@ -3359,12 +3535,17 @@ export function RichDocumentEditor({
     }
   };
 
-  const focusTopLevelBlock = (idx: number): boolean => {
+  const focusTopLevelBlock = (idx: number, listItemIdx?: number): boolean => {
     if (!editor) return false;
-    const info = getTopLevelBlockRange(idx);
-    if (!info) return false;
-    const innerPos = Math.min(info.start + 1, editor.state.doc.content.size);
-    editor.chain().setTextSelection(innerPos).focus().run();
+    const target = getBlockTargetRange(idx, listItemIdx);
+    if (!target) return false;
+    const anchorPos = Math.min(target.start + 1, editor.state.doc.content.size);
+    if (target.isListItem) {
+      const resolved = TextSelection.near(editor.state.doc.resolve(anchorPos));
+      editor.chain().setTextSelection(resolved.from).focus().run();
+      return true;
+    }
+    editor.chain().setTextSelection(anchorPos).focus().run();
     return true;
   };
 
@@ -3439,12 +3620,96 @@ export function RichDocumentEditor({
       | 'taskList'
       | 'codeBlock'
       | 'blockquote'
-      | 'highlightBlock'
+      | 'highlightBlock',
+    listItemIdx?: number
   ) => {
     if (!editor || !editor.isEditable) return;
-    const info = getTopLevelBlockRange(idx);
+    const info = getBlockTargetRange(idx, listItemIdx);
     if (!info) return;
-    focusTopLevelBlock(idx);
+    focusTopLevelBlock(idx, listItemIdx);
+
+    if (info.isListItem) {
+      const itemTypeName = info.listNode.type.name === 'taskList' ? 'taskItem' : 'listItem';
+      const currentListType = info.listNode.type.name;
+      const chain = editor.chain().focus();
+      switch (target) {
+        case 'paragraph':
+          chain.liftListItem(itemTypeName).setParagraph().run();
+          break;
+        case 'h1':
+          chain.liftListItem(itemTypeName).setHeading({ level: 1 }).run();
+          break;
+        case 'h2':
+          chain.liftListItem(itemTypeName).setHeading({ level: 2 }).run();
+          break;
+        case 'h3':
+          chain.liftListItem(itemTypeName).setHeading({ level: 3 }).run();
+          break;
+        case 'h4':
+          chain.liftListItem(itemTypeName).setHeading({ level: 4 }).run();
+          break;
+        case 'h5':
+          chain.liftListItem(itemTypeName).setHeading({ level: 5 }).run();
+          break;
+        case 'orderedList':
+          if (currentListType === 'orderedList') {
+            chain.liftListItem(itemTypeName).run();
+          } else {
+            chain.liftListItem(itemTypeName).toggleOrderedList().run();
+          }
+          break;
+        case 'bulletList':
+          if (currentListType === 'bulletList') {
+            chain.liftListItem(itemTypeName).run();
+          } else {
+            chain.liftListItem(itemTypeName).toggleBulletList().run();
+          }
+          break;
+        case 'taskList':
+          if (currentListType === 'taskList') {
+            chain.liftListItem(itemTypeName).run();
+          } else {
+            chain.liftListItem(itemTypeName).toggleTaskList().run();
+          }
+          break;
+        case 'codeBlock':
+          chain.liftListItem(itemTypeName).toggleCodeBlock().run();
+          break;
+        case 'blockquote':
+          chain.liftListItem(itemTypeName).toggleBlockquote().run();
+          break;
+        case 'highlightBlock': {
+          const text = info.node.textContent;
+          const innerParagraph = text
+            ? { type: 'paragraph', content: [{ type: 'text', text }] }
+            : { type: 'paragraph' };
+          editor.chain().focus().liftListItem(itemTypeName).run();
+          const { $from } = editor.state.selection;
+          if ($from.depth >= 1) {
+            const from = $from.before(1);
+            const to = $from.after(1);
+            editor
+              .chain()
+              .focus()
+              .insertContentAt(
+                { from, to },
+                {
+                  type: 'highlightBlock',
+                  attrs: { emoji: pickRandomHighlightEmoji(), color: 'amber' },
+                  content: [innerParagraph],
+                }
+              )
+              .setTextSelection(Math.min(from + 2, editor.state.doc.content.size))
+              .run();
+          }
+          break;
+        }
+      }
+      setHoveredBlock(null);
+      closeBlockMenu();
+      return;
+    }
+
     const chain = editor.chain().focus();
     switch (target) {
       case 'paragraph':
@@ -3527,9 +3792,14 @@ export function RichDocumentEditor({
     );
   };
 
-  const applyHoveredBlockColor = (idx: number, colorValue: string, closeMenu = true) => {
+  const applyHoveredBlockColor = (
+    idx: number,
+    colorValue: string,
+    closeMenu = true,
+    listItemIdx?: number
+  ) => {
     if (!editor || !editor.isEditable) return;
-    const info = getTopLevelBlockRange(idx);
+    const info = getBlockTargetRange(idx, listItemIdx);
     if (!info) return;
     const from = Math.min(info.start + 1, editor.state.doc.content.size);
     const to = Math.max(from, info.end - 1);
@@ -3544,9 +3814,14 @@ export function RichDocumentEditor({
     if (closeMenu) closeBlockMenu();
   };
 
-  const applyHoveredBlockBgColor = (idx: number, bgValue: string, closeMenu = true) => {
+  const applyHoveredBlockBgColor = (
+    idx: number,
+    bgValue: string,
+    closeMenu = true,
+    listItemIdx?: number
+  ) => {
     if (!editor || !editor.isEditable) return;
-    const info = getTopLevelBlockRange(idx);
+    const info = getBlockTargetRange(idx, listItemIdx);
     if (!info) return;
     const from = Math.min(info.start + 1, editor.state.doc.content.size);
     const to = Math.max(from, info.end - 1);
@@ -3561,9 +3836,9 @@ export function RichDocumentEditor({
     if (closeMenu) closeBlockMenu();
   };
 
-  const resetHoveredBlockColors = (idx: number) => {
+  const resetHoveredBlockColors = (idx: number, listItemIdx?: number) => {
     if (!editor || !editor.isEditable) return;
-    const info = getTopLevelBlockRange(idx);
+    const info = getBlockTargetRange(idx, listItemIdx);
     if (!info) return;
     const from = Math.min(info.start + 1, editor.state.doc.content.size);
     const to = Math.max(from, info.end - 1);
@@ -3571,8 +3846,8 @@ export function RichDocumentEditor({
     closeBlockMenu();
   };
 
-  const copyHoveredBlock = (idx: number) => {
-    const info = getTopLevelBlockRange(idx);
+  const copyHoveredBlock = (idx: number, listItemIdx?: number) => {
+    const info = getBlockTargetRange(idx, listItemIdx);
     if (!info) return;
     const text = info.node.textContent;
     if (text) {
@@ -3583,9 +3858,9 @@ export function RichDocumentEditor({
     closeBlockMenu();
   };
 
-  const cutHoveredBlock = (idx: number) => {
+  const cutHoveredBlock = (idx: number, listItemIdx?: number) => {
     if (!editor || !editor.isEditable) return;
-    const info = getTopLevelBlockRange(idx);
+    const info = getBlockTargetRange(idx, listItemIdx);
     if (!info) return;
     const text = info.node.textContent;
     if (text) {
@@ -3593,10 +3868,12 @@ export function RichDocumentEditor({
         document.execCommand('copy');
       });
     }
-    if (editor.state.doc.childCount <= 1) {
+    if (info.isListItem && info.listItemCount > 1) {
+      editor.chain().focus().deleteRange({ from: info.start, to: info.end }).run();
+    } else if (editor.state.doc.childCount <= 1) {
       editor.chain().focus().clearContent().run();
     } else {
-      editor.chain().focus().deleteRange({ from: info.start, to: info.end }).run();
+      editor.chain().focus().deleteRange({ from: info.listStart, to: info.listEnd }).run();
     }
     setHoveredBlock(null);
     closeBlockMenu();
@@ -3612,12 +3889,19 @@ export function RichDocumentEditor({
       | 'codeBlock'
       | 'table'
       | 'hr'
-      | 'highlightBlock'
+      | 'highlightBlock',
+    listItemIdx?: number
   ) => {
     if (!editor || !editor.isEditable) return;
-    const info = getTopLevelBlockRange(idx);
+    const info = getBlockTargetRange(idx, listItemIdx);
     if (!info) return;
-    const insertPos = info.end;
+    let insertPos = info.listEnd;
+    if (info.isListItem && info.listItemIndex < info.listItemCount - 1) {
+      // 在列表中间某一项下方插入顶层块时，先在该项后拆开列表再插入
+      const splitTr = editor.state.tr.split(info.end, 1);
+      editor.view.dispatch(splitTr);
+      insertPos = info.end + 1;
+    }
     if (kind === 'table') {
       editor
         .chain()
@@ -3688,22 +3972,24 @@ export function RichDocumentEditor({
       .run();
   };
 
-  const deleteTopLevelBlock = (idx: number) => {
+  const deleteTopLevelBlock = (idx: number, listItemIdx?: number) => {
     if (!editor) return;
+    const info = getBlockTargetRange(idx, listItemIdx);
+    if (!info) return;
+    if (info.isListItem && info.listItemCount > 1) {
+      editor.chain().focus().deleteRange({ from: info.start, to: info.end }).run();
+      setHoveredBlock(null);
+      closeBlockMenu();
+      return;
+    }
     const doc = editor.state.doc;
-    if (idx < 0 || idx >= doc.childCount) return;
     if (doc.childCount <= 1) {
       editor.chain().focus().clearContent().run();
       setHoveredBlock(null);
       closeBlockMenu();
       return;
     }
-    let start = 0;
-    for (let i = 0; i < idx; i += 1) {
-      start += doc.child(i).nodeSize;
-    }
-    const end = start + doc.child(idx).nodeSize;
-    editor.chain().focus().deleteRange({ from: start, to: end }).run();
+    editor.chain().focus().deleteRange({ from: info.listStart, to: info.listEnd }).run();
     setHoveredBlock(null);
     closeBlockMenu();
   };
@@ -4098,7 +4384,7 @@ export function RichDocumentEditor({
     editor.chain().focus().updateAttributes(nodeType, { indent: next }).run();
   };
 
-  // 跟踪鼠标悬停的顶层块以定位左侧拖拽句柄
+  // 跟踪鼠标悬停的顶层块（或有序/无序/待办列表内的单个列表项）以定位左侧拖拽句柄
   const handleArticleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
     if (
       !editor ||
@@ -4120,11 +4406,69 @@ export function RichDocumentEditor({
       const child = children[i]!;
       const rect = child.getBoundingClientRect();
       if (e.clientY >= rect.top - 4 && e.clientY <= rect.bottom + 4) {
-        let pos = 0;
+        let topPos = 0;
         for (let k = 0; k < i && k < editor.state.doc.childCount; k += 1) {
-          pos += editor.state.doc.child(k).nodeSize;
+          topPos += editor.state.doc.child(k).nodeSize;
         }
         const handleHeight = 24;
+        const topNode = i < editor.state.doc.childCount ? editor.state.doc.child(i) : null;
+
+        // 有序/无序/待办列表：逐项定位到具体 <li>，使每个列表项都可独立操作与拖拽
+        if (
+          topNode &&
+          LIST_BLOCK_TYPES.has(topNode.type.name) &&
+          (child.tagName === 'OL' || child.tagName === 'UL')
+        ) {
+          const listItems = Array.from(child.children).filter(
+            (el): el is HTMLElement => el.tagName === 'LI'
+          );
+          if (listItems.length > 0) {
+            let matchedIdx = -1;
+            let nearestIdx = 0;
+            let nearestDist = Number.POSITIVE_INFINITY;
+            for (let j = 0; j < listItems.length; j += 1) {
+              const liRect = listItems[j]!.getBoundingClientRect();
+              if (e.clientY >= liRect.top - 2 && e.clientY <= liRect.bottom + 2) {
+                matchedIdx = j;
+                break;
+              }
+              const dist = Math.abs(e.clientY - (liRect.top + liRect.height / 2));
+              if (dist < nearestDist) {
+                nearestDist = dist;
+                nearestIdx = j;
+              }
+            }
+            const itemIdx = matchedIdx >= 0 ? matchedIdx : nearestIdx;
+            if (itemIdx < topNode.childCount) {
+              const liEl = listItems[itemIdx]!;
+              let itemPos = topPos + 1;
+              for (let j = 0; j < itemIdx; j += 1) {
+                itemPos += topNode.child(j).nodeSize;
+              }
+              const firstLineEl = (liEl.firstElementChild as HTMLElement | null) ?? liEl;
+              const firstLineRect = firstLineEl.getBoundingClientRect();
+              const computedLineHeight = parseFloat(window.getComputedStyle(firstLineEl).lineHeight);
+              const centerY =
+                !Number.isFinite(computedLineHeight) || computedLineHeight <= 0
+                  ? firstLineRect.top + Math.min(firstLineRect.height, 24) / 2
+                  : firstLineRect.top + Math.min(firstLineRect.height, computedLineHeight) / 2;
+              const nextTop = Math.round(centerY - hostRect.top - handleHeight / 2);
+              const nextLeft = Math.round(rect.left - hostRect.left - 12);
+              setHoveredBlock((prev) =>
+                prev &&
+                prev.index === i &&
+                prev.listItemIndex === itemIdx &&
+                prev.pos === itemPos &&
+                prev.top === nextTop &&
+                prev.left === nextLeft
+                  ? prev
+                  : { index: i, listItemIndex: itemIdx, pos: itemPos, top: nextTop, left: nextLeft }
+              );
+              return;
+            }
+          }
+        }
+
         const computedLineHeight = parseFloat(window.getComputedStyle(child).lineHeight);
         const centerY =
           child.tagName === 'HR' || !Number.isFinite(computedLineHeight) || computedLineHeight <= 0
@@ -4135,33 +4479,40 @@ export function RichDocumentEditor({
         setHoveredBlock((prev) =>
           prev &&
           prev.index === i &&
-          prev.pos === pos &&
+          prev.listItemIndex === undefined &&
+          prev.pos === topPos &&
           prev.top === nextTop &&
           prev.left === nextLeft
             ? prev
-            : { index: i, pos, top: nextTop, left: nextLeft }
+            : { index: i, pos: topPos, top: nextTop, left: nextLeft }
         );
         return;
       }
     }
   };
 
-  // 使用 Pointer Events 实现块流畅拖拽排序（左侧块按钮 + 图片/分割线/附件等原子块本体直拖）
+  // 使用 Pointer Events 实现块（含单个列表项）流畅拖拽排序（左侧块按钮 + 图片/分割线/附件等原子块本体直拖）
   const startBlockHandlePointerDrag = (
     blockIndex: number,
     e: React.PointerEvent<HTMLElement>,
     options?: {
       readonly openMenuOnClick?: boolean;
       readonly dragThresholdPx?: number;
+      readonly listItemIndex?: number;
     }
   ) => {
     if (!editor || !editor.isEditable || e.button !== 0) return;
     const openMenuOnClick = options?.openMenuOnClick ?? true;
     const dragThresholdPx = options?.dragThresholdPx ?? 4;
+    const listItemIndex = options?.listItemIndex;
     if (openMenuOnClick) {
       e.preventDefault();
       e.stopPropagation();
     }
+
+    type DragSlot =
+      | { readonly kind: 'top'; readonly topIdx: number; readonly el: HTMLElement }
+      | { readonly kind: 'list-item'; readonly topIdx: number; readonly itemIdx: number; readonly el: HTMLElement };
 
     const startX = e.clientX;
     const startY = e.clientY;
@@ -4172,6 +4523,11 @@ export function RichDocumentEditor({
     let ghostInnerEl: HTMLDivElement | null = null;
     let ghostScale = 0.92;
     let blocks: HTMLElement[] = [];
+    let dragSlots: DragSlot[] = [];
+    let sourceSlotIdx = blockIndex;
+    let listFirstSlotIdx = -1;
+    let listSlotCount = 0;
+    let isDraggingSingleListItem = false;
     let draggedRect: DOMRect | null = null;
     let grabOffsetX = 0;
     let grabOffsetY = 0;
@@ -4228,7 +4584,7 @@ export function RichDocumentEditor({
       const host = containerRef.current;
       if (!host || blocks.length === 0) return;
       const hostRect = host.getBoundingClientRect();
-      // 实时读取每个顶层块的当前视口坐标，确保拖拽期间滚动或任意块高下 100% 精准对齐缝隙
+      // 实时读取每个可落位块的当前视口坐标，确保拖拽期间滚动或任意块高下 100% 精准对齐缝隙
       const liveRects = blocks.map((el) => el.getBoundingClientRect());
 
       let insertBeforeIdx = liveRects.length;
@@ -4241,7 +4597,7 @@ export function RichDocumentEditor({
       }
 
       // 还在原位（松手不会产生移动）时隐藏指示线，避免误导
-      if (insertBeforeIdx === blockIndex || insertBeforeIdx === blockIndex + 1) {
+      if (insertBeforeIdx === sourceSlotIdx || insertBeforeIdx === sourceSlotIdx + 1) {
         dropIndicatorRef.current = {
           top: 0,
           left: 0,
@@ -4427,8 +4783,49 @@ export function RichDocumentEditor({
         if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < dragThresholdPx) return;
         const host = containerRef.current;
         if (!host) return;
-        blocks = Array.from(editor.view.dom.children) as HTMLElement[];
-        const targetEl = blocks[blockIndex];
+        const topBlocks = Array.from(editor.view.dom.children) as HTMLElement[];
+        const docNode =
+          blockIndex >= 0 && blockIndex < editor.state.doc.childCount
+            ? editor.state.doc.child(blockIndex)
+            : null;
+        const canDragListItem =
+          listItemIndex !== undefined &&
+          Boolean(docNode) &&
+          LIST_BLOCK_TYPES.has(docNode!.type.name) &&
+          docNode!.childCount > 1;
+
+        dragSlots = [];
+        sourceSlotIdx = blockIndex;
+        listFirstSlotIdx = -1;
+        listSlotCount = 0;
+        isDraggingSingleListItem = false;
+
+        if (canDragListItem) {
+          for (let i = 0; i < topBlocks.length; i += 1) {
+            const topEl = topBlocks[i]!;
+            if (i === blockIndex && (topEl.tagName === 'OL' || topEl.tagName === 'UL')) {
+              const lis = Array.from(topEl.children).filter(
+                (el): el is HTMLElement => el.tagName === 'LI'
+              );
+              listFirstSlotIdx = dragSlots.length;
+              listSlotCount = lis.length;
+              for (let j = 0; j < lis.length; j += 1) {
+                if (j === listItemIndex) { sourceSlotIdx = dragSlots.length; }
+                dragSlots.push({ kind: 'list-item', topIdx: i, itemIdx: j, el: lis[j]! });
+              }
+              isDraggingSingleListItem = lis.length > 1 && listItemIndex! < lis.length;
+            } else {
+              dragSlots.push({ kind: 'top', topIdx: i, el: topEl });
+            }
+          }
+          blocks = dragSlots.map((s) => s.el);
+        } else {
+          blocks = topBlocks;
+          dragSlots = topBlocks.map((el, i) => ({ kind: 'top', topIdx: i, el }));
+          sourceSlotIdx = blockIndex;
+        }
+
+        const targetEl = blocks[sourceSlotIdx];
         if (!targetEl) return;
 
         startedDrag = true;
@@ -4446,12 +4843,7 @@ export function RichDocumentEditor({
         host.dataset.blockDragging = 'true';
 
         draggedRect = targetEl.getBoundingClientRect();
-
-        const docNode =
-          blockIndex >= 0 && blockIndex < editor.state.doc.childCount
-            ? editor.state.doc.child(blockIndex)
-            : null;
-        const docNodeType = docNode?.type.name ?? 'paragraph';
+        const docNodeType = isDraggingSingleListItem ? 'listItem' : (docNode?.type.name ?? 'paragraph');
 
         originalStyles = blocks.map((el) => ({
           opacity: el.style.opacity,
@@ -4505,7 +4897,7 @@ export function RichDocumentEditor({
         window.removeEventListener('selectstart', preventSelectStart, true);
         window.removeEventListener('mousedown', preventMouseDownSelection, true);
         if (openMenuOnClick) {
-          focusTopLevelBlock(blockIndex);
+          focusTopLevelBlock(blockIndex, listItemIndex);
           setCtxMenu(null);
           setActiveSubmenu(null);
           setTriggerPopup(null);
@@ -4529,13 +4921,13 @@ export function RichDocumentEditor({
 
       settling = true;
       const indicator = dropIndicatorRef.current;
-      const insertBeforeIdx = indicator?.insertBeforeIdx ?? blockIndex;
-      const shouldMove = insertBeforeIdx !== blockIndex && insertBeforeIdx !== blockIndex + 1;
+      const insertBeforeIdx = indicator?.insertBeforeIdx ?? sourceSlotIdx;
+      const shouldMove = insertBeforeIdx !== sourceSlotIdx && insertBeforeIdx !== sourceSlotIdx + 1;
       const toIdx = shouldMove
-        ? insertBeforeIdx > blockIndex
+        ? insertBeforeIdx > sourceSlotIdx
           ? insertBeforeIdx - 1
           : insertBeforeIdx
-        : blockIndex;
+        : sourceSlotIdx;
 
       if (ghostEl && draggedRect) {
         const liveRects = blocks.map((el) => el.getBoundingClientRect());
@@ -4563,7 +4955,28 @@ export function RichDocumentEditor({
       window.setTimeout(() => {
         cleanupDom();
         if (shouldMove) {
-          moveTopLevelBlock(blockIndex, toIdx);
+          if (isDraggingSingleListItem && listItemIndex !== undefined) {
+            if (
+              insertBeforeIdx >= listFirstSlotIdx &&
+              insertBeforeIdx <= listFirstSlotIdx + listSlotCount
+            ) {
+              moveListItem(blockIndex, listItemIndex, {
+                kind: 'within-list',
+                insertBeforeItemIdx: insertBeforeIdx - listFirstSlotIdx,
+              });
+            } else {
+              const insertBeforeTopIdx =
+                insertBeforeIdx >= dragSlots.length
+                  ? editor.state.doc.childCount
+                  : dragSlots[insertBeforeIdx]!.topIdx;
+              moveListItem(blockIndex, listItemIndex, {
+                kind: 'top-level',
+                insertBeforeTopIdx,
+              });
+            }
+          } else {
+            moveTopLevelBlock(blockIndex, toIdx);
+          }
         }
         draggingBlockIdxRef.current = null;
         dropIndicatorRef.current = null;
@@ -4992,7 +5405,7 @@ export function RichDocumentEditor({
                 }}
                 style={{ top: `${hoveredBlock.top}px`, left: 0 }}
                 className={`pointer-events-none absolute flex flex-col items-start select-none ${
-                  blockMenuOpen ? 'z-50' : 'z-20'
+                  blockMenuOpen ? 'z-40' : 'z-20'
                 }`}
               >
                 <div
@@ -5020,7 +5433,11 @@ export function RichDocumentEditor({
                   type="button"
                   onMouseEnter={() => setBlockHandleHovered(true)}
                   onMouseLeave={() => setBlockHandleHovered(false)}
-                  onPointerDown={(e) => startBlockHandlePointerDrag(hoveredBlock.index, e)}
+                  onPointerDown={(e) =>
+                    startBlockHandlePointerDrag(hoveredBlock.index, e, {
+                      listItemIndex: hoveredBlock.listItemIndex,
+                    })
+                  }
                   title={`当前块：${currentMeta.label}（点击切换样式与常用操作，拖拽排序）`}
                   className={`pointer-events-auto flex h-6 items-center gap-0.5 rounded-md border px-1 transition-colors cursor-grab active:cursor-grabbing ${
                     blockMenuOpen
@@ -5084,7 +5501,13 @@ export function RichDocumentEditor({
                                 key={item.id}
                                 type="button"
                                 title={item.title}
-                                onClick={() => convertHoveredBlockTo(hoveredBlock.index, item.id)}
+                                onClick={() =>
+                                  convertHoveredBlockTo(
+                                    hoveredBlock.index,
+                                    item.id,
+                                    hoveredBlock.listItemIndex
+                                  )
+                                }
                                 className={`mx-auto flex h-6 w-7 items-center justify-center rounded-md text-[12px] font-medium [-webkit-text-stroke:0.25px_currentColor] transition-colors cursor-pointer ${
                                   active
                                     ? 'bg-[color-mix(in_srgb,var(--doc-accent,var(--accent))_12%,transparent)] text-[var(--doc-accent,var(--accent))]'
@@ -5107,7 +5530,13 @@ export function RichDocumentEditor({
                                 key={item.id}
                                 type="button"
                                 title={item.title}
-                                onClick={() => convertHoveredBlockTo(hoveredBlock.index, item.id)}
+                                onClick={() =>
+                                  convertHoveredBlockTo(
+                                    hoveredBlock.index,
+                                    item.id,
+                                    hoveredBlock.listItemIndex
+                                  )
+                                }
                                 className={`mx-auto flex h-6 w-7 items-center justify-center rounded-md transition-colors cursor-pointer ${
                                   active
                                     ? 'bg-[color-mix(in_srgb,var(--doc-accent,var(--accent))_12%,transparent)] text-[var(--doc-accent,var(--accent))]'
@@ -5143,7 +5572,7 @@ export function RichDocumentEditor({
                           <button
                             type="button"
                             onClick={() => {
-                              focusTopLevelBlock(hoveredBlock.index);
+                              focusTopLevelBlock(hoveredBlock.index, hoveredBlock.listItemIndex);
                               setBlockAlignment('left');
                               closeBlockMenu();
                             }}
@@ -5155,7 +5584,7 @@ export function RichDocumentEditor({
                           <button
                             type="button"
                             onClick={() => {
-                              focusTopLevelBlock(hoveredBlock.index);
+                              focusTopLevelBlock(hoveredBlock.index, hoveredBlock.listItemIndex);
                               setBlockAlignment('center');
                               closeBlockMenu();
                             }}
@@ -5167,7 +5596,7 @@ export function RichDocumentEditor({
                           <button
                             type="button"
                             onClick={() => {
-                              focusTopLevelBlock(hoveredBlock.index);
+                              focusTopLevelBlock(hoveredBlock.index, hoveredBlock.listItemIndex);
                               setBlockAlignment('right');
                               closeBlockMenu();
                             }}
@@ -5179,7 +5608,7 @@ export function RichDocumentEditor({
                           <button
                             type="button"
                             onClick={() => {
-                              focusTopLevelBlock(hoveredBlock.index);
+                              focusTopLevelBlock(hoveredBlock.index, hoveredBlock.listItemIndex);
                               setBlockAlignment('justify');
                               closeBlockMenu();
                             }}
@@ -5192,7 +5621,7 @@ export function RichDocumentEditor({
                           <button
                             type="button"
                             onClick={() => {
-                              focusTopLevelBlock(hoveredBlock.index);
+                              focusTopLevelBlock(hoveredBlock.index, hoveredBlock.listItemIndex);
                               adjustBlockIndent(1);
                               closeBlockMenu();
                             }}
@@ -5204,7 +5633,7 @@ export function RichDocumentEditor({
                           <button
                             type="button"
                             onClick={() => {
-                              focusTopLevelBlock(hoveredBlock.index);
+                              focusTopLevelBlock(hoveredBlock.index, hoveredBlock.listItemIndex);
                               adjustBlockIndent(-1);
                               closeBlockMenu();
                             }}
@@ -5238,12 +5667,24 @@ export function RichDocumentEditor({
                               activeTextColor={String(editor.getAttributes('textStyle').color ?? '')}
                               activeBgColor={String(editor.getAttributes('highlight').color ?? '')}
                               onPickTextColor={(val, opts) =>
-                                applyHoveredBlockColor(hoveredBlock.index, val, opts?.closeMenu ?? true)
+                                applyHoveredBlockColor(
+                                  hoveredBlock.index,
+                                  val,
+                                  opts?.closeMenu ?? true,
+                                  hoveredBlock.listItemIndex
+                                )
                               }
                               onPickBgColor={(val, opts) =>
-                                applyHoveredBlockBgColor(hoveredBlock.index, val, opts?.closeMenu ?? true)
+                                applyHoveredBlockBgColor(
+                                  hoveredBlock.index,
+                                  val,
+                                  opts?.closeMenu ?? true,
+                                  hoveredBlock.listItemIndex
+                                )
                               }
-                              onReset={() => resetHoveredBlockColors(hoveredBlock.index)}
+                              onReset={() =>
+                                resetHoveredBlockColors(hoveredBlock.index, hoveredBlock.listItemIndex)
+                              }
                             />
                           </div>
                         )}
@@ -5256,7 +5697,7 @@ export function RichDocumentEditor({
                     <button
                       type="button"
                       onMouseEnter={() => setBlockSubmenu(null)}
-                      onClick={() => cutHoveredBlock(hoveredBlock.index)}
+                      onClick={() => cutHoveredBlock(hoveredBlock.index, hoveredBlock.listItemIndex)}
                       className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                     >
                       <Scissors className="h-4 w-4 text-[var(--sidebar-icon)]" />
@@ -5265,7 +5706,7 @@ export function RichDocumentEditor({
                     <button
                       type="button"
                       onMouseEnter={() => setBlockSubmenu(null)}
-                      onClick={() => copyHoveredBlock(hoveredBlock.index)}
+                      onClick={() => copyHoveredBlock(hoveredBlock.index, hoveredBlock.listItemIndex)}
                       className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                     >
                       <Copy className="h-4 w-4 text-[var(--sidebar-icon)]" />
@@ -5274,7 +5715,9 @@ export function RichDocumentEditor({
                     <button
                       type="button"
                       onMouseEnter={() => setBlockSubmenu(null)}
-                      onClick={() => duplicateTopLevelBlock(hoveredBlock.index)}
+                      onClick={() =>
+                        duplicateTopLevelBlock(hoveredBlock.index, hoveredBlock.listItemIndex)
+                      }
                       className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                     >
                       <Repeat2 className="h-4 w-4 text-[var(--sidebar-icon)]" />
@@ -5283,7 +5726,9 @@ export function RichDocumentEditor({
                     <button
                       type="button"
                       onMouseEnter={() => setBlockSubmenu(null)}
-                      onClick={() => deleteTopLevelBlock(hoveredBlock.index)}
+                      onClick={() =>
+                        deleteTopLevelBlock(hoveredBlock.index, hoveredBlock.listItemIndex)
+                      }
                       className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-red-500 hover:bg-red-500/10 cursor-pointer"
                     >
                       <Trash2 className="h-4 w-4" />
@@ -5312,7 +5757,9 @@ export function RichDocumentEditor({
                         <div className="absolute bottom-0 left-full z-50 ml-1.5 w-40 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 shadow-xl">
                           <button
                             type="button"
-                            onClick={() => insertBlockBelow(hoveredBlock.index, 'paragraph')}
+                            onClick={() =>
+                              insertBlockBelow(hoveredBlock.index, 'paragraph', hoveredBlock.listItemIndex)
+                            }
                             className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                           >
                             <Pilcrow className="h-4 w-4 text-[var(--sidebar-icon)]" />
@@ -5320,7 +5767,9 @@ export function RichDocumentEditor({
                           </button>
                           <button
                             type="button"
-                            onClick={() => insertBlockBelow(hoveredBlock.index, 'h2')}
+                            onClick={() =>
+                              insertBlockBelow(hoveredBlock.index, 'h2', hoveredBlock.listItemIndex)
+                            }
                             className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                           >
                             <Heading2 className="h-4 w-4 text-[var(--sidebar-icon)]" />
@@ -5328,7 +5777,9 @@ export function RichDocumentEditor({
                           </button>
                           <button
                             type="button"
-                            onClick={() => insertBlockBelow(hoveredBlock.index, 'bulletList')}
+                            onClick={() =>
+                              insertBlockBelow(hoveredBlock.index, 'bulletList', hoveredBlock.listItemIndex)
+                            }
                             className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                           >
                             <List className="h-4 w-4 text-[var(--sidebar-icon)]" />
@@ -5336,7 +5787,9 @@ export function RichDocumentEditor({
                           </button>
                           <button
                             type="button"
-                            onClick={() => insertBlockBelow(hoveredBlock.index, 'taskList')}
+                            onClick={() =>
+                              insertBlockBelow(hoveredBlock.index, 'taskList', hoveredBlock.listItemIndex)
+                            }
                             className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                           >
                             <CheckSquare className="h-4 w-4 text-[var(--sidebar-icon)]" />
@@ -5344,7 +5797,9 @@ export function RichDocumentEditor({
                           </button>
                           <button
                             type="button"
-                            onClick={() => insertBlockBelow(hoveredBlock.index, 'codeBlock')}
+                            onClick={() =>
+                              insertBlockBelow(hoveredBlock.index, 'codeBlock', hoveredBlock.listItemIndex)
+                            }
                             className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                           >
                             <CodeBlockMenuIcon className="h-4 w-4 text-[var(--sidebar-icon)]" />
@@ -5352,7 +5807,9 @@ export function RichDocumentEditor({
                           </button>
                           <button
                             type="button"
-                            onClick={() => insertBlockBelow(hoveredBlock.index, 'table')}
+                            onClick={() =>
+                              insertBlockBelow(hoveredBlock.index, 'table', hoveredBlock.listItemIndex)
+                            }
                             className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                           >
                             <TableIcon className="h-4 w-4 text-[var(--sidebar-icon)]" />
@@ -5361,7 +5818,13 @@ export function RichDocumentEditor({
                           {capabilities.allowHighlightBlock && (
                             <button
                               type="button"
-                              onClick={() => insertBlockBelow(hoveredBlock.index, 'highlightBlock')}
+                              onClick={() =>
+                                insertBlockBelow(
+                                  hoveredBlock.index,
+                                  'highlightBlock',
+                                  hoveredBlock.listItemIndex
+                                )
+                              }
                               className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                             >
                               <HighlightBlockIcon className="h-4 w-4 text-[var(--sidebar-icon)]" />
@@ -5370,7 +5833,9 @@ export function RichDocumentEditor({
                           )}
                           <button
                             type="button"
-                            onClick={() => insertBlockBelow(hoveredBlock.index, 'hr')}
+                            onClick={() =>
+                              insertBlockBelow(hoveredBlock.index, 'hr', hoveredBlock.listItemIndex)
+                            }
                             className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                           >
                             <DividerMenuIcon className="h-4 w-4 text-[var(--sidebar-icon)]" />

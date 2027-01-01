@@ -179,6 +179,7 @@ import {
 } from './table';
 import {
   drawRichTextOnCanvas,
+  measureWrappedRichTextHeight,
   remapInlineStylesByDiff,
   toggleInlineStyleInRange,
   type InlineStyleAttr,
@@ -411,6 +412,7 @@ import { BoardMermaidNode } from './BoardMermaidNode';
 import { BoardMindmapNode } from './BoardMindmapNode';
 import { MermaidEditorModal } from './MermaidEditorModal';
 import { MindmapLayoutPicker } from './MindmapLayoutPicker';
+import { TableGridPicker } from './TableGridPicker';
 import { prewarmMermaidElements } from './mermaidRenderer';
 import {
   addMindmapChildNode,
@@ -664,6 +666,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
   const [connectorMenuOpen, setConnectorMenuOpen] = useState(false);
   const [sectionMenuOpen, setSectionMenuOpen] = useState(false);
   const [brushMenuOpen, setBrushMenuOpen] = useState(false);
+  const [tableMenuOpen, setTableMenuOpen] = useState(false);
   const [mindmapMenuOpen, setMindmapMenuOpen] = useState(false);
   const [activeMindmapLayout, setActiveMindmapLayout] = useState<MindmapLayoutType>('right');
   const [selectedMindmapNode, setSelectedMindmapNode] = useState<{
@@ -723,6 +726,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
   const [docRefMenuOpen, setDocRefMenuOpen] = useState(false);
   const [docRefQuery, setDocRefQuery] = useState('');
   const docRefSearchInputRef = useRef<HTMLInputElement | null>(null);
+  const tableMenuRef = useRef<HTMLDivElement | null>(null);
   const dockHoverCloseTimerRef = useRef<number | null>(null);
   const zoomHoverCloseTimerRef = useRef<number | null>(null);
   const drawioInputRef = useRef<HTMLInputElement | null>(null);
@@ -788,11 +792,12 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
   }, []);
 
   const openDockMenuByHover = useCallback(
-    (menu: 'shape' | 'connector' | 'section' | 'brush' | 'mindmap' | 'docRef') => {
+    (menu: 'shape' | 'connector' | 'section' | 'table' | 'brush' | 'mindmap' | 'docRef') => {
       cancelDockMenuClose();
       setShapeMenuOpen(menu === 'shape');
       setConnectorMenuOpen(menu === 'connector');
       setSectionMenuOpen(menu === 'section');
+      setTableMenuOpen(menu === 'table');
       setBrushMenuOpen(menu === 'brush');
       setMindmapMenuOpen(menu === 'mindmap');
       setDocRefMenuOpen(menu === 'docRef');
@@ -806,6 +811,13 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
       setShapeMenuOpen(false);
       setConnectorMenuOpen(false);
       setSectionMenuOpen(false);
+      const isEditingTableSize =
+        tableMenuRef.current !== null &&
+        document.activeElement instanceof HTMLInputElement &&
+        tableMenuRef.current.contains(document.activeElement);
+      if (!isEditingTableSize) {
+        setTableMenuOpen(false);
+      }
       setBrushMenuOpen(false);
       setMindmapMenuOpen(false);
       const isSearchingDocRef =
@@ -1459,7 +1471,8 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
         paddingBottom: 8 * zoom,
         paddingLeft: (10 + quoteIndent) * zoom,
         color: editColor,
-        align: cell.align ?? 'left',
+        align: cell.align ?? 'center',
+        verticalCenter: true,
         fontWeight,
         italic: Boolean(cell.italic),
         underline: Boolean(cell.underline),
@@ -1474,38 +1487,42 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
     [isDark, readOnlyReason]
   );
 
-  const handleInsertTable = useCallback(() => {
-    if (readOnlyReason) return;
-    const vp = docRef.current.viewport;
-    const centerX = (stageSize.width / 2 - vp.x) / vp.zoom;
-    const centerY = (stageSize.height / 2 - vp.y) / vp.zoom;
-    const draft = createTableElement(0, 0, getNextZIndex(docRef.current.elements), 3, 3);
-    const placed: BoardTableElement = {
-      ...draft,
-      x: Math.round(centerX - draft.width / 2),
-      y: Math.round(centerY - draft.height / 2),
-    };
-    commitElementsChange(
-      '新增表格',
-      (prev) => ({ ...prev, elements: { ...prev.elements, [placed.id]: placed } }),
-      [placed.id]
-    );
-    setTool('select');
-    setSelectedIds([placed.id]);
-    setSelectedTableCell({
-      elementId: placed.id,
-      startRow: 0,
-      startCol: 0,
-      endRow: 0,
-      endCol: 0,
-    });
-    setShapeMenuOpen(false);
-    setConnectorMenuOpen(false);
-    setBrushMenuOpen(false);
-    setSectionMenuOpen(false);
-    setMindmapMenuOpen(false);
-    setDocRefMenuOpen(false);
-  }, [commitElementsChange, readOnlyReason, stageSize.height, stageSize.width]);
+  const handleInsertTable = useCallback(
+    (rows = 3, cols = 3) => {
+      if (readOnlyReason) return;
+      const vp = docRef.current.viewport;
+      const centerX = (stageSize.width / 2 - vp.x) / vp.zoom;
+      const centerY = (stageSize.height / 2 - vp.y) / vp.zoom;
+      const draft = createTableElement(0, 0, getNextZIndex(docRef.current.elements), rows, cols);
+      const placed: BoardTableElement = {
+        ...draft,
+        x: Math.round(centerX - draft.width / 2),
+        y: Math.round(centerY - draft.height / 2),
+      };
+      commitElementsChange(
+        '新增表格',
+        (prev) => ({ ...prev, elements: { ...prev.elements, [placed.id]: placed } }),
+        [placed.id]
+      );
+      setTool('select');
+      setSelectedIds([placed.id]);
+      setSelectedTableCell({
+        elementId: placed.id,
+        startRow: 0,
+        startCol: 0,
+        endRow: 0,
+        endCol: 0,
+      });
+      setShapeMenuOpen(false);
+      setConnectorMenuOpen(false);
+      setTableMenuOpen(false);
+      setBrushMenuOpen(false);
+      setSectionMenuOpen(false);
+      setMindmapMenuOpen(false);
+      setDocRefMenuOpen(false);
+    },
+    [commitElementsChange, readOnlyReason, stageSize.height, stageSize.width]
+  );
 
   const mutateTable = useCallback(
     (
@@ -3421,6 +3438,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
         setZoomMenuOpen(false);
         setShapeMenuOpen(false);
         setConnectorMenuOpen(false);
+        setTableMenuOpen(false);
         setBrushMenuOpen(false);
         setMindmapMenuOpen(false);
         setSelectedMindmapNode(null);
@@ -3556,8 +3574,8 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
       if (visibleElementIds.has(el.id)) list.push(el);
     }
     list.sort((a, b) => {
-      // 分区始终位于底层，连线位于上层，同级按 zIndex
-      const rank = (el: BoardElement) => (el.type === 'section' ? 0 : el.type === 'connector' ? 2 : 1);
+      // 分区始终位于底层，其余图元（含表格与连线/箭头）严格按 zIndex 排序
+      const rank = (el: BoardElement) => (el.type === 'section' ? 0 : 1);
       const rDiff = rank(a) - rank(b);
       return rDiff !== 0 ? rDiff : a.zIndex - b.zIndex;
     });
@@ -3714,6 +3732,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
     setZoomMenuOpen(false);
     setShapeMenuOpen(false);
     setConnectorMenuOpen(false);
+    setTableMenuOpen(false);
     setBrushMenuOpen(false);
     setMindmapMenuOpen(false);
     setQuickConnectMenu(null);
@@ -5339,6 +5358,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
         setShapeMenuOpen(false);
         setConnectorMenuOpen(false);
         setSectionMenuOpen(false);
+        setTableMenuOpen(false);
         setBrushMenuOpen(false);
         setMindmapMenuOpen(false);
         setDocRefMenuOpen(false);
@@ -5675,13 +5695,42 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
             text: value,
             inlineStyles,
           });
-          // 若编辑后内容高度超过行高，自动撑高该行
-          const curRowH = nextTable.rowHeights[tableCell.row] ?? 56;
+          // 若编辑后内容高度超过当前行/跨度高度，自动撑高对应行
+          const cellData = nextTable.cells[tableCell.row]?.[tableCell.col];
+          const spanRect = getTableCellSpanRect(nextTable, tableCell.row, tableCell.col);
+          const quoteIndent = cellData?.blockType === 'quote' ? 10 : 0;
+          const cellFontSize = cellData?.fontSize ?? nextTable.fontSize;
+          const measuredTextH = measureWrappedRichTextHeight({
+            text: value,
+            width: Math.max(12, spanRect.width - 20 - quoteIndent),
+            fontSize: cellFontSize,
+            lineHeight: cellFontSize * 1.4,
+            fontFamily: boardFontFamily,
+            baseStyle: {
+              bold: cellData?.fontWeight === 'bold',
+              italic: Boolean(cellData?.italic),
+              underline: Boolean(cellData?.underline),
+              strikethrough: Boolean(cellData?.strikethrough),
+            },
+            inlineStyles,
+          });
           const editWorldH = Math.ceil(textEdit.height / Math.max(0.1, textEdit.zoom));
-          updated =
-            editWorldH > curRowH
-              ? resizeTableRow(nextTable, tableCell.row, editWorldH)
-              : nextTable;
+          const neededH = Math.ceil(Math.max(measuredTextH + 16, editWorldH));
+          if (neededH > spanRect.height) {
+            const rSpan = Math.max(
+              1,
+              Math.min(nextTable.rowHeights.length - spanRect.row, cellData?.rowSpan ?? 1)
+            );
+            const targetRow = spanRect.row + rSpan - 1;
+            const targetRowH = nextTable.rowHeights[targetRow] ?? 40;
+            updated = resizeTableRow(
+              nextTable,
+              targetRow,
+              targetRowH + (neededH - spanRect.height)
+            );
+          } else {
+            updated = nextTable;
+          }
         } else if (cur.type === 'mindmap' && mindmapNodeId) {
           const nextRoot = updateMindmapNodeProps(cur.root, mindmapNodeId, {
             text: value.trim() || '主题',
@@ -5789,6 +5838,42 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
               : undefined,
             width: (curEl.fixedWidth ? curEl.width : measured.width + quoteIndent) * prev.zoom,
             height: measured.height * prev.zoom,
+          };
+        }
+      }
+      if (prev.elementType === 'table' && prev.tableCell) {
+        const curEl = docRef.current.elements[prev.elementId];
+        if (curEl && curEl.type === 'table') {
+          const cellData = curEl.cells[prev.tableCell.row]?.[prev.tableCell.col];
+          const spanRect = getTableCellSpanRect(curEl, prev.tableCell.row, prev.tableCell.col);
+          const quoteIndent = cellData?.blockType === 'quote' ? 10 : 0;
+          const cellFontSize = cellData?.fontSize ?? curEl.fontSize;
+          const nextInlineStyles = prev.inlineStyles
+            ? remapInlineStylesByDiff(prev.value, nextVal, prev.inlineStyles)
+            : undefined;
+          const measuredTextH = measureWrappedRichTextHeight({
+            text: nextVal,
+            width: Math.max(12, spanRect.width - 20 - quoteIndent),
+            fontSize: cellFontSize,
+            lineHeight: cellFontSize * 1.4,
+            fontFamily: boardFontFamily,
+            baseStyle: {
+              bold: prev.fontWeight === 'bold',
+              italic: Boolean(prev.italic),
+              underline: Boolean(prev.underline),
+              strikethrough: Boolean(prev.strikethrough),
+            },
+            inlineStyles: nextInlineStyles,
+          });
+          const nextH = Math.max(
+            prev.minHeight ?? spanRect.height * prev.zoom,
+            Math.ceil(measuredTextH + 16) * prev.zoom
+          );
+          return {
+            ...prev,
+            value: nextVal,
+            inlineStyles: nextInlineStyles,
+            height: nextH,
           };
         }
       }
@@ -7417,6 +7502,30 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
         Boolean(textEdit.tableTitle);
       const tableTitleText = isEditingTableTitle ? textEdit!.value : (el.title || '表格');
       const tableLabelW = Math.max(46, estimateBoardLabelWidth(tableTitleText || '表格', 12) + 16);
+      const editingCellCoord =
+        textEdit?.elementType === 'table' &&
+        textEdit.elementId === el.id &&
+        !textEdit.tableTitle
+          ? (textEdit.tableCell ?? null)
+          : null;
+      let editingLiveRowResize: { readonly rowIndex: number; readonly height: number } | null = null;
+      if (editingCellCoord && textEdit) {
+        const spanRect = getTableCellSpanRect(el, editingCellCoord.row, editingCellCoord.col);
+        const editWorldH = Math.ceil(textEdit.height / Math.max(0.1, textEdit.zoom));
+        if (editWorldH > spanRect.height) {
+          const cellData = el.cells[editingCellCoord.row]?.[editingCellCoord.col];
+          const rSpan = Math.max(
+            1,
+            Math.min(el.rowHeights.length - spanRect.row, cellData?.rowSpan ?? 1)
+          );
+          const targetRow = spanRect.row + rSpan - 1;
+          const targetRowH = el.rowHeights[targetRow] ?? 40;
+          editingLiveRowResize = {
+            rowIndex: targetRow,
+            height: targetRowH + (editWorldH - spanRect.height),
+          };
+        }
+      }
       return (
         <React.Fragment key={el.id}>
           <Group {...commonGroupProps}>
@@ -7436,13 +7545,8 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
                     }
                   : null
               }
-              editingCell={
-                textEdit?.elementType === 'table' &&
-                textEdit.elementId === el.id &&
-                !textEdit.tableTitle
-                  ? (textEdit.tableCell ?? null)
-                  : null
-              }
+              editingCell={editingCellCoord}
+              externalLiveRowResize={editingLiveRowResize}
               readOnly={Boolean(readOnlyReason || el.locked)}
               onSelectTableOnly={(shiftKey) => {
                 handleSelectElement(el, shiftKey);
@@ -9850,11 +9954,22 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
                 requestAnimationFrame(() => {
                   const contentH = richTextEditRef.current?.measureContentHeight() ?? 0;
                   if (contentH <= 0) return;
-                  setTextEdit((prev) =>
-                    prev && prev.elementType === 'text' && contentH > prev.height + 2
-                      ? { ...prev, height: contentH }
-                      : prev
-                  );
+                  setTextEdit((prev) => {
+                    if (!prev) return prev;
+                    if (prev.elementType === 'text' && contentH > prev.height + 2) {
+                      return { ...prev, height: contentH };
+                    }
+                    if (prev.elementType === 'table' && prev.tableCell) {
+                      const nextH = Math.max(
+                        prev.minHeight ?? prev.height,
+                        Math.ceil(contentH + prev.paddingTop + prev.paddingBottom)
+                      );
+                      if (Math.abs(nextH - prev.height) > 1) {
+                        return { ...prev, height: nextH };
+                      }
+                    }
+                    return prev;
+                  });
                 });
               }}
               onBlur={commitTextEdit}
@@ -10685,19 +10800,50 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
               )}
             </div>
 
-            {/* 表格快捷插入按钮（对齐参考图，位于分区与画笔之间） */}
-            <button
-              type="button"
-              title="插入表格"
-              onPointerDown={(e) => startDockDrag({ kind: 'table' }, e)}
-              onClick={() => {
-                if (suppressNextDockClickRef.current) return;
-                handleInsertTable();
-              }}
-              className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+            {/* 表格快捷插入按钮及行列框选二级面板 */}
+            <div
+              ref={tableMenuRef}
+              className="relative"
+              onMouseEnter={() => openDockMenuByHover('table')}
+              onMouseLeave={scheduleDockMenuClose}
             >
-              <Table2 className="h-4 w-4" />
-            </button>
+              <button
+                type="button"
+                title="插入表格"
+                aria-label="插入表格"
+                aria-expanded={tableMenuOpen}
+                onPointerDown={(e) => startDockDrag({ kind: 'table' }, e)}
+                onClick={() => {
+                  if (suppressNextDockClickRef.current) return;
+                  handleInsertTable(3, 3);
+                }}
+                className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors cursor-pointer ${
+                  tableMenuOpen
+                    ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                    : 'text-[var(--fg-primary)] hover:bg-[var(--bg-hover)]'
+                }`}
+              >
+                <Table2 className="h-4 w-4" />
+              </button>
+              {tableMenuOpen && (
+                <div
+                  className={`absolute z-30 ${
+                    isLeftDock
+                      ? "left-full top-1/2 -translate-y-1/2 ml-2.5 before:content-[''] before:absolute before:inset-y-0 before:-left-3 before:w-3"
+                      : "bottom-11 left-1/2 -translate-x-1/2 before:content-[''] before:absolute before:inset-x-0 before:-bottom-3 before:h-3"
+                  }`}
+                >
+                  <TableGridPicker
+                    defaultRows={3}
+                    defaultCols={3}
+                    onSelect={(rows, cols) => {
+                      if (suppressNextDockClickRef.current) return;
+                      handleInsertTable(rows, cols);
+                    }}
+                  />
+                </div>
+              )}
+            </div>
 
             <div className={dividerClass} />
 
@@ -10963,6 +11109,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
                       setTool((prev) => (prev === 'pan' ? 'select' : 'pan'));
                       setShapeMenuOpen(false);
                       setConnectorMenuOpen(false);
+                      setTableMenuOpen(false);
                       setBrushMenuOpen(false);
                       setDocRefMenuOpen(false);
                       setMindmapMenuOpen(false);

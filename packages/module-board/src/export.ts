@@ -178,7 +178,7 @@ export function exportBoardToSvg(
   const vbH = bounds.height;
 
   const sorted = [...targets].sort((a, b) => {
-    const rank = (el: BoardElement) => (el.type === 'section' ? 0 : el.type === 'connector' ? 2 : 1);
+    const rank = (el: BoardElement) => (el.type === 'section' ? 0 : 1);
     const rDiff = rank(a) - rank(b);
     return rDiff !== 0 ? rDiff : a.zIndex - b.zIndex;
   });
@@ -565,7 +565,7 @@ export function exportBoardToSvg(
           if (cell.text) {
             const cellFontSize = cell.fontSize ?? el.fontSize;
             const quoteIndent = cell.blockType === 'quote' ? 10 : 0;
-            const align = cell.align ?? 'left';
+            const align = cell.align ?? 'center';
             const anchor = align === 'center' ? 'middle' : align === 'right' ? 'end' : 'start';
             const availW = Math.max(12, colW - 20 - quoteIndent);
             const tx =
@@ -574,14 +574,23 @@ export function exportBoardToSvg(
                 : align === 'right'
                   ? cellX + 10 + quoteIndent + availW
                   : cellX + 10 + quoteIndent;
+            const lineHeight = cellFontSize * 1.4;
+            const lineCount = Math.max(1, cell.text.split('\n').length);
+            const textBlockH = lineCount * lineHeight;
+            const startY = cellY + Math.max(8, (rowH - textBlockH) / 2);
+            const firstLineY = startY + cellFontSize * 0.85;
             const fill = resolveAdaptiveBoardColor(cell.color ?? el.color, isDark);
+            const clipId = `tbl-clip-${el.id}-${r}-${c}`;
+            defs.push(
+              `<clipPath id="${escapeXml(clipId)}"><rect x="${cellX + 1}" y="${cellY + 1}" width="${Math.max(0, colW - 2)}" height="${Math.max(0, rowH - 2)}"/></clipPath>`
+            );
             parts.push(
-              renderRichSvgTextLines({
+              `<g clip-path="url(#${escapeXml(clipId)})">${renderRichSvgTextLines({
                 text: cell.text,
                 x: tx,
-                firstLineY: cellY + 8 + cellFontSize,
+                firstLineY,
                 fontSize: cellFontSize,
-                lineHeight: cellFontSize * 1.4,
+                lineHeight,
                 fill,
                 anchor,
                 baseStyle: {
@@ -591,7 +600,7 @@ export function exportBoardToSvg(
                   strikethrough: Boolean(cell.strikethrough),
                 },
                 inlineStyles: cell.inlineStyles,
-              })
+              })}</g>`
             );
           }
         }

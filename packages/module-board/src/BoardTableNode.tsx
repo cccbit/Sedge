@@ -38,6 +38,8 @@ export interface BoardTableNodeProps {
   readonly onResizeRow: (rowIndex: number, nextHeight: number) => void;
   readonly onMoveCol: (fromCol: number, toCol: number) => void;
   readonly onMoveRow: (fromRow: number, toRow: number) => void;
+  /** 外部注入的实时行高预览（例如单元格输入换行时实时撑高该行，不写入文档历史） */
+  readonly externalLiveRowResize?: { readonly rowIndex: number; readonly height: number } | null;
 }
 
 export const BoardTableNode: React.FC<BoardTableNodeProps> = React.memo(({
@@ -59,6 +61,7 @@ export const BoardTableNode: React.FC<BoardTableNodeProps> = React.memo(({
   onResizeRow,
   onMoveCol,
   onMoveRow,
+  externalLiveRowResize = null,
 }) => {
   const groupRef = useRef<Konva.Group | null>(null);
   const [hoveredCell, setHoveredCell] = useState<TableCellCoord | null>(null);
@@ -108,12 +111,13 @@ export const BoardTableNode: React.FC<BoardTableNodeProps> = React.memo(({
     );
   }, [element.colWidths, liveColResize]);
 
+  const activeLiveRowResize = liveRowResize ?? externalLiveRowResize ?? null;
   const effectiveRowHeights = useMemo(() => {
-    if (!liveRowResize) return element.rowHeights;
+    if (!activeLiveRowResize) return element.rowHeights;
     return element.rowHeights.map((h, idx) =>
-      idx === liveRowResize.rowIndex ? liveRowResize.height : h
+      idx === activeLiveRowResize.rowIndex ? activeLiveRowResize.height : h
     );
-  }, [element.rowHeights, liveRowResize]);
+  }, [element.rowHeights, activeLiveRowResize]);
 
   const colOffsets = useMemo(() => {
     const arr: number[] = [0];
@@ -956,7 +960,18 @@ export const BoardTableNode: React.FC<BoardTableNodeProps> = React.memo(({
                 <KonvaShape
                   listening={false}
                   sceneFunc={(ctx) => {
-                    drawRichTextOnCanvas(ctx._context, {
+                    const nativeCtx = ctx._context;
+                    const clipPad = 1;
+                    nativeCtx.save();
+                    nativeCtx.beginPath();
+                    nativeCtx.rect(
+                      clipPad,
+                      clipPad,
+                      Math.max(0, cellW - clipPad * 2),
+                      Math.max(0, cellH - clipPad * 2)
+                    );
+                    nativeCtx.clip();
+                    drawRichTextOnCanvas(nativeCtx, {
                       text: cell.text,
                       x: padX + quoteIndent,
                       y: padY,
@@ -966,8 +981,8 @@ export const BoardTableNode: React.FC<BoardTableNodeProps> = React.memo(({
                       lineHeight: cellFontSize * 1.4,
                       fontFamily,
                       color: textColor,
-                      align: cell.align ?? 'left',
-                      verticalAlign: 'top',
+                      align: cell.align ?? 'center',
+                      verticalAlign: 'middle',
                       baseStyle: {
                         bold: cell.fontWeight === 'bold',
                         italic: Boolean(cell.italic),
@@ -977,6 +992,7 @@ export const BoardTableNode: React.FC<BoardTableNodeProps> = React.memo(({
                       inlineStyles: cell.inlineStyles,
                       backgroundColor: cell.backgroundColor,
                     });
+                    nativeCtx.restore();
                   }}
                 />
               )}
@@ -985,13 +1001,15 @@ export const BoardTableNode: React.FC<BoardTableNodeProps> = React.memo(({
               {!isCellEditing && cell.text.length === 0 && isSingleSelectedCell && (
                 <KonvaText
                   x={padX + quoteIndent}
-                  y={padY + 2}
+                  y={0}
                   width={Math.max(12, cellW - padX * 2 - quoteIndent)}
+                  height={cellH}
                   text="输入文本"
                   fontSize={cellFontSize}
                   fontFamily={fontFamily}
                   fill={placeholderFill}
-                  align={cell.align ?? 'left'}
+                  align={cell.align ?? 'center'}
+                  verticalAlign="middle"
                   listening={false}
                 />
               )}

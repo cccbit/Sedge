@@ -29,6 +29,22 @@ export function hasNativeClipboardAdapter(): boolean {
   return nativeClipboardAdapter !== null;
 }
 
+interface BrowserClipboardItem {
+  readonly types: readonly string[];
+  getType(type: string): Promise<Blob>;
+}
+
+interface BrowserClipboard {
+  readText?: () => Promise<string>;
+  read?: () => Promise<readonly BrowserClipboardItem[]>;
+  writeText?: (text: string) => Promise<void>;
+}
+
+function getBrowserClipboard(): BrowserClipboard | undefined {
+  if (typeof navigator === 'undefined') return undefined;
+  return (navigator as unknown as { clipboard?: BrowserClipboard }).clipboard;
+}
+
 /**
  * 统一读取纯文本剪贴板：桌面端走原生系统剪贴板，Web/移动端回退 navigator.clipboard。
  */
@@ -36,8 +52,9 @@ export async function readClipboardText(): Promise<string> {
   if (nativeClipboardAdapter) {
     return nativeClipboardAdapter.readText();
   }
-  if (typeof navigator !== 'undefined' && navigator.clipboard?.readText) {
-    return navigator.clipboard.readText();
+  const clipboard = getBrowserClipboard();
+  if (clipboard?.readText) {
+    return clipboard.readText();
   }
   return '';
 }
@@ -54,11 +71,12 @@ export async function readClipboardRich(): Promise<ClipboardRichContent> {
   let html = '';
   let text = '';
 
-  if (typeof navigator !== 'undefined' && navigator.clipboard) {
-    if (typeof navigator.clipboard.read === 'function') {
-      const items = await navigator.clipboard.read();
+  const clipboard = getBrowserClipboard();
+  if (clipboard) {
+    if (typeof clipboard.read === 'function') {
+      const items = await clipboard.read();
       for (const item of items) {
-        const imageType = item.types.find((t) => t.startsWith('image/'));
+        const imageType = item.types.find((t: string) => t.startsWith('image/'));
         if (imageType) {
           const blob = await item.getType(imageType);
           const ext = imageType.split('/')[1]?.split(';')[0] || 'png';
@@ -81,8 +99,8 @@ export async function readClipboardRich(): Promise<ClipboardRichContent> {
       };
     }
 
-    if (typeof navigator.clipboard.readText === 'function') {
-      text = await navigator.clipboard.readText();
+    if (typeof clipboard.readText === 'function') {
+      text = await clipboard.readText();
       return { text: text || undefined };
     }
   }
@@ -98,7 +116,8 @@ export async function writeClipboardText(text: string): Promise<void> {
     await nativeClipboardAdapter.writeText(text);
     return;
   }
-  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-    await navigator.clipboard.writeText(text);
+  const clipboard = getBrowserClipboard();
+  if (clipboard?.writeText) {
+    await clipboard.writeText(text);
   }
 }

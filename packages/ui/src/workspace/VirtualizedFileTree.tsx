@@ -1600,22 +1600,25 @@ export function VirtualizedFileTree({
                               </ContextMenuSubContent>
                             </ContextMenuSub>
                           )}
-                          <ContextMenuSeparator />
                         </>
                       )}
-                      {ALL_KINDS.map((kind) => (
-                        <ContextMenuItem
-                          key={kind}
-                          onSelect={() => onCreateDocument(targetFolderForNew, kind)}
-                        >
-                          <ContentKindIcon kind={kind} className="h-4 w-4 text-[var(--sidebar-icon)]" />
-                          新建{CONTENT_KIND_META[kind].shortLabel}
-                        </ContextMenuItem>
-                      ))}
-                      <ContextMenuItem onSelect={() => onCreateFolder(targetFolderForNew)}>
-                        <FolderPlus className="h-4 w-4 text-[var(--sidebar-icon)]" />
-                        新建子文件夹
-                      </ContextMenuItem>
+                      {isFolder && (
+                        <>
+                          {ALL_KINDS.map((kind) => (
+                            <ContextMenuItem
+                              key={kind}
+                              onSelect={() => onCreateDocument(targetFolderForNew, kind)}
+                            >
+                              <ContentKindIcon kind={kind} className="h-4 w-4 text-[var(--sidebar-icon)]" />
+                              新建{CONTENT_KIND_META[kind].shortLabel}
+                            </ContextMenuItem>
+                          ))}
+                          <ContextMenuItem onSelect={() => onCreateFolder(targetFolderForNew)}>
+                            <FolderPlus className="h-4 w-4 text-[var(--sidebar-icon)]" />
+                            新建子文件夹
+                          </ContextMenuItem>
+                        </>
+                      )}
                       {(isFolder || pairedFolderPath) && onChangeFolderSortOverride && (
                         <>
                           <ContextMenuSeparator />

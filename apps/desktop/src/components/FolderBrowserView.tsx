@@ -777,7 +777,7 @@ export const FolderBrowserView: React.FC<FolderBrowserViewProps> = ({
 
   return (
     <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--bg-surface)]">
-      {/* 页面顶部悬浮工具栏：与文档页 h-11 / px-5 规范完全一致，无底部分隔线，底部边缘柔和淡出 */}
+      {/* 页面顶部悬浮工具栏：与文档页 h-10 / px-5 规范完全一致，无底部分隔线，底部边缘柔和淡出 */}
       <header
         className="sedge-page-toolbar"
         style={
@@ -787,7 +787,7 @@ export const FolderBrowserView: React.FC<FolderBrowserViewProps> = ({
         }
       >
         <div aria-hidden="true" className="sedge-page-toolbar-backdrop" />
-        <div className="pointer-events-auto relative z-10 flex h-11 items-center justify-between gap-3 px-5">
+        <div className="pointer-events-auto relative z-10 flex h-10 items-center justify-between gap-3 px-5">
           {/* 左侧：文件夹路径面包屑（超长中间折叠 + 当前目录前置图标） */}
           <div className="flex min-w-0 flex-1 items-center gap-0.5 text-[13px]">
             {(() => {

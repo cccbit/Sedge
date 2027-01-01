@@ -222,15 +222,17 @@ textarea,
 
 .sedge-page-toolbar-backdrop {
   position: absolute;
-  inset: 0 0 -4px 0;
+  inset: 0 0 -8px 0;
   pointer-events: none;
   background: linear-gradient(
     to bottom,
     var(--page-toolbar-bg, var(--bg-surface)) 0%,
-    var(--page-toolbar-bg, var(--bg-surface)) 68%,
-    color-mix(in srgb, var(--page-toolbar-bg, var(--bg-surface)) 76%, transparent) 78%,
-    color-mix(in srgb, var(--page-toolbar-bg, var(--bg-surface)) 42%, transparent) 87%,
-    color-mix(in srgb, var(--page-toolbar-bg, var(--bg-surface)) 14%, transparent) 95%,
+    var(--page-toolbar-bg, var(--bg-surface)) 66%,
+    color-mix(in srgb, var(--page-toolbar-bg, var(--bg-surface)) 94%, transparent) 72%,
+    color-mix(in srgb, var(--page-toolbar-bg, var(--bg-surface)) 78%, transparent) 78%,
+    color-mix(in srgb, var(--page-toolbar-bg, var(--bg-surface)) 54%, transparent) 84%,
+    color-mix(in srgb, var(--page-toolbar-bg, var(--bg-surface)) 28%, transparent) 90%,
+    color-mix(in srgb, var(--page-toolbar-bg, var(--bg-surface)) 10%, transparent) 95%,
     transparent 100%
   );
 }

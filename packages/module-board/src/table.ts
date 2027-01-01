@@ -1,7 +1,7 @@
 import type { BoardTableCell, BoardTableElement } from './types';
 
-export const DEFAULT_TABLE_COL_WIDTH = 180;
-export const DEFAULT_TABLE_ROW_HEIGHT = 56;
+export const DEFAULT_TABLE_COL_WIDTH = 120;
+export const DEFAULT_TABLE_ROW_HEIGHT = 40;
 export const MIN_TABLE_COL_WIDTH = 36;
 export const MIN_TABLE_ROW_HEIGHT = 24;
 
