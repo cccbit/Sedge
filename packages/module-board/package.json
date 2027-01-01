@@ -13,6 +13,7 @@
   "dependencies": {
     "@sedge/core": "workspace:*",
     "@sedge/shared-types": "workspace:*",
+    "@sedge/ui": "workspace:*",
     "konva": "^9.3.18",
     "lucide-react": "^0.511.0",
     "mermaid": "^11.4.1",

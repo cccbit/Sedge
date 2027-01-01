@@ -50,6 +50,7 @@ export interface UiTypographySettings {
   readonly codeBlockWordWrap?: boolean;
   readonly codeBlockIndent?: '4spaces' | '2spaces' | 'tab';
   readonly tableStripedRows?: boolean;
+  readonly tableStickyHeader?: boolean;
   readonly enableIdeographicCommaSlash?: boolean;
   readonly typewriterMode?: boolean;
   readonly focusParagraphMode?: boolean;
@@ -192,6 +193,7 @@ const DEFAULT_UI_TYPOGRAPHY_SETTINGS: UiTypographySettings = {
   codeBlockWordWrap: false,
   codeBlockIndent: '4spaces',
   tableStripedRows: false,
+  tableStickyHeader: true,
   enableIdeographicCommaSlash: true,
   typewriterMode: false,
   focusParagraphMode: false,
@@ -318,6 +320,7 @@ export function loadUiTypographySettings(): UiTypographySettings {
           ? parsed.codeBlockIndent
           : '4spaces',
       tableStripedRows: parsed.tableStripedRows === true,
+      tableStickyHeader: parsed.tableStickyHeader !== false,
       enableIdeographicCommaSlash: parsed.enableIdeographicCommaSlash !== false,
       typewriterMode: parsed.typewriterMode === true,
       focusParagraphMode: parsed.focusParagraphMode === true,
@@ -377,6 +380,8 @@ export function applyUiTypographySettings(settings: UiTypographySettings): void 
   } else {
     delete root.dataset.tableStripedRows;
   }
+
+  root.dataset.tableStickyHeader = settings.tableStickyHeader !== false ? 'true' : 'false';
 
   const enableIdeographicCommaSlash = settings.enableIdeographicCommaSlash !== false;
   root.dataset.ideographicCommaSlash = enableIdeographicCommaSlash ? 'true' : 'false';

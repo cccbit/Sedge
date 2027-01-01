@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Extension, type Editor, type JSONContent } from '@tiptap/core';
+import { Fragment, type Node as PMNode } from '@tiptap/pm/model';
 import { Plugin, PluginKey, TextSelection } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import { EditorContent, useEditor } from '@tiptap/react';
@@ -478,6 +479,194 @@ const StandaloneTaskList = TaskList.extend({
     ];
   },
 });
+
+const TABLE_UNWRAP_CONTAINERS = new Set([
+  'bulletList',
+  'orderedList',
+  'taskList',
+  'blockquote',
+]);
+
+function stripNestedTablesFromNode(node: PMNode, extracted: PMNode[]): PMNode | null {
+  if (node.type.name === 'table') {
+    extracted.push(node);
+    return null;
+  }
+  if (node.isLeaf || node.isText || node.isAtom) {
+    return node;
+  }
+  const kept: PMNode[] = [];
+  let changed = false;
+  for (let i = 0; i < node.childCount; i += 1) {
+    const child = node.child(i);
+    const nextChild = stripNestedTablesFromNode(child, extracted);
+    if (nextChild !== child) changed = true;
+    if (nextChild) kept.push(nextChild);
+  }
+  if (!changed) return node;
+  if (kept.length === 0) return null;
+  const frag = Fragment.from(kept);
+  if (node.type.validContent(frag)) {
+    return node.copy(frag);
+  }
+  return node.type.createAndFill(node.attrs, frag) ?? null;
+}
+
+/**
+ * 独立表格块：防止表格嵌套进无序/有序/待办列表或引用块中导致无法单独选中或拖拽。
+ * 无论通过斜杠命令、右键菜单还是粘贴产生嵌套表格，都会自动提升为独立顶层块。
+ */
+const StandaloneTable = Table.extend({
+  addProseMirrorPlugins() {
+    const parentPlugins = this.parent?.() ?? [];
+    const unwrapKey = new PluginKey('sedgeStandaloneTable');
+    return [
+      ...parentPlugins,
+      new Plugin({
+        key: unwrapKey,
+        appendTransaction(transactions, _oldState, newState) {
+          if (!transactions.some((tr) => tr.docChanged)) return null;
+          const isInternal = transactions.every(
+            (tr) => Boolean(tr.getMeta('preventUpdate') || tr.getMeta('sedgeInternal'))
+          );
+
+          const topRanges: Array<{ start: number; end: number; node: PMNode }> = [];
+          let offset = 0;
+          for (let i = 0; i < newState.doc.childCount; i += 1) {
+            const child = newState.doc.child(i);
+            const start = offset;
+            const end = offset + child.nodeSize;
+            if (TABLE_UNWRAP_CONTAINERS.has(child.type.name)) {
+              let hasTable = false;
+              child.descendants((desc) => {
+                if (desc.type.name === 'table') {
+                  hasTable = true;
+                  return false;
+                }
+                return undefined;
+              });
+              if (hasTable) {
+                topRanges.push({ start, end, node: child });
+              }
+            }
+            offset = end;
+          }
+          if (topRanges.length === 0) return null;
+
+          const tr = newState.tr;
+          const selFrom = newState.selection.from;
+          let nextTableFocusPos: number | null = null;
+
+          for (let idx = topRanges.length - 1; idx >= 0; idx -= 1) {
+            const { start, end, node } = topRanges[idx]!;
+            const extracted: PMNode[] = [];
+            const cleaned = stripNestedTablesFromNode(node, extracted);
+            if (extracted.length === 0) continue;
+            const replacement: PMNode[] = cleaned ? [cleaned, ...extracted] : [...extracted];
+            const cursorWasInside = selFrom >= start && selFrom <= end;
+            tr.replaceWith(start, end, replacement);
+            if (cursorWasInside && nextTableFocusPos === null) {
+              const firstTableOffset = start + (cleaned ? cleaned.nodeSize : 0);
+              nextTableFocusPos = firstTableOffset + 1;
+            }
+          }
+
+          if (!tr.docChanged) return null;
+          if (nextTableFocusPos !== null) {
+            const safePos = Math.min(Math.max(1, nextTableFocusPos), tr.doc.content.size);
+            tr.setSelection(TextSelection.near(tr.doc.resolve(safePos)));
+          }
+          if (isInternal) {
+            tr.setMeta('addToHistory', false)
+              .setMeta('preventUpdate', true)
+              .setMeta('sedgeInternal', true);
+          }
+          return tr;
+        },
+      }),
+    ];
+  },
+});
+
+/**
+ * 在当前光标位置安全插入独立表格块：
+ * 若光标位于列表、引用、高亮块、折叠块或已有表格内部，则自动跳出容器在下方插入独立表格，
+ * 若当前恰好位于空列表项末尾，会顺手清理空列表项避免残留空圆点。
+ */
+function insertStandaloneTable(editor: Editor, rows = 3, cols = 3): void {
+  const { state } = editor;
+  const { $from } = state.selection;
+
+  // 已在顶层段落中，直接插入
+  if ($from.depth <= 1) {
+    editor.chain().focus().insertTable({ rows, cols, withHeaderRow: false }).run();
+    return;
+  }
+
+  // 若在分栏（columnList > column）内的直接段落，也保持在当前分栏内直接插入
+  if (
+    $from.node(1).type.name === 'columnList' &&
+    $from.depth === 3 &&
+    $from.node(2).type.name === 'column' &&
+    $from.parent.type.name === 'paragraph'
+  ) {
+    editor.chain().focus().insertTable({ rows, cols, withHeaderRow: false }).run();
+    return;
+  }
+
+  const topNode = $from.node(1);
+  const topStart = $from.before(1);
+  const topEnd = $from.after(1);
+
+  // 容器本身完全为空（例如新建空列表项后立即输入 /表格）：直接替换为表格
+  if (topNode.textContent.trim().length === 0) {
+    editor
+      .chain()
+      .focus()
+      .deleteRange({ from: topStart, to: topEnd })
+      .insertContentAt(topStart, { type: 'paragraph' })
+      .setTextSelection(topStart + 1)
+      .insertTable({ rows, cols, withHeaderRow: false })
+      .run();
+    return;
+  }
+
+  // 光标在列表的最后一个空列表项中（如回车新起空圆点后输入 /表格）：删除该空列表项并在列表下方插入表格
+  const isListContainer =
+    topNode.type.name === 'bulletList' ||
+    topNode.type.name === 'orderedList' ||
+    topNode.type.name === 'taskList';
+  if (
+    isListContainer &&
+    $from.depth >= 2 &&
+    topNode.childCount > 1 &&
+    $from.index(1) === topNode.childCount - 1 &&
+    $from.node(2).textContent.trim().length === 0
+  ) {
+    const itemStart = $from.before(2);
+    const itemEnd = $from.after(2);
+    const itemSize = itemEnd - itemStart;
+    const nextInsertPos = topEnd - itemSize;
+    editor
+      .chain()
+      .focus()
+      .deleteRange({ from: itemStart, to: itemEnd })
+      .insertContentAt(nextInsertPos, { type: 'paragraph' })
+      .setTextSelection(nextInsertPos + 1)
+      .insertTable({ rows, cols, withHeaderRow: false })
+      .run();
+    return;
+  }
+
+  // 其他情况（如在有文字的列表项、引用块、高亮块或已有表格中）：在当前顶层块之后独立插入表格
+  editor
+    .chain()
+    .focus()
+    .insertContentAt(topEnd, { type: 'paragraph' })
+    .setTextSelection(topEnd + 1)
+    .insertTable({ rows, cols, withHeaderRow: false })
+    .run();
+}
 
 interface BubbleToolbarPos {
   readonly top: number;
@@ -1530,7 +1719,7 @@ export function RichDocumentEditor({
         }).configure({ openOnClick: false, autolink: true }),
         capabilities.kind === 'markdown' ? TaskList : StandaloneTaskList,
         TaskItem.configure({ nested: true }),
-        Table.configure({ resizable: true }),
+        StandaloneTable.configure({ resizable: true }),
         TableRow,
         TableHeader,
         TableCell,
@@ -2709,7 +2898,7 @@ export function RichDocumentEditor({
         icon: TableIcon,
         run: () => {
           clearTrigger();
-          editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: false }).run();
+          insertStandaloneTable(editor, 3, 3);
         },
       },
       {
@@ -6767,7 +6956,7 @@ export function RichDocumentEditor({
                           type="button"
                           onClick={() => {
                             closeCtxMenu();
-                            editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: false }).run();
+                            insertStandaloneTable(editor, 3, 3);
                           }}
                           className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                         >

@@ -1532,6 +1532,17 @@ export function SettingsPage({
                     onChange={(docOutlinePosition) => updateUiTypo({ docOutlinePosition })}
                   />
                 </SettingsRow>
+
+                <SettingsRow
+                  title="表格标题行吸顶"
+                  description="滚动浏览带标题行的表格时，标题行固定在顶部，滑过表格后随表格滚走。"
+                >
+                  <SettingsSwitch
+                    checked={uiTypo.tableStickyHeader !== false}
+                    onChange={(tableStickyHeader) => updateUiTypo({ tableStickyHeader })}
+                    ariaLabel="表格标题行吸顶"
+                  />
+                </SettingsRow>
               </SettingsCard>
 
               <h2 className="mb-2.5 mt-7 text-[0.8125rem] font-semibold text-[var(--fg-primary)]">

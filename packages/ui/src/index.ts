@@ -13,6 +13,7 @@ export * from './primitives/EmojiPicker';
 export * from './primitives/color-utils';
 export * from './primitives/CustomColorSection';
 export * from './workspace/ContentKindIcon';
+export * from './workspace/WorkspaceDocPickerPanel';
 export * from './workspace/VirtualizedFileTree';
 export * from './workspace/WorkspaceTabBar';
 export * from './workspace/GlobalSearchDialog';

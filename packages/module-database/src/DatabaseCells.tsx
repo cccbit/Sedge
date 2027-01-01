@@ -29,6 +29,7 @@ import {
   hasNativeClipboardAdapter,
   readClipboardRich,
 } from '@sedge/core';
+import { WorkspaceDocPickerPanel } from '@sedge/ui';
 import { PILL_COLORS } from './DatabaseCards';
 import { AnchoredPopover } from './DatabasePopover';
 import {
@@ -52,6 +53,7 @@ export interface DatabaseDocSuggestion {
   readonly relativePath: string;
   readonly title: string;
   readonly contentKind?: string;
+  readonly updatedAtMs?: number;
 }
 
 export interface DatabaseTableMeta {
@@ -797,15 +799,6 @@ const RelationPickerCell: React.FC<{
       ? [rawVal]
       : [];
 
-  const filteredDocs = useMemo(() => {
-    const kw = query.trim().toLowerCase();
-    if (!kw) return meta.linkSuggestions;
-    return meta.linkSuggestions.filter(
-      (doc) =>
-        doc.title.toLowerCase().includes(kw) || doc.relativePath.toLowerCase().includes(kw)
-    );
-  }, [meta.linkSuggestions, query]);
-
   const toggleDoc = (path: string) => {
     const next = refs.includes(path) ? refs.filter((p) => p !== path) : [...refs, path];
     meta.onCellChange(record.id, col.id, next);
@@ -863,59 +856,23 @@ const RelationPickerCell: React.FC<{
           setOpen(false);
           setQuery('');
         }}
-        minWidth={280}
-        className="w-72 p-2"
+        minWidth={300}
+        className="w-[300px] overflow-hidden p-0"
       >
-        <div className="mb-1.5 flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1 focus-within:border-[var(--accent)]">
-          <Search className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
-          <input
-            type="text"
-            autoFocus
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="搜索知识库文档…"
-            className="selectable-text min-w-0 flex-1 bg-transparent text-xs text-[var(--fg-primary)] outline-none placeholder:text-[var(--fg-muted)]"
-          />
-          {query && (
-            <button
-              type="button"
-              onClick={() => setQuery('')}
-              className="text-[var(--fg-muted)] hover:text-[var(--fg-primary)]"
-            >
-              <X className="h-3 w-3" />
-            </button>
-          )}
-        </div>
-
-        <div className="sedge-scroll max-h-60 space-y-0.5 overflow-y-auto">
-          {filteredDocs.length === 0 ? (
-            <div className="px-2 py-4 text-center text-[11px] text-[var(--fg-muted)]">
-              未找到匹配文档
-            </div>
-          ) : (
-            filteredDocs.map((doc) => {
-              const checked = refs.includes(doc.relativePath);
-              const folder = doc.relativePath.includes('/')
-                ? doc.relativePath.split('/').slice(0, -1).join('/')
-                : '根目录';
-              return (
-                <button
-                  key={doc.relativePath}
-                  type="button"
-                  onClick={() => toggleDoc(doc.relativePath)}
-                  className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
-                >
-                  <FileText className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate text-xs text-[var(--fg-primary)]">{doc.title}</div>
-                    <div className="truncate text-[10.5px] text-[var(--fg-muted)]">{folder}</div>
-                  </div>
-                  {checked && <Check className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />}
-                </button>
-              );
-            })
-          )}
-        </div>
+        <WorkspaceDocPickerPanel
+          items={meta.linkSuggestions}
+          excludePath={meta.relativePath}
+          selectedPaths={refs}
+          query={query}
+          onQueryChange={setQuery}
+          autoFocus
+          emptyText="当前知识库暂无可关联的其他文档"
+          onSelect={(item) => toggleDoc(item.relativePath)}
+          onEscape={() => {
+            setOpen(false);
+            setQuery('');
+          }}
+        />
       </AnchoredPopover>
     </>
   );

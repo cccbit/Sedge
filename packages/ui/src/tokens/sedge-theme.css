@@ -661,6 +661,39 @@ html[data-table-striped-rows="true"] .sedge-cm-host .cm-live-table tbody tr:nth-
   background: var(--doc-table-stripe-bg);
 }
 
+/* 表格首行标题行吸顶（默认开启，可在 设置 → 外观 → 文档 中关闭） */
+html:not([data-table-sticky-header="false"]) .doc-theme-article .tableWrapper:has(tbody > tr:first-child > th) {
+  overflow-x: visible;
+}
+
+html:not([data-table-sticky-header="false"]) .doc-theme-article table tbody > tr:first-child:has(> th) > th,
+html:not([data-table-sticky-header="false"]) .doc-theme-article table thead > tr:first-child > th {
+  position: sticky;
+  top: var(--doc-sticky-header-top, 44px);
+  z-index: 12;
+  background-color: var(--doc-surface-bg, var(--bg-surface));
+  background-image: linear-gradient(
+    var(--doc-table-header-bg, var(--bg-muted)),
+    var(--doc-table-header-bg, var(--bg-muted))
+  );
+  box-shadow:
+    inset 0 1px 0 var(--doc-table-border),
+    inset 0 -1px 0 var(--doc-table-border),
+    0 1px 3px rgba(15, 23, 42, 0.06);
+}
+
+.is-embedded .doc-theme-article {
+  --doc-sticky-header-top: 0px;
+}
+
+@media print {
+  html:not([data-table-sticky-header="false"]) .doc-theme-article table tbody > tr:first-child:has(> th) > th,
+  html:not([data-table-sticky-header="false"]) .doc-theme-article table thead > tr:first-child > th {
+    position: static !important;
+    box-shadow: none !important;
+  }
+}
+
 .doc-theme-article hr {
   border: none;
   border-top: 1px solid var(--doc-divider);

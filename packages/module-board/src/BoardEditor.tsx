@@ -55,6 +55,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
+import { WorkspaceDocPickerPanel } from '@sedge/ui';
 import {
   computeAssetRelativePath,
   hasNativeClipboardAdapter,
@@ -720,6 +721,8 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
     readonly style: BoardStyleSnapshot;
   } | null>(null);
   const [docRefMenuOpen, setDocRefMenuOpen] = useState(false);
+  const [docRefQuery, setDocRefQuery] = useState('');
+  const docRefSearchInputRef = useRef<HTMLInputElement | null>(null);
   const dockHoverCloseTimerRef = useRef<number | null>(null);
   const zoomHoverCloseTimerRef = useRef<number | null>(null);
   const drawioInputRef = useRef<HTMLInputElement | null>(null);
@@ -805,10 +808,21 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
       setSectionMenuOpen(false);
       setBrushMenuOpen(false);
       setMindmapMenuOpen(false);
-      setDocRefMenuOpen(false);
+      const isSearchingDocRef =
+        docRefSearchInputRef.current !== null &&
+        document.activeElement === docRefSearchInputRef.current;
+      if (!isSearchingDocRef) {
+        setDocRefMenuOpen(false);
+      }
       dockHoverCloseTimerRef.current = null;
     }, 150);
   }, [cancelDockMenuClose]);
+
+  useEffect(() => {
+    if (!docRefMenuOpen) {
+      setDocRefQuery('');
+    }
+  }, [docRefMenuOpen]);
 
   useEffect(() => () => cancelDockMenuClose(), [cancelDockMenuClose]);
 
@@ -10324,7 +10338,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
             >
               <button
                 type="button"
-                title={`图形：${activeShapeLabel}（R/O/D，支持拖入画布）`}
+                title={`图形：${activeShapeLabel}`}
                 onPointerDown={(e) => startDockDrag({ kind: 'shape', variant: activeShapeVariant }, e)}
                 onClick={() => {
                   if (suppressNextDockClickRef.current) return;
@@ -10378,8 +10392,8 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
             </div>
 
             {([
-              { id: 'text', icon: Type, label: '文本框 (T)' },
-              { id: 'sticky', icon: StickyNote, label: '便签 (S)' },
+              { id: 'text', icon: Type, label: '文本框' },
+              { id: 'sticky', icon: StickyNote, label: '便签' },
             ] as const).map((item) => {
               const Icon = item.icon;
               const active = tool === item.id;
@@ -10387,7 +10401,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
                 <button
                   key={item.id}
                   type="button"
-                  title={`${item.label}（支持拖入画布）`}
+                  title={item.label}
                   onPointerDown={(e) => startDockDrag({ kind: item.id }, e)}
                   onClick={() => {
                     if (suppressNextDockClickRef.current) return;
@@ -10415,7 +10429,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
             >
               <button
                 type="button"
-                title={`${activeConnectorOption.label} (L，支持拖入画布)`}
+                title={activeConnectorOption.label}
                 onPointerDown={(e) =>
                   startDockDrag(
                     {
@@ -10531,7 +10545,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
             >
               <button
                 type="button"
-                title="分区容器 (F，支持拖入画布)"
+                title="分区容器"
                 onPointerDown={(e) => startDockDrag({ kind: 'section' }, e)}
                 onClick={() => {
                   if (suppressNextDockClickRef.current) return;
@@ -10674,7 +10688,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
             {/* 表格快捷插入按钮（对齐参考图，位于分区与画笔之间） */}
             <button
               type="button"
-              title="插入表格 (3×3，支持拖入画布)"
+              title="插入表格"
               onPointerDown={(e) => startDockDrag({ kind: 'table' }, e)}
               onClick={() => {
                 if (suppressNextDockClickRef.current) return;
@@ -10695,7 +10709,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
             >
               <button
                 type="button"
-                title="自由绘制工具（画笔 P / 荧光笔 M / 橡皮擦 E）"
+                title="自由绘制工具"
                 onClick={() => {
                   if (!isBrushTool) {
                     setTool(lastBrushTool);
@@ -10780,7 +10794,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
             >
               <button
                 type="button"
-                title="思维导图（9 种飞书风格布局，支持拖入画布）"
+                title="思维导图"
                 onPointerDown={(e) =>
                   startDockDrag({ kind: 'mindmap', layout: activeMindmapLayout }, e)
                 }
@@ -10842,7 +10856,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
             </button>
             <button
               type="button"
-              title="插入工作空间图片附件"
+              title="插入图片"
               onClick={handleInsertImage}
               className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
             >
@@ -10855,7 +10869,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
             >
               <button
                 type="button"
-                title="插入工作空间文档引用卡"
+                title="嵌入文档"
                 onClick={() => {
                   setDocRefMenuOpen((v) => !v);
                   setShapeMenuOpen(false);
@@ -10872,34 +10886,25 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
               </button>
               {docRefMenuOpen && (
                 <div
-                  className={`sedge-scroll absolute z-30 max-h-60 w-64 overflow-y-auto rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 font-[family-name:var(--font-ui)] shadow-[var(--shadow-lg)] ${
+                  className={`absolute z-30 w-[300px] overflow-hidden rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] shadow-[var(--shadow-lg)] ${
                     isLeftDock ? 'left-full bottom-0 ml-2.5' : 'bottom-11 right-0'
                   }`}
                 >
-                  <div className="px-2.5 py-1 text-[length:var(--text-xs)] font-medium text-[var(--fg-muted)]">
-                    选择要引用到画板的文档
-                  </div>
-                  {linkSuggestions.length === 0 ? (
-                    <div className="px-2.5 py-2 text-[length:var(--text-sm)] text-[var(--fg-muted)]">
-                      暂无可引用文档
-                    </div>
-                  ) : (
-                    linkSuggestions.map((s) => (
-                      <button
-                        key={s.relativePath}
-                        type="button"
-                        onClick={() => handleInsertDocRef(s)}
-                        className="flex w-full flex-col rounded-md px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
-                      >
-                        <span className="truncate text-[length:var(--text-sm)] font-medium text-[var(--fg-primary)]">
-                          {s.title}
-                        </span>
-                        <span className="truncate text-[length:var(--text-2xs)] text-[var(--fg-muted)]">
-                          {s.relativePath}
-                        </span>
-                      </button>
-                    ))
-                  )}
+                  <WorkspaceDocPickerPanel
+                    items={linkSuggestions}
+                    excludePath={relativePath}
+                    query={docRefQuery}
+                    onQueryChange={setDocRefQuery}
+                    inputRef={docRefSearchInputRef}
+                    emptyText="当前知识库暂无可嵌入的其他文档"
+                    onSelect={(item) => {
+                      const matched = linkSuggestions.find(
+                        (s) => s.relativePath === item.relativePath
+                      );
+                      if (matched) handleInsertDocRef(matched);
+                    }}
+                    onEscape={() => setDocRefMenuOpen(false)}
+                  />
                 </div>
               )}
             </div>

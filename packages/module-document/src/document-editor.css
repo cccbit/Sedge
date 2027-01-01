@@ -493,13 +493,10 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 0.45em 0.65em 0.25em 0.45em;
+  padding: 0.42em 0.65em 0.42em 0.45em;
+  line-height: 1;
   color: var(--fg-muted);
   font-family: var(--font-ui);
-}
-
-.sedge-rt-codeblock[data-collapsed="true"] .sedge-rt-codeblock-bar {
-  padding-bottom: 0.45em;
 }
 
 .sedge-rt-codeblock-body {
@@ -507,6 +504,10 @@
   align-items: flex-start;
   padding: 0.1em 0.9em 0.85em 0.45em;
   overflow-x: auto;
+}
+
+.sedge-rt-codeblock-body.is-hidden {
+  display: none !important;
 }
 
 .sedge-rt-codeblock-lines {
@@ -554,6 +555,30 @@
   font-size: inherit;
   line-height: inherit;
   color: inherit;
+}
+
+.sedge-rt-mermaid-preview {
+  padding: 0.9rem 1rem 1.05rem;
+  background: var(--bg-surface);
+  border-bottom-left-radius: calc(var(--doc-code-radius, 8px) - 1px);
+  border-bottom-right-radius: calc(var(--doc-code-radius, 8px) - 1px);
+  overflow-x: auto;
+}
+
+.sedge-rt-mermaid-preview.is-split {
+  border-top: 1px solid var(--doc-code-border, var(--border-subtle));
+}
+
+.sedge-rt-mermaid-svg {
+  display: flex;
+  justify-content: center;
+  width: 100%;
+}
+
+.sedge-rt-mermaid-svg svg {
+  width: auto;
+  max-width: 100% !important;
+  height: auto !important;
 }
 
 /* 表格选中单元格高亮 */

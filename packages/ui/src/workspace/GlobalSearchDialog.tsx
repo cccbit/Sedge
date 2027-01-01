@@ -72,10 +72,13 @@ export function GlobalSearchDialog({
   const inputRef = useRef<HTMLInputElement | null>(null);
   const resultRefs = useRef<Array<HTMLDivElement | null>>([]);
 
+  const isSearching = keyword.trim().length > 0;
+  const visibleResults = isSearching ? results : results.slice(0, 20);
+
   useEffect(() => {
-    if (!open || results.length === 0) return;
+    if (!open || visibleResults.length === 0) return;
     resultRefs.current[activeIndex]?.scrollIntoView({ block: 'nearest' });
-  }, [activeIndex, open, results.length]);
+  }, [activeIndex, open, visibleResults.length]);
 
   useEffect(() => {
     if (!open) return;
@@ -116,13 +119,13 @@ export function GlobalSearchDialog({
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'ArrowDown') {
       e.preventDefault();
-      setActiveIndex((prev) => Math.min(prev + 1, Math.max(0, results.length - 1)));
+      setActiveIndex((prev) => Math.min(prev + 1, Math.max(0, visibleResults.length - 1)));
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
       setActiveIndex((prev) => Math.max(prev - 1, 0));
-    } else if (e.key === 'Enter' && results[activeIndex]) {
+    } else if (e.key === 'Enter' && visibleResults[activeIndex]) {
       e.preventDefault();
-      onSelectResult(results[activeIndex]!);
+      onSelectResult(visibleResults[activeIndex]!);
       onOpenChange(false);
     }
   };
@@ -210,10 +213,12 @@ export function GlobalSearchDialog({
           ) : (
             <div className="space-y-0.5">
               <div className="flex items-center justify-between px-2.5 pb-1 pt-1.5 text-[11px] font-medium text-[var(--fg-muted)]">
-                <span>{keyword.trim() ? '搜索结果' : '最近文档'}</span>
-                <span className="tabular-nums opacity-80">{results.length} 项</span>
+                <span>{isSearching ? '搜索结果' : '最近文档'}</span>
+                {isSearching && (
+                  <span className="tabular-nums opacity-80">{visibleResults.length} 项</span>
+                )}
               </div>
-              {results.map((item, idx) => {
+              {visibleResults.map((item, idx) => {
                 const active = idx === activeIndex;
                 const folder = getParentFolder(item.relativePath);
                 return (
@@ -230,7 +235,7 @@ export function GlobalSearchDialog({
                       onOpenChange(false);
                     }}
                     className={cn(
-                      'group flex cursor-pointer flex-col gap-1 rounded-lg px-2.5 py-2 transition-colors',
+                      'group flex cursor-pointer flex-col gap-0.5 rounded-lg px-2.5 py-2 transition-colors',
                       active
                         ? 'bg-[var(--bg-active)]'
                         : 'hover:bg-[var(--bg-hover)]/70'
@@ -251,7 +256,7 @@ export function GlobalSearchDialog({
                         <span className="truncate text-[13.5px] font-medium text-[var(--fg-primary)]">
                           {renderHighlightedText(item.title, keyword)}
                         </span>
-                        {folder && (
+                        {isSearching && folder && (
                           <span className="truncate text-[11.5px] text-[var(--fg-muted)]">
                             {folder}
                           </span>
@@ -266,10 +271,18 @@ export function GlobalSearchDialog({
                         )}
                       </div>
                     </div>
-                    {item.snippet && (
-                      <p className="line-clamp-1 pl-6 text-[12px] leading-snug text-[var(--fg-secondary)]">
-                        {renderHighlightedText(item.snippet, keyword)}
-                      </p>
+                    {isSearching ? (
+                      item.snippet && (
+                        <p className="line-clamp-1 pl-6 text-[12px] leading-snug text-[var(--fg-secondary)]">
+                          {renderHighlightedText(item.snippet, keyword)}
+                        </p>
+                      )
+                    ) : (
+                      folder && (
+                        <p className="truncate pl-6 text-[11.5px] leading-snug text-[var(--fg-muted)]">
+                          {folder}
+                        </p>
+                      )
                     )}
                     {item.tags.length > 0 && (
                       <div className="flex flex-wrap gap-1 pl-6 pt-0.5">
