@@ -13,12 +13,16 @@ export interface MindmapHistorySnapshot {
 export class MindmapHistoryStack {
   private undoStack: MindmapHistorySnapshot[] = [];
   private redoStack: MindmapHistorySnapshot[] = [];
+  private lastMergeKey: string | null = null;
+  private lastMergeAt = 0;
 
   constructor(private readonly maxDepth = 100) {}
 
   clear(): void {
     this.undoStack = [];
     this.redoStack = [];
+    this.lastMergeKey = null;
+    this.lastMergeAt = 0;
   }
 
   get canUndo(): boolean {
@@ -29,12 +33,29 @@ export class MindmapHistoryStack {
     return this.redoStack.length > 0;
   }
 
-  recordBeforeChange(currentDoc: MindmapDocumentV1, selectedId?: string): void {
+  recordBeforeChange(
+    currentDoc: MindmapDocumentV1,
+    selectedId?: string,
+    mergeKey?: string
+  ): void {
+    const now = Date.now();
+    if (
+      mergeKey &&
+      this.lastMergeKey === mergeKey &&
+      now - this.lastMergeAt < 500 &&
+      this.undoStack.length > 0
+    ) {
+      this.lastMergeAt = now;
+      this.redoStack = [];
+      return;
+    }
     this.undoStack.push({ doc: currentDoc, selectedId });
     if (this.undoStack.length > this.maxDepth) {
       this.undoStack.shift();
     }
     this.redoStack = [];
+    this.lastMergeKey = mergeKey ?? null;
+    this.lastMergeAt = now;
   }
 
   undoWithState(
@@ -43,6 +64,7 @@ export class MindmapHistoryStack {
   ): MindmapHistorySnapshot | null {
     const prev = this.undoStack.pop();
     if (!prev) return null;
+    this.lastMergeKey = null;
     this.redoStack.push({ doc: currentDoc, selectedId: currentSelectedId });
     return prev;
   }
@@ -53,6 +75,7 @@ export class MindmapHistoryStack {
   ): MindmapHistorySnapshot | null {
     const next = this.redoStack.pop();
     if (!next) return null;
+    this.lastMergeKey = null;
     this.undoStack.push({ doc: currentDoc, selectedId: currentSelectedId });
     return next;
   }

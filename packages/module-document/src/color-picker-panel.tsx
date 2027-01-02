@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { useTranslation } from '@sedge/i18n';
 import {
   CustomColorSection,
   addCustomColor,
@@ -34,36 +35,36 @@ export function saveDocBgCustomColors(colors: readonly string[]): void {
 }
 
 export const TEXT_COLORS = [
-  { label: '默认', value: '' },
-  { label: '灰', value: '#8f959e' },
-  { label: '红', value: '#d83931' },
-  { label: '橙', value: '#de7802' },
-  { label: '黄', value: '#dc9b04' },
-  { label: '绿', value: '#2ea121' },
-  { label: '蓝', value: '#245bdb' },
-  { label: '紫', value: '#6425d0' },
-];
+  { key: 'default', labelKey: 'colorPicker.textColors.default', label: '默认', value: '' },
+  { key: 'gray', labelKey: 'colorPicker.textColors.gray', label: '灰', value: '#8f959e' },
+  { key: 'red', labelKey: 'colorPicker.textColors.red', label: '红', value: '#d83931' },
+  { key: 'orange', labelKey: 'colorPicker.textColors.orange', label: '橙', value: '#de7802' },
+  { key: 'yellow', labelKey: 'colorPicker.textColors.yellow', label: '黄', value: '#dc9b04' },
+  { key: 'green', labelKey: 'colorPicker.textColors.green', label: '绿', value: '#2ea121' },
+  { key: 'blue', labelKey: 'colorPicker.textColors.blue', label: '蓝', value: '#245bdb' },
+  { key: 'purple', labelKey: 'colorPicker.textColors.purple', label: '紫', value: '#6425d0' },
+] as const;
 
-export const BG_COLOR_ROWS: Array<Array<{ label: string; value: string }>> = [
+export const BG_COLOR_ROWS: Array<Array<{ key: string; labelKey: string; label: string; value: string }>> = [
   [
-    { label: '无背景', value: '' },
-    { label: '浅灰', value: '#f2f3f5' },
-    { label: '浅粉', value: '#fbbfbc' },
-    { label: '浅橙', value: '#fed4a4' },
-    { label: '浅黄', value: '#fff67a' },
-    { label: '浅绿', value: '#b7edb1' },
-    { label: '浅蓝', value: '#bacefd' },
-    { label: '浅紫', value: '#cdb2fa' },
+    { key: 'none', labelKey: 'colorPicker.bgColors.none', label: '无背景', value: '' },
+    { key: 'lightGray', labelKey: 'colorPicker.bgColors.lightGray', label: '浅灰', value: '#f2f3f5' },
+    { key: 'lightPink', labelKey: 'colorPicker.bgColors.lightPink', label: '浅粉', value: '#fbbfbc' },
+    { key: 'lightOrange', labelKey: 'colorPicker.bgColors.lightOrange', label: '浅橙', value: '#fed4a4' },
+    { key: 'lightYellow', labelKey: 'colorPicker.bgColors.lightYellow', label: '浅黄', value: '#fff67a' },
+    { key: 'lightGreen', labelKey: 'colorPicker.bgColors.lightGreen', label: '浅绿', value: '#b7edb1' },
+    { key: 'lightBlue', labelKey: 'colorPicker.bgColors.lightBlue', label: '浅蓝', value: '#bacefd' },
+    { key: 'lightPurple', labelKey: 'colorPicker.bgColors.lightPurple', label: '浅紫', value: '#cdb2fa' },
   ],
   [
-    { label: '中灰', value: '#dee0e3' },
-    { label: '深灰', value: '#bbbfc4' },
-    { label: '红', value: '#f76964' },
-    { label: '橙', value: '#ffa53d' },
-    { label: '黄', value: '#ffe928' },
-    { label: '绿', value: '#62d256' },
-    { label: '蓝', value: '#4e83fd' },
-    { label: '紫', value: '#935af6' },
+    { key: 'mediumGray', labelKey: 'colorPicker.bgColors.mediumGray', label: '中灰', value: '#dee0e3' },
+    { key: 'darkGray', labelKey: 'colorPicker.bgColors.darkGray', label: '深灰', value: '#bbbfc4' },
+    { key: 'red', labelKey: 'colorPicker.bgColors.red', label: '红', value: '#f76964' },
+    { key: 'orange', labelKey: 'colorPicker.bgColors.orange', label: '橙', value: '#ffa53d' },
+    { key: 'yellow', labelKey: 'colorPicker.bgColors.yellow', label: '黄', value: '#ffe928' },
+    { key: 'green', labelKey: 'colorPicker.bgColors.green', label: '绿', value: '#62d256' },
+    { key: 'blue', labelKey: 'colorPicker.bgColors.blue', label: '蓝', value: '#4e83fd' },
+    { key: 'purple', labelKey: 'colorPicker.bgColors.purple', label: '紫', value: '#935af6' },
   ],
 ];
 
@@ -97,6 +98,7 @@ export function TextColorPickerPanel({
   onReset,
   onCustomPickerOpenChange,
 }: TextColorPickerPanelProps) {
+  const { t } = useTranslation('document');
   const normText = normalizeComparableHex(activeTextColor);
   const normBg = normalizeComparableHex(activeBgColor);
 
@@ -157,15 +159,18 @@ export function TextColorPickerPanel({
       onClick={(e) => e.stopPropagation()}
       className="w-[268px] rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-3 font-[family-name:var(--font-ui)] text-[var(--fg-primary)] shadow-[var(--shadow-xl)]"
     >
-      <div className="mb-2 text-[12px] font-medium text-[var(--fg-secondary)]">字体颜色</div>
+      <div className="mb-2 min-w-0 truncate text-[12px] font-medium text-[var(--fg-secondary)]">
+        {t('colorPicker.textColor')}
+      </div>
       <div className="grid grid-cols-8 gap-1.5">
         {TEXT_COLORS.map((c) => {
           const isActive = normText === c.value.toLowerCase();
+          const colorLabel = t(c.labelKey);
           return (
             <button
-              key={c.label}
+              key={c.key}
               type="button"
-              title={`字体颜色：${c.label}`}
+              title={t('colorPicker.textColorTitle', { label: colorLabel })}
               onClick={() => onPickTextColor(c.value, { closeMenu: true })}
               className={`flex h-7 w-7 items-center justify-center rounded-md border bg-[var(--bg-surface)] text-[14px] font-medium transition-colors cursor-pointer ${
                 isActive
@@ -181,7 +186,7 @@ export function TextColorPickerPanel({
       </div>
 
       <CustomColorSection
-        title="自定义字体颜色"
+        title={t('colorPicker.customTextColor')}
         customColors={textCustomColors}
         activeColor={activeTextColor}
         columns={8}
@@ -198,8 +203,8 @@ export function TextColorPickerPanel({
         onDeleteColor={handleDeleteTextCustomColor}
       />
 
-      <div className="mb-2 mt-3 border-t border-[var(--border-subtle)] pt-2.5 text-[12px] font-medium text-[var(--fg-secondary)]">
-        背景颜色
+      <div className="mb-2 mt-3 min-w-0 truncate border-t border-[var(--border-subtle)] pt-2.5 text-[12px] font-medium text-[var(--fg-secondary)]">
+        {t('colorPicker.bgColor')}
       </div>
       <div className="space-y-1.5">
         {BG_COLOR_ROWS.map((row, rowIdx) => (
@@ -207,11 +212,12 @@ export function TextColorPickerPanel({
             {row.map((c) => {
               const isActive = normBg === c.value.toLowerCase();
               const isNone = !c.value;
+              const colorLabel = t(c.labelKey);
               return (
                 <button
-                  key={c.label}
+                  key={c.key}
                   type="button"
-                  title={`背景颜色：${c.label}`}
+                  title={t('colorPicker.bgColorTitle', { label: colorLabel })}
                   onClick={() => onPickBgColor(c.value, { closeMenu: true })}
                   className={`relative flex h-7 w-7 items-center justify-center rounded-md border transition-transform cursor-pointer hover:scale-[1.04] ${
                     isActive
@@ -235,7 +241,7 @@ export function TextColorPickerPanel({
       </div>
 
       <CustomColorSection
-        title="自定义背景颜色"
+        title={t('colorPicker.customBgColor')}
         customColors={bgCustomColors}
         activeColor={activeBgColor}
         columns={8}
@@ -258,21 +264,21 @@ export function TextColorPickerPanel({
           updateOpenCustomPicker(null);
           onReset();
         }}
-        className="mt-3 flex h-8 w-full items-center justify-center rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] text-[12.5px] font-medium text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+        className="mt-3 flex h-8 w-full items-center justify-center truncate rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-2 text-[12.5px] font-medium text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
       >
-        恢复默认
+        <span className="truncate">{t('colorPicker.resetDefault')}</span>
       </button>
     </div>
   );
 }
 
-export const DOC_COVER_PRESETS: Array<{ label: string; value: string }> = [
-  { label: '雾蓝晨光', value: 'linear-gradient(135deg, #dce8ff 0%, #eef2ff 50%, #f5f3ff 100%)' },
-  { label: '暖杏云霞', value: 'linear-gradient(135deg, #fde6d2 0%, #fce7f3 52%, #f5f3ff 100%)' },
-  { label: '青岚薄雾', value: 'linear-gradient(135deg, #d1fae5 0%, #e0f2fe 55%, #eef2ff 100%)' },
-  { label: '深海静谧', value: 'linear-gradient(135deg, #1e3a5f 0%, #2b4c7e 50%, #3b66f5 100%)' },
-  { label: '暮色石墨', value: 'linear-gradient(135deg, #1f242d 0%, #313846 55%, #475569 100%)' },
-  { label: '琥珀晚照', value: 'linear-gradient(135deg, #f59e0b 0%, #f97316 55%, #fb7185 100%)' },
-  { label: '素纸暖灰', value: '#ecebe6' },
-  { label: '云母冷灰', value: '#e8ecf2' },
+export const DOC_COVER_PRESETS: Array<{ key: string; labelKey: string; label: string; value: string }> = [
+  { key: 'mistBlue', labelKey: 'colorPicker.coverPresets.mistBlue', label: '雾蓝晨光', value: 'linear-gradient(135deg, #dce8ff 0%, #eef2ff 50%, #f5f3ff 100%)' },
+  { key: 'warmApricot', labelKey: 'colorPicker.coverPresets.warmApricot', label: '暖杏云霞', value: 'linear-gradient(135deg, #fde6d2 0%, #fce7f3 52%, #f5f3ff 100%)' },
+  { key: 'cyanMist', labelKey: 'colorPicker.coverPresets.cyanMist', label: '青岚薄雾', value: 'linear-gradient(135deg, #d1fae5 0%, #e0f2fe 55%, #eef2ff 100%)' },
+  { key: 'deepOcean', labelKey: 'colorPicker.coverPresets.deepOcean', label: '深海静谧', value: 'linear-gradient(135deg, #1e3a5f 0%, #2b4c7e 50%, #3b66f5 100%)' },
+  { key: 'duskGraphite', labelKey: 'colorPicker.coverPresets.duskGraphite', label: '暮色石墨', value: 'linear-gradient(135deg, #1f242d 0%, #313846 55%, #475569 100%)' },
+  { key: 'amberSunset', labelKey: 'colorPicker.coverPresets.amberSunset', label: '琥珀晚照', value: 'linear-gradient(135deg, #f59e0b 0%, #f97316 55%, #fb7185 100%)' },
+  { key: 'warmPaper', labelKey: 'colorPicker.coverPresets.warmPaper', label: '素纸暖灰', value: '#ecebe6' },
+  { key: 'coolMica', labelKey: 'colorPicker.coverPresets.coolMica', label: '云母冷灰', value: '#e8ecf2' },
 ];

@@ -17,6 +17,7 @@
           "y": 18
         },
         "transparent": true,
+        "visible": false,
         "windowEffects": {
           "effects": ["sidebar"],
           "state": "active",
@@ -27,7 +28,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: asset: https: http:; font-src 'self' data:; media-src 'self' data: blob: asset:; connect-src 'self' https: http://localhost:* http://127.0.0.1:* ws://localhost:* ws://127.0.0.1:*; object-src 'none'; base-uri 'self'"
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: asset: sedge-asset: http://sedge-asset.localhost https://sedge-asset.localhost https: http:; font-src 'self' data:; media-src 'self' data: blob: asset: sedge-asset: http://sedge-asset.localhost https://sedge-asset.localhost; connect-src 'self' sedge-asset: http://sedge-asset.localhost https://sedge-asset.localhost https: http://localhost:* http://127.0.0.1:* ws://localhost:* ws://127.0.0.1:*; object-src 'none'; base-uri 'self'"
     }
   }
 }

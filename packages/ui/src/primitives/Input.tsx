@@ -7,6 +7,7 @@ import {
   Loader2,
   X,
 } from 'lucide-react';
+import { useTranslation } from '@sedge/i18n';
 import { cn } from './cn';
 
 export interface InputProps extends React.InputHTMLAttributes<HTMLInputElement> {
@@ -156,6 +157,7 @@ export function Spinner({
   readonly label?: string;
   readonly className?: string;
 }) {
+  const { t } = useTranslation('ui');
   const [visible, setVisible] = useState(delayMs <= 0);
 
   useEffect(() => {
@@ -172,7 +174,7 @@ export function Spinner({
   return (
     <span
       role="status"
-      aria-label={label ?? '正在加载'}
+      aria-label={label ?? t('spinner.loading')}
       className={cn('inline-flex items-center gap-1.5 text-[var(--fg-muted)]', className)}
     >
       <Loader2
@@ -217,6 +219,7 @@ export function InlineAlert({
   readonly onDismiss?: () => void;
   readonly className?: string;
 }) {
+  const { t } = useTranslation('ui');
   const DefaultIcon = DEFAULT_ALERT_ICON[tone];
   return (
     <div
@@ -258,7 +261,7 @@ export function InlineAlert({
           {onDismiss && (
             <button
               type="button"
-              aria-label="关闭提示"
+              aria-label={t('inlineAlert.dismiss')}
               onClick={onDismiss}
               className="flex h-5 w-5 cursor-pointer items-center justify-center rounded-[var(--radius-xs)] text-[var(--fg-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]"
             >

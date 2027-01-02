@@ -1,5 +1,6 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { Printer } from 'lucide-react';
+import { useTranslation } from '@sedge/i18n';
 import { Button, Dialog, DialogContent, SegmentedControl, Textarea } from '@sedge/ui';
 import {
   buildMindmapSvg,
@@ -44,6 +45,7 @@ export const MindmapIoDialog: React.FC<MindmapIoDialogProps> = ({
   onImportSubmit,
   onSaveExport,
 }) => {
+  const { t } = useTranslation('mindmap');
   const [confirmOverwrite, setConfirmOverwrite] = useState(false);
   const [copied, setCopied] = useState(false);
   const [busyMsg, setBusyMsg] = useState<string | null>(null);
@@ -62,7 +64,7 @@ export const MindmapIoDialog: React.FC<MindmapIoDialogProps> = ({
     setErrorMsg(null);
     if (mode === 'export-png') {
       try {
-        setBusyMsg('正在生成高清 PNG…');
+        setBusyMsg(t('ioDialog.generatingPng'));
         const blob = await svgToPngBlob(svgPreview, 2);
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
@@ -71,7 +73,7 @@ export const MindmapIoDialog: React.FC<MindmapIoDialogProps> = ({
         a.click();
         URL.revokeObjectURL(url);
       } catch (err) {
-        setErrorMsg(err instanceof Error ? err.message : 'PNG 导出失败');
+        setErrorMsg(err instanceof Error ? err.message : t('ioDialog.pngExportFailed'));
       } finally {
         setBusyMsg(null);
       }
@@ -110,12 +112,12 @@ export const MindmapIoDialog: React.FC<MindmapIoDialogProps> = ({
     setErrorMsg(null);
     if (mode === 'export-png') {
       try {
-        setBusyMsg('正在复制图片…');
+        setBusyMsg(t('ioDialog.copyingImage'));
         await copySvgAsPngToClipboard(svgPreview, 2);
         setCopied(true);
         window.setTimeout(() => setCopied(false), 2000);
       } catch (err) {
-        setErrorMsg(err instanceof Error ? err.message : '复制图片失败');
+        setErrorMsg(err instanceof Error ? err.message : t('ioDialog.copyImageFailed'));
       } finally {
         setBusyMsg(null);
       }
@@ -133,13 +135,13 @@ export const MindmapIoDialog: React.FC<MindmapIoDialogProps> = ({
 
     if (file.name.toLowerCase().endsWith('.xmind')) {
       try {
-        setBusyMsg('正在解析 .xmind 文件…');
+        setBusyMsg(t('ioDialog.parsingXmind'));
         const buf = await file.arrayBuffer();
         const parsed = await importXmindFileBuffer(buf, file.name.replace(/\.xmind$/i, ''));
         setPendingXmindDoc(parsed);
         onTextChange(mindmapToMarkdownOutline(parsed));
       } catch (err) {
-        setErrorMsg(err instanceof Error ? err.message : '解析 .xmind 文件失败');
+        setErrorMsg(err instanceof Error ? err.message : t('ioDialog.parseXmindFailed'));
       } finally {
         setBusyMsg(null);
       }
@@ -163,16 +165,8 @@ export const MindmapIoDialog: React.FC<MindmapIoDialogProps> = ({
       }}
     >
       <DialogContent
-        title={
-          mode === 'import'
-            ? '导入思维导图（XMind / FreeMind / OPML / Markdown）'
-            : '导出思维导图（OPML / Markdown / SVG / PNG / PDF）'
-        }
-        description={
-          mode === 'import'
-            ? '支持粘贴大纲或直接选择本地 .xmind、.mm（FreeMind）、.opml、.md 文件导入。'
-            : 'OPML 与 Markdown 保留大纲文本、任务与备注；SVG 与高清 PNG 保留完整布局、外框、概要与关联线。'
-        }
+        title={mode === 'import' ? t('ioDialog.importTitle') : t('ioDialog.exportTitle')}
+        description={mode === 'import' ? t('ioDialog.importDesc') : t('ioDialog.exportDesc')}
         className="max-w-2xl"
       >
         <div className="space-y-3">
@@ -192,22 +186,23 @@ export const MindmapIoDialog: React.FC<MindmapIoDialogProps> = ({
                   onModeAndTextChange(nextMode, content);
                 }}
                 options={[
-                  { value: 'export-opml', label: 'OPML 2.0' },
-                  { value: 'export-md', label: 'Markdown' },
-                  { value: 'export-svg', label: 'SVG 矢量' },
-                  { value: 'export-png', label: 'PNG 图片' },
+                  { value: 'export-opml', label: t('ioDialog.formatOpml') },
+                  { value: 'export-md', label: t('ioDialog.formatMarkdown') },
+                  { value: 'export-svg', label: t('ioDialog.formatSvg') },
+                  { value: 'export-png', label: t('ioDialog.formatPng') },
                 ]}
               />
               <Button
                 variant="secondary"
                 size="xs"
+                className="shrink-0 whitespace-nowrap"
                 onClick={() => {
                   printMindmapSvgAsPdf(buildMindmapSvg(doc, layout, false), doc.title);
                   onOpenChange(false);
                 }}
               >
                 <Printer className="mr-1 h-3.5 w-3.5" />
-                打印 / PDF
+                {t('ioDialog.printPdf')}
               </Button>
             </div>
           )}
@@ -225,14 +220,21 @@ export const MindmapIoDialog: React.FC<MindmapIoDialogProps> = ({
           />
 
           {mode === 'import' && (
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[length:var(--text-xs)] text-[var(--fg-muted)]">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="min-w-0 flex-1 text-[length:var(--text-xs)] text-[var(--fg-muted)]">
                 {pendingXmindDoc
-                  ? `已解析 XMind 文件（${Object.keys(pendingXmindDoc.nodes).length} 个节点），下方为大纲预览：`
-                  : '可粘贴文本，或选择 .xmind / .mm / .opml / .md 文件导入'}
+                  ? t('ioDialog.xmindParsedHint', {
+                      count: Object.keys(pendingXmindDoc.nodes).length,
+                    })
+                  : t('ioDialog.importHint')}
               </span>
-              <Button variant="secondary" size="xs" onClick={() => fileInputRef.current?.click()}>
-                选择本地文件…
+              <Button
+                variant="secondary"
+                size="xs"
+                className="shrink-0 whitespace-nowrap"
+                onClick={() => fileInputRef.current?.click()}
+              >
+                {t('ioDialog.chooseLocalFile')}
               </Button>
             </div>
           )}
@@ -246,7 +248,7 @@ export const MindmapIoDialog: React.FC<MindmapIoDialogProps> = ({
           {mode === 'export-png' ? (
             <div className="sedge-scroll flex max-h-80 items-center justify-center overflow-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-app)] p-4">
               <img
-                alt="思维导图导出预览"
+                alt={t('ioDialog.previewAlt')}
                 src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgPreview)}`}
                 className="max-h-72 max-w-full rounded-lg object-contain shadow-sm"
               />
@@ -256,7 +258,7 @@ export const MindmapIoDialog: React.FC<MindmapIoDialogProps> = ({
               rows={12}
               value={text}
               readOnly={mode !== 'import'}
-              placeholder="粘贴 OPML 2.0 / FreeMind (.mm) XML、XMind content.json 或 Markdown 缩进大纲…"
+              placeholder={t('ioDialog.importPlaceholder')}
               onChange={(e) => {
                 setConfirmOverwrite(false);
                 setPendingXmindDoc(null);
@@ -266,23 +268,33 @@ export const MindmapIoDialog: React.FC<MindmapIoDialogProps> = ({
             />
           )}
 
-          <div className="flex items-center justify-end gap-2 pt-1">
-            {busyMsg && <span className="mr-auto text-xs text-[var(--fg-muted)]">{busyMsg}</span>}
+          <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+            {busyMsg && (
+              <span className="mr-auto min-w-0 truncate text-xs text-[var(--fg-muted)]">
+                {busyMsg}
+              </span>
+            )}
             {mode === 'import' ? (
               confirmOverwrite ? (
                 <>
                   <span className="text-[length:var(--text-xs)] text-[var(--danger)]">
-                    将覆盖当前整张导图？
+                    {t('ioDialog.confirmOverwritePrompt')}
                   </span>
                   <Button
                     variant="danger"
                     size="sm"
+                    className="whitespace-nowrap"
                     onClick={() => onImportSubmit('replace', pendingXmindDoc ?? undefined)}
                   >
-                    确认覆盖
+                    {t('ioDialog.confirmOverwrite')}
                   </Button>
-                  <Button variant="secondary" size="sm" onClick={() => setConfirmOverwrite(false)}>
-                    取消
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    className="whitespace-nowrap"
+                    onClick={() => setConfirmOverwrite(false)}
+                  >
+                    {t('ioDialog.cancel')}
                   </Button>
                 </>
               ) : (
@@ -290,28 +302,46 @@ export const MindmapIoDialog: React.FC<MindmapIoDialogProps> = ({
                   <Button
                     variant="secondary"
                     size="sm"
+                    className="whitespace-nowrap"
                     disabled={!text.trim() && !pendingXmindDoc}
                     onClick={() => onImportSubmit('append', pendingXmindDoc ?? undefined)}
                   >
-                    作为新分支追加
+                    {t('ioDialog.appendAsBranch')}
                   </Button>
                   <Button
                     variant="primary"
                     size="sm"
+                    className="whitespace-nowrap"
                     disabled={!text.trim() && !pendingXmindDoc}
                     onClick={() => setConfirmOverwrite(true)}
                   >
-                    导入覆盖…
+                    {t('ioDialog.importOverwrite')}
                   </Button>
                 </>
               )
             ) : (
               <>
-                <Button variant="secondary" size="sm" disabled={Boolean(busyMsg)} onClick={() => void handleDownload()}>
-                  {mode === 'export-png' ? '下载高清 PNG (2x)' : '下载文件'}
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  className="whitespace-nowrap"
+                  disabled={Boolean(busyMsg)}
+                  onClick={() => void handleDownload()}
+                >
+                  {mode === 'export-png' ? t('ioDialog.downloadPng') : t('ioDialog.downloadFile')}
                 </Button>
-                <Button variant="primary" size="sm" disabled={Boolean(busyMsg)} onClick={() => void handleCopyAction()}>
-                  {copied ? '已复制' : mode === 'export-png' ? '复制为图片' : '复制全部内容'}
+                <Button
+                  variant="primary"
+                  size="sm"
+                  className="whitespace-nowrap"
+                  disabled={Boolean(busyMsg)}
+                  onClick={() => void handleCopyAction()}
+                >
+                  {copied
+                    ? t('ioDialog.copied')
+                    : mode === 'export-png'
+                      ? t('ioDialog.copyAsImage')
+                      : t('ioDialog.copyAllContent')}
                 </Button>
               </>
             )}

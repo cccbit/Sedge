@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { useTranslation } from '@sedge/i18n';
 import {
   MARKER_GROUP_LABELS,
   MINDMAP_MARKERS,
@@ -19,8 +20,10 @@ export interface MindmapMarkerIconProps {
  */
 export const MindmapMarkerIcon: React.FC<MindmapMarkerIconProps> = React.memo(
   ({ id, size = 18, className }) => {
+    const { t } = useTranslation('mindmap');
     const def = MINDMAP_MARKER_MAP.get(id);
     if (!def) return null;
+    const markerLabel = t(`markers.items.${def.id}`, { defaultValue: def.label });
 
     // 1. 标签：实心圆点带深色微描边
     if (def.group === 'tag') {
@@ -30,7 +33,7 @@ export const MindmapMarkerIcon: React.FC<MindmapMarkerIconProps> = React.memo(
           height={size}
           viewBox="0 0 24 24"
           className={className}
-          aria-label={def.label}
+          aria-label={markerLabel}
         >
           <circle
             cx="12"
@@ -52,7 +55,7 @@ export const MindmapMarkerIcon: React.FC<MindmapMarkerIconProps> = React.memo(
           height={size}
           viewBox="0 0 24 24"
           className={className}
-          aria-label={def.label}
+          aria-label={markerLabel}
         >
           <circle cx="12" cy="12" r="10.2" fill={def.bg} />
           <text
@@ -84,7 +87,7 @@ export const MindmapMarkerIcon: React.FC<MindmapMarkerIconProps> = React.memo(
             height={size}
             viewBox="0 0 24 24"
             className={className}
-            aria-label={def.label}
+            aria-label={markerLabel}
           >
             <circle cx={cx} cy={cy} r={r} fill="none" stroke={def.bg} strokeWidth="2" />
             <path d="M10 8.2L16.2 12L10 15.8Z" fill={def.bg} />
@@ -99,7 +102,7 @@ export const MindmapMarkerIcon: React.FC<MindmapMarkerIconProps> = React.memo(
             height={size}
             viewBox="0 0 24 24"
             className={className}
-            aria-label={def.label}
+            aria-label={markerLabel}
           >
             <circle cx={cx} cy={cy} r="10.2" fill={def.bg} />
             <path
@@ -127,7 +130,7 @@ export const MindmapMarkerIcon: React.FC<MindmapMarkerIconProps> = React.memo(
           height={size}
           viewBox="0 0 24 24"
           className={className}
-          aria-label={def.label}
+          aria-label={markerLabel}
         >
           <circle cx={cx} cy={cy} r={r} fill="none" stroke={def.bg} strokeWidth="1.9" />
           <path d={pieD} fill={def.bg} />
@@ -143,7 +146,7 @@ export const MindmapMarkerIcon: React.FC<MindmapMarkerIconProps> = React.memo(
           height={size}
           viewBox="0 0 24 24"
           className={className}
-          aria-label={def.label}
+          aria-label={markerLabel}
         >
           <circle cx="12" cy="12" r="10.2" fill={def.bg} />
           <path
@@ -166,7 +169,7 @@ export const MindmapMarkerIcon: React.FC<MindmapMarkerIconProps> = React.memo(
           height={size}
           viewBox="0 0 24 24"
           className={className}
-          aria-label={def.label}
+          aria-label={markerLabel}
         >
           <circle cx="12" cy="12" r="10.2" fill={def.bg} />
           <path
@@ -185,7 +188,7 @@ export const MindmapMarkerIcon: React.FC<MindmapMarkerIconProps> = React.memo(
           height={size}
           viewBox="0 0 24 24"
           className={className}
-          aria-label={def.label}
+          aria-label={markerLabel}
         >
           <circle cx="12" cy="12" r="10.2" fill={def.bg} />
           <circle cx="12" cy="9.2" r="3" fill="#FFFFFF" />
@@ -351,7 +354,7 @@ export const MindmapMarkerIcon: React.FC<MindmapMarkerIconProps> = React.memo(
         height={size}
         viewBox="0 0 24 24"
         className={className}
-        aria-label={def.label}
+        aria-label={markerLabel}
       >
         <circle cx="12" cy="12" r="10.2" fill={def.bg} />
         {renderSymbolGlyph()}
@@ -380,6 +383,7 @@ export const MindmapMarkerPicker: React.FC<MindmapMarkerPickerProps> = ({
   scrollable = true,
   className = '',
 }) => {
+  const { t } = useTranslation('mindmap');
   const [collapsedGroups, setCollapsedGroups] = useState<Set<MindmapMarkerGroup>>(() => new Set());
 
   const grouped = useMemo(() => {
@@ -425,17 +429,20 @@ export const MindmapMarkerPicker: React.FC<MindmapMarkerPickerProps> = ({
               >
                 <path d="M1.8 3.2L5 7.4L8.2 3.2H1.8Z" />
               </svg>
-              <span>{MARKER_GROUP_LABELS[g]}</span>
+              <span className="min-w-0 truncate">
+                {t(`markers.groups.${g}`, { defaultValue: MARKER_GROUP_LABELS[g] })}
+              </span>
             </button>
             {!isCollapsed && (
               <div className="grid grid-cols-7 gap-1.5 px-0.5">
                 {items.map((m) => {
                   const active = activeMarkers.includes(m.id);
+                  const itemLabel = t(`markers.items.${m.id}`, { defaultValue: m.label });
                   return (
                     <button
                       key={m.id}
                       type="button"
-                      title={m.label}
+                      title={itemLabel}
                       onClick={() => onSelectMarker(m.id)}
                       className={`flex h-7 w-7 items-center justify-center rounded-full transition-transform hover:scale-110 cursor-pointer ${
                         active ? 'ring-2 ring-[var(--accent)] ring-offset-1' : ''

@@ -1,3 +1,4 @@
+import { formatNumber, getIntlLocale, t } from '@sedge/i18n';
 import {
   CURRENT_DATABASE_SCHEMA_VERSION,
   type AggregationType,
@@ -18,6 +19,14 @@ import {
   type SortRule,
 } from './types';
 import { createUlid } from './ulid';
+
+export function getDefaultStatusOptions(): SelectOption[] {
+  return [
+    { id: 'st_todo', label: t('database:defaults.statusTodo'), color: 'gray_1' },
+    { id: 'st_doing', label: t('database:defaults.statusDoing'), color: 'blue_1' },
+    { id: 'st_done', label: t('database:defaults.statusDone'), color: 'green_1' },
+  ];
+}
 
 export const DEFAULT_STATUS_OPTIONS: SelectOption[] = [
   { id: 'st_todo', label: '待开始', color: 'gray_1' },
@@ -139,6 +148,10 @@ export const PILL_COLOR_CLASSES: Record<PillColorToken, string> = {
   gray_4: 'bg-[#373C43] text-white border-[#373C43]',
 };
 
+export function getColumnTypeLabel(type: DatabaseColumnType): string {
+  return t(`database:columnTypes.${type}`);
+}
+
 export const COLUMN_TYPE_LABELS: Record<DatabaseColumnType, string> = {
   title: '主键标题',
   text: '文本',
@@ -164,7 +177,9 @@ export const COLUMN_TYPE_LABELS: Record<DatabaseColumnType, string> = {
   currency: '货币',
 };
 
-export function createEmptyDatabaseBundle(title = '未命名数据库'): DatabaseBundle {
+export function createEmptyDatabaseBundle(
+  title = t('database:defaults.untitledDatabase')
+): DatabaseBundle {
   const titleColId = createUlid('col');
   const statusColId = createUlid('col');
   const tagsColId = createUlid('col');
@@ -177,30 +192,35 @@ export function createEmptyDatabaseBundle(title = '未命名数据库'): Databas
       title,
       updatedAt: new Date().toISOString(),
       columns: [
-        { id: titleColId, name: '文本', type: 'title', width: 240 },
+        { id: titleColId, name: t('database:columnTypes.text'), type: 'title', width: 240 },
         {
           id: statusColId,
-          name: '单选',
+          name: t('database:columnTypes.select'),
           type: 'select',
           width: 120,
-          options: [...DEFAULT_STATUS_OPTIONS],
+          options: getDefaultStatusOptions(),
         },
         {
           id: tagsColId,
-          name: '标签',
+          name: t('database:defaults.tagsColumn'),
           type: 'multi_select',
           width: 160,
           options: [
-            { id: createUlid('opt'), label: '高优先级', color: 'pink_1' },
-            { id: createUlid('opt'), label: '长期', color: 'blue_1' },
+            { id: createUlid('opt'), label: t('database:defaults.tagHighPriority'), color: 'pink_1' },
+            { id: createUlid('opt'), label: t('database:defaults.tagLongTerm'), color: 'blue_1' },
           ],
         },
-        { id: dateColId, name: '日期', type: 'date', width: 130 },
+        { id: dateColId, name: t('database:columnTypes.date'), type: 'date', width: 130 },
       ],
       views: [
-        { id: createUlid('view'), name: '表格', type: 'table' },
-        { id: createUlid('view'), name: '状态看板', type: 'kanban', groupByColumnId: statusColId },
-        { id: createUlid('view'), name: '画册', type: 'gallery' },
+        { id: createUlid('view'), name: t('database:viewTypes.table'), type: 'table' },
+        {
+          id: createUlid('view'),
+          name: t('database:defaults.statusKanbanView'),
+          type: 'kanban',
+          groupByColumnId: statusColId,
+        },
+        { id: createUlid('view'), name: t('database:viewTypes.gallery'), type: 'gallery' },
       ],
     },
     records: [
@@ -209,7 +229,7 @@ export function createEmptyDatabaseBundle(title = '未命名数据库'): Databas
         createdAt: Date.now(),
         updatedAt: Date.now(),
         values: {
-          [titleColId]: '示例记录 1',
+          [titleColId]: t('database:defaults.sampleRecord'),
           [statusColId]: 'st_todo',
         },
       },
@@ -268,14 +288,14 @@ function normalizeColumn(raw: Record<string, unknown>): DatabaseColumn {
       .filter((o): o is Record<string, unknown> => Boolean(o && typeof o === 'object'))
       .map((o) => ({
         id: typeof o.id === 'string' && o.id ? o.id : createUlid('opt'),
-        label: typeof o.label === 'string' ? o.label : '选项',
+        label: typeof o.label === 'string' ? o.label : t('database:defaults.option'),
         color:
           typeof o.color === 'string' && o.color in PILL_COLOR_CLASSES
             ? (o.color as PillColorToken)
             : 'blue_1',
       }));
   } else if (parsedType === 'status') {
-    options = [...DEFAULT_STATUS_OPTIONS];
+    options = getDefaultStatusOptions();
   } else if (type === 'select' || type === 'multi_select') {
     options = [];
   }
@@ -304,7 +324,10 @@ function normalizeColumn(raw: Record<string, unknown>): DatabaseColumn {
 
   return {
     id: typeof raw.id === 'string' && raw.id ? raw.id : createUlid('col'),
-    name: typeof raw.name === 'string' && raw.name.trim() ? raw.name : '未命名列',
+    name:
+      typeof raw.name === 'string' && raw.name.trim()
+        ? raw.name
+        : t('database:defaults.untitledColumn'),
     type,
     width: typeof raw.width === 'number' && raw.width >= 80 ? raw.width : 160,
     options,
@@ -353,7 +376,7 @@ function normalizeColumn(raw: Record<string, unknown>): DatabaseColumn {
 
 export function parseDatabaseBundle(
   rawContent: string,
-  fallbackTitle = '未命名数据库'
+  fallbackTitle = t('database:defaults.untitledDatabase')
 ): ParsedDatabaseResult {
   if (!rawContent || !rawContent.trim()) {
     return { bundle: createEmptyDatabaseBundle(fallbackTitle), readOnly: false };
@@ -368,7 +391,10 @@ export function parseDatabaseBundle(
         : CURRENT_DATABASE_SCHEMA_VERSION;
     const readOnly = schemaVersion > CURRENT_DATABASE_SCHEMA_VERSION;
     const readOnlyReason = readOnly
-      ? `该数据库结构版本 (v${schemaVersion}) 高于当前客户端支持版本 (v${CURRENT_DATABASE_SCHEMA_VERSION})，已锁定为只读安全预览模式。`
+      ? t('database:readOnly.futureSchema', {
+          schemaVersion,
+          currentVersion: CURRENT_DATABASE_SCHEMA_VERSION,
+        })
       : undefined;
 
     const rawColumns = Array.isArray(rawSchema.columns)
@@ -377,7 +403,7 @@ export function parseDatabaseBundle(
     const columns =
       rawColumns.length > 0
         ? rawColumns.map(normalizeColumn)
-        : [{ id: 'col_title', name: '文本', type: 'title' as const, width: 240 }];
+        : [{ id: 'col_title', name: t('database:columnTypes.text'), type: 'title' as const, width: 240 }];
 
     const rawViews = Array.isArray(rawSchema.views)
       ? (rawSchema.views as Record<string, unknown>[])
@@ -386,7 +412,10 @@ export function parseDatabaseBundle(
       rawViews.length > 0
         ? rawViews.map((v, idx) => ({
             id: typeof v.id === 'string' && v.id ? v.id : `v_${idx + 1}`,
-            name: typeof v.name === 'string' && v.name ? v.name : `视图 ${idx + 1}`,
+            name:
+              typeof v.name === 'string' && v.name
+                ? v.name
+                : t('database:defaults.viewNumber', { index: idx + 1 }),
             type:
               v.type === 'kanban' ||
               v.type === 'gallery' ||
@@ -445,7 +474,7 @@ export function parseDatabaseBundle(
             galleryCardSize:
               v.galleryCardSize === 'sm' || v.galleryCardSize === 'lg' ? v.galleryCardSize : 'md',
           }))
-        : [{ id: 'v_table', name: '表格', type: 'table' }];
+        : [{ id: 'v_table', name: t('database:viewTypes.table'), type: 'table' }];
 
     const rawRecords = Array.isArray(parsed.records)
       ? (parsed.records as Record<string, unknown>[])
@@ -492,7 +521,7 @@ export function parseDatabaseBundle(
     return {
       bundle: createEmptyDatabaseBundle(fallbackTitle),
       readOnly: true,
-      readOnlyReason: '数据库 JSON 格式受损，已锁定为只读保护模式防止自动覆写原文件。',
+      readOnlyReason: t('database:readOnly.corruptedJson'),
     };
   }
 }
@@ -525,11 +554,11 @@ export function formatNumberDisplay(
   switch (format) {
     case 'comma':
       return dp !== undefined
-        ? value.toLocaleString('zh-CN', {
+        ? formatNumber(value, {
             minimumFractionDigits: dp,
             maximumFractionDigits: dp,
           })
-        : value.toLocaleString('zh-CN');
+        : formatNumber(value);
     case 'percent':
       return dp !== undefined
         ? `${(value * 100).toFixed(dp)}%`
@@ -581,6 +610,17 @@ export interface DatabaseStorageRepository {
     records: readonly DatabaseRecord[],
     type?: AggregationType
   ): string | null;
+}
+
+let cachedCollatorLocale = '';
+let cachedCollator: Intl.Collator | null = null;
+function getLocaleCollator(): Intl.Collator {
+  const locale = getIntlLocale();
+  if (!cachedCollator || cachedCollatorLocale !== locale) {
+    cachedCollatorLocale = locale;
+    cachedCollator = new Intl.Collator(locale);
+  }
+  return cachedCollator;
 }
 
 function parseFiniteNumber(val: unknown): number | null {
@@ -700,7 +740,7 @@ export class JsonlDatabaseRepository implements DatabaseStorageRepository {
           } else if (col.type === 'checkbox') {
             cmp = Number(Boolean(va)) - Number(Boolean(vb));
           } else {
-            cmp = formatCellToString(col, va).localeCompare(formatCellToString(col, vb), 'zh-CN');
+            cmp = getLocaleCollator().compare(formatCellToString(col, va), formatCellToString(col, vb));
           }
           if (cmp !== 0) {
             return rule.direction === 'asc' ? cmp : -cmp;
@@ -881,7 +921,7 @@ export class JsonlDatabaseRepository implements DatabaseStorageRepository {
     if (agg === 'none') return null;
 
     if (agg === 'count_all') {
-      return `总数 ${records.length}`;
+      return t('database:aggregation.resultCountAll', { value: records.length });
     }
 
     const isFilled = (v: CellValue) =>
@@ -889,29 +929,33 @@ export class JsonlDatabaseRepository implements DatabaseStorageRepository {
 
     if (agg === 'count') {
       const filled = records.filter((r) => isFilled(r.values[columnId])).length;
-      return `填写 ${filled}`;
+      return t('database:aggregation.resultCount', { value: filled });
     }
 
     if (agg === 'count_empty') {
       const empty = records.filter((r) => !isFilled(r.values[columnId])).length;
-      return `未填 ${empty}`;
+      return t('database:aggregation.resultCountEmpty', { value: empty });
     }
 
     if (agg === 'percent_filled') {
       if (records.length === 0) return '0%';
       const filled = records.filter((r) => isFilled(r.values[columnId])).length;
-      return `填写率 ${Math.round((filled / records.length) * 100)}%`;
+      return t('database:aggregation.resultPercentFilled', {
+        value: Math.round((filled / records.length) * 100),
+      });
     }
 
     if (agg === 'checked_count') {
       const checked = records.filter((r) => Boolean(r.values[columnId])).length;
-      return `已选 ${checked}`;
+      return t('database:aggregation.resultCheckedCount', { value: checked });
     }
 
     if (agg === 'checked_percent') {
       if (records.length === 0) return '0%';
       const checked = records.filter((r) => Boolean(r.values[columnId])).length;
-      return `完成 ${Math.round((checked / records.length) * 100)}%`;
+      return t('database:aggregation.resultCheckedPercent', {
+        value: Math.round((checked / records.length) * 100),
+      });
     }
 
     const nums: number[] = [];
@@ -924,26 +968,28 @@ export class JsonlDatabaseRepository implements DatabaseStorageRepository {
     if (agg === 'sum') {
       let sum = 0;
       for (const n of nums) sum += n;
-      return `求和 ${Number(sum.toFixed(2))}`;
+      return t('database:aggregation.resultSum', { value: Number(sum.toFixed(2)) });
     }
     if (agg === 'avg') {
       let sum = 0;
       for (const n of nums) sum += n;
-      return `均值 ${Number((sum / nums.length).toFixed(2))}`;
+      return t('database:aggregation.resultAvg', {
+        value: Number((sum / nums.length).toFixed(2)),
+      });
     }
     if (agg === 'min') {
       let minVal = nums[0]!;
       for (let i = 1; i < nums.length; i += 1) {
         if (nums[i]! < minVal) minVal = nums[i]!;
       }
-      return `最小 ${minVal}`;
+      return t('database:aggregation.resultMin', { value: minVal });
     }
     if (agg === 'max') {
       let maxVal = nums[0]!;
       for (let i = 1; i < nums.length; i += 1) {
         if (nums[i]! > maxVal) maxVal = nums[i]!;
       }
-      return `最大 ${maxVal}`;
+      return t('database:aggregation.resultMax', { value: maxVal });
     }
     return null;
   }

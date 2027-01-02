@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { t as i18nT, useTranslation } from '@sedge/i18n';
 import { Node, mergeAttributes } from '@tiptap/core';
 import { NodeViewWrapper, ReactNodeViewRenderer, type NodeViewProps } from '@tiptap/react';
 import {
@@ -11,19 +12,9 @@ import {
   ChevronRight,
 } from 'lucide-react';
 
-const WEEKDAY_LABELS = ['一', '二', '三', '四', '五', '六', '日'] as const;
+const WEEKDAY_KEYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as const;
 
-const REMIND_OFFSET_OPTIONS: ReadonlyArray<{ readonly value: number; readonly label: string }> = [
-  { value: 0, label: '事件发生时' },
-  { value: 5, label: '提前 5 分钟' },
-  { value: 15, label: '提前 15 分钟' },
-  { value: 30, label: '提前 30 分钟' },
-  { value: 60, label: '提前 1 小时' },
-  { value: 120, label: '提前 2 小时' },
-  { value: 1440, label: '提前 1 天' },
-  { value: 2880, label: '提前 2 天' },
-  { value: 10080, label: '提前一周' },
-];
+const REMIND_OFFSET_VALUES = [0, 5, 15, 30, 60, 120, 1440, 2880, 10080] as const;
 
 const TIME_OPTIONS: readonly string[] = Array.from({ length: 48 }, (_, idx) => {
   const h = Math.floor(idx / 2);
@@ -89,15 +80,22 @@ function formatRelativeDateLabel(isoDate: string): string {
   const targetStart = new Date(parsed.year, parsed.monthIndex, parsed.day).getTime();
   const diffDays = Math.round((targetStart - todayStart) / 86400000);
 
-  if (diffDays === 0) return '今天';
-  if (diffDays === 1) return '明天';
-  if (diffDays === 2) return '后天';
-  if (diffDays === -1) return '昨天';
-  if (diffDays === -2) return '前天';
+  if (diffDays === 0) return i18nT('document:dateReminder.today');
+  if (diffDays === 1) return i18nT('document:dateReminder.tomorrow');
+  if (diffDays === 2) return i18nT('document:dateReminder.dayAfterTomorrow');
+  if (diffDays === -1) return i18nT('document:dateReminder.yesterday');
+  if (diffDays === -2) return i18nT('document:dateReminder.dayBeforeYesterday');
   if (parsed.year === now.getFullYear()) {
-    return `${parsed.monthIndex + 1}月${parsed.day}日`;
+    return i18nT('document:dateReminder.monthDay', {
+      month: parsed.monthIndex + 1,
+      day: parsed.day,
+    });
   }
-  return `${parsed.year}年${parsed.monthIndex + 1}月${parsed.day}日`;
+  return i18nT('document:dateReminder.yearMonthDay', {
+    year: parsed.year,
+    month: parsed.monthIndex + 1,
+    day: parsed.day,
+  });
 }
 
 function getTargetTimestampMs(isoDate: string, hasTime: boolean, timeStr: string): number {
@@ -219,6 +217,7 @@ function DateReminderNodeView({
   getPos,
   selected,
 }: NodeViewProps) {
+  const { t } = useTranslation('document');
   const dateIso = typeof node.attrs.date === 'string' && node.attrs.date ? node.attrs.date : getTomorrowIsoDate();
   const hasTime = node.attrs.hasTime !== false;
   const timeStr = parseTimeStr(node.attrs.time).text;
@@ -355,13 +354,16 @@ function DateReminderNodeView({
       if (diff >= 0 && diff < 86400000) {
         updateAttributes({ notified: true });
         const label = `${formatRelativeDateLabel(dateIso)}${hasTime ? ` ${timeStr}` : ''}`;
-        dispatchReminderNotification('日期提醒', `已到达提醒时间：${label}`);
+        dispatchReminderNotification(
+          t('dateReminder.notifyTitle'),
+          t('dateReminder.notifyBody', { label })
+        );
       }
     };
     check();
     const timer = window.setInterval(check, 30000);
     return () => window.clearInterval(timer);
-  }, [remind, notified, targetMs, remindOffsetMinutes, dateIso, hasTime, timeStr, updateAttributes]);
+  }, [remind, notified, targetMs, remindOffsetMinutes, dateIso, hasTime, timeStr, updateAttributes, t]);
 
   const calendarCells = useMemo(
     () => buildCalendarGrid(viewYear, viewMonth),
@@ -369,8 +371,14 @@ function DateReminderNodeView({
   );
 
   const displayLabel = `${formatRelativeDateLabel(dateIso)}${hasTime ? ` ${timeStr}` : ''}`;
-  const remindOffsetLabel =
-    REMIND_OFFSET_OPTIONS.find((opt) => opt.value === remindOffsetMinutes)?.label ?? '事件发生时';
+  const getRemindOffsetLabel = (val: number) => {
+    const key = String(val);
+    if ((REMIND_OFFSET_VALUES as readonly number[]).includes(val)) {
+      return t(`dateReminder.offsets.${key}`);
+    }
+    return t('dateReminder.offsets.0');
+  };
+  const remindOffsetLabel = getRemindOffsetLabel(remindOffsetMinutes);
 
   const selectThisNode = useCallback(() => {
     if (typeof getPos === 'function') {
@@ -459,7 +467,7 @@ function DateReminderNodeView({
                   className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-[14px] font-medium text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
                 >
                   <span className="tabular-nums">
-                    {viewYear}年 {viewMonth + 1}月
+                    {t('common.yearMonthLabel', { year: viewYear, month: viewMonth + 1 })}
                   </span>
                   <ChevronDown
                     className={`h-3.5 w-3.5 text-[var(--fg-muted)] transition-transform ${
@@ -471,7 +479,7 @@ function DateReminderNodeView({
                 <div className="flex items-center gap-0.5">
                   <button
                     type="button"
-                    aria-label="上个月"
+                    aria-label={t('common.prevMonth')}
                     onClick={() => shiftMonth(-1)}
                     className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
                   >
@@ -479,7 +487,7 @@ function DateReminderNodeView({
                   </button>
                   <button
                     type="button"
-                    aria-label="下个月"
+                    aria-label={t('common.nextMonth')}
                     onClick={() => shiftMonth(1)}
                     className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
                   >
@@ -498,7 +506,9 @@ function DateReminderNodeView({
                     >
                       <ChevronLeft className="h-3.5 w-3.5" />
                     </button>
-                    <span className="text-sm font-medium tabular-nums">{viewYear}年</span>
+                    <span className="text-sm font-medium tabular-nums">
+                      {t('common.yearLabel', { year: viewYear })}
+                    </span>
                     <button
                       type="button"
                       onClick={() => setViewYear((y) => y + 1)}
@@ -524,7 +534,7 @@ function DateReminderNodeView({
                               : 'text-[var(--fg-primary)] hover:bg-[var(--bg-hover)]'
                           }`}
                         >
-                          {mIdx + 1}月
+                          {t('common.monthLabel', { month: mIdx + 1 })}
                         </button>
                       );
                     })}
@@ -534,9 +544,9 @@ function DateReminderNodeView({
                 <>
                   {/* 星期表头 */}
                   <div className="mb-1.5 grid grid-cols-7 text-center text-[12px] text-[var(--fg-muted)]">
-                    {WEEKDAY_LABELS.map((w) => (
+                    {WEEKDAY_KEYS.map((w) => (
                       <div key={w} className="py-1">
-                        {w}
+                        {t(`common.weekdays.${w}`)}
                       </div>
                     ))}
                   </div>
@@ -581,7 +591,7 @@ function DateReminderNodeView({
               <div className="space-y-2">
                 <ReminderCheckbox
                   checked={hasTime}
-                  label="设置时间"
+                  label={t('dateReminder.setTime')}
                   onChange={(checked) => {
                     updateAttributes({ hasTime: checked, notified: false });
                     if (!checked) setOpenSelect(null);
@@ -627,7 +637,7 @@ function DateReminderNodeView({
               <div className="space-y-2">
                 <ReminderCheckbox
                   checked={remind}
-                  label="提醒"
+                  label={t('dateReminder.remind')}
                   onChange={(checked) => {
                     updateAttributes({ remind: checked, notified: false });
                     if (!checked) setOpenSelect(null);
@@ -640,31 +650,34 @@ function DateReminderNodeView({
                       onClick={() => setOpenSelect((s) => (s === 'remind' ? null : 'remind'))}
                       className="flex h-9 w-full items-center justify-between rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-3 text-[13px] text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
                     >
-                      <span>{remindOffsetLabel}</span>
-                      <ChevronDown className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                      <span className="truncate">{remindOffsetLabel}</span>
+                      <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--fg-muted)]" />
                     </button>
                     {openSelect === 'remind' && (
                       <div className="sedge-scroll absolute left-0 right-0 bottom-full z-20 mb-1 max-h-48 overflow-y-auto rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1 shadow-xl">
-                        {REMIND_OFFSET_OPTIONS.map((opt) => (
-                          <button
-                            key={opt.value}
-                            type="button"
-                            onClick={() => {
-                              updateAttributes({ remindOffsetMinutes: opt.value, notified: false });
-                              setOpenSelect(null);
-                            }}
-                            className={`flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left text-[13px] transition-colors cursor-pointer ${
-                              opt.value === remindOffsetMinutes
-                                ? 'bg-[var(--accent-soft)] font-medium text-[var(--accent)]'
-                                : 'text-[var(--fg-primary)] hover:bg-[var(--bg-hover)]'
-                            }`}
-                          >
-                            <span>{opt.label}</span>
-                            {opt.value === remindOffsetMinutes && (
-                              <Check className="h-3.5 w-3.5 text-[var(--accent)]" />
-                            )}
-                          </button>
-                        ))}
+                        {REMIND_OFFSET_VALUES.map((val) => {
+                          const optLabel = getRemindOffsetLabel(val);
+                          return (
+                            <button
+                              key={val}
+                              type="button"
+                              onClick={() => {
+                                updateAttributes({ remindOffsetMinutes: val, notified: false });
+                                setOpenSelect(null);
+                              }}
+                              className={`flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left text-[13px] transition-colors cursor-pointer ${
+                                val === remindOffsetMinutes
+                                  ? 'bg-[var(--accent-soft)] font-medium text-[var(--accent)]'
+                                  : 'text-[var(--fg-primary)] hover:bg-[var(--bg-hover)]'
+                              }`}
+                            >
+                              <span className="truncate">{optLabel}</span>
+                              {val === remindOffsetMinutes && (
+                                <Check className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+                              )}
+                            </button>
+                          );
+                        })}
                       </div>
                     )}
                   </div>
@@ -673,7 +686,9 @@ function DateReminderNodeView({
 
               {remind && (
                 <div className="pt-0.5 text-[12px] text-[var(--fg-muted)]">
-                  提醒：{remindOffsetMinutes === 0 ? '到期时发送通知' : `${remindOffsetLabel}发送通知`}
+                  {remindOffsetMinutes === 0
+                    ? t('dateReminder.remindSummaryAtTime')
+                    : t('dateReminder.remindSummaryBefore', { offset: remindOffsetLabel })}
                 </div>
               )}
             </div>

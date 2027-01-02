@@ -1,7 +1,8 @@
-import { invoke } from '@tauri-apps/api/core';
+import { convertFileSrc, invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog';
+import { t } from '@sedge/i18n';
 import type {
   AssetEntry,
   BacklinkItem,
@@ -133,18 +134,18 @@ export async function openAssetWithDefaultApp(rootPath: string, relativePath: st
 
 export async function pickSaveZipDialog(defaultFileName: string): Promise<string | null> {
   const selected = await saveDialog({
-    title: '导出为压缩包',
+    title: t('shell:nativeDialog.exportZipTitle'),
     defaultPath: defaultFileName,
-    filters: [{ name: 'ZIP 压缩包', extensions: ['zip'] }],
+    filters: [{ name: t('shell:nativeDialog.filterZip'), extensions: ['zip'] }],
   });
   return typeof selected === 'string' ? selected : null;
 }
 
 export async function pickSavePdfDialog(defaultFileName: string): Promise<string | null> {
   const selected = await saveDialog({
-    title: '导出为 PDF',
+    title: t('shell:nativeDialog.exportPdfTitle'),
     defaultPath: defaultFileName,
-    filters: [{ name: 'PDF 文档', extensions: ['pdf'] }],
+    filters: [{ name: t('shell:nativeDialog.filterPdf'), extensions: ['pdf'] }],
   });
   return typeof selected === 'string' ? selected : null;
 }
@@ -231,9 +232,9 @@ export async function exportMarkdownWithDialog(
   onSaveStarted?: (selectedPath: string) => void
 ): Promise<string | null> {
   const selected = await saveDialog({
-    title: '导出为 Markdown',
+    title: t('shell:nativeDialog.exportMarkdownTitle'),
     defaultPath: defaultFileName,
-    filters: [{ name: 'Markdown 文件', extensions: ['md'] }],
+    filters: [{ name: t('shell:nativeDialog.filterMarkdown'), extensions: ['md'] }],
   });
   if (typeof selected !== 'string' || !selected) return null;
   onSaveStarted?.(selected);
@@ -251,9 +252,9 @@ export async function exportMarkdownWithAssetsDialog(
   onSaveStarted?: (selectedPath: string) => void
 ): Promise<string | null> {
   const selected = await saveDialog({
-    title: '导出为 Markdown',
+    title: t('shell:nativeDialog.exportMarkdownTitle'),
     defaultPath: defaultFileName,
-    filters: [{ name: 'Markdown 文件', extensions: ['md'] }],
+    filters: [{ name: t('shell:nativeDialog.filterMarkdown'), extensions: ['md'] }],
   });
   if (typeof selected !== 'string' || !selected) return null;
   onSaveStarted?.(selected);
@@ -271,9 +272,9 @@ export async function exportWordWithDialog(
   onSaveStarted?: (selectedPath: string) => void
 ): Promise<string | null> {
   const selected = await saveDialog({
-    title: '导出为 Word 文档',
+    title: t('shell:nativeDialog.exportWordTitle'),
     defaultPath: defaultFileName,
-    filters: [{ name: 'Word 文档', extensions: ['doc'] }],
+    filters: [{ name: t('shell:nativeDialog.filterWord'), extensions: ['doc'] }],
   });
   if (typeof selected !== 'string' || !selected) return null;
   onSaveStarted?.(selected);
@@ -289,9 +290,9 @@ export async function exportCsvWithDialog(
   onSaveStarted?: (selectedPath: string) => void
 ): Promise<string | null> {
   const selected = await saveDialog({
-    title: '导出为 CSV',
+    title: t('shell:nativeDialog.exportCsvTitle'),
     defaultPath: defaultFileName,
-    filters: [{ name: 'CSV 文件', extensions: ['csv'] }],
+    filters: [{ name: t('shell:nativeDialog.filterCsv'), extensions: ['csv'] }],
   });
   if (typeof selected !== 'string' || !selected) return null;
   onSaveStarted?.(selected);
@@ -308,12 +309,15 @@ export async function exportMindmapWithDialog(
   onSaveStarted?: (selectedPath: string) => void
 ): Promise<string | null> {
   const selected = await saveDialog({
-    title: ext === 'opml' ? '导出为 OPML' : '导出为 Markdown 大纲',
+    title:
+      ext === 'opml'
+        ? t('shell:nativeDialog.exportOpmlTitle')
+        : t('shell:nativeDialog.exportMindmapMdTitle'),
     defaultPath: defaultFileName,
     filters: [
       ext === 'opml'
-        ? { name: 'OPML 文件', extensions: ['opml'] }
-        : { name: 'Markdown 文件', extensions: ['md'] },
+        ? { name: t('shell:nativeDialog.filterOpml'), extensions: ['opml'] }
+        : { name: t('shell:nativeDialog.filterMarkdown'), extensions: ['md'] },
     ],
   });
   if (typeof selected !== 'string' || !selected) return null;
@@ -330,9 +334,9 @@ export async function exportBoardSvgWithDialog(
   onSaveStarted?: (selectedPath: string) => void
 ): Promise<string | null> {
   const selected = await saveDialog({
-    title: '导出白板为 SVG 矢量图',
+    title: t('shell:nativeDialog.exportBoardSvgTitle'),
     defaultPath: defaultFileName,
-    filters: [{ name: 'SVG 矢量图', extensions: ['svg'] }],
+    filters: [{ name: t('shell:nativeDialog.filterSvg'), extensions: ['svg'] }],
   });
   if (typeof selected !== 'string' || !selected) return null;
   onSaveStarted?.(selected);
@@ -349,12 +353,15 @@ export async function exportBoardBinaryWithDialog(
   onSaveStarted?: (selectedPath: string) => void
 ): Promise<string | null> {
   const selected = await saveDialog({
-    title: ext === 'pdf' ? '导出白板为 PDF 文档' : '导出白板为 PNG 图片',
+    title:
+      ext === 'pdf'
+        ? t('shell:nativeDialog.exportBoardPdfTitle')
+        : t('shell:nativeDialog.exportBoardPngTitle'),
     defaultPath: defaultFileName,
     filters: [
       ext === 'pdf'
-        ? { name: 'PDF 文档', extensions: ['pdf'] }
-        : { name: 'PNG 图片', extensions: ['png'] },
+        ? { name: t('shell:nativeDialog.filterPdf'), extensions: ['pdf'] }
+        : { name: t('shell:nativeDialog.filterPng'), extensions: ['png'] },
     ],
   });
   if (typeof selected !== 'string' || !selected) return null;
@@ -370,6 +377,15 @@ export async function setAppBehaviorSettings(settings: {
   startMinimizedToTray: boolean;
 }): Promise<void> {
   await invoke<void>('set_app_behavior_settings', { settings });
+}
+
+export async function syncAppLocale(locale: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  try {
+    await invoke<void>('set_app_locale', { locale });
+  } catch {
+    // 忽略旧版内核或非桌面宿主下的同步异常，不影响前端语言切换
+  }
 }
 
 export async function getAutoLaunchEnabled(): Promise<boolean> {
@@ -389,16 +405,50 @@ export async function listSystemFonts(): Promise<string[]> {
   }
 }
 
+function normalizeVaultCacheKey(rootPath: string): string {
+  const normalized = rootPath.trim().replace(/\\/g, '/').replace(/\/+$/, '');
+  return normalized.toLowerCase();
+}
+
+function normalizeLocalAssetRelPath(assetPath: string): string | null {
+  const replaced = assetPath.trim().replace(/\\/g, '/');
+  if (!replaced || replaced.includes('\0')) return null;
+  const stripped = replaced.startsWith('.assets/')
+    ? replaced.slice('.assets/'.length)
+    : replaced.startsWith('assets/')
+      ? replaced.slice('assets/'.length)
+      : replaced;
+  if (!stripped || stripped.startsWith('/')) return null;
+  const parts: string[] = [];
+  for (const seg of stripped.split('/')) {
+    const clean = seg.trim();
+    if (!clean || clean === '.') continue;
+    if (clean === '..') return null;
+    parts.push(clean);
+  }
+  return parts.length > 0 ? parts.join('/') : null;
+}
+
 export function createTauriPlatformAdapter(): PlatformAdapter {
+  const vaultProtocolIdCache = new Map<string, string>();
+
   return {
     platformName: 'desktop-tauri',
 
     getDefaultWorkspacePath: () => invoke<string>('get_default_workspace_path'),
 
-    openOrInitWorkspace: (rootPath) =>
-      invoke<WorkspaceInfo>('open_or_init_workspace', { rootPath }),
+    openOrInitWorkspace: async (rootPath) => {
+      const info = await invoke<WorkspaceInfo>('open_or_init_workspace', { rootPath });
+      if (info.vaultProtocolId) {
+        vaultProtocolIdCache.set(normalizeVaultCacheKey(rootPath), info.vaultProtocolId);
+        if (info.rootPath) {
+          vaultProtocolIdCache.set(normalizeVaultCacheKey(info.rootPath), info.vaultProtocolId);
+        }
+      }
+      return info;
+    },
 
-    pickDirectoryDialog: async (title = '选择 Sedge 知识库文件夹', defaultPath) => {
+    pickDirectoryDialog: async (title = t('shell:nativeDialog.pickWorkspaceTitle'), defaultPath) => {
       const selected = await openDialog({
         directory: true,
         multiple: false,
@@ -416,8 +466,11 @@ export function createTauriPlatformAdapter(): PlatformAdapter {
         rootPath,
       }),
 
-    renameWorkspaceFolder: (rootPath, newName) =>
-      invoke<string>('rename_workspace_folder', { rootPath, newName }),
+    renameWorkspaceFolder: async (rootPath, newName) => {
+      const nextPath = await invoke<string>('rename_workspace_folder', { rootPath, newName });
+      vaultProtocolIdCache.delete(normalizeVaultCacheKey(rootPath));
+      return nextPath;
+    },
 
     listWorkspaceTree: (rootPath) =>
       invoke<WorkspaceNode[]>('list_workspace_tree', { rootPath }),
@@ -490,11 +543,46 @@ export function createTauriPlatformAdapter(): PlatformAdapter {
     listDocumentIcons: (rootPath) =>
       invoke<Record<string, string>>('list_document_icons', { rootPath }),
 
+    getDocumentPreviews: (rootPath, relativePaths) =>
+      invoke<Record<string, string>>('get_document_previews', { rootPath, relativePaths }),
+
+    listWorkspaceFileHashes: (rootPath) =>
+      invoke<Record<string, string>>('list_workspace_file_hashes', { rootPath }),
+
+    subscribeIndexStatus: async (_rootPath, onStatus) => {
+      const unlisten = await listen<IndexStatus>('sedge://index-status', (event) => {
+        onStatus(event.payload);
+      });
+      return () => {
+        unlisten();
+      };
+    },
+
     saveAsset: (rootPath, request: SaveAssetRequest) =>
       invoke<SaveAssetResult>('save_asset', { rootPath, request }),
 
     readAssetDataUrl: (rootPath, assetPath) =>
       invoke<string>('read_asset_data_url', { rootPath, assetPath }),
+
+    resolveAssetStreamUrl: async (rootPath, assetPath) => {
+      const cacheKey = normalizeVaultCacheKey(rootPath);
+      const cachedVaultId = vaultProtocolIdCache.get(cacheKey);
+      const cleanRel = normalizeLocalAssetRelPath(assetPath);
+      if (cachedVaultId && cleanRel) {
+        return convertFileSrc(`${cachedVaultId}/${cleanRel}`, 'sedge-asset');
+      }
+      const token = await invoke<string>('resolve_asset_stream_token', {
+        rootPath,
+        assetPath,
+      });
+      if (!cachedVaultId) {
+        const slashIdx = token.indexOf('/');
+        if (slashIdx > 0) {
+          vaultProtocolIdCache.set(cacheKey, token.slice(0, slashIdx));
+        }
+      }
+      return convertFileSrc(token, 'sedge-asset');
+    },
 
     checkAssetExists: (rootPath, assetPath) =>
       invoke<boolean>('check_asset_exists', { rootPath, assetPath }),
@@ -507,15 +595,25 @@ export function createTauriPlatformAdapter(): PlatformAdapter {
     pickAssetFilesDialog: async () =>
       invoke<PickedLocalAsset[]>('pick_and_read_asset_files'),
 
+    pickAndImportAssetsDialog: (rootPath) =>
+      invoke<SaveAssetResult[]>('pick_and_import_local_assets', { rootPath }),
+
     subscribeExternalChanges: async (_rootPath, onEvent) => {
-      const unlisten = await listen<ExternalChangeEvent>(
-        'sedge://external-change',
-        (event) => {
+      const [unlistenBatch, unlistenSingle] = await Promise.all([
+        listen<ExternalChangeEvent[]>('sedge://external-changes', (event) => {
+          if (Array.isArray(event.payload)) {
+            for (const item of event.payload) {
+              onEvent(item);
+            }
+          }
+        }),
+        listen<ExternalChangeEvent>('sedge://external-change', (event) => {
           onEvent(event.payload);
-        }
-      );
+        }),
+      ]);
       return () => {
-        unlisten();
+        unlistenBatch();
+        unlistenSingle();
       };
     },
 

@@ -14,7 +14,8 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { getAllDocumentThemes } from '@sedge/core';
-import type { AppThemeMode, TrashItem } from '@sedge/shared-types';
+import { i18n, useLocale, useTranslation, type LocalePreference } from '@sedge/i18n';
+import type { AppThemeMode } from '@sedge/shared-types';
 import { ContentKindIcon, FolderNodeIcon, Select } from '@sedge/ui';
 import {
   clearAllDocVersions,
@@ -90,7 +91,6 @@ import {
   SettingsSwitch,
   SettingsActionButton,
   TrashItemRow,
-  TRASH_DATE_FORMATTER,
   TRASH_INITIAL_BATCH,
   TRASH_LOAD_STEP,
   type FormattedTrashItem,
@@ -106,117 +106,121 @@ type SettingsSectionId =
 
 const SETTINGS_NAV: Array<{
   id: SettingsSectionId;
-  label: string;
   icon: React.ComponentType<{ className?: string }>;
 }> = [
-  { id: 'general', label: '通用', icon: SlidersHorizontal },
-  { id: 'appearance', label: '外观', icon: Palette },
-  { id: 'editor', label: '编辑', icon: Pencil },
-  { id: 'sync', label: '同步', icon: Cloud },
-  { id: 'shortcuts', label: '快捷键', icon: Keyboard },
-  { id: 'trash', label: '回收站', icon: Trash2 },
-  { id: 'about', label: '关于', icon: Info },
+  { id: 'general', icon: SlidersHorizontal },
+  { id: 'appearance', icon: Palette },
+  { id: 'editor', icon: Pencil },
+  { id: 'sync', icon: Cloud },
+  { id: 'shortcuts', icon: Keyboard },
+  { id: 'trash', icon: Trash2 },
+  { id: 'about', icon: Info },
 ];
 
 interface SettingsSearchEntry {
   readonly id: string;
   readonly section: SettingsSectionId;
+  readonly labelKey?: string;
+  readonly staticLabel?: string;
+  readonly descKey?: string;
+  readonly keywords: string;
+}
+
+interface ResolvedSettingsSearchEntry {
+  readonly id: string;
+  readonly section: SettingsSectionId;
   readonly sectionLabel: string;
   readonly label: string;
   readonly matchText: string;
-  readonly keywords: string;
 }
 
 const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
   // 通用
-  { id: 'general-startup', section: 'general', sectionLabel: '通用', label: '启动时打开', matchText: '启动时打开', keywords: '默认页面 上次文档 文档文件夹 启动' },
-  { id: 'general-close', section: 'general', sectionLabel: '通用', label: '关闭行为', matchText: '关闭行为', keywords: '关闭窗口 托盘 退出 最小化' },
-  { id: 'general-autolaunch', section: 'general', sectionLabel: '通用', label: '开机自动启动', matchText: '开机自动启动', keywords: '自启 开机 启动' },
-  { id: 'general-mintray', section: 'general', sectionLabel: '通用', label: '启动时最小化到托盘', matchText: '启动时最小化到托盘', keywords: '托盘 后台 启动' },
-  { id: 'general-workspace', section: 'general', sectionLabel: '通用', label: '知识库目录', matchText: '知识库目录', keywords: '工作空间 切换目录 路径 本地文件夹' },
-  { id: 'general-index', section: 'general', sectionLabel: '通用', label: 'SQLite 本地派生索引', matchText: 'SQLite 本地派生索引', keywords: '重建索引 分词 搜索索引 sqlite' },
-  { id: 'general-assets', section: 'general', sectionLabel: '通用', label: '附件库与孤立清理', matchText: '附件库与孤立清理', keywords: '附件 图片 资源 清理 孤立' },
-  { id: 'general-print-table-split', section: 'general', sectionLabel: '通用', label: '表格允许跨页显示', matchText: '表格允许跨页显示', keywords: '打印 导出 pdf 分页 表格 跨页 留白' },
-  { id: 'general-print-table-header', section: 'general', sectionLabel: '通用', label: '跨页表格自动重复表头', matchText: '跨页表格自动重复表头', keywords: '打印 导出 pdf 分页 表格 表头 重复' },
-  { id: 'general-print-code-split', section: 'general', sectionLabel: '通用', label: '长代码块允许跨页显示', matchText: '长代码块允许跨页显示', keywords: '打印 导出 pdf 分页 代码块 跨页' },
+  { id: 'general-startup', section: 'general', labelKey: 'settings:general.startupOpen.title', keywords: '默认页面 上次文档 文档文件夹 启动 startup launch open default page' },
+  { id: 'general-close', section: 'general', labelKey: 'settings:general.closeBehavior.title', keywords: '关闭窗口 托盘 退出 最小化 close window tray quit minimize' },
+  { id: 'general-autolaunch', section: 'general', labelKey: 'settings:general.autoLaunch.title', keywords: '自启 开机 启动 autostart auto launch login boot' },
+  { id: 'general-mintray', section: 'general', labelKey: 'settings:general.startMinimizedToTray.title', keywords: '托盘 后台 启动 minimize tray background startup' },
+  { id: 'general-workspace', section: 'general', labelKey: 'settings:general.workspaceDir.title', keywords: '工作空间 切换目录 路径 本地文件夹 workspace folder directory path vault' },
+  { id: 'general-index', section: 'general', labelKey: 'settings:general.sqliteIndex.title', keywords: '重建索引 分词 搜索索引 sqlite index rebuild tokenizer fts' },
+  { id: 'general-assets', section: 'general', labelKey: 'settings:general.assets.title', keywords: '附件 图片 资源 清理 孤立 attachments assets images cleanup orphan' },
+  { id: 'general-print-table-split', section: 'general', labelKey: 'settings:general.printTableAllowSplit.title', keywords: '打印 导出 pdf 分页 表格 跨页 留白 print export pdf table split page break' },
+  { id: 'general-print-table-header', section: 'general', labelKey: 'settings:general.printTableRepeatHeader.title', keywords: '打印 导出 pdf 分页 表格 表头 重复 print export pdf table repeat header' },
+  { id: 'general-print-code-split', section: 'general', labelKey: 'settings:general.printCodeBlockAllowSplit.title', keywords: '打印 导出 pdf 分页 代码块 跨页 print export pdf code block split' },
   // 外观
-  { id: 'appearance-theme', section: 'appearance', sectionLabel: '外观', label: '外观', matchText: '外观', keywords: '深色 浅色 暗黑 夜间 跟随系统 主题 theme dark light' },
-  { id: 'appearance-accent', section: 'appearance', sectionLabel: '外观', label: '高亮色', matchText: '高亮色', keywords: '主题色 强调色 颜色 accent color' },
-  { id: 'appearance-opacity', section: 'appearance', sectionLabel: '外观', label: '窗口透明度', matchText: '窗口透明度', keywords: '透明 毛玻璃 磨砂 云母 背景 opacity glass' },
-  { id: 'appearance-emoji', section: 'appearance', sectionLabel: '外观', label: '表情样式', matchText: '表情样式', keywords: 'emoji 图标 表情' },
-  { id: 'appearance-uifont', section: 'appearance', sectionLabel: '外观', label: '界面字体', matchText: '界面字体', keywords: '字体 ui font' },
-  { id: 'appearance-uisize', section: 'appearance', sectionLabel: '外观', label: '界面字号', matchText: '界面字号', keywords: '字号 字体大小 缩放 界面' },
-  { id: 'appearance-tree-guides', section: 'appearance', sectionLabel: '外观', label: '启用树形结构连接线', matchText: '启用树形结构连接线', keywords: '侧边栏 目录树 缩进线 连接线' },
-  { id: 'appearance-doc-theme', section: 'appearance', sectionLabel: '外观', label: '文档主题', matchText: '文档主题', keywords: '排版 配色 版心 风格 markdown' },
-  { id: 'appearance-doc-font', section: 'appearance', sectionLabel: '外观', label: '文档字体', matchText: '文档字体', keywords: '正文字体 标题字体 字体 font' },
-  { id: 'appearance-code-font', section: 'appearance', sectionLabel: '外观', label: '代码字体', matchText: '代码字体', keywords: '等宽字体 代码块 monospace code font' },
-  { id: 'appearance-doc-size', section: 'appearance', sectionLabel: '外观', label: '正文字号', matchText: '正文字号', keywords: '文档字号 字体大小 px' },
-  { id: 'appearance-line-height', section: 'appearance', sectionLabel: '外观', label: '行高', matchText: '行高', keywords: '行距 排版 line height' },
-  { id: 'appearance-para-spacing', section: 'appearance', sectionLabel: '外观', label: '段间距', matchText: '段间距', keywords: '段落间距 排版 spacing' },
-  { id: 'appearance-page-width', section: 'appearance', sectionLabel: '外观', label: '默认页宽', matchText: '默认页宽', keywords: '宽屏 窄屏 版心 宽度' },
-  { id: 'appearance-doc-title', section: 'appearance', sectionLabel: '外观', label: '标题', matchText: '标题', keywords: '文档标题 样式 居中 左对齐' },
-  { id: 'appearance-created', section: 'appearance', sectionLabel: '外观', label: '显示创建时间', matchText: '显示创建时间', keywords: '文档信息 日期 时间' },
-  { id: 'appearance-updated', section: 'appearance', sectionLabel: '外观', label: '显示最近修改时间', matchText: '显示最近修改时间', keywords: '文档信息 更新时间 修改时间' },
-  { id: 'appearance-props', section: 'appearance', sectionLabel: '外观', label: '文档属性', matchText: '文档属性', keywords: 'frontmatter 属性 面板' },
-  { id: 'appearance-outline', section: 'appearance', sectionLabel: '外观', label: '文档大纲', matchText: '文档大纲', keywords: '目录 标题大纲 左侧 右侧 outline toc' },
-  { id: 'appearance-board-toolbar', section: 'appearance', sectionLabel: '外观', label: '工具条位置', matchText: '工具条位置', keywords: '白板 画布 工具栏 底部 左侧' },
+  { id: 'appearance-language', section: 'appearance', labelKey: 'settings:language.title', keywords: '语言 界面语言 中文 英文 language locale i18n english chinese' },
+  { id: 'appearance-theme', section: 'appearance', labelKey: 'settings:appearance.theme.title', keywords: '深色 浅色 暗黑 夜间 跟随系统 主题 theme dark light mode system' },
+  { id: 'appearance-accent', section: 'appearance', labelKey: 'settings:appearance.accentColor.title', keywords: '主题色 强调色 颜色 accent color highlight' },
+  { id: 'appearance-opacity', section: 'appearance', labelKey: 'settings:appearance.windowTransparency.title', keywords: '透明 毛玻璃 磨砂 云母 背景 opacity glass transparency translucent' },
+  { id: 'appearance-emoji', section: 'appearance', labelKey: 'settings:appearance.emojiStyle.title', keywords: 'emoji 图标 表情 fluent system' },
+  { id: 'appearance-uifont', section: 'appearance', labelKey: 'settings:appearance.uiFont.title', keywords: '字体 ui interface font family' },
+  { id: 'appearance-uisize', section: 'appearance', labelKey: 'settings:appearance.uiSize.title', keywords: '字号 字体大小 缩放 界面 interface font size scale' },
+  { id: 'appearance-tree-guides', section: 'appearance', labelKey: 'settings:appearance.treeIndentGuides.title', keywords: '侧边栏 目录树 缩进线 连接线 sidebar file tree indent guides' },
+  { id: 'appearance-doc-theme', section: 'appearance', labelKey: 'settings:appearance.docTheme.title', keywords: '排版 配色 版心 风格 markdown document theme style' },
+  { id: 'appearance-doc-font', section: 'appearance', labelKey: 'settings:appearance.docFont.title', keywords: '正文字体 标题字体 字体 document body font' },
+  { id: 'appearance-code-font', section: 'appearance', labelKey: 'settings:appearance.codeFont.title', keywords: '等宽字体 代码块 monospace code font' },
+  { id: 'appearance-doc-size', section: 'appearance', labelKey: 'settings:appearance.docFontSize.title', keywords: '文档字号 字体大小 px body font size' },
+  { id: 'appearance-line-height', section: 'appearance', labelKey: 'settings:appearance.docLineHeight.title', keywords: '行距 排版 line height spacing' },
+  { id: 'appearance-para-spacing', section: 'appearance', labelKey: 'settings:appearance.docParagraphSpacing.title', keywords: '段落间距 排版 paragraph spacing' },
+  { id: 'appearance-page-width', section: 'appearance', labelKey: 'settings:appearance.docPageWidth.title', keywords: '宽屏 窄屏 版心 宽度 page width wide full' },
+  { id: 'appearance-doc-title', section: 'appearance', labelKey: 'settings:appearance.docTitleStyle.title', keywords: '文档标题 样式 居中 左对齐 document title heading' },
+  { id: 'appearance-created', section: 'appearance', labelKey: 'settings:appearance.docInfoCreated.title', keywords: '文档信息 日期 时间 created time date' },
+  { id: 'appearance-updated', section: 'appearance', labelKey: 'settings:appearance.docInfoUpdated.title', keywords: '文档信息 更新时间 修改时间 updated modified time' },
+  { id: 'appearance-props', section: 'appearance', labelKey: 'settings:appearance.docProperties.title', keywords: 'frontmatter 属性 面板 properties metadata' },
+  { id: 'appearance-outline', section: 'appearance', labelKey: 'settings:appearance.docOutline.title', keywords: '目录 标题大纲 左侧 右侧 outline toc table of contents' },
+  { id: 'appearance-table-sticky', section: 'appearance', labelKey: 'settings:appearance.tableStickyHeader.title', keywords: '表格 标题行 吸顶 sticky table header' },
+  { id: 'appearance-board-toolbar', section: 'appearance', labelKey: 'settings:appearance.boardToolbar.title', keywords: '白板 画布 工具栏 底部 左侧 board canvas toolbar position' },
   // 编辑
-  { id: 'editor-link-format', section: 'editor', sectionLabel: '编辑', label: '新建双链写入格式', matchText: '新建双链写入格式', keywords: '双链 wikilink markdown 链接' },
-  { id: 'editor-click-bottom', section: 'editor', sectionLabel: '编辑', label: '点击底部空白快速换行', matchText: '点击底部空白快速换行', keywords: '底部 空白 换行 段落' },
-  { id: 'editor-table-stripe', section: 'editor', sectionLabel: '编辑', label: '表格中启用条纹行', matchText: '表格中启用条纹行', keywords: '表格 斑马纹 条纹' },
-  { id: 'editor-slash-dunhao', section: 'editor', sectionLabel: '编辑', label: '启用顿号快捷插入', matchText: '启用顿号快捷插入', keywords: '斜杠菜单 顿号 快捷命令' },
-  { id: 'editor-typewriter', section: 'editor', sectionLabel: '编辑', label: '打字机模式', matchText: '打字机模式', keywords: '居中 专注 写作 typewriter' },
-  { id: 'editor-focus', section: 'editor', sectionLabel: '编辑', label: '段落聚焦', matchText: '段落聚焦', keywords: '专注 高亮 当前段 focus' },
-  { id: 'editor-smooth-caret', section: 'editor', sectionLabel: '编辑', label: '平滑光标', matchText: '平滑光标', keywords: '光标 动画 caret' },
-  { id: 'editor-code-wrap', section: 'editor', sectionLabel: '编辑', label: '代码块自动换行', matchText: '代码块自动换行', keywords: '代码 折行 wrap' },
-  { id: 'editor-code-indent', section: 'editor', sectionLabel: '编辑', label: '代码缩进', matchText: '代码缩进', keywords: 'tab 空格 缩进 indent' },
-  { id: 'editor-history-auto', section: 'editor', sectionLabel: '编辑', label: '自动保存历史版本', matchText: '自动保存历史版本', keywords: '历史版本 快照 自动保存' },
-  { id: 'editor-history-interval', section: 'editor', sectionLabel: '编辑', label: '自动保存间隔', matchText: '自动保存间隔', keywords: '历史版本 频率 分钟' },
-  { id: 'editor-history-keep', section: 'editor', sectionLabel: '编辑', label: '保留数量', matchText: '保留数量', keywords: '历史版本 数量 上限' },
-  { id: 'editor-history-clear', section: 'editor', sectionLabel: '编辑', label: '清除本机历史版本记录', matchText: '清除本机历史版本记录', keywords: '历史版本 清理 删除' },
-  { id: 'editor-db-header', section: 'editor', sectionLabel: '编辑', label: '数据库头部信息', matchText: '数据库头部信息', keywords: '多维表格 数据库 标题 描述' },
+  { id: 'editor-link-format', section: 'editor', labelKey: 'settings:editor.linkFormat.title', keywords: '双链 wikilink markdown 链接 internal link format' },
+  { id: 'editor-click-bottom', section: 'editor', labelKey: 'settings:editor.clickBottomNewline.title', keywords: '底部 空白 换行 段落 click bottom newline' },
+  { id: 'editor-table-stripe', section: 'editor', labelKey: 'settings:editor.tableStripedRows.title', keywords: '表格 斑马纹 条纹 table striped rows zebra' },
+  { id: 'editor-slash-dunhao', section: 'editor', labelKey: 'settings:editor.ideographicCommaSlash.title', keywords: '斜杠菜单 顿号 快捷命令 slash menu comma quick insert' },
+  { id: 'editor-typewriter', section: 'editor', labelKey: 'settings:editor.typewriterMode.title', keywords: '居中 专注 写作 typewriter focus' },
+  { id: 'editor-focus', section: 'editor', labelKey: 'settings:editor.focusParagraphMode.title', keywords: '专注 高亮 当前段 focus paragraph highlight' },
+  { id: 'editor-smooth-caret', section: 'editor', labelKey: 'settings:editor.smoothCaret.title', keywords: '光标 动画 caret cursor smooth' },
+  { id: 'editor-code-wrap', section: 'editor', labelKey: 'settings:editor.codeBlockWordWrap.title', keywords: '代码 折行 wrap code block word wrap' },
+  { id: 'editor-code-indent', section: 'editor', labelKey: 'settings:editor.codeBlockIndent.title', keywords: 'tab 空格 缩进 indent spaces' },
+  { id: 'editor-history-auto', section: 'editor', labelKey: 'settings:editor.historyAutoSave.title', keywords: '历史版本 快照 自动保存 version history snapshot auto save' },
+  { id: 'editor-history-interval', section: 'editor', labelKey: 'settings:editor.historyInterval.title', keywords: '历史版本 频率 分钟 interval minutes snapshot' },
+  { id: 'editor-history-keep', section: 'editor', labelKey: 'settings:editor.historyMaxCount.title', keywords: '历史版本 数量 上限 retain count limit history' },
+  { id: 'editor-history-clear', section: 'editor', labelKey: 'settings:editor.historyClear.title', keywords: '历史版本 清理 删除 clear history snapshots' },
+  { id: 'editor-db-header', section: 'editor', labelKey: 'settings:editor.databaseHeader.title', keywords: '多维表格 数据库 标题 描述 database header title' },
   // 同步
-  { id: 'sync-cloud', section: 'sync', sectionLabel: '同步', label: '同步与备份', matchText: '同步', keywords: '云同步 webdav s3 快照 zip 备份 冲突合并 sync backup' },
+  { id: 'sync-cloud', section: 'sync', labelKey: 'settings:search.syncCloudLabel', keywords: '云同步 webdav s3 快照 zip 备份 冲突合并 sync backup cloud' },
   // 快捷键（动态汇总全部可自定义与内置快捷键）
   ...SHORTCUT_DEFINITIONS.map((def) => ({
     id: `shortcut-${def.id}`,
     section: 'shortcuts' as const,
-    sectionLabel: '快捷键',
-    label: def.label,
-    matchText: def.label,
-    keywords: `${def.desc} ${def.group} ${def.defaultCombo} 快捷键 shortcut`,
+    labelKey: def.labelKey,
+    descKey: def.descKey,
+    keywords: `${def.defaultCombo} 快捷键 shortcut keybinding`,
   })),
-  ...BUILTIN_SHORTCUT_ITEMS.map((item, idx) => ({
-    id: `shortcut-builtin-${idx}`,
+  ...BUILTIN_SHORTCUT_ITEMS.map((item) => ({
+    id: `shortcut-builtin-${item.id}`,
     section: 'shortcuts' as const,
-    sectionLabel: '快捷键',
-    label: item.label,
-    matchText: item.label,
-    keywords: `${item.desc} ${item.keys.join(' ')} 内置 快捷键 shortcut`,
+    labelKey: item.labelKey,
+    descKey: item.descKey,
+    keywords: `${item.keys.join(' ')} 内置 快捷键 builtin shortcut`,
   })),
   // 回收站
-  { id: 'trash-cleanup', section: 'trash', sectionLabel: '回收站', label: '自动清理已删除文档', matchText: '自动清理已删除文档', keywords: '回收站 过期 清理 还原 彻底删除 trash' },
+  { id: 'trash-cleanup', section: 'trash', labelKey: 'settings:trash.autoCleanup.title', keywords: '回收站 过期 清理 还原 彻底删除 trash auto clean restore delete' },
   // 关于
-  { id: 'about-version', section: 'about', sectionLabel: '关于', label: 'Sedge', matchText: 'Sedge', keywords: '版本 关于 协议 开源 gpl 技术栈 about' },
-  { id: 'about-storage', section: 'about', sectionLabel: '关于', label: '数据存储', matchText: '数据存储', keywords: '本地优先 文件格式' },
-  { id: 'about-license', section: 'about', sectionLabel: '关于', label: '开源协议', matchText: '开源协议', keywords: 'gpl 许可证 license' },
-  { id: 'about-stack', section: 'about', sectionLabel: '关于', label: '技术栈', matchText: '技术栈', keywords: 'tauri react typescript sqlite' },
-];
-
-const THEME_SEGMENT_OPTIONS: Array<{ value: AppThemeMode; label: string }> = [
-  { value: 'system', label: '跟随系统' },
-  { value: 'light', label: '浅色' },
-  { value: 'dark', label: '深色' },
+  { id: 'about-version', section: 'about', staticLabel: 'Sedge', descKey: 'settings:about.appDesc', keywords: '版本 关于 协议 开源 gpl 技术栈 version about license' },
+  { id: 'about-storage', section: 'about', labelKey: 'settings:about.storage.title', keywords: '本地优先 文件格式 local-first storage data' },
+  { id: 'about-license', section: 'about', labelKey: 'settings:about.license.title', keywords: 'gpl 许可证 license open source' },
+  { id: 'about-stack', section: 'about', labelKey: 'settings:about.stack.title', keywords: 'tauri react typescript sqlite stack' },
 ];
 
 const CUSTOMIZABLE_SHORTCUT_GROUPS = Array.from(
   SHORTCUT_DEFINITIONS.reduce((map, def) => {
-    const list = map.get(def.group) ?? [];
-    list.push(def);
-    map.set(def.group, list);
+    const existing = map.get(def.groupId);
+    if (existing) {
+      existing.items.push(def);
+    } else {
+      map.set(def.groupId, { groupId: def.groupId, groupKey: def.groupKey, items: [def] });
+    }
     return map;
-  }, new Map<string, Array<(typeof SHORTCUT_DEFINITIONS)[number]>>()),
-).map(([title, items]) => ({ title, items }));
+  }, new Map<string, { groupId: string; groupKey: string; items: Array<(typeof SHORTCUT_DEFINITIONS)[number]> }>()),
+).map(([, group]) => group);
 
 /* ———— 统一卡片式设置原语 ———— */
 
@@ -240,6 +244,7 @@ export function SettingsPage({
   onPreferredLinkFormatChanged,
   onDocumentThemeChanged,
 }: SettingsPageProps) {
+  const { t } = useTranslation(['settings', 'common']);
   const [activeSection, setActiveSection] = useState<SettingsSectionId>('general');
   const [selectedSection, setSelectedSection] = useState<SettingsSectionId>('general');
   const [, startSectionTransition] = useTransition();
@@ -280,9 +285,9 @@ export function SettingsPage({
       setShortcutOverrides(next);
       saveShortcutOverrides(next);
       cancelRecording();
-      toast.success('已禁用该快捷键');
+      toast.success(t('settings:shortcuts.disabledToast'));
     },
-    [shortcutOverrides, cancelRecording],
+    [shortcutOverrides, cancelRecording, t],
   );
 
   const resolveShortcutConflict = useCallback(() => {
@@ -300,8 +305,8 @@ export function SettingsPage({
     setShortcutOverrides(next);
     saveShortcutOverrides(next);
     cancelRecording();
-    toast.success('已替换快捷键');
-  }, [shortcutConflict, shortcutOverrides, cancelRecording]);
+    toast.success(t('settings:shortcuts.replacedToast'));
+  }, [shortcutConflict, shortcutOverrides, cancelRecording, t]);
 
   const shortcutTokens = useMemo(
     () =>
@@ -316,41 +321,55 @@ export function SettingsPage({
   const filteredShortcutGroups = useMemo(() => {
     if (shortcutTokens.length === 0) return CUSTOMIZABLE_SHORTCUT_GROUPS;
     return CUSTOMIZABLE_SHORTCUT_GROUPS.map((group) => {
+      const groupTitle = t(group.groupKey);
+      const groupZh = i18n.t(group.groupKey, { lng: 'zh-CN' });
+      const groupEn = i18n.t(group.groupKey, { lng: 'en-US' });
       const items = group.items.filter((def) => {
         const currentCombo = effectiveShortcuts[def.id];
         const parts = formatShortcutParts(currentCombo);
         const haystack = [
-          group.title,
-          def.label,
-          def.desc,
-          currentCombo || '未设置 禁用',
+          groupTitle,
+          groupZh,
+          groupEn,
+          t(def.labelKey),
+          t(def.descKey),
+          i18n.t(def.labelKey, { lng: 'zh-CN' }),
+          i18n.t(def.descKey, { lng: 'zh-CN' }),
+          i18n.t(def.labelKey, { lng: 'en-US' }),
+          i18n.t(def.descKey, { lng: 'en-US' }),
+          currentCombo || `${t('settings:shortcuts.unset')} 未设置 禁用 unset disabled`,
           parts.join('+'),
           parts.join(' '),
           def.defaultCombo,
         ]
           .join(' ')
           .toLowerCase();
-        return shortcutTokens.every((t) => haystack.includes(t));
+        return shortcutTokens.every((token) => haystack.includes(token));
       });
       return { ...group, items };
     }).filter((g) => g.items.length > 0);
-  }, [shortcutTokens, effectiveShortcuts]);
+  }, [shortcutTokens, effectiveShortcuts, t]);
 
   const filteredBuiltinShortcuts = useMemo(() => {
     if (shortcutTokens.length === 0) return BUILTIN_SHORTCUT_ITEMS;
     return BUILTIN_SHORTCUT_ITEMS.filter((item) => {
       const haystack = [
-        '编辑与排版 内置',
-        item.label,
-        item.desc,
+        t('settings:shortcuts.builtinGroupTitle'),
+        '编辑与排版 内置 editing formatting builtin',
+        t(item.labelKey),
+        t(item.descKey),
+        i18n.t(item.labelKey, { lng: 'zh-CN' }),
+        i18n.t(item.descKey, { lng: 'zh-CN' }),
+        i18n.t(item.labelKey, { lng: 'en-US' }),
+        i18n.t(item.descKey, { lng: 'en-US' }),
         item.keys.join('+'),
         item.keys.join(' '),
       ]
         .join(' ')
         .toLowerCase();
-      return shortcutTokens.every((t) => haystack.includes(t));
+      return shortcutTokens.every((token) => haystack.includes(token));
     });
-  }, [shortcutTokens]);
+  }, [shortcutTokens, t]);
 
   useEffect(() => {
     const win = window as unknown as { __sedgeRecordingShortcut?: boolean };
@@ -376,7 +395,7 @@ export function SettingsPage({
         setShortcutOverrides(next);
         saveShortcutOverrides(next);
         cancelRecording();
-        toast.success('已禁用该快捷键');
+        toast.success(t('settings:shortcuts.disabledToast'));
         return;
       }
       // 纯修饰键按下不报错，实时回显当前按住的修饰键
@@ -390,7 +409,7 @@ export function SettingsPage({
       if (!combo) {
         setRecordingModifiers([]);
         setShortcutConflict(null);
-        setShortcutError('请配合 Ctrl / Alt / ⌘ 或使用 F1–F12 功能键');
+        setShortcutError(t('settings:shortcuts.invalidComboError'));
         return;
       }
       // 冲突检测：提供行内一键替换入口
@@ -403,7 +422,7 @@ export function SettingsPage({
         setShortcutConflict({
           actionId: recordingAction,
           conflictId: conflictDef.id,
-          conflictLabel: conflictDef.label,
+          conflictLabel: t(conflictDef.labelKey),
           combo,
         });
         return;
@@ -418,7 +437,7 @@ export function SettingsPage({
       setShortcutOverrides(next);
       saveShortcutOverrides(next);
       cancelRecording();
-      toast.success('快捷键已更新');
+      toast.success(t('settings:shortcuts.updatedToast'));
     };
 
     const onKeyUp = (e: KeyboardEvent) => {
@@ -454,7 +473,7 @@ export function SettingsPage({
       window.removeEventListener('blur', onBlur);
       window.removeEventListener('mousedown', onMouseDown, true);
     };
-  }, [recordingAction, shortcutOverrides, effectiveShortcuts, cancelRecording]);
+  }, [recordingAction, shortcutOverrides, effectiveShortcuts, cancelRecording, t]);
 
   const resetOneShortcut = useCallback(
     (id: ShortcutActionId) => {
@@ -471,8 +490,8 @@ export function SettingsPage({
     setShortcutOverrides({});
     saveShortcutOverrides({});
     cancelRecording();
-    toast.success('已恢复全部默认快捷键');
-  }, [cancelRecording]);
+    toast.success(t('settings:shortcuts.resetAllToast'));
+  }, [cancelRecording, t]);
 
   const appThemeMode = useWorkspaceStore((s) => s.appThemeMode);
   const setAppThemeMode = useWorkspaceStore((s) => s.setAppThemeMode);
@@ -511,15 +530,47 @@ export function SettingsPage({
   const pendingScrollMatchRef = useRef<string | null>(null);
   const highlightTimerRef = useRef<number | null>(null);
 
-  const filteredSettingsItems = useMemo(() => {
+  const filteredSettingsItems = useMemo<ResolvedSettingsSearchEntry[]>(() => {
     const kw = settingsQuery.trim().toLowerCase();
     if (!kw) return [];
     const tokens = kw.split(/\s+/).filter(Boolean);
-    return SETTINGS_SEARCH_INDEX.filter((entry) => {
-      const haystack = `${entry.label} ${entry.sectionLabel} ${entry.keywords}`.toLowerCase();
-      return tokens.every((t) => haystack.includes(t));
-    });
-  }, [settingsQuery]);
+    const results: ResolvedSettingsSearchEntry[] = [];
+    for (const entry of SETTINGS_SEARCH_INDEX) {
+      const label = entry.labelKey ? t(entry.labelKey) : (entry.staticLabel ?? '');
+      const sectionKey = `settings:nav.${entry.section}`;
+      const sectionLabel = t(sectionKey);
+      const haystackParts = [
+        label,
+        sectionLabel,
+        i18n.t(sectionKey, { lng: 'zh-CN' }),
+        i18n.t(sectionKey, { lng: 'en-US' }),
+        entry.keywords,
+      ];
+      if (entry.labelKey) {
+        haystackParts.push(
+          i18n.t(entry.labelKey, { lng: 'zh-CN' }),
+          i18n.t(entry.labelKey, { lng: 'en-US' }),
+        );
+      }
+      if (entry.descKey) {
+        haystackParts.push(
+          i18n.t(entry.descKey, { lng: 'zh-CN' }),
+          i18n.t(entry.descKey, { lng: 'en-US' }),
+        );
+      }
+      const haystack = haystackParts.join(' ').toLowerCase();
+      if (tokens.every((token) => haystack.includes(token))) {
+        results.push({
+          id: entry.id,
+          section: entry.section,
+          sectionLabel,
+          label,
+          matchText: label,
+        });
+      }
+    }
+    return results;
+  }, [settingsQuery, t]);
 
   const scrollAndHighlightSetting = useCallback((matchText: string) => {
     const container = contentScrollRef.current;
@@ -553,7 +604,7 @@ export function SettingsPage({
   }, []);
 
   const handleSelectSearchEntry = useCallback(
-    (entry: SettingsSearchEntry) => {
+    (entry: ResolvedSettingsSearchEntry) => {
       if (activeSection === entry.section) {
         pendingScrollMatchRef.current = null;
         scrollAndHighlightSetting(entry.matchText);
@@ -646,16 +697,16 @@ export function SettingsPage({
             : null;
         const normalized = item.originalRelativePath.replace(/\\/g, '/');
         const parts = normalized.split('/');
-        const folder = parts.length > 1 ? parts[parts.length - 2]! : '根目录';
+        const folder = parts.length > 1 ? parts[parts.length - 2]! : t('settings:trash.rootFolder');
         const remainingLabel =
           remainingDays !== null
             ? remainingDays === 0
-              ? '即将清理'
-              : `${remainingDays} 天`
+              ? t('settings:trash.expiringSoon')
+              : t('settings:trash.daysRemaining', { days: remainingDays })
             : '—';
         return { item, folder, remainingLabel };
       });
-  }, [activeSection, trashItems, trashAutoCleanupDays, trashQuery]);
+  }, [activeSection, trashItems, trashAutoCleanupDays, trashQuery, t]);
 
   // 回收站列表分批渐进加载：滚动接近底部时自动追加，避免一次性挂载大量 DOM
   useEffect(() => {
@@ -680,19 +731,19 @@ export function SettingsPage({
   const handleRestoreTrash = useCallback(
     (trashId: string) => {
       void restoreTrashItem(trashId).then(() => {
-        toast.success('已从回收站还原');
+        toast.success(t('settings:trash.restoredToast'));
       });
     },
-    [restoreTrashItem]
+    [restoreTrashItem, t]
   );
 
   const handleDeleteTrash = useCallback(
     (trashId: string) => {
       void permanentlyDeleteTrashItem(trashId).then(() => {
-        toast.success('已彻底删除');
+        toast.success(t('settings:trash.deletedToast'));
       });
     },
-    [permanentlyDeleteTrashItem]
+    [permanentlyDeleteTrashItem, t]
   );
   const pickAndOpenWorkspace = useWorkspaceStore((s) => s.pickAndOpenWorkspace);
   const setPreferredLinkFormat = useWorkspaceStore((s) => s.setPreferredLinkFormat);
@@ -796,6 +847,38 @@ export function SettingsPage({
       });
   }, [open]);
 
+  const {
+    preference: localePreference,
+    setLocalePreference,
+    pseudoAvailable,
+  } = useLocale();
+
+  const themeSegmentOptions = useMemo<Array<{ value: AppThemeMode; label: string }>>(
+    () => [
+      { value: 'system', label: t('settings:appearance.theme.system') },
+      { value: 'light', label: t('settings:appearance.theme.light') },
+      { value: 'dark', label: t('settings:appearance.theme.dark') },
+    ],
+    [t],
+  );
+
+  const uiSizeOptions = useMemo(
+    () => UI_SIZE_OPTIONS.map((opt) => ({ value: opt.value, label: t(opt.labelKey) })),
+    [t],
+  );
+
+  const languageOptions = useMemo(() => {
+    const opts: Array<{ value: LocalePreference; label: string }> = [
+      { value: 'system', label: t('settings:language.system') },
+      { value: 'zh-CN', label: t('settings:language.zhCN') },
+      { value: 'en-US', label: t('settings:language.enUS') },
+    ];
+    if (pseudoAvailable) {
+      opts.push({ value: 'pseudo', label: t('settings:language.pseudo') });
+    }
+    return opts;
+  }, [pseudoAvailable, t]);
+
   if (!open) return null;
 
   const updateUiTypo = (patch: Partial<UiTypographySettings>) => {
@@ -823,14 +906,14 @@ export function SettingsPage({
       <div
         role="dialog"
         aria-modal="true"
-        aria-label="设置"
+        aria-label={t('settings:title')}
         className="sedge-settings-enter sedge-app-shell relative flex h-[min(780px,calc(100vh-48px))] w-[min(1040px,calc(100vw-48px))] min-h-0 overflow-hidden rounded-[var(--radius-xl)] border border-[var(--border-default)] shadow-[var(--shadow-xl)]"
       >
         <button
           type="button"
           onClick={onClose}
-          title="关闭 (Esc)"
-          aria-label="关闭"
+          title={t('settings:closeWithEsc')}
+          aria-label={t('common:actions.close')}
           className="absolute right-3.5 top-3.5 z-10 rounded-[var(--radius-sm)] p-1 text-[var(--fg-muted)] transition-colors duration-[var(--duration-fast)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
         >
           <X className="h-4 w-4" strokeWidth={1.75} />
@@ -840,7 +923,7 @@ export function SettingsPage({
         <aside className="flex w-[244px] shrink-0 flex-col border-r border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-3 py-4">
           <div className="mb-3 flex items-center px-2.5">
             <span className="select-none text-[0.9375rem] font-semibold text-[var(--fg-primary)]">
-              设置
+              {t('settings:title')}
             </span>
           </div>
 
@@ -856,16 +939,16 @@ export function SettingsPage({
                   handleSelectSearchEntry(filteredSettingsItems[0]!);
                 }
               }}
-              placeholder="搜索设置…"
-              aria-label="搜索设置"
+              placeholder={t('settings:search.placeholder')}
+              aria-label={t('settings:search.ariaLabel')}
               className="h-8 w-full rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] pl-8 pr-7 text-[12.5px] text-[var(--fg-primary)] placeholder:text-[var(--fg-muted)]/75 outline-none transition-colors focus:border-[var(--accent)]"
             />
             {settingsQuery && (
               <button
                 type="button"
                 onClick={() => setSettingsQuery('')}
-                title="清空搜索"
-                aria-label="清空搜索"
+                title={t('settings:search.clear')}
+                aria-label={t('settings:search.clear')}
                 className="absolute right-1.5 flex h-5 w-5 items-center justify-center rounded text-[var(--fg-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
               >
                 <X className="h-3 w-3" />
@@ -893,28 +976,30 @@ export function SettingsPage({
                 ))
               ) : (
                 <div className="px-2.5 py-6 text-center text-xs text-[var(--fg-muted)]">
-                  未找到相关设置项
+                  {t('settings:search.empty')}
                 </div>
               )
             ) : (
               SETTINGS_NAV.map((item) => {
                 const Icon = item.icon;
                 const active = selectedSection === item.id;
+                const navLabel = t(`settings:nav.${item.id}`);
                 return (
                   <button
                     key={item.id}
                     type="button"
+                    title={navLabel}
                     onClick={() => handleSelectSection(item.id)}
-                    className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm transition-colors cursor-pointer ${
+                    className={`flex w-full min-w-0 items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm transition-colors cursor-pointer ${
                       active
                         ? 'bg-[var(--bg-active)] font-medium text-[var(--fg-primary)]'
                         : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
                     }`}
                   >
                     <Icon className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
-                    <span className="flex-1">{item.label}</span>
+                    <span className="min-w-0 flex-1 truncate">{navLabel}</span>
                     {item.id === 'trash' && trashItems.length > 0 && (
-                      <span className="rounded-full bg-[var(--bg-active)] px-1.5 py-0.5 text-xs font-medium text-[var(--fg-muted)]">
+                      <span className="shrink-0 rounded-full bg-[var(--bg-active)] px-1.5 py-0.5 text-xs font-medium tabular-nums text-[var(--fg-muted)]">
                         {trashItems.length}
                       </span>
                     )}
@@ -925,48 +1010,48 @@ export function SettingsPage({
           </nav>
         </aside>
 
-        {/* 右侧大留白卡片式设置详情区（使用 bg-app 底板衬托 surface 卡片层次） */}
-        <div className="flex min-w-0 flex-1 flex-col bg-[var(--bg-app)]">
+        {/* 右侧大留白卡片式设置详情区（纯净 surface 主底板 + 柔和微灰分组卡片，与左侧导航拉开层级） */}
+        <div className="flex min-w-0 flex-1 flex-col bg-[var(--bg-surface)]">
           <div
             ref={contentScrollRef}
-            className="sedge-scroll flex-1 overflow-y-auto px-10 pb-8 pt-7"
+            className="sedge-scroll flex-1 overflow-y-auto px-6 pb-8 pt-7 lg:px-10"
           >
           <div className="mx-auto max-w-[680px]">
           {/* 1. 通用 */}
           {activeSection === 'general' && (
             <>
               <h1 className="mb-6 text-[1.375rem] font-bold tracking-tight text-[var(--fg-primary)]">
-                通用
+                {t('settings:nav.general')}
               </h1>
 
               <h2 className="mb-2.5 text-[0.8125rem] font-semibold text-[var(--fg-primary)]">
-                基本
+                {t('settings:general.sections.basic')}
               </h2>
               <SettingsCard>
                 <SettingsRow
-                  title="启动时打开"
-                  description="设置打开软件或切换知识库后的默认页面。"
+                  title={t('settings:general.startupOpen.title')}
+                  description={t('settings:general.startupOpen.description')}
                 >
-                  <SegmentedControl
+                  <SettingsSelect<StartupOpenModeId>
                     value={uiTypo.startupOpenMode ?? 'last-doc'}
                     options={[
-                      { value: 'last-doc' as StartupOpenModeId, label: '上次文档' },
-                      { value: 'folder' as StartupOpenModeId, label: '文档文件夹' },
-                      { value: 'new-doc' as StartupOpenModeId, label: '新建文档' },
+                      { value: 'last-doc', label: t('settings:general.startupOpen.lastDoc') },
+                      { value: 'folder', label: t('settings:general.startupOpen.folder') },
+                      { value: 'new-doc', label: t('settings:general.startupOpen.newDoc') },
                     ]}
                     onChange={(startupOpenMode) => updateUiTypo({ startupOpenMode })}
                   />
                 </SettingsRow>
 
                 <SettingsRow
-                  title="关闭行为"
-                  description="点击主窗口关闭按钮时的动作。"
+                  title={t('settings:general.closeBehavior.title')}
+                  description={t('settings:general.closeBehavior.description')}
                 >
                   <SegmentedControl
                     value={uiTypo.closeBehavior ?? 'tray'}
                     options={[
-                      { value: 'tray' as CloseBehaviorId, label: '最小化到托盘' },
-                      { value: 'quit' as CloseBehaviorId, label: '彻底退出' },
+                      { value: 'tray' as CloseBehaviorId, label: t('settings:general.closeBehavior.tray') },
+                      { value: 'quit' as CloseBehaviorId, label: t('settings:general.closeBehavior.quit') },
                     ]}
                     onChange={(closeBehavior) => {
                       updateUiTypo({ closeBehavior });
@@ -974,15 +1059,17 @@ export function SettingsPage({
                         void setAppBehaviorSettings({
                           closeBehavior,
                           startMinimizedToTray: uiTypo.startMinimizedToTray === true,
-                        }).catch((e) => toast.error(`保存关闭行为失败：${String(e)}`));
+                        }).catch((e) =>
+                          toast.error(t('settings:general.closeBehavior.saveFailed', { error: String(e) }))
+                        );
                       }
                     }}
                   />
                 </SettingsRow>
 
                 <SettingsRow
-                  title="开机自动启动"
-                  description="登录系统后自动启动 Sedge。"
+                  title={t('settings:general.autoLaunch.title')}
+                  description={t('settings:general.autoLaunch.description')}
                 >
                   <SettingsSwitch
                     checked={uiTypo.autoLaunch === true}
@@ -991,21 +1078,27 @@ export function SettingsPage({
                       if (isTauriRuntime()) {
                         void setAutoLaunchEnabled(autoLaunch)
                           .then(() =>
-                            toast.success(autoLaunch ? '已开启开机自动启动' : '已关闭开机自动启动')
+                            toast.success(
+                              autoLaunch
+                                ? t('settings:general.autoLaunch.enabledToast')
+                                : t('settings:general.autoLaunch.disabledToast')
+                            )
                           )
                           .catch((e) => {
                             updateUiTypo({ autoLaunch: !autoLaunch });
-                            toast.error(`设置开机自启失败：${String(e)}`);
+                            toast.error(
+                              t('settings:general.autoLaunch.saveFailed', { error: String(e) })
+                            );
                           });
                       }
                     }}
-                    ariaLabel="开机自动启动"
+                    ariaLabel={t('settings:general.autoLaunch.title')}
                   />
                 </SettingsRow>
 
                 <SettingsRow
-                  title="启动时最小化到托盘"
-                  description="启动后隐藏主窗口，在系统托盘中运行。"
+                  title={t('settings:general.startMinimizedToTray.title')}
+                  description={t('settings:general.startMinimizedToTray.description')}
                 >
                   <SettingsSwitch
                     checked={uiTypo.startMinimizedToTray === true}
@@ -1015,24 +1108,28 @@ export function SettingsPage({
                         void setAppBehaviorSettings({
                           closeBehavior: uiTypo.closeBehavior ?? 'tray',
                           startMinimizedToTray,
-                        }).catch((e) => toast.error(`保存托盘启动设置失败：${String(e)}`));
+                        }).catch((e) =>
+                          toast.error(
+                            t('settings:general.startMinimizedToTray.saveFailed', { error: String(e) })
+                          )
+                        );
                       }
                     }}
-                    ariaLabel="启动时最小化到托盘"
+                    ariaLabel={t('settings:general.startMinimizedToTray.title')}
                   />
                 </SettingsRow>
               </SettingsCard>
 
               <h2 className="mb-2.5 mt-7 text-[0.8125rem] font-semibold text-[var(--fg-primary)]">
-                工作空间
+                {t('settings:general.sections.workspace')}
               </h2>
               <SettingsCard>
                 <SettingsRow
-                  title="知识库目录"
+                  title={t('settings:general.workspaceDir.title')}
                   description={
                     isTauriRuntime()
-                      ? `${config?.name ?? 'Sedge 知识库'} · ${rootPath}`
-                      : '当前为浏览器本地预览模式'
+                      ? `${config?.name ?? t('settings:general.workspaceDir.defaultName')} · ${rootPath}`
+                      : t('settings:general.workspaceDir.browserPreviewDesc')
                   }
                 >
                   {isTauriRuntime() ? (
@@ -1042,73 +1139,80 @@ export function SettingsPage({
                         void pickAndOpenWorkspace();
                       }}
                     >
-                      切换目录…
+                      {t('settings:general.workspaceDir.switchButton')}
                     </SettingsActionButton>
                   ) : (
-                    <span className="text-xs text-[var(--fg-muted)]">预览模式</span>
+                    <span className="text-xs text-[var(--fg-muted)]">
+                      {t('settings:general.workspaceDir.previewBadge')}
+                    </span>
                   )}
                 </SettingsRow>
 
                 <SettingsRow
-                  title="SQLite 本地派生索引"
-                  description={`分词器：${indexStatus?.tokenizerName ?? '初始化中'} · 已索引 ${indexStatus?.indexedDocumentCount ?? 0} 篇文档`}
+                  title={t('settings:general.sqliteIndex.title')}
+                  description={t('settings:general.sqliteIndex.description', {
+                    tokenizer: indexStatus?.tokenizerName ?? t('settings:general.sqliteIndex.initializing'),
+                    count: indexStatus?.indexedDocumentCount ?? 0,
+                  })}
                 >
                   <SettingsActionButton onClick={onRebuildIndex}>
                     <RefreshCw className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
-                    重建索引
+                    {t('settings:general.sqliteIndex.rebuildButton')}
                   </SettingsActionButton>
                 </SettingsRow>
               </SettingsCard>
 
               <h2 className="mb-2.5 mt-7 text-[0.8125rem] font-semibold text-[var(--fg-primary)]">
-                数据与资源
+                {t('settings:general.sections.data')}
               </h2>
               <SettingsCard>
                 <SettingsRow
-                  title="附件库与孤立清理"
-                  description={`当前知识库共包含 ${assets.length} 个本地图片与附件，可清理未引用文件。`}
+                  title={t('settings:general.assets.title')}
+                  description={t('settings:general.assets.description', { count: assets.length })}
                 >
-                  <SettingsActionButton onClick={onOpenAssets}>管理附件</SettingsActionButton>
+                  <SettingsActionButton onClick={onOpenAssets}>
+                    {t('settings:general.assets.manageButton')}
+                  </SettingsActionButton>
                 </SettingsRow>
               </SettingsCard>
 
               <h2 className="mb-2.5 mt-7 text-[0.8125rem] font-semibold text-[var(--fg-primary)]">
-                打印与导出
+                {t('settings:general.sections.printExport')}
               </h2>
               <SettingsCard>
                 <SettingsRow
-                  title="表格允许跨页显示"
-                  description="开启后表格可紧跟正文跨页续排，避免页面底部大面积留白，同时保证单行不被切开。"
+                  title={t('settings:general.printTableAllowSplit.title')}
+                  description={t('settings:general.printTableAllowSplit.description')}
                 >
                   <SettingsSwitch
                     checked={uiTypo.printTableAllowSplit !== false}
                     onChange={(printTableAllowSplit) => updateUiTypo({ printTableAllowSplit })}
-                    ariaLabel="表格允许跨页显示"
+                    ariaLabel={t('settings:general.printTableAllowSplit.title')}
                   />
                 </SettingsRow>
 
                 <SettingsRow
-                  title="跨页表格自动重复表头"
-                  description="表格跨到下一页时，在页顶自动重复显示表头行（需开启「表格允许跨页显示」）。"
+                  title={t('settings:general.printTableRepeatHeader.title')}
+                  description={t('settings:general.printTableRepeatHeader.description')}
                 >
                   <SettingsSwitch
                     checked={uiTypo.printTableRepeatHeader !== false}
                     disabled={uiTypo.printTableAllowSplit === false}
                     onChange={(printTableRepeatHeader) => updateUiTypo({ printTableRepeatHeader })}
-                    ariaLabel="跨页表格自动重复表头"
+                    ariaLabel={t('settings:general.printTableRepeatHeader.title')}
                   />
                 </SettingsRow>
 
                 <SettingsRow
-                  title="长代码块允许跨页显示"
-                  description="开启后长代码块可跨页自然续排；关闭则尽量保持整块在同一页。"
+                  title={t('settings:general.printCodeBlockAllowSplit.title')}
+                  description={t('settings:general.printCodeBlockAllowSplit.description')}
                 >
                   <SettingsSwitch
                     checked={uiTypo.printCodeBlockAllowSplit !== false}
                     onChange={(printCodeBlockAllowSplit) =>
                       updateUiTypo({ printCodeBlockAllowSplit })
                     }
-                    ariaLabel="长代码块允许跨页显示"
+                    ariaLabel={t('settings:general.printCodeBlockAllowSplit.title')}
                   />
                 </SettingsRow>
               </SettingsCard>
@@ -1119,7 +1223,7 @@ export function SettingsPage({
           {activeSection === 'sync' && (
             <>
               <h1 className="mb-6 text-[1.375rem] font-bold tracking-tight text-[var(--fg-primary)]">
-                同步
+                {t('settings:nav.sync')}
               </h1>
               <SyncBackupPanel active defaultTab="sync" />
             </>
@@ -1129,38 +1233,62 @@ export function SettingsPage({
           {activeSection === 'appearance' && (
             <>
               <h1 className="mb-6 text-[1.375rem] font-bold tracking-tight text-[var(--fg-primary)]">
-                外观
+                {t('settings:nav.appearance')}
               </h1>
 
               <h2 className="mb-2.5 text-[0.8125rem] font-semibold text-[var(--fg-primary)]">
-                界面
+                {t('settings:appearance.sections.interface')}
               </h2>
               <SettingsCard>
-                <SettingsRow title="外观">
+                <SettingsRow
+                  title={t('settings:language.title')}
+                  description={t('settings:language.description')}
+                >
+                  <SettingsSelect<LocalePreference>
+                    value={localePreference}
+                    options={languageOptions}
+                    onChange={(nextLocale) => {
+                      setLocalePreference(nextLocale);
+                      const matched = languageOptions.find((o) => o.value === nextLocale);
+                      toast.success(
+                        t('settings:language.changedToast', {
+                          language: matched?.label ?? nextLocale,
+                        })
+                      );
+                    }}
+                  />
+                </SettingsRow>
+
+                <SettingsRow title={t('settings:appearance.theme.title')}>
                   <SegmentedControl
                     value={appThemeMode}
-                    options={THEME_SEGMENT_OPTIONS}
+                    options={themeSegmentOptions}
                     onChange={(mode) => setAppThemeMode(mode)}
                   />
                 </SettingsRow>
 
                 <SettingsRow
-                  title="高亮色"
-                  description="控制界面中开关、选中状态、按钮等强调元素的高亮颜色。"
+                  title={t('settings:appearance.accentColor.title')}
+                  description={t('settings:appearance.accentColor.description')}
                 >
-                  <div className="flex items-center gap-2" role="radiogroup" aria-label="选择界面高亮色">
+                  <div
+                    className="flex items-center gap-2"
+                    role="radiogroup"
+                    aria-label={t('settings:appearance.accentColor.ariaLabel')}
+                  >
                     {UI_ACCENT_COLOR_PRESETS.map((preset) => {
                       const active = (uiTypo.accentColor ?? 'black') === preset.id;
                       const swatch =
                         resolvedAppColorScheme === 'dark' ? preset.swatchDark : preset.swatchLight;
+                      const presetLabel = t(preset.labelKey);
                       return (
                         <button
                           key={preset.id}
                           type="button"
                           role="radio"
                           aria-checked={active}
-                          aria-label={preset.label}
-                          title={preset.label}
+                          aria-label={presetLabel}
+                          title={presetLabel}
                           onClick={() => updateUiTypo({ accentColor: preset.id })}
                           className={`flex h-6 w-6 cursor-pointer items-center justify-center rounded-full border transition-all ${
                             active
@@ -1179,39 +1307,39 @@ export function SettingsPage({
                 </SettingsRow>
 
                 <SettingsRow
-                  title="窗口透明度"
-                  description="默认开启，左侧栏呈现半透明毛玻璃效果；关闭后切换为纯色不透明背景。"
+                  title={t('settings:appearance.windowTransparency.title')}
+                  description={t('settings:appearance.windowTransparency.description')}
                 >
                   <SettingsSwitch
                     checked={uiTypo.windowTransparency !== false}
                     onChange={(checked) => updateUiTypo({ windowTransparency: checked })}
-                    ariaLabel="切换窗口透明度与毛玻璃效果"
+                    ariaLabel={t('settings:appearance.windowTransparency.ariaLabel')}
                   />
                 </SettingsRow>
 
                 <SettingsRow
-                  title="表情样式"
-                  description="Fluent：常用文档图标呈现统一的微软 Fluent 立体风格，其余仍使用系统原生表情。"
+                  title={t('settings:appearance.emojiStyle.title')}
+                  description={t('settings:appearance.emojiStyle.description')}
                 >
                   <SegmentedControl
                     value={uiTypo.emojiStyle ?? 'fluent'}
                     options={[
-                      { value: 'fluent' as EmojiStyleId, label: 'Fluent' },
-                      { value: 'system' as EmojiStyleId, label: '系统' },
+                      { value: 'fluent' as EmojiStyleId, label: t('settings:appearance.emojiStyle.fluent') },
+                      { value: 'system' as EmojiStyleId, label: t('settings:appearance.emojiStyle.system') },
                     ]}
                     onChange={(emojiStyle) => updateUiTypo({ emojiStyle })}
                   />
                 </SettingsRow>
 
                 <SettingsRow
-                  title="界面字体"
-                  description="侧栏、菜单和设置页用这个字体；文档用下面的「文档字体」。"
+                  title={t('settings:appearance.uiFont.title')}
+                  description={t('settings:appearance.uiFont.description')}
                 >
                   <FontPicker
                     sampleKind="ui"
                     presets={UI_FONT_PRESETS.map((p) => ({
                       id: p.id,
-                      label: p.label,
+                      label: t(p.labelKey),
                       stack: p.stack,
                     }))}
                     value={{
@@ -1227,34 +1355,34 @@ export function SettingsPage({
                   />
                 </SettingsRow>
 
-                <SettingsRow title="界面字号">
+                <SettingsRow title={t('settings:appearance.uiSize.title')}>
                   <SegmentedControl
                     value={activeSizeBucket}
-                    options={UI_SIZE_OPTIONS}
+                    options={uiSizeOptions}
                     onChange={(fontSize) => updateUiTypo({ fontSize })}
                   />
                 </SettingsRow>
 
                 <SettingsRow
-                  title="启用树形结构连接线"
-                  description="在左侧文件树中显示低对比度层级连接引导线，辅助识别文件夹嵌套关系。"
+                  title={t('settings:appearance.treeIndentGuides.title')}
+                  description={t('settings:appearance.treeIndentGuides.description')}
                 >
                   <SettingsSwitch
                     checked={uiTypo.showTreeIndentGuides === true}
                     onChange={(showTreeIndentGuides) => updateUiTypo({ showTreeIndentGuides })}
-                    ariaLabel="启用树形结构连接线"
+                    ariaLabel={t('settings:appearance.treeIndentGuides.title')}
                   />
                 </SettingsRow>
               </SettingsCard>
 
               <h2 className="mb-2.5 mt-7 text-[0.8125rem] font-semibold text-[var(--fg-primary)]">
-                文档
+                {t('settings:appearance.sections.document')}
               </h2>
               <SettingsCard>
                 <SettingsRow
                   title={
                     <span className="inline-flex items-center gap-2">
-                      <span>文档主题</span>
+                      <span>{t('settings:appearance.docTheme.title')}</span>
                       {activeDocTheme && (
                         <span className="inline-flex items-center gap-1">
                           <span
@@ -1281,13 +1409,13 @@ export function SettingsPage({
                       )}
                     </span>
                   }
-                  description="统一应用于所有 Markdown 与文档的配色和版心风格。"
+                  description={t('settings:appearance.docTheme.description')}
                 >
                   <SettingsSelect
                     value={activeDocThemeId}
-                    options={allDocumentThemes.map((t) => ({ value: t.id, label: t.name }))}
+                    options={allDocumentThemes.map((theme) => ({ value: theme.id, label: theme.name }))}
                     onChange={(themeId) => {
-                      const picked = allDocumentThemes.find((t) => t.id === themeId);
+                      const picked = allDocumentThemes.find((theme) => theme.id === themeId);
                       void setWorkspaceDefaultDocumentTheme(themeId).then(() => {
                         if (picked) onDocumentThemeChanged?.(picked.name);
                       });
@@ -1296,14 +1424,14 @@ export function SettingsPage({
                 </SettingsRow>
 
                 <SettingsRow
-                  title="文档字体"
-                  description="正文和标题用这个字体；代码用下面的「代码字体」。"
+                  title={t('settings:appearance.docFont.title')}
+                  description={t('settings:appearance.docFont.description')}
                 >
                   <FontPicker
                     sampleKind="doc"
                     presets={DOC_FONT_PRESETS.map((p) => ({
                       id: p.id,
-                      label: p.label,
+                      label: t(p.labelKey),
                       stack: p.stack,
                     }))}
                     value={{
@@ -1320,14 +1448,14 @@ export function SettingsPage({
                 </SettingsRow>
 
                 <SettingsRow
-                  title="代码字体"
-                  description="代码块与行内代码使用的等宽字体。"
+                  title={t('settings:appearance.codeFont.title')}
+                  description={t('settings:appearance.codeFont.description')}
                 >
                   <FontPicker
                     sampleKind="code"
                     presets={CODE_FONT_PRESETS.map((p) => ({
                       id: p.id,
-                      label: p.label,
+                      label: t(p.labelKey),
                       stack: p.stack,
                     }))}
                     value={{
@@ -1343,16 +1471,16 @@ export function SettingsPage({
                   />
                 </SettingsRow>
 
-                <SettingsRow title="正文字号">
-                  <div className="flex items-center gap-2">
-                    <SegmentedControl
+                <SettingsRow title={t('settings:appearance.docFontSize.title')}>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <SettingsSelect<DocFontSizePresetId>
                       value={uiTypo.docFontSizePreset ?? 'standard'}
                       options={[
-                        { value: 'small' as DocFontSizePresetId, label: '小' },
-                        { value: 'standard' as DocFontSizePresetId, label: '标准' },
-                        { value: 'large' as DocFontSizePresetId, label: '大' },
-                        { value: 'xlarge' as DocFontSizePresetId, label: '特大' },
-                        { value: 'custom' as DocFontSizePresetId, label: '自定义' },
+                        { value: 'small', label: t('settings:appearance.docFontSize.small') },
+                        { value: 'standard', label: t('settings:appearance.docFontSize.standard') },
+                        { value: 'large', label: t('settings:appearance.docFontSize.large') },
+                        { value: 'xlarge', label: t('settings:appearance.docFontSize.xlarge') },
+                        { value: 'custom', label: t('settings:appearance.docFontSize.custom') },
                       ]}
                       onChange={(docFontSizePreset) => updateUiTypo({ docFontSizePreset })}
                     />
@@ -1377,17 +1505,17 @@ export function SettingsPage({
                 </SettingsRow>
 
                 <SettingsRow
-                  title="行高"
-                  description="正文行与行之间的距离，所有文档统一生效。"
+                  title={t('settings:appearance.docLineHeight.title')}
+                  description={t('settings:appearance.docLineHeight.description')}
                 >
-                  <div className="flex items-center gap-2">
-                    <SegmentedControl
+                  <div className="flex flex-wrap items-center gap-2">
+                    <SettingsSelect<DocLineHeightPresetId>
                       value={uiTypo.docLineHeightPreset ?? 'standard'}
                       options={[
-                        { value: 'compact' as DocLineHeightPresetId, label: '紧凑' },
-                        { value: 'standard' as DocLineHeightPresetId, label: '标准' },
-                        { value: 'relaxed' as DocLineHeightPresetId, label: '宽松' },
-                        { value: 'custom' as DocLineHeightPresetId, label: '自定义' },
+                        { value: 'compact', label: t('settings:appearance.docLineHeight.compact') },
+                        { value: 'standard', label: t('settings:appearance.docLineHeight.standard') },
+                        { value: 'relaxed', label: t('settings:appearance.docLineHeight.relaxed') },
+                        { value: 'custom', label: t('settings:appearance.docLineHeight.custom') },
                       ]}
                       onChange={(docLineHeightPreset) => updateUiTypo({ docLineHeightPreset })}
                     />
@@ -1409,17 +1537,17 @@ export function SettingsPage({
                 </SettingsRow>
 
                 <SettingsRow
-                  title="段间距"
-                  description="段落、列表项之间的距离，所有文档统一生效。"
+                  title={t('settings:appearance.docParagraphSpacing.title')}
+                  description={t('settings:appearance.docParagraphSpacing.description')}
                 >
-                  <div className="flex items-center gap-2">
-                    <SegmentedControl
+                  <div className="flex flex-wrap items-center gap-2">
+                    <SettingsSelect<DocParagraphSpacingPresetId>
                       value={uiTypo.docParagraphSpacingPreset ?? 'standard'}
                       options={[
-                        { value: 'compact' as DocParagraphSpacingPresetId, label: '紧凑' },
-                        { value: 'standard' as DocParagraphSpacingPresetId, label: '标准' },
-                        { value: 'relaxed' as DocParagraphSpacingPresetId, label: '宽松' },
-                        { value: 'custom' as DocParagraphSpacingPresetId, label: '自定义' },
+                        { value: 'compact', label: t('settings:appearance.docParagraphSpacing.compact') },
+                        { value: 'standard', label: t('settings:appearance.docParagraphSpacing.standard') },
+                        { value: 'relaxed', label: t('settings:appearance.docParagraphSpacing.relaxed') },
+                        { value: 'custom', label: t('settings:appearance.docParagraphSpacing.custom') },
                       ]}
                       onChange={(docParagraphSpacingPreset) => updateUiTypo({ docParagraphSpacingPreset })}
                     />
@@ -1444,38 +1572,38 @@ export function SettingsPage({
                 </SettingsRow>
 
                 <SettingsRow
-                  title="默认页宽"
-                  description="文档的正文宽度。在单篇文档的「...」菜单里选过页宽的，按它自己的。"
+                  title={t('settings:appearance.docPageWidth.title')}
+                  description={t('settings:appearance.docPageWidth.description')}
                 >
                   <SegmentedControl
                     value={uiTypo.docPageWidth ?? 'standard'}
                     options={[
-                      { value: 'standard' as DocPageWidthId, label: '标准' },
-                      { value: 'wide' as DocPageWidthId, label: '较宽' },
-                      { value: 'full' as DocPageWidthId, label: '全宽' },
+                      { value: 'standard' as DocPageWidthId, label: t('settings:appearance.docPageWidth.standard') },
+                      { value: 'wide' as DocPageWidthId, label: t('settings:appearance.docPageWidth.wide') },
+                      { value: 'full' as DocPageWidthId, label: t('settings:appearance.docPageWidth.full') },
                     ]}
                     onChange={(docPageWidth) => updateUiTypo({ docPageWidth })}
                   />
                 </SettingsRow>
 
                 <SettingsRow
-                  title="标题"
-                  description="文档顶部的大标题。隐藏后只在光标移到标题时显示，标题和文件名不受影响。"
+                  title={t('settings:appearance.docTitleStyle.title')}
+                  description={t('settings:appearance.docTitleStyle.description')}
                 >
                   <SegmentedControl
                     value={uiTypo.docTitleStyle ?? 'standard'}
                     options={[
-                      { value: 'standard' as DocTitleStyleId, label: '标准' },
-                      { value: 'small' as DocTitleStyleId, label: '小' },
-                      { value: 'hidden' as DocTitleStyleId, label: '隐藏' },
+                      { value: 'standard' as DocTitleStyleId, label: t('settings:appearance.docTitleStyle.standard') },
+                      { value: 'small' as DocTitleStyleId, label: t('settings:appearance.docTitleStyle.small') },
+                      { value: 'hidden' as DocTitleStyleId, label: t('settings:appearance.docTitleStyle.hidden') },
                     ]}
                     onChange={(docTitleStyle) => updateUiTypo({ docTitleStyle })}
                   />
                 </SettingsRow>
 
                 <SettingsRow
-                  title="显示创建时间"
-                  description="在文档标题下方显示创建时间。"
+                  title={t('settings:appearance.docInfoCreated.title')}
+                  description={t('settings:appearance.docInfoCreated.description')}
                 >
                   <SettingsSwitch
                     checked={uiTypo.docInfoShowCreated === true}
@@ -1486,13 +1614,13 @@ export function SettingsPage({
                           docInfoShowCreated || uiTypo.docInfoShowUpdated !== false,
                       })
                     }
-                    ariaLabel="显示创建时间"
+                    ariaLabel={t('settings:appearance.docInfoCreated.title')}
                   />
                 </SettingsRow>
 
                 <SettingsRow
-                  title="显示最近修改时间"
-                  description="在文档标题下方显示最近修改时间。"
+                  title={t('settings:appearance.docInfoUpdated.title')}
+                  description={t('settings:appearance.docInfoUpdated.description')}
                 >
                   <SettingsSwitch
                     checked={uiTypo.docInfoShowUpdated !== false}
@@ -1503,61 +1631,61 @@ export function SettingsPage({
                           uiTypo.docInfoShowCreated === true || docInfoShowUpdated,
                       })
                     }
-                    ariaLabel="显示最近修改时间"
+                    ariaLabel={t('settings:appearance.docInfoUpdated.title')}
                   />
                 </SettingsRow>
 
                 <SettingsRow
-                  title="文档属性"
-                  description="在标题下方显示文档的属性，可以从标题的「添加属性」添加。关闭后属性仍保留在文件里。"
+                  title={t('settings:appearance.docProperties.title')}
+                  description={t('settings:appearance.docProperties.description')}
                 >
                   <SettingsSwitch
                     checked={uiTypo.showDocProperties === true}
                     onChange={(showDocProperties) => updateUiTypo({ showDocProperties })}
-                    ariaLabel="显示文档属性"
+                    ariaLabel={t('settings:appearance.docProperties.ariaLabel')}
                   />
                 </SettingsRow>
 
                 <SettingsRow
-                  title="文档大纲"
-                  description="在正文旁显示标题目录。"
+                  title={t('settings:appearance.docOutline.title')}
+                  description={t('settings:appearance.docOutline.description')}
                 >
                   <SegmentedControl
                     value={uiTypo.docOutlinePosition ?? 'left'}
                     options={[
-                      { value: 'left' as DocOutlinePositionId, label: '左侧' },
-                      { value: 'right' as DocOutlinePositionId, label: '右侧' },
-                      { value: 'off' as DocOutlinePositionId, label: '关闭' },
+                      { value: 'left' as DocOutlinePositionId, label: t('settings:appearance.docOutline.left') },
+                      { value: 'right' as DocOutlinePositionId, label: t('settings:appearance.docOutline.right') },
+                      { value: 'off' as DocOutlinePositionId, label: t('settings:appearance.docOutline.off') },
                     ]}
                     onChange={(docOutlinePosition) => updateUiTypo({ docOutlinePosition })}
                   />
                 </SettingsRow>
 
                 <SettingsRow
-                  title="表格标题行吸顶"
-                  description="滚动浏览带标题行的表格时，标题行固定在顶部，滑过表格后随表格滚走。"
+                  title={t('settings:appearance.tableStickyHeader.title')}
+                  description={t('settings:appearance.tableStickyHeader.description')}
                 >
                   <SettingsSwitch
                     checked={uiTypo.tableStickyHeader !== false}
                     onChange={(tableStickyHeader) => updateUiTypo({ tableStickyHeader })}
-                    ariaLabel="表格标题行吸顶"
+                    ariaLabel={t('settings:appearance.tableStickyHeader.title')}
                   />
                 </SettingsRow>
               </SettingsCard>
 
               <h2 className="mb-2.5 mt-7 text-[0.8125rem] font-semibold text-[var(--fg-primary)]">
-                白板
+                {t('settings:appearance.sections.board')}
               </h2>
               <SettingsCard>
                 <SettingsRow
-                  title="工具条位置"
-                  description="设置白板画布中主工具栏的停靠位置，可选择左侧纵向悬浮或底部横向悬浮。"
+                  title={t('settings:appearance.boardToolbar.title')}
+                  description={t('settings:appearance.boardToolbar.description')}
                 >
                   <SegmentedControl
                     value={uiTypo.boardToolbarPosition ?? 'left'}
                     options={[
-                      { value: 'left' as BoardToolbarPositionId, label: '左侧' },
-                      { value: 'bottom' as BoardToolbarPositionId, label: '底部' },
+                      { value: 'left' as BoardToolbarPositionId, label: t('settings:appearance.boardToolbar.left') },
+                      { value: 'bottom' as BoardToolbarPositionId, label: t('settings:appearance.boardToolbar.bottom') },
                     ]}
                     onChange={(boardToolbarPosition) => updateUiTypo({ boardToolbarPosition })}
                   />
@@ -1570,22 +1698,22 @@ export function SettingsPage({
           {activeSection === 'editor' && (
             <>
               <h1 className="mb-6 text-[1.375rem] font-bold tracking-tight text-[var(--fg-primary)]">
-                编辑
+                {t('settings:nav.editor')}
               </h1>
 
               <h2 className="mb-2.5 text-[0.8125rem] font-semibold text-[var(--fg-primary)]">
-                基本
+                {t('settings:editor.sections.basic')}
               </h2>
               <SettingsCard>
                 <SettingsRow
-                  title="新建双链写入格式"
-                  description="在文档中插入内部链接时默认写入的语法格式。"
+                  title={t('settings:editor.linkFormat.title')}
+                  description={t('settings:editor.linkFormat.description')}
                 >
                   <SegmentedControl
                     value={linkFormat}
                     options={[
-                      { value: 'relative-markdown', label: '相对 Markdown' },
-                      { value: 'wikilink', label: 'WikiLink' },
+                      { value: 'relative-markdown', label: t('settings:editor.linkFormat.relativeMarkdown') },
+                      { value: 'wikilink', label: t('settings:editor.linkFormat.wikilink') },
                     ]}
                     onChange={(next) => {
                       void setPreferredLinkFormat(next).then(() => {
@@ -1596,36 +1724,36 @@ export function SettingsPage({
                 </SettingsRow>
 
                 <SettingsRow
-                  title="点击底部空白快速换行"
-                  description="点击文档正文下方的空白区域时，自动在末尾新起一行并将光标定位到该处。"
+                  title={t('settings:editor.clickBottomNewline.title')}
+                  description={t('settings:editor.clickBottomNewline.description')}
                 >
                   <span className="rounded-md bg-[var(--bg-muted)] px-2.5 py-1 text-xs text-[var(--fg-secondary)]">
-                    已开启
+                    {t('settings:editor.clickBottomNewline.enabledBadge')}
                   </span>
                 </SettingsRow>
               </SettingsCard>
 
               <h2 className="mb-2.5 mt-7 text-[0.8125rem] font-semibold text-[var(--fg-primary)]">
-                文档
+                {t('settings:editor.sections.document')}
               </h2>
               <SettingsCard>
                 <SettingsRow
-                  title="表格中启用条纹行"
-                  description="在文档表格的偶数行显示交替背景色，便于横向阅读。"
+                  title={t('settings:editor.tableStripedRows.title')}
+                  description={t('settings:editor.tableStripedRows.description')}
                 >
                   <SettingsSwitch
                     checked={uiTypo.tableStripedRows === true}
-                    ariaLabel="表格中启用条纹行"
+                    ariaLabel={t('settings:editor.tableStripedRows.title')}
                     onChange={(tableStripedRows) => updateUiTypo({ tableStripedRows })}
                   />
                 </SettingsRow>
                 <SettingsRow
-                  title="启用顿号快捷插入"
-                  description="输入顿号「、」时，快速唤起内容插入功能。"
+                  title={t('settings:editor.ideographicCommaSlash.title')}
+                  description={t('settings:editor.ideographicCommaSlash.description')}
                 >
                   <SettingsSwitch
                     checked={uiTypo.enableIdeographicCommaSlash !== false}
-                    ariaLabel="启用顿号快捷插入"
+                    ariaLabel={t('settings:editor.ideographicCommaSlash.title')}
                     onChange={(enableIdeographicCommaSlash) =>
                       updateUiTypo({ enableIdeographicCommaSlash })
                     }
@@ -1634,65 +1762,65 @@ export function SettingsPage({
               </SettingsCard>
 
               <h2 className="mb-2.5 mt-7 text-[0.8125rem] font-semibold text-[var(--fg-primary)]">
-                专注写作
+                {t('settings:editor.sections.focus')}
               </h2>
               <SettingsCard>
                 <SettingsRow
-                  title="打字机模式"
-                  description="正在输入的一行始终停在页面中间。"
+                  title={t('settings:editor.typewriterMode.title')}
+                  description={t('settings:editor.typewriterMode.description')}
                 >
                   <SettingsSwitch
                     checked={uiTypo.typewriterMode === true}
-                    ariaLabel="打字机模式"
+                    ariaLabel={t('settings:editor.typewriterMode.title')}
                     onChange={(typewriterMode) => updateUiTypo({ typewriterMode })}
                   />
                 </SettingsRow>
                 <SettingsRow
-                  title="段落聚焦"
-                  description="正在写的段落保持清晰，其余变淡。"
+                  title={t('settings:editor.focusParagraphMode.title')}
+                  description={t('settings:editor.focusParagraphMode.description')}
                 >
                   <SettingsSwitch
                     checked={uiTypo.focusParagraphMode === true}
-                    ariaLabel="段落聚焦"
+                    ariaLabel={t('settings:editor.focusParagraphMode.title')}
                     onChange={(focusParagraphMode) => updateUiTypo({ focusParagraphMode })}
                   />
                 </SettingsRow>
                 <SettingsRow
-                  title="平滑光标"
-                  description="光标移动时平滑滑到新位置，不直接跳转。"
+                  title={t('settings:editor.smoothCaret.title')}
+                  description={t('settings:editor.smoothCaret.description')}
                 >
                   <SettingsSwitch
                     checked={uiTypo.smoothCaret === true}
-                    ariaLabel="平滑光标"
+                    ariaLabel={t('settings:editor.smoothCaret.title')}
                     onChange={(smoothCaret) => updateUiTypo({ smoothCaret })}
                   />
                 </SettingsRow>
               </SettingsCard>
 
               <h2 className="mb-2.5 mt-7 text-[0.8125rem] font-semibold text-[var(--fg-primary)]">
-                代码块
+                {t('settings:editor.sections.codeBlock')}
               </h2>
               <SettingsCard>
                 <SettingsRow
-                  title="代码块自动换行"
-                  description="长行代码超出容器宽度时自动折行显示（单个代码块仍可单独切换）。"
+                  title={t('settings:editor.codeBlockWordWrap.title')}
+                  description={t('settings:editor.codeBlockWordWrap.description')}
                 >
                   <SettingsSwitch
                     checked={uiTypo.codeBlockWordWrap === true}
-                    ariaLabel="代码块自动换行"
+                    ariaLabel={t('settings:editor.codeBlockWordWrap.title')}
                     onChange={(codeBlockWordWrap) => updateUiTypo({ codeBlockWordWrap })}
                   />
                 </SettingsRow>
                 <SettingsRow
-                  title="代码缩进"
-                  description="在代码块内按 Tab 键时插入的缩进字符。"
+                  title={t('settings:editor.codeBlockIndent.title')}
+                  description={t('settings:editor.codeBlockIndent.description')}
                 >
                   <SegmentedControl
                     value={uiTypo.codeBlockIndent ?? '4spaces'}
                     options={[
-                      { value: '4spaces', label: '4 个空格' },
-                      { value: '2spaces', label: '2 个空格' },
-                      { value: 'tab', label: '制表符' },
+                      { value: '4spaces', label: t('settings:editor.codeBlockIndent.spaces4') },
+                      { value: '2spaces', label: t('settings:editor.codeBlockIndent.spaces2') },
+                      { value: 'tab', label: t('settings:editor.codeBlockIndent.tab') },
                     ]}
                     onChange={(codeBlockIndent) => updateUiTypo({ codeBlockIndent })}
                   />
@@ -1700,27 +1828,27 @@ export function SettingsPage({
               </SettingsCard>
 
               <h2 className="mb-2.5 mt-7 text-[0.8125rem] font-semibold text-[var(--fg-primary)]">
-                版本历史
+                {t('settings:editor.sections.history')}
               </h2>
               <SettingsCard>
                 <SettingsRow
-                  title="自动保存历史版本"
-                  description="文档有实际内容改动时，自动留存本地历史快照。"
+                  title={t('settings:editor.historyAutoSave.title')}
+                  description={t('settings:editor.historyAutoSave.description')}
                 >
                   <SettingsSwitch
                     checked={uiTypo.docHistoryAutoSave !== false}
-                    ariaLabel="自动保存历史版本"
+                    ariaLabel={t('settings:editor.historyAutoSave.title')}
                     onChange={(docHistoryAutoSave) => updateUiTypo({ docHistoryAutoSave })}
                   />
                 </SettingsRow>
                 <SettingsRow
-                  title="自动保存间隔"
-                  description="两次自动快照之间的最小间隔时间（范围 1–60 分钟）。"
+                  title={t('settings:editor.historyInterval.title')}
+                  description={t('settings:editor.historyInterval.description')}
                 >
                   <div className="flex items-center gap-1.5">
                     <button
                       type="button"
-                      aria-label="减少自动保存间隔"
+                      aria-label={t('settings:editor.historyInterval.decreaseAria')}
                       disabled={(uiTypo.docHistoryIntervalMinutes ?? 3) <= 1}
                       onClick={() =>
                         updateUiTypo({
@@ -1749,10 +1877,12 @@ export function SettingsPage({
                       }}
                       className="h-7 w-12 rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] text-center text-[0.8125rem] tabular-nums text-[var(--fg-primary)] outline-none focus:border-[var(--accent)]"
                     />
-                    <span className="text-xs text-[var(--fg-muted)]">分钟</span>
+                    <span className="text-xs text-[var(--fg-muted)]">
+                      {t('settings:editor.historyInterval.unitMinutes')}
+                    </span>
                     <button
                       type="button"
-                      aria-label="增加自动保存间隔"
+                      aria-label={t('settings:editor.historyInterval.increaseAria')}
                       disabled={(uiTypo.docHistoryIntervalMinutes ?? 3) >= 60}
                       onClick={() =>
                         updateUiTypo({
@@ -1769,13 +1899,13 @@ export function SettingsPage({
                   </div>
                 </SettingsRow>
                 <SettingsRow
-                  title="保留数量"
-                  description="每篇文档最多保留的历史版本数（范围 1–30）。"
+                  title={t('settings:editor.historyMaxCount.title')}
+                  description={t('settings:editor.historyMaxCount.description')}
                 >
                   <div className="flex items-center gap-1.5">
                     <button
                       type="button"
-                      aria-label="减少保留数量"
+                      aria-label={t('settings:editor.historyMaxCount.decreaseAria')}
                       disabled={(uiTypo.docHistoryMaxCount ?? 20) <= 1}
                       onClick={() =>
                         updateUiTypo({
@@ -1803,7 +1933,7 @@ export function SettingsPage({
                     />
                     <button
                       type="button"
-                      aria-label="增加保留数量"
+                      aria-label={t('settings:editor.historyMaxCount.increaseAria')}
                       disabled={(uiTypo.docHistoryMaxCount ?? 20) >= 30}
                       onClick={() =>
                         updateUiTypo({
@@ -1817,8 +1947,8 @@ export function SettingsPage({
                   </div>
                 </SettingsRow>
                 <SettingsRow
-                  title="清除本机历史版本记录"
-                  description="清空当前知识库在本地缓存的所有文档历史快照，不影响当前正文。"
+                  title={t('settings:editor.historyClear.title')}
+                  description={t('settings:editor.historyClear.description')}
                 >
                   {confirmClearHistory ? (
                     <div className="flex items-center gap-1.5">
@@ -1833,21 +1963,29 @@ export function SettingsPage({
                               setConfirmClearHistory(false);
                               toast.success(
                                 count > 0
-                                  ? `已清除 ${count} 篇文档的历史版本记录`
-                                  : '当前没有可清除的历史版本记录'
+                                  ? t('settings:editor.historyClear.clearedToast', { count })
+                                  : t('settings:editor.historyClear.nothingToClearToast')
                               );
                             })
-                            .catch((err) => toast.error(`清除失败：${String(err)}`))
+                            .catch((err) =>
+                              toast.error(
+                                t('settings:editor.historyClear.clearFailedToast', {
+                                  error: String(err),
+                                })
+                              )
+                            )
                             .finally(() => setClearingHistory(false));
                         }}
                       >
-                        {clearingHistory ? '清除中…' : '确认清除'}
+                        {clearingHistory
+                          ? t('settings:editor.historyClear.clearing')
+                          : t('settings:editor.historyClear.confirmButton')}
                       </SettingsActionButton>
                       <SettingsActionButton
                         disabled={clearingHistory}
                         onClick={() => setConfirmClearHistory(false)}
                       >
-                        取消
+                        {t('common:actions.cancel')}
                       </SettingsActionButton>
                     </div>
                   ) : (
@@ -1856,23 +1994,23 @@ export function SettingsPage({
                       disabled={!isTauriRuntime() || !rootPath}
                       onClick={() => setConfirmClearHistory(true)}
                     >
-                      清除记录
+                      {t('settings:editor.historyClear.button')}
                     </SettingsActionButton>
                   )}
                 </SettingsRow>
               </SettingsCard>
 
               <h2 className="mb-2.5 mt-7 text-[0.8125rem] font-semibold text-[var(--fg-primary)]">
-                数据库
+                {t('settings:editor.sections.database')}
               </h2>
               <SettingsCard>
                 <SettingsRow
-                  title="数据库头部信息"
-                  description="在数据库顶部显示图标、名称和简介。"
+                  title={t('settings:editor.databaseHeader.title')}
+                  description={t('settings:editor.databaseHeader.description')}
                 >
                   <SettingsSwitch
                     checked={uiTypo.showDatabaseHeader === true}
-                    ariaLabel="数据库头部信息"
+                    ariaLabel={t('settings:editor.databaseHeader.title')}
                     onChange={(showDatabaseHeader) => updateUiTypo({ showDatabaseHeader })}
                   />
                 </SettingsRow>
@@ -1885,12 +2023,12 @@ export function SettingsPage({
             <>
               <div className="mb-4 flex items-center justify-between gap-4">
                 <h1 className="text-[1.375rem] font-bold tracking-tight text-[var(--fg-primary)]">
-                  快捷键
+                  {t('settings:nav.shortcuts')}
                 </h1>
                 {hasCustomShortcuts && (
                   <SettingsActionButton onClick={resetAllShortcuts}>
                     <RotateCcw className="h-3.5 w-3.5" />
-                    <span>恢复默认</span>
+                    <span>{t('common:actions.reset')}</span>
                   </SettingsActionButton>
                 )}
               </div>
@@ -1908,16 +2046,16 @@ export function SettingsPage({
                       setShortcutQuery('');
                     }
                   }}
-                  placeholder="搜索快捷键名称、说明或按键（如 Ctrl+K）…"
-                  aria-label="搜索快捷键"
+                  placeholder={t('settings:shortcuts.searchPlaceholder')}
+                  aria-label={t('settings:shortcuts.searchAriaLabel')}
                   className="h-9 w-full rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] pl-9 pr-8 text-[13px] text-[var(--fg-primary)] placeholder:text-[var(--fg-muted)]/75 outline-none transition-colors focus:border-[var(--accent)]"
                 />
                 {shortcutQuery && (
                   <button
                     type="button"
                     onClick={() => setShortcutQuery('')}
-                    title="清空搜索"
-                    aria-label="清空搜索"
+                    title={t('settings:search.clear')}
+                    aria-label={t('settings:search.clear')}
                     className="absolute right-2 flex h-5 w-5 items-center justify-center rounded text-[var(--fg-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
                   >
                     <X className="h-3.5 w-3.5" />
@@ -1929,25 +2067,25 @@ export function SettingsPage({
                 <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-[var(--border-default)] bg-[var(--bg-surface)]/50 px-4 py-12 text-center">
                   <Search className="mb-2.5 h-5 w-5 text-[var(--fg-muted)]/70" />
                   <p className="text-[13px] font-medium text-[var(--fg-primary)]">
-                    未找到匹配的快捷键
+                    {t('settings:shortcuts.emptyTitle')}
                   </p>
                   <p className="mt-1 text-[12px] text-[var(--fg-muted)]">
-                    试试搜索功能名称或组合键（例如「打印」「搜索」「Ctrl+K」）
+                    {t('settings:shortcuts.emptyHint')}
                   </p>
                   <button
                     type="button"
                     onClick={() => setShortcutQuery('')}
                     className="mt-3 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-3 py-1 text-[12px] font-medium text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
                   >
-                    清空搜索
+                    {t('settings:shortcuts.clearSearch')}
                   </button>
                 </div>
               ) : (
                 <>
                   {filteredShortcutGroups.map((group, idx) => (
-                    <div key={group.title} className={idx > 0 ? 'mt-7' : ''}>
+                    <div key={group.groupId} className={idx > 0 ? 'mt-7' : ''}>
                       <h2 className="mb-2.5 text-[0.8125rem] font-semibold text-[var(--fg-primary)]">
-                        {group.title}
+                        {t(group.groupKey)}
                       </h2>
                       <SettingsCard>
                         {group.items.map((def) => {
@@ -1966,24 +2104,28 @@ export function SettingsPage({
                               data-shortcut-conflict-action="true"
                               className="inline-flex items-center gap-2 text-[var(--warning)]"
                             >
-                              <span>与「{rowConflict.conflictLabel}」冲突</span>
+                              <span>
+                                {t('settings:shortcuts.conflictMessage', {
+                                  label: rowConflict.conflictLabel,
+                                })}
+                              </span>
                               <button
                                 type="button"
                                 onClick={resolveShortcutConflict}
                                 className="rounded bg-[var(--accent)] px-1.5 py-0.5 text-[11px] font-medium leading-none text-[var(--accent-fg)] transition-opacity hover:opacity-90 cursor-pointer"
                               >
-                                替换
+                                {t('settings:shortcuts.replaceButton')}
                               </button>
                             </span>
                           ) : rowError ? (
                             <span className="text-[var(--warning)]">{rowError}</span>
                           ) : (
-                            def.desc
+                            t(def.descKey)
                           );
                           return (
                             <SettingsRow
                               key={def.id}
-                              title={def.label}
+                              title={t(def.labelKey)}
                               description={rowDescription}
                             >
                               <div
@@ -1993,8 +2135,8 @@ export function SettingsPage({
                                 {!isRecording && isModified && (
                                   <button
                                     type="button"
-                                    title="恢复默认"
-                                    aria-label="恢复默认"
+                                    title={t('common:actions.reset')}
+                                    aria-label={t('common:actions.reset')}
                                     onClick={() => resetOneShortcut(def.id)}
                                     className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--fg-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
                                   >
@@ -2004,8 +2146,8 @@ export function SettingsPage({
                                 {isRecording && !isDisabled && (
                                   <button
                                     type="button"
-                                    title="禁用快捷键 (Backspace)"
-                                    aria-label="禁用快捷键"
+                                    title={t('settings:shortcuts.disableTitle')}
+                                    aria-label={t('settings:shortcuts.disableAria')}
                                     onClick={() => disableOneShortcut(def.id)}
                                     className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--fg-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--danger)] cursor-pointer"
                                   >
@@ -2015,8 +2157,8 @@ export function SettingsPage({
                                 {isRecording && (
                                   <button
                                     type="button"
-                                    title="取消录制 (Esc)"
-                                    aria-label="取消录制"
+                                    title={t('settings:shortcuts.cancelRecordTitle')}
+                                    aria-label={t('settings:shortcuts.cancelRecordAria')}
                                     onClick={cancelRecording}
                                     className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--fg-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
                                   >
@@ -2027,8 +2169,8 @@ export function SettingsPage({
                                   type="button"
                                   title={
                                     isRecording
-                                      ? '按下组合键（Esc 取消，Backspace 禁用）'
-                                      : '点击修改快捷键'
+                                      ? t('settings:shortcuts.recordingTitle')
+                                      : t('settings:shortcuts.clickToEditTitle')
                                   }
                                   onClick={() => {
                                     if (isRecording) {
@@ -2040,7 +2182,7 @@ export function SettingsPage({
                                       setRecordingAction(def.id);
                                     }
                                   }}
-                                  className={`inline-flex h-8 w-[140px] shrink-0 items-center justify-center gap-1 rounded-lg border px-2 whitespace-nowrap transition-colors cursor-pointer ${
+                                  className={`inline-flex h-8 min-w-[140px] max-w-full shrink-0 items-center justify-center gap-1 rounded-lg border px-2.5 whitespace-nowrap transition-colors cursor-pointer ${
                                     isRecording
                                       ? rowError || rowConflict
                                         ? 'border-amber-500/70 bg-amber-500/10 text-[var(--warning)]'
@@ -2068,12 +2210,12 @@ export function SettingsPage({
                                     ) : (
                                       <span className="inline-flex items-center gap-1.5 text-[12px] font-medium whitespace-nowrap">
                                         <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-current" />
-                                        按下组合键…
+                                        {t('settings:shortcuts.pressKeysPlaceholder')}
                                       </span>
                                     )
                                   ) : isDisabled ? (
                                     <span className="text-[12px] text-[var(--fg-muted)]">
-                                      未设置
+                                      {t('settings:shortcuts.unset')}
                                     </span>
                                   ) : (
                                     parts.map((k, kIdx) => (
@@ -2097,11 +2239,15 @@ export function SettingsPage({
                   {filteredBuiltinShortcuts.length > 0 && (
                     <div className={filteredShortcutGroups.length > 0 ? 'mt-7' : ''}>
                       <h2 className="mb-2.5 text-[0.8125rem] font-semibold text-[var(--fg-primary)]">
-                        编辑与排版（内置）
+                        {t('settings:shortcuts.builtinGroupTitle')}
                       </h2>
                       <SettingsCard>
                         {filteredBuiltinShortcuts.map((item) => (
-                          <SettingsRow key={item.label} title={item.label} description={item.desc}>
+                          <SettingsRow
+                            key={item.id}
+                            title={t(item.labelKey)}
+                            description={t(item.descKey)}
+                          >
                             <div className="flex items-center gap-1">
                               {item.keys.map((k) => (
                                 <kbd
@@ -2127,7 +2273,7 @@ export function SettingsPage({
             <>
               <div className="mb-6 flex items-center justify-between gap-4">
                 <h1 className="text-[1.375rem] font-bold tracking-tight text-[var(--fg-primary)]">
-                  回收站
+                  {t('settings:nav.trash')}
                 </h1>
                 {trashItems.length > 0 && (
                   <div className="flex items-center gap-2">
@@ -2137,7 +2283,7 @@ export function SettingsPage({
                           disabled={emptyingTrash}
                           onClick={() => setConfirmingEmptyTrash(false)}
                         >
-                          取消
+                          {t('common:actions.cancel')}
                         </SettingsActionButton>
                         <SettingsActionButton
                           danger
@@ -2147,13 +2293,15 @@ export function SettingsPage({
                             void emptyTrash()
                               .then((count) => {
                                 setConfirmingEmptyTrash(false);
-                                toast.success(`已清空回收站（共彻底删除 ${count} 项）`);
+                                toast.success(t('settings:trash.emptiedToast', { count }));
                               })
                               .finally(() => setEmptyingTrash(false));
                           }}
                         >
                           <Trash2 className="h-3.5 w-3.5" />
-                          {emptyingTrash ? '正在清空…' : `确认清空 (${trashItems.length})`}
+                          {emptyingTrash
+                            ? t('settings:trash.emptying')
+                            : t('settings:trash.confirmEmpty', { count: trashItems.length })}
                         </SettingsActionButton>
                       </>
                     ) : (
@@ -2162,7 +2310,7 @@ export function SettingsPage({
                         onClick={() => setConfirmingEmptyTrash(true)}
                       >
                         <Trash2 className="h-3.5 w-3.5" />
-                        清空回收站
+                        {t('settings:trash.emptyButton')}
                       </SettingsActionButton>
                     )}
                   </div>
@@ -2171,14 +2319,14 @@ export function SettingsPage({
 
               <SettingsCard>
                 <SettingsRow
-                  title="自动清理已删除文档"
+                  title={t('settings:trash.autoCleanup.title')}
                   description={
                     trashAutoCleanupDays > 0
-                      ? `文档删除满 ${trashAutoCleanupDays} 天后将自动彻底删除，不可恢复。`
-                      : '文档删除后将永久保留，直到手动彻底删除或清空回收站。'
+                      ? t('settings:trash.autoCleanup.enabledDesc', { days: trashAutoCleanupDays })
+                      : t('settings:trash.autoCleanup.disabledDesc')
                   }
                 >
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <SettingsSelect
                       value={
                         customCleanupMode || isCustomCleanupDays
@@ -2186,13 +2334,13 @@ export function SettingsPage({
                           : String(trashAutoCleanupDays)
                       }
                       options={[
-                        { value: '0', label: '不自动清理' },
-                        { value: '7', label: '7 天后' },
-                        { value: '15', label: '15 天后' },
-                        { value: '30', label: '30 天后' },
-                        { value: '60', label: '60 天后' },
-                        { value: '90', label: '90 天后' },
-                        { value: 'custom', label: '自定义天数' },
+                        { value: '0', label: t('settings:trash.autoCleanup.never') },
+                        { value: '7', label: t('settings:trash.autoCleanup.afterDays', { days: 7 }) },
+                        { value: '15', label: t('settings:trash.autoCleanup.afterDays', { days: 15 }) },
+                        { value: '30', label: t('settings:trash.autoCleanup.afterDays', { days: 30 }) },
+                        { value: '60', label: t('settings:trash.autoCleanup.afterDays', { days: 60 }) },
+                        { value: '90', label: t('settings:trash.autoCleanup.afterDays', { days: 90 }) },
+                        { value: 'custom', label: t('settings:trash.autoCleanup.custom') },
                       ]}
                       onChange={(val) => {
                         if (val === 'custom') {
@@ -2206,13 +2354,18 @@ export function SettingsPage({
                         const days = Number(val);
                         void setTrashAutoCleanupDays(days).then((purged) => {
                           if (days === 0) {
-                            toast.success('已关闭回收站自动清理');
+                            toast.success(t('settings:trash.autoCleanup.disabledToast'));
                           } else if (purged > 0) {
                             toast.success(
-                              `已设为 ${days} 天后自动清理，并立即清理了 ${purged} 个过期项目`
+                              t('settings:trash.autoCleanup.updatedAndPurgedToast', {
+                                days,
+                                purged,
+                              })
                             );
                           } else {
-                            toast.success(`已设为 ${days} 天后自动清理`);
+                            toast.success(
+                              t('settings:trash.autoCleanup.updatedToast', { days })
+                            );
                           }
                         });
                       }}
@@ -2232,15 +2385,20 @@ export function SettingsPage({
                               void setTrashAutoCleanupDays(parsed).then((purged) => {
                                 toast.success(
                                   purged > 0
-                                    ? `已设为 ${parsed} 天后自动清理，并立即清理了 ${purged} 个过期项目`
-                                    : `已设为 ${parsed} 天后自动清理`
+                                    ? t('settings:trash.autoCleanup.updatedAndPurgedToast', {
+                                        days: parsed,
+                                        purged,
+                                      })
+                                    : t('settings:trash.autoCleanup.updatedToast', { days: parsed })
                                 );
                               });
                             }
                           }}
                           className="h-8 w-16 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-2 text-center text-[0.8125rem] text-[var(--fg-primary)] outline-none focus:border-[var(--accent)]"
                         />
-                        <span className="text-xs text-[var(--fg-muted)]">天</span>
+                        <span className="text-xs text-[var(--fg-muted)]">
+                          {t('settings:trash.autoCleanup.unitDays')}
+                        </span>
                         <SettingsActionButton
                           onClick={() => {
                             const parsed = Math.max(
@@ -2251,13 +2409,16 @@ export function SettingsPage({
                             void setTrashAutoCleanupDays(parsed).then((purged) => {
                               toast.success(
                                 purged > 0
-                                  ? `已设为 ${parsed} 天后自动清理，并立即清理了 ${purged} 个过期项目`
-                                  : `已设为 ${parsed} 天后自动清理`
+                                  ? t('settings:trash.autoCleanup.updatedAndPurgedToast', {
+                                      days: parsed,
+                                      purged,
+                                    })
+                                  : t('settings:trash.autoCleanup.updatedToast', { days: parsed })
                               );
                             });
                           }}
                         >
-                          应用
+                          {t('settings:trash.autoCleanup.applyButton')}
                         </SettingsActionButton>
                       </div>
                     )}
@@ -2267,7 +2428,9 @@ export function SettingsPage({
 
               <div className="mb-2.5 mt-7 flex items-center justify-between gap-3">
                 <h2 className="text-[0.8125rem] font-semibold text-[var(--fg-primary)]">
-                  已删除项目{trashItems.length > 0 ? `（${trashItems.length}）` : ''}
+                  {trashItems.length > 0
+                    ? t('settings:trash.deletedItemsTitleWithCount', { count: trashItems.length })
+                    : t('settings:trash.deletedItemsTitle')}
                 </h2>
                 {trashItems.length > 0 && (
                   <div className="relative flex w-56 items-center">
@@ -2279,13 +2442,13 @@ export function SettingsPage({
                         setTrashQuery(e.target.value);
                         setVisibleTrashCount(TRASH_INITIAL_BATCH);
                       }}
-                      placeholder="搜索回收站…"
+                      placeholder={t('settings:trash.searchPlaceholder')}
                       className="h-8 w-full rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] pl-8 pr-7 text-[12.5px] text-[var(--fg-primary)] placeholder:text-[var(--fg-muted)]/75 outline-none transition-colors focus:border-[var(--accent)]"
                     />
                     {trashQuery && (
                       <button
                         type="button"
-                        aria-label="清空搜索"
+                        aria-label={t('settings:search.clear')}
                         onClick={() => {
                           setTrashQuery('');
                           setVisibleTrashCount(TRASH_INITIAL_BATCH);
@@ -2303,23 +2466,23 @@ export function SettingsPage({
                   <div className="flex flex-col items-center justify-center px-6 py-12 text-center">
                     <Trash2 className="mb-2.5 h-6 w-6 text-[var(--fg-muted)]" />
                     <div className="text-[0.84375rem] font-medium text-[var(--fg-primary)]">
-                      回收站为空
+                      {t('settings:trash.emptyTitle')}
                     </div>
                     <div className="mt-1 text-xs text-[var(--fg-muted)]">
-                      删除的文档与文件夹会暂存在本地 .sedge/trash/，可随时一键还原。
+                      {t('settings:trash.emptyDesc')}
                     </div>
                   </div>
                 ) : formattedTrashItems.length === 0 ? (
                   <div className="flex flex-col items-center justify-center px-6 py-10 text-center text-xs text-[var(--fg-muted)]">
-                    未找到匹配「{trashQuery.trim()}」的项目
+                    {t('settings:trash.noMatch', { query: trashQuery.trim() })}
                   </div>
                 ) : (
                   <>
-                    <div className="grid grid-cols-[minmax(0,1fr)_120px_72px_156px] items-center gap-3 px-4 py-2.5 text-[11.5px] font-medium text-[var(--fg-muted)]">
-                      <span>名称</span>
-                      <span>位置</span>
-                      <span>剩余</span>
-                      <span className="text-right">操作</span>
+                    <div className="hidden lg:grid lg:grid-cols-[minmax(0,1fr)_110px_84px_auto] items-center gap-3 px-4 py-2.5 text-[11.5px] font-medium text-[var(--fg-muted)]">
+                      <span>{t('settings:trash.columns.name')}</span>
+                      <span>{t('settings:trash.columns.location')}</span>
+                      <span>{t('settings:trash.columns.remaining')}</span>
+                      <span className="text-right">{t('settings:trash.columns.actions')}</span>
                     </div>
                     {formattedTrashItems.slice(0, visibleTrashCount).map((entry) => (
                       <TrashItemRow
@@ -2341,7 +2504,9 @@ export function SettingsPage({
                             )
                           }
                         >
-                          加载更多（剩余 {formattedTrashItems.length - visibleTrashCount} 项）
+                          {t('settings:trash.loadMore', {
+                            count: formattedTrashItems.length - visibleTrashCount,
+                          })}
                         </SettingsActionButton>
                       </div>
                     )}
@@ -2355,13 +2520,13 @@ export function SettingsPage({
           {activeSection === 'about' && (
             <>
               <h1 className="mb-6 text-[1.375rem] font-bold tracking-tight text-[var(--fg-primary)]">
-                关于
+                {t('settings:nav.about')}
               </h1>
 
               <SettingsCard>
                 <SettingsRow
                   title="Sedge"
-                  description="本地优先的个人知识工作空间，支持 Markdown、Sedge文档、自由画布、思维导图与多维表格。"
+                  description={t('settings:about.appDesc')}
                 >
                   <span className="rounded-md bg-[var(--bg-muted)] px-2.5 py-1 font-mono text-xs font-medium text-[var(--fg-secondary)]">
                     v0.1.0
@@ -2369,15 +2534,17 @@ export function SettingsPage({
                 </SettingsRow>
 
                 <SettingsRow
-                  title="数据存储"
-                  description="所有笔记与附件均以开放文件格式保存在你的本地知识库目录中，不依赖云端锁死。"
+                  title={t('settings:about.storage.title')}
+                  description={t('settings:about.storage.description')}
                 >
-                  <span className="text-xs text-[var(--fg-muted)]">本地优先</span>
+                  <span className="text-xs text-[var(--fg-muted)]">
+                    {t('settings:about.storage.badge')}
+                  </span>
                 </SettingsRow>
 
                 <SettingsRow
-                  title="开源协议"
-                  description="本项目采用 GNU General Public License v3.0 (GPL-3.0) 开源协议发布。"
+                  title={t('settings:about.license.title')}
+                  description={t('settings:about.license.description')}
                 >
                   <span className="rounded-md bg-[var(--bg-muted)] px-2.5 py-1 font-mono text-xs font-medium text-[var(--fg-secondary)]">
                     GPL-3.0
@@ -2385,10 +2552,12 @@ export function SettingsPage({
                 </SettingsRow>
 
                 <SettingsRow
-                  title="技术栈"
-                  description="基于 Tauri v2、React 19、TypeScript 与 SQLite 全文索引构建。"
+                  title={t('settings:about.stack.title')}
+                  description={t('settings:about.stack.description')}
                 >
-                  <span className="text-xs text-[var(--fg-muted)]">开放源码</span>
+                  <span className="text-xs text-[var(--fg-muted)]">
+                    {t('settings:about.stack.badge')}
+                  </span>
                 </SettingsRow>
               </SettingsCard>
             </>

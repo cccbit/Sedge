@@ -1,4 +1,5 @@
 import React, { useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { useTranslation } from '@sedge/i18n';
 import {
   NodeViewContent,
   NodeViewWrapper,
@@ -70,10 +71,25 @@ function isMermaidLanguage(lang: string): boolean {
   return normalized === 'mermaid' || normalized === 'mmd';
 }
 
+let cachedCodeBlockPrefs: { wordWrap: boolean; indent: string } | null = null;
+let codeBlockPrefsListenerBound = false;
+
 function readCodeBlockPrefs(): { wordWrap: boolean; indent: string } {
+  if (typeof window !== 'undefined' && !codeBlockPrefsListenerBound) {
+    codeBlockPrefsListenerBound = true;
+    const invalidate = () => {
+      cachedCodeBlockPrefs = null;
+    };
+    window.addEventListener('sedge:doc-appearance-changed', invalidate);
+    window.addEventListener('storage', invalidate);
+  }
+  if (cachedCodeBlockPrefs) return cachedCodeBlockPrefs;
   try {
     const raw = window.localStorage.getItem('sedge_ui_typography_v2');
-    if (!raw) return { wordWrap: false, indent: '    ' };
+    if (!raw) {
+      cachedCodeBlockPrefs = { wordWrap: false, indent: '    ' };
+      return cachedCodeBlockPrefs;
+    }
     const parsed = JSON.parse(raw) as {
       codeBlockWordWrap?: boolean;
       codeBlockIndent?: '4spaces' | '2spaces' | 'tab';
@@ -84,10 +100,11 @@ function readCodeBlockPrefs(): { wordWrap: boolean; indent: string } {
         : parsed.codeBlockIndent === 'tab'
           ? '\t'
           : '    ';
-    return {
+    cachedCodeBlockPrefs = {
       wordWrap: parsed.codeBlockWordWrap === true,
       indent,
     };
+    return cachedCodeBlockPrefs;
   } catch {
     return { wordWrap: false, indent: '    ' };
   }
@@ -98,6 +115,7 @@ export interface SedgeCodeBlockOptions {
 }
 
 function SedgeCodeBlockView({ node, updateAttributes, editor }: NodeViewProps) {
+  const { t } = useTranslation('document');
   const colorScheme = useContext(RichDocColorSchemeContext);
   const isDark = colorScheme === 'dark';
   const language = String(node.attrs.language || 'plaintext');
@@ -109,7 +127,6 @@ function SedgeCodeBlockView({ node, updateAttributes, editor }: NodeViewProps) {
   const wordWrap =
     typeof node.attrs.wordWrap === 'boolean' ? node.attrs.wordWrap : globalWordWrap;
 
-  const [hovered, setHovered] = useState(false);
   const [editingTitle, setEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState(title);
   const [copied, setCopied] = useState(false);
@@ -125,11 +142,13 @@ function SedgeCodeBlockView({ node, updateAttributes, editor }: NodeViewProps) {
   );
   const [mermaidError, setMermaidError] = useState<string | null>(null);
   const [mermaidRendering, setMermaidRendering] = useState(false);
+  const [mermaidInView, setMermaidInView] = useState(() => typeof IntersectionObserver === 'undefined');
   const hasHorizontalDir = useMemo(
     () => (isMermaid ? hasHorizontalMermaidDirection(codeText) : false),
     [isMermaid, codeText]
   );
 
+  const mermaidPreviewRef = useRef<HTMLDivElement | null>(null);
   const langMenuRef = useRef<HTMLDivElement | null>(null);
   const viewMenuRef = useRef<HTMLDivElement | null>(null);
   const langSearchInputRef = useRef<HTMLInputElement | null>(null);
@@ -197,6 +216,27 @@ function SedgeCodeBlockView({ node, updateAttributes, editor }: NodeViewProps) {
   const showDiagram = !collapsed && isMermaid && (mermaidMode === 'diagram' || mermaidMode === 'split');
   const showCode = !collapsed && (!isMermaid || mermaidMode === 'code' || mermaidMode === 'split');
 
+  // Mermaid 预览区视口懒渲染：仅当进入视口附近 300px 时触发动态加载与 SVG 渲染
+  useEffect(() => {
+    if (!showDiagram || mermaidInView) return;
+    const el = mermaidPreviewRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') {
+      setMermaidInView(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          setMermaidInView(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: '300px 0px' }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [showDiagram, mermaidInView]);
+
   // Mermaid 防抖渲染与缓存复用（语法未写完报错时保留上次成功图表，避免闪烁）
   useEffect(() => {
     if (!showDiagram) return;
@@ -216,6 +256,8 @@ function SedgeCodeBlockView({ node, updateAttributes, editor }: NodeViewProps) {
       return;
     }
 
+    if (!mermaidInView) return;
+
     let cancelled = false;
     setMermaidRendering(true);
     const timer = window.setTimeout(() => {
@@ -229,8 +271,8 @@ function SedgeCodeBlockView({ node, updateAttributes, editor }: NodeViewProps) {
         .catch((err) => {
           if (cancelled) return;
           const message =
-            err instanceof Error ? err.message.split('\n')[0] : 'Mermaid 语法解析失败';
-          setMermaidError(message || 'Mermaid 语法解析失败');
+            err instanceof Error ? err.message.split('\n')[0] : t('codeBlock.mermaidParseError');
+          setMermaidError(message || t('codeBlock.mermaidParseError'));
           setMermaidRendering(false);
         });
     }, 220);
@@ -239,7 +281,7 @@ function SedgeCodeBlockView({ node, updateAttributes, editor }: NodeViewProps) {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [showDiagram, codeText, isDark, mermaidAdaptVertical]);
+  }, [showDiagram, mermaidInView, codeText, isDark, mermaidAdaptVertical]);
 
   const currentLangLabel =
     CODE_LANGUAGES.find(
@@ -261,8 +303,17 @@ function SedgeCodeBlockView({ node, updateAttributes, editor }: NodeViewProps) {
 
   const lineCount = useMemo(() => {
     if (!codeText) return 1;
-    return Math.max(1, codeText.split('\n').length);
+    let count = 1;
+    for (let i = 0; i < codeText.length; i += 1) {
+      if (codeText.charCodeAt(i) === 10) count += 1;
+    }
+    return count;
   }, [codeText]);
+
+  const lineNumberNodes = useMemo(
+    () => Array.from({ length: lineCount }, (_, idx) => <span key={idx + 1}>{idx + 1}</span>),
+    [lineCount]
+  );
 
   const handleCopyCode = () => {
     void navigator.clipboard?.writeText(codeText).then(() => {
@@ -281,17 +332,20 @@ function SedgeCodeBlockView({ node, updateAttributes, editor }: NodeViewProps) {
   };
 
   const mermaidModeLabel =
-    mermaidMode === 'diagram' ? '图表' : mermaidMode === 'split' ? '分栏' : '代码';
+    mermaidMode === 'diagram'
+      ? t('codeBlock.diagram')
+      : mermaidMode === 'split'
+        ? t('codeBlock.split')
+        : t('codeBlock.code');
 
-  const showControls = hovered || langMenuOpen || viewMenuOpen || collapsed;
+  const forceControlsVisible = langMenuOpen || viewMenuOpen || collapsed;
 
   return (
     <NodeViewWrapper
       className="sedge-rt-codeblock"
       data-block-id={node.attrs.blockId ?? undefined}
       data-collapsed={collapsed ? 'true' : undefined}
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
+      data-controls-open={forceControlsVisible ? 'true' : undefined}
     >
       <div className="sedge-rt-codeblock-bar" contentEditable={false}>
         {/* 左侧：悬停/折叠时显示折叠三角 + 可点击编辑的代码块标题 */}
@@ -299,11 +353,9 @@ function SedgeCodeBlockView({ node, updateAttributes, editor }: NodeViewProps) {
           <button
             type="button"
             onClick={() => updateAttributes({ collapsed: !collapsed })}
-            aria-label={collapsed ? '展开代码块' : '折叠代码块'}
-            title={collapsed ? '展开代码块' : '折叠代码块'}
-            className={`inline-flex h-5 w-4 shrink-0 items-center justify-center rounded text-[var(--fg-muted)] transition-all duration-150 hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer ${
-              showControls ? 'opacity-100' : 'opacity-0 pointer-events-none'
-            }`}
+            aria-label={collapsed ? t('codeBlock.expand') : t('codeBlock.collapse')}
+            title={collapsed ? t('codeBlock.expand') : t('codeBlock.collapse')}
+            className="sedge-rt-codeblock-control inline-flex h-5 w-4 shrink-0 items-center justify-center rounded text-[var(--fg-muted)] transition-all duration-150 hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
           >
             <svg
               viewBox="0 0 12 12"
@@ -321,7 +373,7 @@ function SedgeCodeBlockView({ node, updateAttributes, editor }: NodeViewProps) {
               ref={titleInputRef}
               type="text"
               value={titleDraft}
-              placeholder="代码块"
+              placeholder={t('codeBlock.defaultTitle')}
               onChange={(e) => setTitleDraft(e.target.value)}
               onBlur={commitTitle}
               onKeyDown={(e) => {
@@ -341,20 +393,16 @@ function SedgeCodeBlockView({ node, updateAttributes, editor }: NodeViewProps) {
               type="button"
               disabled={!editor.isEditable}
               onClick={() => editor.isEditable && setEditingTitle(true)}
-              title={editor.isEditable ? '点击修改代码块名称' : undefined}
+              title={editor.isEditable ? t('codeBlock.clickToRename') : undefined}
               className="truncate rounded px-1 py-0.5 text-[12.5px] font-medium leading-none text-[var(--fg-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] disabled:cursor-default disabled:hover:bg-transparent cursor-text"
             >
-              {title || (isMermaid ? 'Mermaid 图表' : '代码块')}
+              {title || (isMermaid ? t('codeBlock.mermaidTitle') : t('codeBlock.defaultTitle'))}
             </button>
           )}
         </div>
 
         {/* 右侧：悬停时显示 Mermaid 视图下拉 + 语言选择 | 自动换行 | 复制 */}
-        <div
-          className={`flex shrink-0 items-center gap-1 transition-opacity duration-150 ${
-            showControls ? 'opacity-100' : 'opacity-0 pointer-events-none'
-          }`}
-        >
+        <div className="sedge-rt-codeblock-control flex shrink-0 items-center gap-1 transition-opacity duration-150">
           {isMermaid && !collapsed && (
             <>
               <div ref={viewMenuRef} className="relative flex items-center">
@@ -364,8 +412,8 @@ function SedgeCodeBlockView({ node, updateAttributes, editor }: NodeViewProps) {
                     setLangMenuOpen(false);
                     setViewMenuOpen((v) => !v);
                   }}
-                  title="切换图表与代码视图"
-                  className="flex h-6 items-center gap-1 rounded-md px-1.5 text-[12px] leading-none text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
+                  title={t('codeBlock.switchView')}
+                  className="flex h-6 items-center gap-1 whitespace-nowrap rounded-md px-1.5 text-[12px] leading-none text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
                 >
                   <span>{mermaidModeLabel}</span>
                   <ChevronDown
@@ -376,12 +424,12 @@ function SedgeCodeBlockView({ node, updateAttributes, editor }: NodeViewProps) {
                 </button>
 
                 {viewMenuOpen && (
-                  <div className="absolute right-0 top-full z-50 mt-1.5 w-36 overflow-hidden rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1 font-[family-name:var(--font-ui)] text-[var(--fg-primary)] shadow-xl">
+                  <div className="absolute right-0 top-full z-50 mt-1.5 min-w-36 w-max max-w-[calc(100vw-16px)] overflow-hidden rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1 font-[family-name:var(--font-ui)] text-[var(--fg-primary)] shadow-xl">
                     {(
                       [
-                        { id: 'diagram', label: '图表' },
-                        { id: 'split', label: '分栏' },
-                        { id: 'code', label: '代码' },
+                        { id: 'diagram', label: t('codeBlock.diagram') },
+                        { id: 'split', label: t('codeBlock.split') },
+                        { id: 'code', label: t('codeBlock.code') },
                       ] as const
                     ).map((item) => {
                       const active = mermaidMode === item.id;
@@ -393,13 +441,13 @@ function SedgeCodeBlockView({ node, updateAttributes, editor }: NodeViewProps) {
                             setMermaidMode(item.id);
                             setViewMenuOpen(false);
                           }}
-                          className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-[13px] leading-5 transition-colors cursor-pointer ${
+                          className={`flex w-full min-w-0 items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-[13px] leading-5 transition-colors cursor-pointer ${
                             active
                               ? 'bg-[color-mix(in_srgb,var(--doc-accent,var(--accent))_12%,transparent)] font-medium text-[var(--doc-accent,var(--accent))]'
                               : 'text-[var(--fg-primary)] hover:bg-[var(--bg-hover)]'
                           }`}
                         >
-                          <span>{item.label}</span>
+                          <span className="truncate">{item.label}</span>
                           {active && (
                             <Check className="h-3.5 w-3.5 shrink-0 text-[var(--doc-accent,var(--accent))]" />
                           )}
@@ -416,9 +464,9 @@ function SedgeCodeBlockView({ node, updateAttributes, editor }: NodeViewProps) {
                             setMermaidAdaptVertical((v) => !v);
                             setViewMenuOpen(false);
                           }}
-                          className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-[13px] leading-5 text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                          className="flex w-full min-w-0 items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-[13px] leading-5 text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
-                          <span>自动竖排</span>
+                          <span className="truncate">{t('codeBlock.autoVertical')}</span>
                           {mermaidAdaptVertical && (
                             <Check className="h-3.5 w-3.5 shrink-0 text-[var(--doc-accent,var(--accent))]" />
                           )}
@@ -459,14 +507,14 @@ function SedgeCodeBlockView({ node, updateAttributes, editor }: NodeViewProps) {
                     type="text"
                     value={langQuery}
                     onChange={(e) => setLangQuery(e.target.value)}
-                    placeholder="搜索语言..."
+                    placeholder={t('codeBlock.searchLanguage')}
                     className="w-full bg-transparent text-[13px] leading-5 text-[var(--fg-primary)] placeholder:text-[var(--fg-muted)] outline-none"
                   />
                 </div>
                 <div className="sedge-scroll max-h-64 overflow-y-auto p-1">
                   {filteredLanguages.length === 0 ? (
                     <div className="px-2.5 py-3 text-center text-[13px] text-[var(--fg-muted)]">
-                      无匹配语言
+                      {t('codeBlock.noMatchingLanguage')}
                     </div>
                   ) : (
                     filteredLanguages.map((l) => {
@@ -511,8 +559,8 @@ function SedgeCodeBlockView({ node, updateAttributes, editor }: NodeViewProps) {
                       : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
                   }`}
                 >
-                  <WrapText className="h-3.5 w-3.5" />
-                  <span>自动换行</span>
+                  <WrapText className="h-3.5 w-3.5 shrink-0" />
+                  <span className="whitespace-nowrap">{t('codeBlock.wordWrap')}</span>
                 </button>
               </>
             )}
@@ -522,18 +570,18 @@ function SedgeCodeBlockView({ node, updateAttributes, editor }: NodeViewProps) {
             <button
               type="button"
               onClick={handleCopyCode}
-              aria-label="复制代码"
-              className="inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-[12px] text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
+              aria-label={t('codeBlock.copyCode')}
+              className="inline-flex h-6 items-center gap-1 whitespace-nowrap rounded-md px-1.5 text-[12px] text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
             >
               {copied ? (
                 <>
-                  <Check className="h-3.5 w-3.5 text-emerald-500" />
-                  <span>已复制</span>
+                  <Check className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
+                  <span>{t('common.copied')}</span>
                 </>
               ) : (
                 <>
-                  <Copy className="h-3.5 w-3.5" />
-                  <span>复制</span>
+                  <Copy className="h-3.5 w-3.5 shrink-0" />
+                  <span>{t('common.copy')}</span>
                 </>
               )}
             </button>
@@ -544,9 +592,7 @@ function SedgeCodeBlockView({ node, updateAttributes, editor }: NodeViewProps) {
       {!collapsed && (
         <div className={`sedge-rt-codeblock-body${showCode ? '' : ' is-hidden'}`}>
           <div className="sedge-rt-codeblock-lines" contentEditable={false} aria-hidden="true">
-            {Array.from({ length: lineCount }, (_, idx) => (
-              <span key={idx + 1}>{idx + 1}</span>
-            ))}
+            {lineNumberNodes}
           </div>
           <pre
             className={`sedge-rt-codeblock-pre ${wordWrap ? 'is-wrapped' : ''}`}
@@ -559,18 +605,19 @@ function SedgeCodeBlockView({ node, updateAttributes, editor }: NodeViewProps) {
       {/* Mermaid 图表预览区（默认展示，分栏模式下位于代码区下方，双击可快速切入编辑） */}
       {showDiagram && (
         <div
+          ref={mermaidPreviewRef}
           contentEditable={false}
           onDoubleClick={() => {
             if (mermaidMode === 'diagram') {
               setMermaidMode(editor.isEditable ? 'split' : 'code');
             }
           }}
-          title={mermaidMode === 'diagram' ? '双击编辑 Mermaid 代码' : undefined}
+          title={mermaidMode === 'diagram' ? t('codeBlock.doubleClickToEditMermaid') : undefined}
           className={`sedge-rt-mermaid-preview ${showCode ? 'is-split' : ''}`}
         >
           {!codeText.trim() ? (
             <div className="py-6 text-center text-[12.5px] text-[var(--fg-muted)]">
-              输入 Mermaid 语法以预览图表
+              {t('codeBlock.mermaidEmptyHint')}
             </div>
           ) : mermaidSvg ? (
             <div
@@ -579,7 +626,7 @@ function SedgeCodeBlockView({ node, updateAttributes, editor }: NodeViewProps) {
             />
           ) : mermaidRendering ? (
             <div className="py-6 text-center text-[12.5px] text-[var(--fg-muted)]">
-              正在渲染图表…
+              {t('codeBlock.mermaidRendering')}
             </div>
           ) : null}
 

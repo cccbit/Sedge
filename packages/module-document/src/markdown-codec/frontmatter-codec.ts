@@ -7,6 +7,7 @@ import {
   isSeq,
   parseDocument,
 } from 'yaml';
+import { t } from '@sedge/i18n';
 import {
   normalizeDocumentProperty,
   type DocumentPropertyType,
@@ -38,19 +39,41 @@ export interface ParsedFrontmatterResult {
   readonly error?: string;
 }
 
+const FRONTMATTER_HEAD_SCAN_LIMIT = 32 * 1024;
+const FRONTMATTER_MATCH_RE = /^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/;
+const FRONTMATTER_EMPTY_RE = /^---[ \t]*\r?\n---[ \t]*(?:\r?\n|$)/;
+
 /**
  * 从 Markdown 文本顶部提取标准 YAML Front Matter 片段，完整记录 BOM 与换行符风格。
+ * 优化：无 `---` 前缀时 O(1) 快速短路；有 Front Matter 时仅截取头部（前 32KB）做匹配与换行规范化，避免整篇大正文复制。
  */
 export function extractFrontmatterSection(markdown: string): ExtractedFrontmatterSection {
   const hasBom = markdown.startsWith('\uFEFF');
   const withoutBom = hasBom ? markdown.slice(1) : markdown;
-  const lineEnding: '\n' | '\r\n' = withoutBom.includes('\r\n') ? '\r\n' : '\n';
-  const normalized = withoutBom.replace(/\r\n/g, '\n');
+  const hasCrlf = withoutBom.includes('\r\n');
+  const lineEnding: '\n' | '\r\n' = hasCrlf ? '\r\n' : '\n';
 
-  const match = /^---[ \t]*\n([\s\S]*?)\n---[ \t]*(?:\n|$)/.exec(normalized);
+  if (!withoutBom.startsWith('---')) {
+    return {
+      hasBom,
+      lineEnding,
+      hasFrontmatter: false,
+      yamlBody: '',
+      rawBlock: '',
+      bodyWithoutFrontmatter: hasCrlf ? withoutBom.replace(/\r\n/g, '\n') : withoutBom,
+      separatorAfter: '',
+    };
+  }
+
+  const headSlice =
+    withoutBom.length > FRONTMATTER_HEAD_SCAN_LIMIT
+      ? withoutBom.slice(0, FRONTMATTER_HEAD_SCAN_LIMIT)
+      : withoutBom;
+
+  const match = FRONTMATTER_MATCH_RE.exec(headSlice);
   if (!match) {
     // 兼容空 Front Matter（---\n---）
-    const emptyMatch = /^---[ \t]*\n---[ \t]*(?:\n|$)/.exec(normalized);
+    const emptyMatch = FRONTMATTER_EMPTY_RE.exec(headSlice);
     if (!emptyMatch) {
       return {
         hasBom,
@@ -58,31 +81,57 @@ export function extractFrontmatterSection(markdown: string): ExtractedFrontmatte
         hasFrontmatter: false,
         yamlBody: '',
         rawBlock: '',
-        bodyWithoutFrontmatter: normalized,
+        bodyWithoutFrontmatter: hasCrlf ? withoutBom.replace(/\r\n/g, '\n') : withoutBom,
         separatorAfter: '',
       };
     }
-    const rawBlock = emptyMatch[0].replace(/\n$/, '');
-    const rest = normalized.slice(emptyMatch[0].length);
-    const sepMatch = /^(\n*)/.exec(rest);
-    const sepExtra = sepMatch ? sepMatch[1]! : '';
+    const fullEmpty = emptyMatch[0];
+    const rawBlock = fullEmpty.replace(/\r\n/g, '\n').replace(/\n$/, '');
+    let pos = fullEmpty.length;
+    let extraNewlines = 0;
+    while (pos < withoutBom.length) {
+      if (withoutBom.charCodeAt(pos) === 13 && withoutBom.charCodeAt(pos + 1) === 10) {
+        extraNewlines += 1;
+        pos += 2;
+      } else if (withoutBom.charCodeAt(pos) === 10) {
+        extraNewlines += 1;
+        pos += 1;
+      } else {
+        break;
+      }
+    }
+    const bodyRaw = withoutBom.slice(pos);
     return {
       hasBom,
       lineEnding,
       hasFrontmatter: true,
       yamlBody: '',
       rawBlock,
-      bodyWithoutFrontmatter: rest.slice(sepExtra.length),
-      separatorAfter: `\n${sepExtra}`,
+      bodyWithoutFrontmatter: hasCrlf ? bodyRaw.replace(/\r\n/g, '\n') : bodyRaw,
+      separatorAfter: `\n${'\n'.repeat(extraNewlines)}`,
     };
   }
 
   const fullMatched = match[0];
-  const yamlBody = match[1] ?? '';
-  const rawBlock = fullMatched.replace(/\n$/, '');
-  const rest = normalized.slice(fullMatched.length);
-  const sepMatch = /^(\n*)/.exec(rest);
-  const sepExtra = sepMatch ? sepMatch[1]! : '';
+  const rawYaml = match[1] ?? '';
+  const yamlBody = hasCrlf ? rawYaml.replace(/\r\n/g, '\n') : rawYaml;
+  const rawBlock = (hasCrlf ? fullMatched.replace(/\r\n/g, '\n') : fullMatched).replace(/\n$/, '');
+  const endedWithNewline = fullMatched.endsWith('\n');
+
+  let pos = fullMatched.length;
+  let extraNewlines = 0;
+  while (pos < withoutBom.length) {
+    if (withoutBom.charCodeAt(pos) === 13 && withoutBom.charCodeAt(pos + 1) === 10) {
+      extraNewlines += 1;
+      pos += 2;
+    } else if (withoutBom.charCodeAt(pos) === 10) {
+      extraNewlines += 1;
+      pos += 1;
+    } else {
+      break;
+    }
+  }
+  const bodyRaw = withoutBom.slice(pos);
 
   return {
     hasBom,
@@ -90,8 +139,8 @@ export function extractFrontmatterSection(markdown: string): ExtractedFrontmatte
     hasFrontmatter: true,
     yamlBody,
     rawBlock,
-    bodyWithoutFrontmatter: rest.slice(sepExtra.length),
-    separatorAfter: fullMatched.endsWith('\n') ? `\n${sepExtra}` : '',
+    bodyWithoutFrontmatter: hasCrlf ? bodyRaw.replace(/\r\n/g, '\n') : bodyRaw,
+    separatorAfter: endedWithNewline ? `\n${'\n'.repeat(extraNewlines)}` : '',
   };
 }
 
@@ -120,7 +169,7 @@ export function parseFrontmatterYaml(yamlBody: string): ParsedFrontmatterResult 
     return {
       properties: [],
       advancedKeys: [],
-      error: 'Front Matter 顶层必须是键值对映射结构',
+      error: t('document:frontmatter.topLevelMustBeMap'),
     };
   }
 

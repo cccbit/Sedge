@@ -52,7 +52,27 @@ export function App() {
   const [contentRevision, setContentRevision] = useState(0);
   const [searchKeyword, setSearchKeyword] = useState('');
   const [quota, setQuota] = useState<WebStorageQuotaStatus | null>(null);
+  const [colorScheme, setColorScheme] = useState<'light' | 'dark'>(() =>
+    typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: dark)').matches
+      ? 'dark'
+      : 'light'
+  );
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    document.documentElement.dataset.platform = 'web';
+    document.documentElement.dataset.appTheme = colorScheme;
+  }, [colorScheme]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const onChange = (e: MediaQueryListEvent) => {
+      setColorScheme(e.matches ? 'dark' : 'light');
+    };
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
   const openSeqRef = useRef(0);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingSaveRef = useRef<{ rootPath: string; relativePath: string; content: string } | null>(
@@ -271,7 +291,7 @@ export function App() {
     : 'markdown';
 
   return (
-    <div className="flex h-screen w-screen overflow-hidden bg-[var(--bg-app)] text-[var(--fg-primary)]">
+    <div className="sedge-app-shell sedge-sidebar-glass flex h-screen w-screen flex-row overflow-hidden text-[var(--fg-primary)]">
       <Toaster
         position="bottom-right"
         duration={3000}
@@ -291,7 +311,7 @@ export function App() {
           style: { fontFamily: 'var(--font-ui)' },
         }}
       />
-      <aside className="flex w-64 shrink-0 flex-col border-r border-[var(--border-subtle)] bg-[var(--bg-sidebar)]">
+      <aside className="sedge-sidebar-surface flex w-64 shrink-0 flex-col bg-transparent">
         <div className="border-b border-[var(--border-subtle)] px-3.5 py-3">
           <div className="text-sm font-semibold">Sedge Web</div>
           <div className="mt-0.5 text-[11px] text-[var(--fg-muted)]">
@@ -322,19 +342,19 @@ export function App() {
           ))}
         </div>
 
-        <div className="flex-1 overflow-y-auto p-2 space-y-0.5">
+        <div className="sedge-scroll flex-1 overflow-y-auto p-2 space-y-0.5">
           {filteredDocs.map((doc) => (
             <button
               key={doc.relativePath}
               type="button"
               onClick={() => void handleOpenDoc(doc.relativePath)}
-              className={`flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs cursor-pointer ${
+              className={`flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors cursor-pointer ${
                 activePath === doc.relativePath
-                  ? 'bg-[var(--accent)]/15 font-medium text-[var(--accent)]'
-                  : 'hover:bg-[var(--bg-muted)] text-[var(--fg-primary)]'
+                  ? 'bg-[var(--bg-active)] font-medium text-[var(--fg-primary)]'
+                  : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
               }`}
             >
-              <ContentKindIcon kind={doc.contentKind ?? 'markdown'} className="h-3.5 w-3.5 shrink-0" />
+              <ContentKindIcon kind={doc.contentKind ?? 'markdown'} className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
               <span className="truncate">{doc.name}</span>
             </button>
           ))}
@@ -373,7 +393,8 @@ export function App() {
         </div>
       </aside>
 
-      <main className="flex min-w-0 flex-1 flex-col bg-[var(--bg-surface)]">
+      <main className="flex min-w-0 flex-1 flex-col overflow-hidden bg-transparent pt-2">
+        <div className="sedge-stage-canvas sedge-stage-canvas-rounded relative flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--bg-surface)]">
         {activePath ? (
           <EditorErrorBoundary
             resetKey={`${activePath}::${contentRevision}`}
@@ -391,7 +412,7 @@ export function App() {
                 relativePath={activePath}
                 content={activeContent}
                 contentRevision={contentRevision}
-                colorScheme="light"
+                colorScheme={colorScheme}
                 preferredLinkFormat="relative-markdown"
                 linkSuggestions={linkSuggestions}
                 onChange={handleSaveDraft}
@@ -404,7 +425,7 @@ export function App() {
                 relativePath={activePath}
                 rawContent={activeContent}
                 contentRevision={contentRevision}
-                colorScheme="light"
+                colorScheme={colorScheme}
                 linkSuggestions={linkSuggestions}
                 onChange={handleSaveDraft}
                 onOpenLink={(p) => void handleOpenDoc(p)}
@@ -416,7 +437,7 @@ export function App() {
                 relativePath={activePath}
                 rawContent={activeContent}
                 contentRevision={contentRevision}
-                colorScheme="light"
+                colorScheme={colorScheme}
                 linkSuggestions={linkSuggestions}
                 onChange={handleSaveDraft}
                 onOpenLink={(p) => void handleOpenDoc(p)}
@@ -428,7 +449,7 @@ export function App() {
                 relativePath={activePath}
                 rawContent={activeContent}
                 contentRevision={contentRevision}
-                colorScheme="light"
+                colorScheme={colorScheme}
                 linkSuggestions={linkSuggestions}
                 onChange={handleSaveDraft}
                 onOpenLink={(p) => void handleOpenDoc(p)}
@@ -438,7 +459,7 @@ export function App() {
                 relativePath={activePath}
                 rawContent={activeContent}
                 contentRevision={contentRevision}
-                colorScheme="light"
+                colorScheme={colorScheme}
                 linkSuggestions={linkSuggestions}
                 onChange={handleSaveDraft}
                 onOpenLink={(p) => void handleOpenDoc(p)}
@@ -452,6 +473,7 @@ export function App() {
             请在左侧选择或新建一篇文档
           </div>
         )}
+        </div>
       </main>
     </div>
   );

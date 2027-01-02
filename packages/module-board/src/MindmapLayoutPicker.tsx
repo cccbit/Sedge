@@ -1,4 +1,5 @@
 import React from 'react';
+import { useTranslation } from '@sedge/i18n';
 import type { MindmapLayoutType } from './types';
 import { MINDMAP_LAYOUT_GROUPS } from './mindmap';
 
@@ -121,6 +122,7 @@ export const MindmapLayoutPicker: React.FC<MindmapLayoutPickerProps> = ({
   onItemPointerDown,
   className = '',
 }) => {
+  useTranslation('board');
   return (
     <div
       className={`overflow-hidden rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] shadow-[var(--shadow-lg)] ${className}`}
@@ -129,7 +131,7 @@ export const MindmapLayoutPicker: React.FC<MindmapLayoutPickerProps> = ({
       <div className="sedge-scroll max-h-[380px] w-[244px] overflow-y-auto overscroll-contain py-2.5 pl-3 pr-2 [&::-webkit-scrollbar]:w-[5px] [&::-webkit-scrollbar-button]:hidden [&::-webkit-scrollbar-track]:my-2 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-transparent hover:[&::-webkit-scrollbar-thumb]:bg-[color-mix(in_srgb,var(--scrollbar-thumb)_60%,transparent)] [&::-webkit-scrollbar-thumb:hover]:bg-[var(--scrollbar-thumb)]">
         <div className="flex flex-col gap-3">
           {MINDMAP_LAYOUT_GROUPS.map((group) => (
-            <div key={group.title}>
+            <div key={group.id}>
               <div className="mb-1.5 px-0.5 text-[12.5px] font-medium text-[var(--fg-secondary)]">
                 {group.title}
               </div>

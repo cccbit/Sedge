@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
+import { useTranslation } from '@sedge/i18n';
 import {
   SHAPE_CATEGORIES,
   SHAPE_DEFINITIONS,
@@ -80,6 +81,7 @@ export const ShapeGridPicker: React.FC<ShapeGridPickerProps> = ({
   columns = 5,
   className = '',
 }) => {
+  useTranslation('board');
   const [collapsed, setCollapsed] = useState<Partial<Record<ShapeCategoryId, boolean>>>({});
   const gridColsCls = columns === 4 ? 'grid-cols-4' : 'grid-cols-5';
 

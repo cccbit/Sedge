@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@sedge/core": "workspace:*",
+    "@sedge/i18n": "workspace:*",
     "lucide-react": "^0.511.0",
     "pdfjs-dist": "^6.5.438",
     "shiki": "^3.4.2"

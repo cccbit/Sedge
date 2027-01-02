@@ -4,6 +4,7 @@ import type {
   DocumentThemeTypographyAndLayout,
   ResolvedDocumentTheme,
 } from '@sedge/shared-types';
+import { t } from '@sedge/i18n';
 import {
   BUILTIN_DOCUMENT_THEMES,
   GLOBAL_DEFAULT_DOCUMENT_THEME_ID,
@@ -21,12 +22,16 @@ export function getAllDocumentThemes(
   customThemes: readonly DocumentThemeDefinition[] = []
 ): DocumentThemeDefinition[] {
   const byId = new Map<string, DocumentThemeDefinition>();
-  for (const t of BUILTIN_DOCUMENT_THEMES) {
-    byId.set(t.id, t);
+  for (const theme of BUILTIN_DOCUMENT_THEMES) {
+    byId.set(theme.id, {
+      ...theme,
+      name: theme.name,
+      description: theme.description,
+    });
   }
-  for (const t of customThemes) {
-    if (!t.isBuiltin && !byId.has(t.id)) {
-      byId.set(t.id, t);
+  for (const theme of customThemes) {
+    if (!theme.isBuiltin && !byId.has(theme.id)) {
+      byId.set(theme.id, theme);
     }
   }
   return Array.from(byId.values());
@@ -149,8 +154,10 @@ export function createCustomDocumentTheme(params: {
   return {
     schemaVersion: 1,
     id: params.id,
-    name: params.name.trim() || '自定义文档主题',
-    description: params.description ?? `基于「${params.baseTheme.name}」自定义的文档排版主题`,
+    name: params.name.trim() || t('core:themes.customDefaultName'),
+    description:
+      params.description ??
+      t('core:themes.customDefaultDescription', { baseName: params.baseTheme.name }),
     isBuiltin: false,
     baseThemeId: params.baseTheme.id,
     colorMode: params.colorMode ?? params.baseTheme.colorMode,

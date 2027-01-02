@@ -1,4 +1,5 @@
 import React from 'react';
+import { useTranslation } from '@sedge/i18n';
 
 export interface MindmapViewSwitcherProps {
   readonly viewMode: 'map' | 'outline';
@@ -12,18 +13,19 @@ export const MindmapViewSwitcher: React.FC<MindmapViewSwitcherProps> = ({
   viewMode,
   onChange,
 }) => {
+  const { t } = useTranslation('mindmap');
   return (
     <div
       role="tablist"
-      aria-label="思维导图视图切换"
+      aria-label={t('viewSwitcher.ariaLabel')}
       className="pointer-events-auto absolute top-4 left-3 z-20 flex flex-col overflow-hidden rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)]/95 shadow-md backdrop-blur-md"
     >
       <button
         type="button"
         role="tab"
         aria-selected={viewMode === 'outline'}
-        title="大纲视图"
-        aria-label="大纲视图"
+        title={t('viewSwitcher.outline')}
+        aria-label={t('viewSwitcher.outline')}
         onClick={() => onChange('outline')}
         className={`flex h-9 w-9 items-center justify-center transition-colors cursor-pointer ${
           viewMode === 'outline'
@@ -56,8 +58,8 @@ export const MindmapViewSwitcher: React.FC<MindmapViewSwitcherProps> = ({
         type="button"
         role="tab"
         aria-selected={viewMode === 'map'}
-        title="思维导图视图"
-        aria-label="思维导图视图"
+        title={t('viewSwitcher.mindmap')}
+        aria-label={t('viewSwitcher.mindmap')}
         onClick={() => onChange('map')}
         className={`flex h-9 w-9 items-center justify-center transition-colors cursor-pointer ${
           viewMode === 'map'

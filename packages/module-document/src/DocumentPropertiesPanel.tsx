@@ -1,5 +1,6 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { useTranslation } from '@sedge/i18n';
 import {
   AlignLeft,
   Calendar,
@@ -42,18 +43,18 @@ export interface DocumentPropertiesPanelProps {
 
 const PROPERTY_TYPE_OPTIONS: ReadonlyArray<{
   readonly type: DocumentPropertyType;
-  readonly label: string;
+  readonly labelKey: string;
   readonly icon: React.ComponentType<{ className?: string }>;
 }> = [
-  { type: 'text', label: '文本', icon: AlignLeft },
-  { type: 'list', label: '列表', icon: List },
-  { type: 'number', label: '数字', icon: Hash },
-  { type: 'checkbox', label: '复选框', icon: CheckSquare },
-  { type: 'date', label: '日期', icon: Calendar },
-  { type: 'datetime', label: '日期和时间', icon: CalendarClock },
+  { type: 'text', labelKey: 'properties.types.text', icon: AlignLeft },
+  { type: 'list', labelKey: 'properties.types.list', icon: List },
+  { type: 'number', labelKey: 'properties.types.number', icon: Hash },
+  { type: 'checkbox', labelKey: 'properties.types.checkbox', icon: CheckSquare },
+  { type: 'date', labelKey: 'properties.types.date', icon: Calendar },
+  { type: 'datetime', labelKey: 'properties.types.datetime', icon: CalendarClock },
 ];
 
-const WEEKDAY_LABELS = ['一', '二', '三', '四', '五', '六', '日'] as const;
+const WEEKDAY_KEYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as const;
 
 const TIME_OPTIONS: readonly string[] = Array.from({ length: 48 }, (_, idx) => {
   const h = Math.floor(idx / 2);
@@ -170,6 +171,7 @@ interface ListPropertyEditorProps {
 }
 
 function ListPropertyEditor({ values, editable, onChange }: ListPropertyEditorProps) {
+  const { t } = useTranslation('document');
   const [draft, setDraft] = useState('');
 
   const commitDraft = (raw: string) => {
@@ -195,7 +197,7 @@ function ListPropertyEditor({ values, editable, onChange }: ListPropertyEditorPr
               type="button"
               onClick={() => onChange(values.filter((_, i) => i !== tagIdx))}
               className="rounded-full p-0.5 text-[var(--fg-muted)] transition-colors hover:bg-[var(--border-default)]/70 hover:text-[var(--fg-primary)] cursor-pointer"
-              title="移除标签"
+              title={t('properties.removeTag')}
             >
               <X className="h-2.5 w-2.5" />
             </button>
@@ -219,7 +221,7 @@ function ListPropertyEditor({ values, editable, onChange }: ListPropertyEditorPr
               onChange(values.slice(0, -1));
             }
           }}
-          placeholder={values.length === 0 ? '输入后回车添加…' : ''}
+          placeholder={values.length === 0 ? t('properties.listPlaceholder') : ''}
           className="min-w-[68px] flex-1 bg-transparent px-1 py-0.5 text-[13px] text-[var(--fg-primary)] placeholder:text-[var(--fg-muted)]/60 outline-none"
         />
       )}
@@ -234,6 +236,7 @@ interface NumberPropertyEditorProps {
 }
 
 function NumberPropertyEditor({ value, editable, onChange }: NumberPropertyEditorProps) {
+  const { t } = useTranslation('document');
   const externalText = value === '' || value === undefined ? '' : String(value);
   const [draft, setDraft] = useState(externalText);
   const [focused, setFocused] = useState(false);
@@ -297,7 +300,7 @@ function NumberPropertyEditor({ value, editable, onChange }: NumberPropertyEdito
           onChange(num);
         }
       }}
-      placeholder="输入数字"
+      placeholder={t('properties.numberPlaceholder')}
       className="w-full rounded-md bg-transparent px-1.5 py-1 text-[13px] tabular-nums text-[var(--fg-primary)] placeholder:text-[var(--fg-muted)]/60 outline-none focus:bg-[var(--bg-surface)]"
     />
   );
@@ -311,6 +314,7 @@ interface PropertyDatePickerProps {
 }
 
 function PropertyDatePicker({ mode, value, editable, onChange }: PropertyDatePickerProps) {
+  const { t } = useTranslation('document');
   const { dateIso, timeStr } = useMemo(() => parseDateParts(value), [value]);
   const initialYm = useMemo(() => parseIsoYearMonth(dateIso), [dateIso]);
 
@@ -414,30 +418,30 @@ function PropertyDatePicker({ mode, value, editable, onChange }: PropertyDatePic
       ? `${dateIso} ${timeStr}`
       : dateIso
     : mode === 'datetime'
-      ? '选择日期和时间'
-      : '选择日期';
+      ? t('properties.selectDateTime')
+      : t('properties.selectDate');
 
   return (
-    <div className="flex items-center gap-1">
+    <div className="flex min-w-0 items-center gap-1">
       <button
         ref={triggerRef}
         type="button"
         disabled={!editable}
         onClick={() => editable && setOpen((v) => !v)}
-        className={`inline-flex min-h-[28px] items-center gap-1.5 rounded-md px-1.5 py-1 text-[13px] tabular-nums transition-colors ${
+        className={`inline-flex min-h-[28px] min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1 text-[13px] tabular-nums transition-colors ${
           dateIso ? 'text-[var(--fg-primary)]' : 'text-[var(--fg-muted)]/60'
         } ${editable ? 'hover:bg-[var(--bg-hover)] cursor-pointer' : ''} ${
           open ? 'bg-[var(--bg-surface)] ring-1 ring-[var(--accent)]/50' : ''
         }`}
       >
-        <span>{displayText}</span>
+        <span className="truncate">{displayText}</span>
       </button>
 
       {editable && dateIso && (
         <button
           type="button"
           onClick={() => onChange('')}
-          title="清除日期"
+          title={t('properties.clearDate')}
           className="rounded-md p-0.5 text-[var(--fg-muted)] opacity-0 transition-opacity hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] group-hover/prop:opacity-100 cursor-pointer"
         >
           <X className="h-3 w-3" />
@@ -469,7 +473,7 @@ function PropertyDatePicker({ mode, value, editable, onChange }: PropertyDatePic
                   className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-[14px] font-medium text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
                 >
                   <span className="tabular-nums">
-                    {viewYear}年 {viewMonth + 1}月
+                    {t('common.yearMonthLabel', { year: viewYear, month: viewMonth + 1 })}
                   </span>
                   <ChevronDown
                     className={`h-3.5 w-3.5 text-[var(--fg-muted)] transition-transform ${
@@ -481,7 +485,7 @@ function PropertyDatePicker({ mode, value, editable, onChange }: PropertyDatePic
                 <div className="flex items-center gap-0.5">
                   <button
                     type="button"
-                    aria-label="上个月"
+                    aria-label={t('common.prevMonth')}
                     onClick={() => shiftMonth(-1)}
                     className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
                   >
@@ -489,7 +493,7 @@ function PropertyDatePicker({ mode, value, editable, onChange }: PropertyDatePic
                   </button>
                   <button
                     type="button"
-                    aria-label="下个月"
+                    aria-label={t('common.nextMonth')}
                     onClick={() => shiftMonth(1)}
                     className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
                   >
@@ -508,7 +512,9 @@ function PropertyDatePicker({ mode, value, editable, onChange }: PropertyDatePic
                     >
                       <ChevronLeft className="h-3.5 w-3.5" />
                     </button>
-                    <span className="text-sm font-medium tabular-nums">{viewYear}年</span>
+                    <span className="text-sm font-medium tabular-nums">
+                      {t('common.yearLabel', { year: viewYear })}
+                    </span>
                     <button
                       type="button"
                       onClick={() => setViewYear((y) => y + 1)}
@@ -534,7 +540,7 @@ function PropertyDatePicker({ mode, value, editable, onChange }: PropertyDatePic
                               : 'text-[var(--fg-primary)] hover:bg-[var(--bg-hover)]'
                           }`}
                         >
-                          {mIdx + 1}月
+                          {t('common.monthLabel', { month: mIdx + 1 })}
                         </button>
                       );
                     })}
@@ -544,9 +550,9 @@ function PropertyDatePicker({ mode, value, editable, onChange }: PropertyDatePic
                 <>
                   {/* 星期表头 */}
                   <div className="mb-1.5 grid grid-cols-7 text-center text-[12px] text-[var(--fg-muted)]">
-                    {WEEKDAY_LABELS.map((w) => (
+                    {WEEKDAY_KEYS.map((w) => (
                       <div key={w} className="py-1">
-                        {w}
+                        {t(`common.weekdays.${w}`)}
                       </div>
                     ))}
                   </div>
@@ -590,7 +596,7 @@ function PropertyDatePicker({ mode, value, editable, onChange }: PropertyDatePic
               <div className="border-t border-[var(--border-subtle)] px-4 py-2.5">
                 <div className="relative flex items-center gap-2">
                   <Clock className="h-3.5 w-3.5 shrink-0 text-[var(--fg-muted)]" />
-                  <span className="text-[12.5px] text-[var(--fg-muted)]">时间</span>
+                  <span className="text-[12.5px] text-[var(--fg-muted)]">{t('common.time')}</span>
                   <button
                     type="button"
                     onClick={() => setTimeSelectOpen((v) => !v)}
@@ -638,7 +644,7 @@ function PropertyDatePicker({ mode, value, editable, onChange }: PropertyDatePic
                 }}
                 className="rounded-md px-2 py-1 font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)] cursor-pointer"
               >
-                {mode === 'datetime' ? '此刻' : '今天'}
+                {mode === 'datetime' ? t('common.now') : t('common.today')}
               </button>
               <div className="flex items-center gap-1">
                 {dateIso && (
@@ -650,7 +656,7 @@ function PropertyDatePicker({ mode, value, editable, onChange }: PropertyDatePic
                     }}
                     className="rounded-md px-2 py-1 text-[var(--fg-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
                   >
-                    清除
+                    {t('common.clear')}
                   </button>
                 )}
                 {mode === 'datetime' && (
@@ -659,7 +665,7 @@ function PropertyDatePicker({ mode, value, editable, onChange }: PropertyDatePic
                     onClick={() => setOpen(false)}
                     className="rounded-md bg-[var(--accent)] px-2.5 py-1 font-medium text-[var(--accent-fg)] transition-opacity hover:opacity-90 cursor-pointer"
                   >
-                    确定
+                    {t('common.confirm')}
                   </button>
                 )}
               </div>
@@ -688,6 +694,7 @@ export function DocumentPropertiesPanel({
   advancedYamlFieldCount = 0,
   defaultCollapsed = false,
 }: DocumentPropertiesPanelProps) {
+  const { t } = useTranslation('document');
   const [collapsed, setCollapsed] = useState(defaultCollapsed);
   const [menuOpenIndex, setMenuOpenIndex] = useState<number | null>(null);
   const [renamingIndex, setRenamingIndex] = useState<number | null>(null);
@@ -848,7 +855,7 @@ export function DocumentPropertiesPanel({
   };
 
   const handleAddProperty = () => {
-    const baseName = '属性';
+    const baseName = t('properties.defaultPropertyName');
     const existingKeys = new Set(properties.map((p) => p.key.trim()));
     let candidate = baseName;
     let suffix = 2;
@@ -901,17 +908,17 @@ export function DocumentPropertiesPanel({
           ) : (
             <ChevronDown className="h-3.5 w-3.5" />
           )}
-          <span>属性</span>
+          <span>{t('properties.title')}</span>
         </button>
 
         {allowYamlSource && editable && (
           <button
             type="button"
             onClick={handleToggleYamlMode}
-            className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[12px] text-[var(--fg-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
+            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 py-0.5 text-[12px] text-[var(--fg-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
           >
-            <Code2 className="h-3.5 w-3.5" />
-            <span>{yamlMode ? '完成' : '源码'}</span>
+            <Code2 className="h-3.5 w-3.5 shrink-0" />
+            <span>{yamlMode ? t('properties.done') : t('properties.source')}</span>
           </button>
         )}
       </div>
@@ -927,12 +934,12 @@ export function DocumentPropertiesPanel({
               }}
               rows={Math.max(4, Math.min(14, yamlDraft.split('\n').length + 1))}
               spellCheck={false}
-              placeholder={'tags:\n  - 笔记\nauthor: "Sedge"'}
+              placeholder={t('properties.yamlPlaceholder')}
               className="w-full resize-y rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 py-2.5 font-[family-name:var(--font-mono)] text-[12.5px] leading-relaxed text-[var(--fg-primary)] outline-none focus:border-[var(--accent)]"
             />
             {yamlError && (
               <div className="rounded-lg border border-[var(--danger-border,rgba(239,68,68,0.3))] bg-[var(--danger-soft,rgba(239,68,68,0.08))] px-2.5 py-1.5 text-[12px] text-[var(--danger)]">
-                YAML 语法有误：{yamlError}
+                {t('properties.yamlError', { message: yamlError })}
               </div>
             )}
           </div>
@@ -979,7 +986,7 @@ export function DocumentPropertiesPanel({
                               newlyAddedIndexRef.current = null;
                             }
                           }}
-                          placeholder="属性名"
+                          placeholder={t('properties.propertyNamePlaceholder')}
                           className="min-w-0 flex-1 bg-transparent text-[13px] text-[var(--fg-primary)] outline-none"
                         />
                       </div>
@@ -988,12 +995,12 @@ export function DocumentPropertiesPanel({
                         type="button"
                         disabled={!editable}
                         onClick={() => setMenuOpenIndex((cur) => (cur === idx ? null : idx))}
-                        className={`flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-[13px] text-[var(--fg-muted)] transition-colors ${
+                        className={`flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1 text-left text-[13px] text-[var(--fg-muted)] transition-colors ${
                           editable ? 'hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer' : ''
                         } ${isMenuOpen ? 'bg-[var(--bg-hover)] text-[var(--fg-primary)]' : ''}`}
                       >
                         <PropertyTypeIcon type={propType} className="h-3.5 w-3.5 shrink-0 opacity-80" />
-                        <span className="truncate">{prop.key || '未命名属性'}</span>
+                        <span className="min-w-0 truncate">{prop.key || t('properties.unnamedProperty')}</span>
                       </button>
                     )}
 
@@ -1003,8 +1010,8 @@ export function DocumentPropertiesPanel({
                         onMouseDown={(e) => e.stopPropagation()}
                         className="absolute left-0 top-full z-50 mt-1 w-48 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 text-[13px] text-[var(--fg-primary)] shadow-xl"
                       >
-                        <div className="px-2.5 py-1 text-[11px] font-medium text-[var(--fg-muted)]">
-                          属性类型
+                        <div className="truncate px-2.5 py-1 text-[11px] font-medium text-[var(--fg-muted)]">
+                          {t('properties.propertyType')}
                         </div>
                         {PROPERTY_TYPE_OPTIONS.map((opt) => {
                           const Icon = opt.icon;
@@ -1032,13 +1039,13 @@ export function DocumentPropertiesPanel({
                                   });
                                 }
                               }}
-                              className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                              className="flex w-full min-w-0 items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
                             >
-                              <span className="flex items-center gap-2">
-                                <Icon className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
-                                <span>{opt.label}</span>
+                              <span className="flex min-w-0 items-center gap-2">
+                                <Icon className="h-3.5 w-3.5 shrink-0 text-[var(--fg-muted)]" />
+                                <span className="truncate">{t(opt.labelKey)}</span>
                               </span>
-                              {active && <Check className="h-3.5 w-3.5 text-[var(--fg-primary)]" />}
+                              {active && <Check className="h-3.5 w-3.5 shrink-0 text-[var(--fg-primary)]" />}
                             </button>
                           );
                         })}
@@ -1046,18 +1053,18 @@ export function DocumentPropertiesPanel({
                         <button
                           type="button"
                           onClick={() => startRename(idx)}
-                          className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                          className="flex w-full min-w-0 items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
-                          <Pencil className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
-                          <span>重命名</span>
+                          <Pencil className="h-3.5 w-3.5 shrink-0 text-[var(--fg-muted)]" />
+                          <span className="truncate">{t('properties.rename')}</span>
                         </button>
                         <button
                           type="button"
                           onClick={() => removeAt(idx)}
-                          className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-red-500 transition-colors hover:bg-red-500/10 cursor-pointer"
+                          className="flex w-full min-w-0 items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-red-500 transition-colors hover:bg-red-500/10 cursor-pointer"
                         >
-                          <Trash2 className="h-3.5 w-3.5" />
-                          <span>删除属性</span>
+                          <Trash2 className="h-3.5 w-3.5 shrink-0" />
+                          <span className="truncate">{t('properties.deleteProperty')}</span>
                         </button>
                       </div>
                     )}
@@ -1134,7 +1141,7 @@ export function DocumentPropertiesPanel({
                         onChange={(e) =>
                           updateAt(idx, { ...prop, type: 'text', value: e.target.value })
                         }
-                        placeholder="空"
+                        placeholder={t('properties.emptyPlaceholder')}
                         className="w-full rounded-md bg-transparent px-1.5 py-1 text-[13px] text-[var(--fg-primary)] placeholder:text-[var(--fg-muted)]/50 outline-none focus:bg-[var(--bg-surface)]"
                       />
                     )}
@@ -1145,7 +1152,7 @@ export function DocumentPropertiesPanel({
 
             {advancedYamlFieldCount > 0 && allowYamlSource && (
               <div className="px-2 pt-0.5 text-[11.5px] text-[var(--fg-muted)]">
-                另有 {advancedYamlFieldCount} 项嵌套 YAML 字段已完整保留，可点击右上角「源码」查看编辑。
+                {t('properties.advancedYamlNotice', { count: advancedYamlFieldCount })}
               </div>
             )}
 
@@ -1153,10 +1160,10 @@ export function DocumentPropertiesPanel({
               <button
                 type="button"
                 onClick={handleAddProperty}
-                className="mt-0.5 inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-[13px] text-[var(--fg-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
+                className="mt-0.5 inline-flex items-center gap-1.5 whitespace-nowrap rounded-md px-2 py-1 text-[13px] text-[var(--fg-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
               >
-                <Plus className="h-3.5 w-3.5" />
-                <span>添加属性</span>
+                <Plus className="h-3.5 w-3.5 shrink-0" />
+                <span>{t('properties.addProperty')}</span>
               </button>
             )}
           </div>

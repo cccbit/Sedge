@@ -419,11 +419,11 @@ export function measureWrappedRichTextHeight(opts: {
       const s = Math.max(seg.start, lineStart);
       const e = Math.min(seg.end, lineEnd);
       const slice = fullText.slice(s, e);
-      if (measureCtx) {
-        measureCtx.font = `${seg.italic ? 'italic ' : ''}${seg.bold ? 'bold ' : ''}${opts.fontSize}px ${opts.fontFamily}`;
-      }
+      const font = `${seg.italic ? 'italic ' : ''}${seg.bold ? 'bold ' : ''}${opts.fontSize}px ${opts.fontFamily}`;
       for (const ch of slice) {
-        const chW = measureCtx ? measureCtx.measureText(ch).width : estimateCharWidth(ch, seg.bold);
+        const chW = measureCtx
+          ? measureCharWidthCached(measureCtx, font, ch)
+          : estimateCharWidth(ch, seg.bold);
         if (curWidth > 0 && curWidth + chW > maxW + 0.5) {
           lineCount += 1;
           curWidth = 0;
@@ -437,25 +437,68 @@ export function measureWrappedRichTextHeight(opts: {
   return Math.max(1, lineCount) * opts.lineHeight;
 }
 
-/** 在 Board 2D 上下文绘制支持局部粗体/斜体/下划线/删除线、文本背景高亮、自动折行与对齐的富文本 */
-export function drawRichTextOnCanvas(
+type StyledRunChunk = {
+  text: string;
+  width: number;
+  bold: boolean;
+  italic: boolean;
+  underline: boolean;
+  strikethrough: boolean;
+};
+type VisualRichLine = { chunks: StyledRunChunk[]; width: number };
+
+const CHAR_WIDTH_CACHE_MAX = 4096;
+const charWidthCache = new Map<string, number>();
+
+function measureCharWidthCached(
+  ctx: CanvasRenderingContext2D,
+  font: string,
+  ch: string
+): number {
+  const key = `${font}\0${ch}`;
+  const hit = charWidthCache.get(key);
+  if (hit !== undefined) return hit;
+  if (ctx.font !== font) {
+    ctx.font = font;
+  }
+  const w = ctx.measureText(ch).width;
+  if (charWidthCache.size >= CHAR_WIDTH_CACHE_MAX) {
+    const oldest = charWidthCache.keys().next().value;
+    if (oldest !== undefined) charWidthCache.delete(oldest);
+  }
+  charWidthCache.set(key, w);
+  return w;
+}
+
+const RICH_TEXT_LAYOUT_CACHE_MAX = 512;
+const richTextLayoutCache = new Map<string, VisualRichLine[]>();
+
+function buildInlineStylesKey(inlineStyles?: readonly BoardTextStyleRun[]): string {
+  if (!inlineStyles || inlineStyles.length === 0) return '';
+  let out = '';
+  for (let i = 0; i < inlineStyles.length; i += 1) {
+    const r = inlineStyles[i]!;
+    out += `${r.start}:${r.end}:${r.bold === undefined ? '_' : r.bold ? '1' : '0'}${r.italic === undefined ? '_' : r.italic ? '1' : '0'}${r.underline === undefined ? '_' : r.underline ? '1' : '0'}${r.strikethrough === undefined ? '_' : r.strikethrough ? '1' : '0'};`;
+  }
+  return out;
+}
+
+function layoutRichText(
   nativeCtx: CanvasRenderingContext2D,
+  fullText: string,
   opts: DrawRichTextOptions
-): void {
-  nativeCtx.save();
-  const fullText = opts.text || '';
+): VisualRichLine[] {
+  const roundedW = Math.round(opts.width * 2) / 2;
+  const baseKey = `${opts.baseStyle.bold ? 1 : 0}${opts.baseStyle.italic ? 1 : 0}${opts.baseStyle.underline ? 1 : 0}${opts.baseStyle.strikethrough ? 1 : 0}`;
+  const cacheKey = `${fullText}\0${roundedW}\0${opts.fontSize}\0${opts.fontFamily}\0${baseKey}\0${buildInlineStylesKey(opts.inlineStyles)}`;
+  const cached = richTextLayoutCache.get(cacheKey);
+  if (cached) {
+    richTextLayoutCache.delete(cacheKey);
+    richTextLayoutCache.set(cacheKey, cached);
+    return cached;
+  }
+
   const segs = resolveTextStyleSegments(fullText.length, opts.baseStyle, opts.inlineStyles);
-
-  type StyledRunChunk = {
-    text: string;
-    width: number;
-    bold: boolean;
-    italic: boolean;
-    underline: boolean;
-    strikethrough: boolean;
-  };
-  type VisualRichLine = { chunks: StyledRunChunk[]; width: number };
-
   const getFont = (b: boolean, it: boolean) =>
     `${it ? 'italic ' : ''}${b ? 'bold ' : ''}${opts.fontSize}px ${opts.fontFamily}`;
 
@@ -476,48 +519,64 @@ export function drawRichTextOnCanvas(
     let curChunks: StyledRunChunk[] = [];
     let curWidth = 0;
 
-    const pushChar = (ch: string, b: boolean, it: boolean, u: boolean, st: boolean) => {
-      nativeCtx.font = getFont(b, it);
-      const chW = nativeCtx.measureText(ch).width;
-      if (curWidth > 0 && curWidth + chW > opts.width + 0.5) {
-        visualLines.push({ chunks: curChunks, width: curWidth });
-        curChunks = [];
-        curWidth = 0;
-      }
-      const last = curChunks[curChunks.length - 1];
-      if (
-        last &&
-        last.bold === b &&
-        last.italic === it &&
-        last.underline === u &&
-        last.strikethrough === st
-      ) {
-        last.text += ch;
-        last.width += chW;
-      } else {
-        curChunks.push({
-          text: ch,
-          width: chW,
-          bold: b,
-          italic: it,
-          underline: u,
-          strikethrough: st,
-        });
-      }
-      curWidth += chW;
-    };
-
     for (const seg of segs) {
       if (seg.end <= lineStart || seg.start >= lineEnd) continue;
       const s = Math.max(seg.start, lineStart);
       const e = Math.min(seg.end, lineEnd);
       const slice = fullText.slice(s, e);
+      const font = getFont(seg.bold, seg.italic);
       for (const ch of slice) {
-        pushChar(ch, seg.bold, seg.italic, seg.underline, seg.strikethrough);
+        const chW = measureCharWidthCached(nativeCtx, font, ch);
+        if (curWidth > 0 && curWidth + chW > opts.width + 0.5) {
+          visualLines.push({ chunks: curChunks, width: curWidth });
+          curChunks = [];
+          curWidth = 0;
+        }
+        const last = curChunks[curChunks.length - 1];
+        if (
+          last &&
+          last.bold === seg.bold &&
+          last.italic === seg.italic &&
+          last.underline === seg.underline &&
+          last.strikethrough === seg.strikethrough
+        ) {
+          last.text += ch;
+          last.width += chW;
+        } else {
+          curChunks.push({
+            text: ch,
+            width: chW,
+            bold: seg.bold,
+            italic: seg.italic,
+            underline: seg.underline,
+            strikethrough: seg.strikethrough,
+          });
+        }
+        curWidth += chW;
       }
     }
     visualLines.push({ chunks: curChunks, width: curWidth });
   }
+
+  if (richTextLayoutCache.size >= RICH_TEXT_LAYOUT_CACHE_MAX) {
+    const oldest = richTextLayoutCache.keys().next().value;
+    if (oldest !== undefined) richTextLayoutCache.delete(oldest);
+  }
+  richTextLayoutCache.set(cacheKey, visualLines);
+  return visualLines;
+}
+
+/** 在 Board 2D 上下文绘制支持局部粗体/斜体/下划线/删除线、文本背景高亮、自动折行与对齐的富文本 */
+export function drawRichTextOnCanvas(
+  nativeCtx: CanvasRenderingContext2D,
+  opts: DrawRichTextOptions
+): void {
+  nativeCtx.save();
+  const fullText = opts.text || '';
+  const getFont = (b: boolean, it: boolean) =>
+    `${it ? 'italic ' : ''}${b ? 'bold ' : ''}${opts.fontSize}px ${opts.fontFamily}`;
+
+  const visualLines = layoutRichText(nativeCtx, fullText, opts);
 
   const totalTextH = visualLines.length * opts.lineHeight;
   let startY = opts.y;

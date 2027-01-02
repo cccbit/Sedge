@@ -11,6 +11,7 @@ import {
   Smile,
   Trophy,
 } from 'lucide-react';
+import { useTranslation } from '@sedge/i18n';
 import { cn } from './cn';
 import {
   ALL_EMOJIS,
@@ -122,6 +123,7 @@ export function EmojiPicker({
   floating = false,
   className,
 }: EmojiPickerProps) {
+  const { t } = useTranslation('ui');
   const resolvedStyle = useResolvedEmojiStyle(styleMode);
   const [query, setQuery] = useState('');
   const [recent, setRecent] = useState<string[]>(() => loadRecentEmojis());
@@ -173,17 +175,17 @@ export function EmojiPicker({
       )}
     >
       {/* 顶部标题栏：表情符号 + 移除 */}
-      <div className="flex items-center justify-between px-4 pb-2 pt-3">
-        <span className="text-[length:var(--text-base)] font-semibold text-[var(--fg-primary)]">
-          表情符号
+      <div className="flex items-center justify-between gap-2 px-4 pb-2 pt-3">
+        <span className="min-w-0 truncate text-[length:var(--text-base)] font-semibold text-[var(--fg-primary)]">
+          {t('emojiPicker.title')}
         </span>
         {selectedEmoji && onRemove && (
           <button
             type="button"
             onClick={onRemove}
-            className="cursor-pointer rounded-[var(--radius-sm)] px-2 py-0.5 text-[length:var(--text-xs)] text-[var(--fg-muted)] transition-colors duration-[var(--duration-fast)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]"
+            className="shrink-0 cursor-pointer rounded-[var(--radius-sm)] px-2 py-0.5 text-[length:var(--text-xs)] text-[var(--fg-muted)] transition-colors duration-[var(--duration-fast)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]"
           >
-            移除
+            {t('emojiPicker.remove')}
           </button>
         )}
       </div>
@@ -196,7 +198,7 @@ export function EmojiPicker({
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="搜索表情…"
+            placeholder={t('emojiPicker.searchPlaceholder')}
             autoFocus
             className="min-w-0 flex-1 bg-transparent text-[length:var(--text-sm)] text-[var(--fg-primary)] placeholder:text-[var(--fg-muted)] outline-none"
           />
@@ -204,8 +206,8 @@ export function EmojiPicker({
         <button
           type="button"
           onClick={handleRandom}
-          aria-label="随机选择一个图标"
-          title="随机选择一个图标"
+          aria-label={t('emojiPicker.random')}
+          title={t('emojiPicker.random')}
           className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-[var(--radius-md)] border border-[var(--border-default)] bg-[var(--bg-surface)] text-[var(--fg-secondary)] transition-colors duration-[var(--duration-fast)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] active:bg-[var(--bg-active)]"
         >
           <Shuffle className="h-4 w-4" strokeWidth={1.75} />
@@ -220,7 +222,7 @@ export function EmojiPicker({
         {normalizedQuery ? (
           filteredItems.length === 0 ? (
             <div className="py-10 text-center text-[length:var(--text-xs)] text-[var(--fg-muted)]">
-              未找到匹配的表情符号
+              {t('emojiPicker.noResults')}
             </div>
           ) : (
             <div className="grid grid-cols-9 gap-0.5 pt-1">
@@ -252,7 +254,7 @@ export function EmojiPicker({
               className="mb-2.5"
             >
               <div className="mb-1 px-1 text-[length:var(--text-xs)] font-medium text-[var(--fg-muted)]">
-                最近
+                {t('emojiPicker.recent')}
               </div>
               <div className="grid grid-cols-9 gap-0.5">
                 {recent.map((emoji) => (
@@ -280,10 +282,11 @@ export function EmojiPicker({
                 ref={(el) => {
                   sectionRefs.current[category.id] = el;
                 }}
+                style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 180px' }}
                 className="mb-3 last:mb-0"
               >
                 <div className="mb-1 px-1 text-[length:var(--text-xs)] font-medium text-[var(--fg-muted)]">
-                  {category.label}
+                  {t(`emojiPicker.categories.${category.id}`)}
                 </div>
                 <div className="grid grid-cols-9 gap-0.5">
                   {category.items.map((item) => (
@@ -313,8 +316,8 @@ export function EmojiPicker({
       <div className="flex items-center justify-between border-t border-[var(--border-subtle)] bg-[var(--bg-surface)]/80 px-2.5 py-1.5">
         <button
           type="button"
-          aria-label="最近使用"
-          title="最近使用"
+          aria-label={t('emojiPicker.recentLabel')}
+          title={t('emojiPicker.recentLabel')}
           onClick={() => scrollToSection('recent')}
           className={cn(
             'flex h-8 w-8 cursor-pointer items-center justify-center rounded-[var(--radius-md)] transition-colors duration-[var(--duration-fast)]',
@@ -328,12 +331,13 @@ export function EmojiPicker({
         {EMOJI_CATEGORIES.map((cat) => {
           const Icon = CATEGORY_ICONS[cat.id];
           const active = activeCategory === cat.id;
+          const catLabel = t(`emojiPicker.categories.${cat.id}`);
           return (
             <button
               key={cat.id}
               type="button"
-              aria-label={cat.label}
-              title={cat.label}
+              aria-label={catLabel}
+              title={catLabel}
               onClick={() => scrollToSection(cat.id)}
               className={cn(
                 'flex h-8 w-8 cursor-pointer items-center justify-center rounded-[var(--radius-md)] transition-colors duration-[var(--duration-fast)]',

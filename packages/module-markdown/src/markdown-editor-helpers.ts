@@ -10,6 +10,7 @@ import {
   type EditorCodeBlockPrefs as MarkdownCodeBlockPrefs,
   type MarkdownAlign,
 } from '@sedge/editor-shared';
+import { t } from '@sedge/i18n';
 
 export {
   SLASH_GRID_COLS,
@@ -93,7 +94,7 @@ export function toggleWrapSelection(
   view: EditorView,
   before: string,
   after = before,
-  fallback = '文本'
+  fallback?: string
 ): void {
   if (view.state.readOnly) return;
   const doc = view.state.doc;
@@ -132,7 +133,7 @@ export function toggleWrapSelection(
     return;
   }
 
-  const content = selected || fallback;
+  const content = selected || fallback || t('markdown:snippets.defaultText');
   const insert = `${before}${content}${after}`;
   view.dispatch({
     changes: { from, to, insert },

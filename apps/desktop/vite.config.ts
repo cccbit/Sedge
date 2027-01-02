@@ -13,6 +13,15 @@ function manualChunks(id: string): string | undefined {
     return 'vendor-react';
   }
   if (
+    normalized.includes('/node_modules/w3c-keyname/') ||
+    normalized.includes('/node_modules/crelt/') ||
+    normalized.includes('/node_modules/style-mod/') ||
+    normalized.includes('/node_modules/orderedmap/') ||
+    normalized.includes('/node_modules/rope-sequence/')
+  ) {
+    return 'vendor-editor-shared';
+  }
+  if (
     normalized.includes('/node_modules/@codemirror/state/') ||
     normalized.includes('/node_modules/@codemirror/view/') ||
     normalized.includes('/node_modules/@codemirror/language/') ||

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, ChevronDown, Clock, Search, Star, X } from 'lucide-react';
+import { useTranslation } from '@sedge/i18n';
 import { listSystemFonts } from '../platform/tauri-adapter';
 
 export interface FontPickerPreset {
@@ -34,14 +35,14 @@ type FontCategoryId =
   | 'serif-en'
   | 'other';
 
-const FONT_CATEGORIES: Array<{ id: FontCategoryId; label: string; shortLabel: string }> = [
-  { id: 'sans-zh', label: '中文黑体', shortLabel: '黑体' },
-  { id: 'serif-zh', label: '中文宋体', shortLabel: '宋体' },
-  { id: 'kaiti-zh', label: '楷体 / 手写', shortLabel: '楷体' },
-  { id: 'mono', label: '等宽字体', shortLabel: '等宽' },
-  { id: 'sans-en', label: '西文无衬线', shortLabel: '西文无衬线' },
-  { id: 'serif-en', label: '西文衬线', shortLabel: '西文衬线' },
-  { id: 'other', label: '其他', shortLabel: '其他' },
+const FONT_CATEGORIES: Array<{ id: FontCategoryId; labelKey: string; shortLabelKey: string }> = [
+  { id: 'sans-zh', labelKey: 'settings:fontPicker.categories.sansZh.label', shortLabelKey: 'settings:fontPicker.categories.sansZh.shortLabel' },
+  { id: 'serif-zh', labelKey: 'settings:fontPicker.categories.serifZh.label', shortLabelKey: 'settings:fontPicker.categories.serifZh.shortLabel' },
+  { id: 'kaiti-zh', labelKey: 'settings:fontPicker.categories.kaitiZh.label', shortLabelKey: 'settings:fontPicker.categories.kaitiZh.shortLabel' },
+  { id: 'mono', labelKey: 'settings:fontPicker.categories.mono.label', shortLabelKey: 'settings:fontPicker.categories.mono.shortLabel' },
+  { id: 'sans-en', labelKey: 'settings:fontPicker.categories.sansEn.label', shortLabelKey: 'settings:fontPicker.categories.sansEn.shortLabel' },
+  { id: 'serif-en', labelKey: 'settings:fontPicker.categories.serifEn.label', shortLabelKey: 'settings:fontPicker.categories.serifEn.shortLabel' },
+  { id: 'other', labelKey: 'settings:fontPicker.categories.other.label', shortLabelKey: 'settings:fontPicker.categories.other.shortLabel' },
 ];
 
 function classifySystemFont(family: string): FontCategoryId {
@@ -218,6 +219,7 @@ export function FontPicker({
   onChange,
   sampleKind = 'ui',
 }: FontPickerProps) {
+  const { t } = useTranslation(['settings']);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<'all' | FontCategoryId>('all');
@@ -236,7 +238,7 @@ export function FontPicker({
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   const isCode = sampleKind === 'code';
-  const sampleText = isCode ? 'const x = 123;' : '永和九年 AaBb 123';
+  const sampleText = isCode ? 'const x = 123;' : t('settings:fontPicker.sampleText');
 
   // 同步不同选择器之间的收藏/最近使用状态
   useEffect(() => {
@@ -537,7 +539,7 @@ export function FontPicker({
           </span>
           <button
             type="button"
-            title={isFav ? '取消收藏' : '收藏字体'}
+            title={isFav ? t('settings:fontPicker.unfavorite') : t('settings:fontPicker.favorite')}
             onClick={(e) => toggleFavorite(e, item.key)}
             className={`flex h-5 w-5 shrink-0 items-center justify-center rounded transition-opacity cursor-pointer ${
               isFav
@@ -586,7 +588,7 @@ export function FontPicker({
           <div
             ref={panelRef}
             role="listbox"
-            aria-label="选择字体"
+            aria-label={t('settings:fontPicker.selectFontAria')}
             style={{
               top: `${panelPos.top}px`,
               left: `${panelPos.left}px`,
@@ -603,13 +605,13 @@ export function FontPicker({
                 type="text"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="搜索字体名称…"
+                placeholder={t('settings:fontPicker.searchPlaceholder')}
                 className="w-full bg-transparent text-[13px] text-[var(--fg-primary)] placeholder:text-[var(--fg-muted)] outline-none"
               />
               {query && (
                 <button
                   type="button"
-                  aria-label="清空搜索"
+                  aria-label={t('settings:fontPicker.clearSearch')}
                   onClick={() => {
                     setQuery('');
                     searchInputRef.current?.focus();
@@ -632,7 +634,7 @@ export function FontPicker({
                     : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
                 }`}
               >
-                全部
+                {t('settings:fontPicker.allCategories')}
               </button>
               {FONT_CATEGORIES.filter((c) => availableCategoryIds.has(c.id)).map((cat) => (
                 <button
@@ -645,7 +647,7 @@ export function FontPicker({
                       : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
                   }`}
                 >
-                  {cat.shortLabel}
+                  {t(cat.shortLabelKey)}
                 </button>
               ))}
             </div>
@@ -656,7 +658,7 @@ export function FontPicker({
                 <div className="mb-2">
                   <div className="flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium text-[var(--fg-muted)]">
                     <Star className="h-3 w-3 fill-amber-500 text-amber-500" />
-                    <span>收藏</span>
+                    <span>{t('settings:fontPicker.favoritesSection')}</span>
                   </div>
                   {favoriteItems.map((item) => renderRow(item, 'fav'))}
                 </div>
@@ -666,7 +668,7 @@ export function FontPicker({
                 <div className="mb-2">
                   <div className="flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium text-[var(--fg-muted)]">
                     <Clock className="h-3 w-3" />
-                    <span>最近使用</span>
+                    <span>{t('settings:fontPicker.recentSection')}</span>
                   </div>
                   {recentItems.map((item) => renderRow(item, 'recent'))}
                 </div>
@@ -675,7 +677,7 @@ export function FontPicker({
               {filteredPresets.length > 0 && (
                 <div className="mb-2">
                   <div className="px-2.5 py-1 text-[11px] font-medium text-[var(--fg-muted)]">
-                    推荐预设
+                    {t('settings:fontPicker.presetsSection')}
                   </div>
                   {filteredPresets.map((item) => renderRow(item, 'preset'))}
                 </div>
@@ -683,13 +685,13 @@ export function FontPicker({
 
               {loadingFonts ? (
                 <div className="px-2.5 py-6 text-center text-[12px] text-[var(--fg-muted)]">
-                  正在读取系统字体…
+                  {t('settings:fontPicker.loadingSystemFonts')}
                 </div>
               ) : visibleSystemGroups.length > 0 ? (
                 visibleSystemGroups.map((group) => (
                   <div key={group.id} className="mb-2 last:mb-0">
                     <div className="flex items-center justify-between px-2.5 py-1 text-[11px] font-medium text-[var(--fg-muted)]">
-                      <span>{group.label}</span>
+                      <span>{t(group.labelKey)}</span>
                       <span>{group.items.length}</span>
                     </div>
                     {group.items.map((item) => renderRow(item, `sys-${group.id}`))}
@@ -697,11 +699,11 @@ export function FontPicker({
                 ))
               ) : !hasAnyResult ? (
                 <div className="px-2.5 py-6 text-center text-[12px] text-[var(--fg-muted)]">
-                  未找到匹配的字体
+                  {t('settings:fontPicker.noMatchingFonts')}
                 </div>
               ) : (
                 <div className="px-2.5 py-2 text-center text-[12px] text-[var(--fg-muted)]">
-                  无匹配的本机字体
+                  {t('settings:fontPicker.noMatchingSystemFonts')}
                 </div>
               )}
             </div>

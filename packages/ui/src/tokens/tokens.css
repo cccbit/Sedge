@@ -72,12 +72,18 @@
   /* ---- 6. 浅色应用外壳色彩：低噪微暖云母灰分层 ---- */
   --bg-app: #f5f5f7;
   --bg-sidebar: #f3f4f6;
-  --bg-sidebar-glass: rgba(248, 249, 250, 0.58);
-  --sidebar-glass-highlight: rgba(255, 255, 255, 0.35);
+  --bg-sidebar-glass: rgba(252, 253, 255, 0.28);
+  --sidebar-glass-highlight: rgba(255, 255, 255, 0.48);
+  --sidebar-glass-border: rgba(15, 23, 42, 0.06);
   --sidebar-backdrop: none;
-  --sidebar-icon: #111111;
+  --sidebar-item-hover: rgba(15, 23, 42, 0.05);
+  --sidebar-item-active: rgba(15, 23, 42, 0.085);
+  --sidebar-stage-shadow: -1px 0 12px -4px rgba(15, 23, 42, 0.05);
+  --sidebar-icon: #181a1f;
   --bg-surface: #ffffff;
   --bg-elevated: #ffffff;
+  --bg-settings-card: var(--bg-surface);
+  --border-settings-card: var(--border-default);
   --bg-muted: #eceef1;
   --bg-hover: rgba(15, 23, 42, 0.045);
   --bg-active: rgba(15, 23, 42, 0.08);
@@ -149,12 +155,18 @@
 
   --bg-app: #111215;
   --bg-sidebar: #14161a;
-  --bg-sidebar-glass: rgba(18, 19, 22, 0.45);
-  --sidebar-glass-highlight: transparent;
+  --bg-sidebar-glass: rgba(22, 24, 29, 0.30);
+  --sidebar-glass-highlight: rgba(255, 255, 255, 0.06);
+  --sidebar-glass-border: rgba(255, 255, 255, 0.075);
   --sidebar-backdrop: none;
+  --sidebar-item-hover: rgba(255, 255, 255, 0.07);
+  --sidebar-item-active: rgba(255, 255, 255, 0.12);
+  --sidebar-stage-shadow: -2px 0 16px -4px rgba(0, 0, 0, 0.32);
   --sidebar-icon: #eceef2;
   --bg-surface: #181a1f;
   --bg-elevated: #20232a;
+  --bg-settings-card: color-mix(in srgb, var(--bg-elevated) 55%, transparent);
+  --border-settings-card: var(--border-subtle);
   --bg-muted: #22262f;
   --bg-hover: rgba(255, 255, 255, 0.055);
   --bg-active: rgba(255, 255, 255, 0.095);
@@ -214,7 +226,44 @@
   accent-color: var(--accent);
 }
 
-/* ---- 8. 界面高亮色预设（默认 black 已由 :root / [data-app-theme="dark"] 提供） ---- */
+/* ---- 8. 平台专属侧栏毛玻璃材质分级配比（macOS / Windows / Web） ---- */
+/* macOS：充分释放原生 NSVisualEffectMaterialSidebar 通透质感，前端仅作极轻润色 */
+:root[data-platform="macos"] {
+  --bg-sidebar-glass: rgba(255, 255, 255, 0.24);
+  --sidebar-glass-highlight: rgba(255, 255, 255, 0.42);
+  --sidebar-backdrop: none;
+}
+:root[data-platform="macos"][data-app-theme="dark"] {
+  --bg-sidebar-glass: rgba(18, 20, 24, 0.32);
+  --sidebar-glass-highlight: rgba(255, 255, 255, 0.06);
+  --sidebar-backdrop: none;
+}
+
+/* Windows：与底层 Acrylic 复合至 ~80%(浅)/~83%(深)，保留隐约景深且在极端黑白背景下不发灰不发亮 */
+:root[data-platform="windows"] {
+  --bg-sidebar-glass: rgba(255, 255, 255, 0.36);
+  --sidebar-glass-highlight: rgba(255, 255, 255, 0.52);
+  --sidebar-backdrop: none;
+}
+:root[data-platform="windows"][data-app-theme="dark"] {
+  --bg-sidebar-glass: rgba(18, 20, 24, 0.38);
+  --sidebar-glass-highlight: rgba(255, 255, 255, 0.065);
+  --sidebar-backdrop: none;
+}
+
+/* Web 浏览器：依托底层柔和环境光画布 + CSS backdrop-filter 呈现通透磨砂景深 */
+:root[data-platform="web"] {
+  --bg-sidebar-glass: rgba(255, 255, 255, 0.68);
+  --sidebar-glass-highlight: rgba(255, 255, 255, 0.78);
+  --sidebar-backdrop: blur(28px) saturate(165%);
+}
+:root[data-platform="web"][data-app-theme="dark"] {
+  --bg-sidebar-glass: rgba(20, 22, 27, 0.68);
+  --sidebar-glass-highlight: rgba(255, 255, 255, 0.07);
+  --sidebar-backdrop: blur(28px) saturate(155%);
+}
+
+/* ---- 9. 界面高亮色预设（默认 black 已由 :root / [data-app-theme="dark"] 提供） ---- */
 :root[data-accent="blue"] {
   --accent: #3b66f5;
   --accent-hover: #2d56e2;
@@ -278,4 +327,10 @@
   --accent-hover: #f593ac;
   --accent-soft: rgba(240, 122, 152, 0.16);
   --accent-fg: #1f0e13;
+}
+
+/* ---- 7. 多语言长文本防溢出与断词保护（非中文语言自动启用断词回退） ---- */
+:root[lang]:not([lang^="zh"]) {
+  overflow-wrap: break-word;
+  hyphens: auto;
 }

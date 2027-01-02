@@ -8,85 +8,143 @@ export type ShortcutActionId =
   | 'nextTab'
   | 'prevTab';
 
+export type ShortcutGroupId = 'general' | 'tabs';
+
 export interface ShortcutDefinition {
   readonly id: ShortcutActionId;
-  readonly group: string;
-  readonly label: string;
-  readonly desc: string;
+  readonly groupId: ShortcutGroupId;
+  readonly groupKey: string;
+  readonly labelKey: string;
+  readonly descKey: string;
   readonly defaultCombo: string;
 }
 
 export const SHORTCUT_DEFINITIONS: readonly ShortcutDefinition[] = [
   {
     id: 'search',
-    group: '通用与导航',
-    label: '全局搜索 / 命令面板',
-    desc: '快速检索标题、全文与跳转文档',
+    groupId: 'general',
+    groupKey: 'settings:shortcuts.groups.general',
+    labelKey: 'settings:shortcuts.actions.search.label',
+    descKey: 'settings:shortcuts.actions.search.desc',
     defaultCombo: 'mod+k',
   },
   {
     id: 'newNote',
-    group: '通用与导航',
-    label: '新建笔记',
-    desc: '在根目录快速创建一篇 Markdown',
+    groupId: 'general',
+    groupKey: 'settings:shortcuts.groups.general',
+    labelKey: 'settings:shortcuts.actions.newNote.label',
+    descKey: 'settings:shortcuts.actions.newNote.desc',
     defaultCombo: 'mod+n',
   },
   {
     id: 'save',
-    group: '通用与导航',
-    label: '立即保存',
-    desc: '手动将当前文档写入本地磁盘',
+    groupId: 'general',
+    groupKey: 'settings:shortcuts.groups.general',
+    labelKey: 'settings:shortcuts.actions.save.label',
+    descKey: 'settings:shortcuts.actions.save.desc',
     defaultCombo: 'mod+s',
   },
   {
     id: 'closeTab',
-    group: '通用与导航',
-    label: '关闭当前标签页',
-    desc: '保存并关闭当前激活的标签页',
+    groupId: 'general',
+    groupKey: 'settings:shortcuts.groups.general',
+    labelKey: 'settings:shortcuts.actions.closeTab.label',
+    descKey: 'settings:shortcuts.actions.closeTab.desc',
     defaultCombo: 'mod+w',
   },
   {
     id: 'toggleSidebar',
-    group: '通用与导航',
-    label: '展开 / 收起侧边栏',
-    desc: '切换左侧导航栏显示状态',
+    groupId: 'general',
+    groupKey: 'settings:shortcuts.groups.general',
+    labelKey: 'settings:shortcuts.actions.toggleSidebar.label',
+    descKey: 'settings:shortcuts.actions.toggleSidebar.desc',
     defaultCombo: 'mod+\\',
   },
   {
     id: 'openSettings',
-    group: '通用与导航',
-    label: '打开 / 关闭设置',
-    desc: '快速进入或退出应用设置页',
+    groupId: 'general',
+    groupKey: 'settings:shortcuts.groups.general',
+    labelKey: 'settings:shortcuts.actions.openSettings.label',
+    descKey: 'settings:shortcuts.actions.openSettings.desc',
     defaultCombo: 'mod+,',
   },
   {
     id: 'nextTab',
-    group: '标签页切换',
-    label: '下一个标签页',
-    desc: '按顺序切换到右侧标签页',
+    groupId: 'tabs',
+    groupKey: 'settings:shortcuts.groups.tabs',
+    labelKey: 'settings:shortcuts.actions.nextTab.label',
+    descKey: 'settings:shortcuts.actions.nextTab.desc',
     defaultCombo: 'mod+tab',
   },
   {
     id: 'prevTab',
-    group: '标签页切换',
-    label: '上一个标签页',
-    desc: '按顺序切换到左侧标签页',
+    groupId: 'tabs',
+    groupKey: 'settings:shortcuts.groups.tabs',
+    labelKey: 'settings:shortcuts.actions.prevTab.label',
+    descKey: 'settings:shortcuts.actions.prevTab.desc',
     defaultCombo: 'mod+shift+tab',
   },
 ];
 
-export const BUILTIN_SHORTCUT_ITEMS: Array<{
-  label: string;
-  desc: string;
-  keys: string[];
-}> = [
-  { label: '关闭弹窗 / 退出设置', desc: '返回工作空间编辑视图', keys: ['Esc'] },
-  { label: '加粗文本', desc: '切换选中文字加粗样式', keys: ['Ctrl', 'B'] },
-  { label: '斜体文本', desc: '切换选中文字斜体样式', keys: ['Ctrl', 'I'] },
-  { label: '行内代码', desc: '将选中文本转为等宽代码片段', keys: ['Ctrl', 'E'] },
-  { label: '撤销 / 重做', desc: '按操作步骤回退或重做编辑内容', keys: ['Ctrl', 'Z'] },
-  { label: '斜杠快捷插入', desc: '在文档中插入标题、列表、表格等块', keys: ['/'] },
-  { label: '插入双向链接', desc: '联想并关联工作空间内的任意文档', keys: ['[['] },
+export type BuiltinShortcutId =
+  | 'closeModal'
+  | 'bold'
+  | 'italic'
+  | 'inlineCode'
+  | 'undoRedo'
+  | 'slashMenu'
+  | 'wikilink';
+
+export interface BuiltinShortcutItem {
+  readonly id: BuiltinShortcutId;
+  readonly labelKey: string;
+  readonly descKey: string;
+  readonly keys: string[];
+}
+
+export const BUILTIN_SHORTCUT_ITEMS: readonly BuiltinShortcutItem[] = [
+  {
+    id: 'closeModal',
+    labelKey: 'settings:shortcuts.builtin.closeModal.label',
+    descKey: 'settings:shortcuts.builtin.closeModal.desc',
+    keys: ['Esc'],
+  },
+  {
+    id: 'bold',
+    labelKey: 'settings:shortcuts.builtin.bold.label',
+    descKey: 'settings:shortcuts.builtin.bold.desc',
+    keys: ['Ctrl', 'B'],
+  },
+  {
+    id: 'italic',
+    labelKey: 'settings:shortcuts.builtin.italic.label',
+    descKey: 'settings:shortcuts.builtin.italic.desc',
+    keys: ['Ctrl', 'I'],
+  },
+  {
+    id: 'inlineCode',
+    labelKey: 'settings:shortcuts.builtin.inlineCode.label',
+    descKey: 'settings:shortcuts.builtin.inlineCode.desc',
+    keys: ['Ctrl', 'E'],
+  },
+  {
+    id: 'undoRedo',
+    labelKey: 'settings:shortcuts.builtin.undoRedo.label',
+    descKey: 'settings:shortcuts.builtin.undoRedo.desc',
+    keys: ['Ctrl', 'Z'],
+  },
+  {
+    id: 'slashMenu',
+    labelKey: 'settings:shortcuts.builtin.slashMenu.label',
+    descKey: 'settings:shortcuts.builtin.slashMenu.desc',
+    keys: ['/'],
+  },
+  {
+    id: 'wikilink',
+    labelKey: 'settings:shortcuts.builtin.wikilink.label',
+    descKey: 'settings:shortcuts.builtin.wikilink.desc',
+    keys: ['[['],
+  },
 ];
 
 const SHORTCUTS_STORAGE_KEY = 'sedge_shortcuts_v1';
@@ -201,7 +259,7 @@ export function eventToShortcutCombo(e: KeyboardEvent): string | null {
 }
 
 export function matchesShortcut(e: KeyboardEvent, combo: string): boolean {
-  if (!combo) return false;
+  if (!combo || e.isComposing || e.keyCode === 229) return false;
   const parts = combo.toLowerCase().split('+');
   const expectMod = parts.includes('mod');
   const expectAlt = parts.includes('alt');

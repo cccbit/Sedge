@@ -22,6 +22,7 @@
     "@lezer/highlight": "^1.2.1",
     "@sedge/core": "workspace:*",
     "@sedge/editor-shared": "workspace:*",
+    "@sedge/i18n": "workspace:*",
     "@sedge/module-document": "workspace:*",
     "@sedge/shared-types": "workspace:*",
     "@tiptap/core": "^2.11.7",

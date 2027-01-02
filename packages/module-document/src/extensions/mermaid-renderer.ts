@@ -32,14 +32,30 @@ function adaptMermaidDirectionForDocument(code: string, adaptVertical: boolean):
   return next;
 }
 
+let cachedUiFontFamily: string | null = null;
+let uiFontListenerBound = false;
+let lastMermaidInitKey: string | null = null;
+
 function resolveUiFontFamily(): string {
   if (typeof window === 'undefined' || typeof document === 'undefined') {
     return DEFAULT_UI_FONT;
   }
+  if (!uiFontListenerBound) {
+    uiFontListenerBound = true;
+    const invalidate = () => {
+      cachedUiFontFamily = null;
+    };
+    window.addEventListener('sedge:doc-appearance-changed', invalidate);
+    window.addEventListener('storage', invalidate);
+  }
+  if (cachedUiFontFamily !== null) {
+    return cachedUiFontFamily;
+  }
   const computed = getComputedStyle(document.documentElement)
     .getPropertyValue('--font-ui')
     .trim();
-  return computed || DEFAULT_UI_FONT;
+  cachedUiFontFamily = computed || DEFAULT_UI_FONT;
+  return cachedUiFontFamily;
 }
 
 function getCacheKey(
@@ -98,37 +114,41 @@ async function renderInternal(
   const mermaidMod = await import('mermaid');
   const mermaid = mermaidMod.default;
 
-  const config = {
-    startOnLoad: false,
-    securityLevel: 'strict' as const,
-    suppressErrorRendering: true,
-    theme: isDark ? 'dark' : 'default',
-    fontFamily,
-    htmlLabels: false,
-    flowchart: {
-      htmlLabels: false,
-      useMaxWidth: true,
-      curve: 'basis',
-      padding: 12,
-      nodeSpacing: 28,
-      rankSpacing: 36,
-    },
-    sequence: {
-      useMaxWidth: true,
-      actorFontFamily: fontFamily,
-      noteFontFamily: fontFamily,
-      messageFontFamily: fontFamily,
-    },
-    gantt: {
-      useMaxWidth: true,
-    },
-    themeVariables: {
+  const initKey = `${isDark ? '1' : '0'}|${fontFamily}`;
+  if (lastMermaidInitKey !== initKey) {
+    const config = {
+      startOnLoad: false,
+      securityLevel: 'strict' as const,
+      suppressErrorRendering: true,
+      theme: isDark ? 'dark' : 'default',
       fontFamily,
-      fontSize: '13.5px',
-      background: 'transparent',
-    },
-  };
-  mermaid.initialize(config as Parameters<typeof mermaid.initialize>[0]);
+      htmlLabels: false,
+      flowchart: {
+        htmlLabels: false,
+        useMaxWidth: true,
+        curve: 'basis',
+        padding: 12,
+        nodeSpacing: 28,
+        rankSpacing: 36,
+      },
+      sequence: {
+        useMaxWidth: true,
+        actorFontFamily: fontFamily,
+        noteFontFamily: fontFamily,
+        messageFontFamily: fontFamily,
+      },
+      gantt: {
+        useMaxWidth: true,
+      },
+      themeVariables: {
+        fontFamily,
+        fontSize: '13.5px',
+        background: 'transparent',
+      },
+    };
+    mermaid.initialize(config as Parameters<typeof mermaid.initialize>[0]);
+    lastMermaidInitKey = initKey;
+  }
 
   const effectiveCode = adaptMermaidDirectionForDocument(trimmedCode, adaptVertical);
   const uniqueId = `sedge-doc-mmd-${renderSeq++}`;

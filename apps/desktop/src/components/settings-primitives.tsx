@@ -1,5 +1,6 @@
 ﻿import React, { memo, useEffect, useState } from 'react';
 import { RotateCcw } from 'lucide-react';
+import { formatDate, useTranslation } from '@sedge/i18n';
 import type { TrashItem } from '@sedge/shared-types';
 import {
   Button,
@@ -10,12 +11,14 @@ import {
   Switch,
 } from '@sedge/ui';
 
-export const TRASH_DATE_FORMATTER = new Intl.DateTimeFormat(undefined, {
-  month: '2-digit',
-  day: '2-digit',
-  hour: '2-digit',
-  minute: '2-digit',
-});
+export function formatTrashDate(value: Date | number | string): string {
+  return formatDate(value, {
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
 
 export const TRASH_INITIAL_BATCH = 30;
 export const TRASH_LOAD_STEP = 40;
@@ -28,7 +31,7 @@ export interface FormattedTrashItem {
 
 export function SettingsCard({ children }: { children: React.ReactNode }) {
   return (
-    <div className="divide-y divide-[var(--border-subtle)] rounded-[var(--radius-2xl)] border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
+    <div className="divide-y divide-[var(--border-subtle)] rounded-[var(--radius-2xl)] border border-[var(--border-settings-card)] bg-[var(--bg-settings-card)] shadow-[var(--shadow-xs)]">
       {children}
     </div>
   );
@@ -46,19 +49,19 @@ export function SettingsRow({
   return (
     <div
       data-settings-row=""
-      className="flex items-center justify-between gap-6 border-[var(--border-subtle)] px-5 py-4 transition-[background-color] duration-300"
+      className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-[var(--border-subtle)] px-5 py-4 transition-[background-color] duration-300"
     >
-      <div className="min-w-0 flex-1">
-        <div className="text-[length:var(--text-base)] font-medium text-[var(--fg-primary)]">
+      <div className="min-w-[12rem] flex-1">
+        <div className="text-[length:var(--text-base)] font-medium text-[var(--fg-primary)] [overflow-wrap:anywhere]">
           {title}
         </div>
         {description && (
-          <div className="mt-1 text-[length:var(--text-sm)] leading-relaxed text-[var(--fg-muted)]">
+          <div className="mt-1 text-[length:var(--text-sm)] leading-relaxed text-[var(--fg-muted)] [overflow-wrap:anywhere]">
             {description}
           </div>
         )}
       </div>
-      <div className="shrink-0">{children}</div>
+      <div className="max-w-full shrink-0">{children}</div>
     </div>
   );
 }
@@ -145,6 +148,7 @@ export const TrashItemRow = memo(function TrashItemRow({
   onRestore: (trashId: string) => void;
   onPermanentDelete: (trashId: string) => void;
 }) {
+  const { t } = useTranslation(['settings', 'common']);
   const { item, folder, remainingLabel } = entry;
   const [confirming, setConfirming] = useState(false);
 
@@ -155,8 +159,8 @@ export const TrashItemRow = memo(function TrashItemRow({
   }, [confirming]);
 
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)_120px_72px_156px] items-center gap-3 px-4 py-3 text-[length:var(--text-base)]">
-      <div className="flex min-w-0 items-center gap-2">
+    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 py-3 text-[length:var(--text-base)] lg:grid lg:grid-cols-[minmax(0,1fr)_110px_84px_auto] lg:items-center">
+      <div className="flex min-w-[140px] flex-1 items-center gap-2 lg:min-w-0">
         {item.nodeType === 'folder' ? (
           <FolderNodeIcon expanded={false} className="shrink-0 text-[var(--sidebar-icon)]" />
         ) : item.icon ? (
@@ -170,13 +174,13 @@ export const TrashItemRow = memo(function TrashItemRow({
           {item.fileName}
         </span>
       </div>
-      <div className="truncate text-[length:var(--text-sm)] text-[var(--fg-muted)]" title={folder}>
+      <div className="max-w-[140px] truncate text-[length:var(--text-sm)] text-[var(--fg-muted)] lg:max-w-none" title={folder}>
         {folder}
       </div>
-      <div className="truncate text-[length:var(--text-sm)] tabular-nums text-[var(--fg-muted)]">
+      <div className="shrink-0 truncate text-[length:var(--text-sm)] tabular-nums text-[var(--fg-muted)]">
         {remainingLabel}
       </div>
-      <div className="flex items-center justify-end gap-1.5">
+      <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
         {confirming ? (
           <>
             <SettingsActionButton
@@ -186,20 +190,20 @@ export const TrashItemRow = memo(function TrashItemRow({
                 onPermanentDelete(item.trashId);
               }}
             >
-              确认
+              {t('common:actions.confirm')}
             </SettingsActionButton>
             <SettingsActionButton onClick={() => setConfirming(false)}>
-              取消
+              {t('common:actions.cancel')}
             </SettingsActionButton>
           </>
         ) : (
           <>
             <SettingsActionButton onClick={() => onRestore(item.trashId)}>
               <RotateCcw className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-              还原
+              {t('settings:trash.restore')}
             </SettingsActionButton>
             <SettingsActionButton danger onClick={() => setConfirming(true)}>
-              彻底删除
+              {t('settings:trash.deletePermanently')}
             </SettingsActionButton>
           </>
         )}

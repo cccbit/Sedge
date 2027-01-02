@@ -1,15 +1,30 @@
 import { extractAssetSubPathFromRef } from '@sedge/core';
+import { t } from '@sedge/i18n';
 
 export type MarkdownAlign = 'left' | 'center' | 'right' | 'justify';
 export type MarkdownImageAlign = 'left' | 'center' | 'right';
 export type MarkdownCalloutKind = 'note' | 'tip' | 'important' | 'warning' | 'caution';
 
+export function getCalloutTitle(kind: MarkdownCalloutKind): string {
+  return t(`editor:callout.${kind}`);
+}
+
 export const CALLOUT_TITLES: Record<MarkdownCalloutKind, string> = {
-  note: '说明',
-  tip: '提示',
-  important: '重要',
-  warning: '注意',
-  caution: '警告',
+  get note() {
+    return t('editor:callout.note');
+  },
+  get tip() {
+    return t('editor:callout.tip');
+  },
+  get important() {
+    return t('editor:callout.important');
+  },
+  get warning() {
+    return t('editor:callout.warning');
+  },
+  get caution() {
+    return t('editor:callout.caution');
+  },
 };
 
 export interface ParsedImageMeta {
@@ -118,7 +133,7 @@ export function parseVideoTag(lineText: string): ParsedVideoTag | null {
 }
 
 export function formatVideoTag(src: string, title?: string): string {
-  const cleanTitle = (title || '视频').replace(/"/g, '');
+  const cleanTitle = (title || t('editor:syntax.defaultVideoTitle')).replace(/"/g, '');
   return `<video src="${src}" controls width="100%" title="${cleanTitle}"></video>`;
 }
 

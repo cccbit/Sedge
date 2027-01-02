@@ -2,6 +2,53 @@ import React, { useEffect, useRef } from 'react';
 import { formatAutoUntitledDisplayName } from '@sedge/core';
 import type { ContentKind, WorkspaceNode } from '@sedge/shared-types';
 
+type SharedObserverEntry = {
+  observer: IntersectionObserver;
+  callbacks: Map<Element, (isIntersecting: boolean) => void>;
+};
+
+const DOCUMENT_OBSERVER_KEY = {};
+const sharedObserverPool = new WeakMap<object, SharedObserverEntry>();
+
+function observeWithSharedIntersectionObserver(
+  root: Element | null,
+  target: Element,
+  callback: (isIntersecting: boolean) => void
+): () => void {
+  const key: object = root ?? DOCUMENT_OBSERVER_KEY;
+  let entry = sharedObserverPool.get(key);
+  if (!entry) {
+    const callbacks = new Map<Element, (isIntersecting: boolean) => void>();
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const item of entries) {
+          const cb = callbacks.get(item.target);
+          if (cb) cb(item.isIntersecting);
+        }
+      },
+      {
+        root,
+        rootMargin: '160px 0px',
+        threshold: 0.01,
+      }
+    );
+    entry = { observer, callbacks };
+    sharedObserverPool.set(key, entry);
+  }
+  entry.callbacks.set(target, callback);
+  entry.observer.observe(target);
+  return () => {
+    const current = sharedObserverPool.get(key);
+    if (!current) return;
+    current.observer.unobserve(target);
+    current.callbacks.delete(target);
+    if (current.callbacks.size === 0) {
+      current.observer.disconnect();
+      sharedObserverPool.delete(key);
+    }
+  };
+}
+
 export interface SubfolderGlassCardProps {
   readonly folder: WorkspaceNode;
   readonly displayName: string;
@@ -151,22 +198,12 @@ export const SubfolderGlassCard = React.memo(
         onVisibilityChange(folder.relativePath, true);
         return;
       }
-      const observer = new IntersectionObserver(
-        (entries) => {
-          const entry = entries[0];
-          if (entry) {
-            onVisibilityChange(folder.relativePath, entry.isIntersecting);
-          }
-        },
-        {
-          root: scrollRootRef?.current ?? null,
-          rootMargin: '160px 0px',
-          threshold: 0.01,
-        }
-      );
-      observer.observe(el);
+      const rootEl = scrollRootRef?.current ?? null;
+      const unobserve = observeWithSharedIntersectionObserver(rootEl, el, (isIntersecting) => {
+        onVisibilityChange(folder.relativePath, isIntersecting);
+      });
       return () => {
-        observer.disconnect();
+        unobserve();
         onVisibilityChange(folder.relativePath, false);
       };
     }, [folder.relativePath, onVisibilityChange, scrollRootRef]);

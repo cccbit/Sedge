@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bold,
   Check,
@@ -15,6 +15,7 @@ import {
   Trash2,
   Underline,
 } from 'lucide-react';
+import { useTranslation } from '@sedge/i18n';
 import { isDescendantOf } from '../model';
 import type { MindmapDocumentV1, MindmapNode, MindmapNodeStyle } from '../types';
 import { MindmapMarkerIcon } from './MindmapMarkerIcon';
@@ -71,14 +72,17 @@ interface OutlineRow {
   ancestorIds: readonly string[];
 }
 
-const OUTLINE_COLOR_SWATCHES: readonly { id: string; bg: string; label: string }[] = [
-  { id: 'red', bg: '#FECACA', label: '浅红' },
-  { id: 'amber', bg: '#FDE68A', label: '浅黄' },
-  { id: 'pink', bg: '#FBCFE8', label: '浅粉' },
-  { id: 'blue', bg: '#BFDBFE', label: '浅蓝' },
-  { id: 'teal', bg: '#99F6E4', label: '浅青' },
-  { id: 'lime', bg: '#D9F99D', label: '浅绿' },
-  { id: 'default', bg: '#E2E8F0', label: '默认' },
+const OUTLINE_COLOR_SWATCHES: readonly {
+  id: 'red' | 'amber' | 'pink' | 'blue' | 'teal' | 'lime' | 'default';
+  bg: string;
+}[] = [
+  { id: 'red', bg: '#FECACA' },
+  { id: 'amber', bg: '#FDE68A' },
+  { id: 'pink', bg: '#FBCFE8' },
+  { id: 'blue', bg: '#BFDBFE' },
+  { id: 'teal', bg: '#99F6E4' },
+  { id: 'lime', bg: '#D9F99D' },
+  { id: 'default', bg: '#E2E8F0' },
 ];
 
 const HEADING_PRESETS: readonly { label: string; size: number }[] = [
@@ -141,8 +145,12 @@ export const MindmapOutlineView: React.FC<MindmapOutlineViewProps> = ({
   onToggleTask,
   onOpenDocLink,
 }) => {
+  const { t } = useTranslation('mindmap');
   const effectiveRootId = focusRootId && doc.nodes[focusRootId] ? focusRootId : doc.rootId;
-  const rows = flattenOutline(doc, effectiveRootId);
+  const rows = useMemo(
+    () => flattenOutline(doc, effectiveRootId),
+    [doc, effectiveRootId]
+  );
   const containerRef = useRef<HTMLDivElement | null>(null);
   const rowRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const inputRefs = useRef<Map<string, HTMLInputElement>>(new Map());
@@ -186,6 +194,49 @@ export const MindmapOutlineView: React.FC<MindmapOutlineViewProps> = ({
   const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
   const [hoveredGuideAncestorId, setHoveredGuideAncestorId] = useState<string | null>(null);
 
+  // 大纲文本与备注本地缓冲草稿：避免每敲一字直接触发全量历史入栈与全量 JSON.stringify
+  const [textDraft, setTextDraft] = useState<{ id: string; value: string } | null>(null);
+  const textDraftRef = useRef<{ id: string; value: string } | null>(null);
+  const textCommitTimerRef = useRef<number | null>(null);
+  const [noteDraft, setNoteDraft] = useState<{ id: string; value: string } | null>(null);
+  const noteDraftRef = useRef<{ id: string; value: string } | null>(null);
+  const noteCommitTimerRef = useRef<number | null>(null);
+  const onUpdateTextRef = useRef(onUpdateText);
+  onUpdateTextRef.current = onUpdateText;
+  const onUpdateNodeRef = useRef(onUpdateNode);
+  onUpdateNodeRef.current = onUpdateNode;
+
+  const flushTextDraft = () => {
+    if (textCommitTimerRef.current !== null) {
+      window.clearTimeout(textCommitTimerRef.current);
+      textCommitTimerRef.current = null;
+    }
+    const cur = textDraftRef.current;
+    if (!cur) return;
+    textDraftRef.current = null;
+    setTextDraft(null);
+    onUpdateTextRef.current(cur.id, cur.value);
+  };
+
+  const flushNoteDraft = () => {
+    if (noteCommitTimerRef.current !== null) {
+      window.clearTimeout(noteCommitTimerRef.current);
+      noteCommitTimerRef.current = null;
+    }
+    const cur = noteDraftRef.current;
+    if (!cur) return;
+    noteDraftRef.current = null;
+    setNoteDraft(null);
+    onUpdateNodeRef.current(cur.id, { note: cur.value || undefined });
+  };
+
+  useEffect(() => {
+    return () => {
+      flushTextDraft();
+      flushNoteDraft();
+    };
+  }, []);
+
   useEffect(() => {
     if (editingNoteId) {
       const noteEl = noteInputRefs.current.get(editingNoteId);
@@ -203,18 +254,47 @@ export const MindmapOutlineView: React.FC<MindmapOutlineViewProps> = ({
   }, [selectedId, editingNoteId, menuState, marquee?.active, multiSelectedIds.size]);
 
   // 鼠标拖拽框选多选（在空白处或非输入控件区域按住左键拖动即可框选多个大纲节点）
+  const isMarqueeOpen = marquee !== null;
   useEffect(() => {
-    if (!marquee) return;
-    const onMouseMove = (e: MouseEvent) => {
+    if (!isMarqueeOpen) return;
+    // 在框选启动时一次性快照所有行几何坐标，mousemove 中用 rAF 合批查表，零循环 getBoundingClientRect()
+    let rowSnapshots: Array<{ id: string; left: number; right: number; top: number; bottom: number }> | null =
+      null;
+    let snapshotScrollTop = containerRef.current?.scrollTop ?? 0;
+    const captureSnapshots = () => {
+      snapshotScrollTop = containerRef.current?.scrollTop ?? 0;
+      const snaps: Array<{ id: string; left: number; right: number; top: number; bottom: number }> =
+        [];
+      for (const row of rows) {
+        const el = rowRefs.current.get(row.id);
+        if (!el) continue;
+        const r = el.getBoundingClientRect();
+        snaps.push({
+          id: row.id,
+          left: r.left,
+          right: r.right,
+          top: r.top,
+          bottom: r.bottom,
+        });
+      }
+      rowSnapshots = snaps;
+    };
+
+    let rafId: number | null = null;
+    let latestEvent: { clientX: number; clientY: number } | null = null;
+
+    const processMove = () => {
+      rafId = null;
+      const ev = latestEvent;
       const cur = marqueeRef.current;
-      if (!cur) return;
-      const dx = e.clientX - cur.startX;
-      const dy = e.clientY - cur.startY;
+      if (!ev || !cur) return;
+      const dx = ev.clientX - cur.startX;
+      const dy = ev.clientY - cur.startY;
       let isNowActive = cur.active;
       if (!isNowActive) {
         if (cur.inputRowTop !== undefined && cur.inputRowBottom !== undefined) {
           // 从输入框内按下：只有拖出当前行上下边界（跨行）时才切换为节点框选，行内拖动保留原生文字选中
-          if (e.clientY < cur.inputRowTop || e.clientY > cur.inputRowBottom) {
+          if (ev.clientY < cur.inputRowTop || ev.clientY > cur.inputRowBottom) {
             isNowActive = true;
             if (document.activeElement instanceof HTMLInputElement) {
               document.activeElement.blur();
@@ -227,8 +307,8 @@ export const MindmapOutlineView: React.FC<MindmapOutlineViewProps> = ({
       }
       const next = {
         ...cur,
-        curX: e.clientX,
-        curY: e.clientY,
+        curX: ev.clientX,
+        curY: ev.clientY,
         active: isNowActive,
       };
       marqueeRef.current = next;
@@ -236,18 +316,27 @@ export const MindmapOutlineView: React.FC<MindmapOutlineViewProps> = ({
 
       if (!isNowActive) return;
 
+      if (!rowSnapshots) {
+        captureSnapshots();
+      }
+      const scrollDeltaY = (containerRef.current?.scrollTop ?? 0) - snapshotScrollTop;
+
       const left = Math.min(next.startX, next.curX);
       const right = Math.max(next.startX, next.curX);
       const top = Math.min(next.startY, next.curY);
       const bottom = Math.max(next.startY, next.curY);
 
       const hitIds: string[] = [];
-      for (const row of rows) {
-        const el = rowRefs.current.get(row.id);
-        if (!el) continue;
-        const r = el.getBoundingClientRect();
-        const intersects = !(r.right < left || r.left > right || r.bottom < top || r.top > bottom);
-        if (intersects) hitIds.push(row.id);
+      for (const snap of rowSnapshots!) {
+        const adjTop = snap.top - scrollDeltaY;
+        const adjBottom = snap.bottom - scrollDeltaY;
+        const intersects = !(
+          snap.right < left ||
+          snap.left > right ||
+          adjBottom < top ||
+          adjTop > bottom
+        );
+        if (intersects) hitIds.push(snap.id);
       }
 
       lastMarqueeHitsRef.current = hitIds;
@@ -256,7 +345,18 @@ export const MindmapOutlineView: React.FC<MindmapOutlineViewProps> = ({
       }
     };
 
+    const onMouseMove = (e: MouseEvent) => {
+      latestEvent = { clientX: e.clientX, clientY: e.clientY };
+      if (rafId === null) {
+        rafId = window.requestAnimationFrame(processMove);
+      }
+    };
+
     const onMouseUp = (e: MouseEvent) => {
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+        rafId = null;
+      }
       const wasActive = Boolean(marqueeRef.current?.active);
       const hits = lastMarqueeHitsRef.current;
       lastMarqueeHitsRef.current = [];
@@ -282,10 +382,13 @@ export const MindmapOutlineView: React.FC<MindmapOutlineViewProps> = ({
     window.addEventListener('mousemove', onMouseMove);
     window.addEventListener('mouseup', onMouseUp);
     return () => {
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+      }
       window.removeEventListener('mousemove', onMouseMove);
       window.removeEventListener('mouseup', onMouseUp);
     };
-  }, [marquee !== null, rows, onSelectMultiple]);
+  }, [isMarqueeOpen, rows, onSelectMultiple]);
 
   useEffect(() => {
     if (!menuState) return;
@@ -356,27 +459,71 @@ export const MindmapOutlineView: React.FC<MindmapOutlineViewProps> = ({
       isDragging: false,
     };
 
-    const onMove = (ev: MouseEvent) => {
+    // 进入拖拽时一次性缓存后代集合与候选行坐标快照，mousemove 用 rAF 合批查表
+    let descendantSet: Set<string> | null = null;
+    let candidateSnapshots: Array<{ id: string; top: number; bottom: number; height: number }> | null =
+      null;
+    let snapshotScrollTop = containerRef.current?.scrollTop ?? 0;
+    let rafId: number | null = null;
+    let latestPos: { x: number; y: number } | null = null;
+
+    const collectDescendants = (root: string): Set<string> => {
+      const set = new Set<string>();
+      const stack = [root];
+      while (stack.length > 0) {
+        const cur = stack.pop()!;
+        const n = doc.nodes[cur];
+        if (!n) continue;
+        for (const cid of n.childrenIds) {
+          if (!set.has(cid)) {
+            set.add(cid);
+            stack.push(cid);
+          }
+        }
+      }
+      return set;
+    };
+
+    const processDragMove = () => {
+      rafId = null;
       const state = dragPointerRef.current;
-      if (!state) return;
+      const pos = latestPos;
+      if (!state || !pos) return;
       if (!state.isDragging) {
         if (readOnly) return;
-        if (Math.hypot(ev.clientX - state.startX, ev.clientY - state.startY) < 5) return;
+        if (Math.hypot(pos.x - state.startX, pos.y - state.startY) < 5) return;
         state.isDragging = true;
         setMenuState(null);
         setDraggingId(state.nodeId);
+
+        descendantSet = collectDescendants(state.nodeId);
+        snapshotScrollTop = containerRef.current?.scrollTop ?? 0;
+        const snaps: Array<{ id: string; top: number; bottom: number; height: number }> = [];
+        for (const r of rows) {
+          if (r.id === state.nodeId || descendantSet.has(r.id)) continue;
+          const el = rowRefs.current.get(r.id);
+          if (!el) continue;
+          const rect = el.getBoundingClientRect();
+          snaps.push({
+            id: r.id,
+            top: rect.top,
+            bottom: rect.bottom,
+            height: Math.max(1, rect.height),
+          });
+        }
+        candidateSnapshots = snaps;
       }
-      setDragGhostPos({ x: ev.clientX, y: ev.clientY });
+
+      setDragGhostPos({ x: pos.x, y: pos.y });
+      const scrollDeltaY = (containerRef.current?.scrollTop ?? 0) - snapshotScrollTop;
 
       let bestTarget: { targetId: string; zone: 'before' | 'child' | 'after' } | null = null;
-      for (const r of rows) {
-        if (r.id === state.nodeId || isDescendantOf(doc, r.id, state.nodeId)) continue;
-        const el = rowRefs.current.get(r.id);
-        if (!el) continue;
-        const rect = el.getBoundingClientRect();
-        if (ev.clientY >= rect.top - 4 && ev.clientY <= rect.bottom + 4) {
-          const isRowRoot = r.id === effectiveRootId;
-          const relY = (ev.clientY - rect.top) / Math.max(1, rect.height);
+      for (const snap of candidateSnapshots ?? []) {
+        const top = snap.top - scrollDeltaY;
+        const bottom = snap.bottom - scrollDeltaY;
+        if (pos.y >= top - 4 && pos.y <= bottom + 4) {
+          const isRowRoot = snap.id === effectiveRootId;
+          const relY = (pos.y - top) / snap.height;
           const zone: 'before' | 'child' | 'after' = isRowRoot
             ? 'child'
             : relY < 0.28
@@ -384,7 +531,7 @@ export const MindmapOutlineView: React.FC<MindmapOutlineViewProps> = ({
               : relY > 0.72
                 ? 'after'
                 : 'child';
-          bestTarget = { targetId: r.id, zone };
+          bestTarget = { targetId: snap.id, zone };
           break;
         }
       }
@@ -396,7 +543,18 @@ export const MindmapOutlineView: React.FC<MindmapOutlineViewProps> = ({
       );
     };
 
+    const onMove = (ev: MouseEvent) => {
+      latestPos = { x: ev.clientX, y: ev.clientY };
+      if (rafId === null) {
+        rafId = window.requestAnimationFrame(processDragMove);
+      }
+    };
+
     const onUp = () => {
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+        rafId = null;
+      }
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
       const state = dragPointerRef.current;
@@ -412,7 +570,7 @@ export const MindmapOutlineView: React.FC<MindmapOutlineViewProps> = ({
         if (
           finalDrop &&
           finalDrop.targetId !== state.nodeId &&
-          !isDescendantOf(doc, finalDrop.targetId, state.nodeId)
+          !(descendantSet ? descendantSet.has(finalDrop.targetId) : isDescendantOf(doc, finalDrop.targetId, state.nodeId))
         ) {
           onMoveNode(state.nodeId, finalDrop.targetId, finalDrop.zone);
         }
@@ -430,7 +588,7 @@ export const MindmapOutlineView: React.FC<MindmapOutlineViewProps> = ({
       ref={containerRef}
       role="tree"
       tabIndex={0}
-      aria-label="思维导图大纲"
+      aria-label={t('outline.ariaLabel')}
       onContextMenu={(e) => e.preventDefault()}
       onMouseDown={(e) => {
         if (e.button !== 0) return;
@@ -526,8 +684,8 @@ export const MindmapOutlineView: React.FC<MindmapOutlineViewProps> = ({
                       key={`${row.id}-guide-${ancestorId}`}
                       type="button"
                       tabIndex={-1}
-                      aria-label="点击折叠该层级分支"
-                      title="点击折叠该分支"
+                      aria-label={t('outline.collapseLevelBranch')}
+                      title={t('outline.collapseBranch')}
                       onMouseEnter={() => setHoveredGuideAncestorId(ancestorId)}
                       onMouseLeave={() =>
                         setHoveredGuideAncestorId((cur) => (cur === ancestorId ? null : cur))
@@ -590,7 +748,7 @@ export const MindmapOutlineView: React.FC<MindmapOutlineViewProps> = ({
                       e.stopPropagation();
                       onToggleCollapse(row.id);
                     }}
-                    aria-label={node.collapsed ? '展开' : '折叠'}
+                    aria-label={node.collapsed ? t('outline.expand') : t('outline.collapse')}
                     style={{ left: '-22px' }}
                     className={`absolute top-1/2 z-20 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded-sm transition-opacity cursor-pointer ${
                       isDark
@@ -619,7 +777,7 @@ export const MindmapOutlineView: React.FC<MindmapOutlineViewProps> = ({
                       type="button"
                       onMouseDown={(e) => startBulletPointerDrag(e, row.id)}
                       onClick={(e) => e.stopPropagation()}
-                      aria-label="拖拽移动节点，点击更多操作"
+                      aria-label={t('outline.bulletAriaLabel')}
                       className={`flex h-5 w-5 items-center justify-center rounded-full transition-colors cursor-grab active:cursor-grabbing ${
                         isMenuOpen
                           ? 'bg-blue-500/15'
@@ -640,8 +798,8 @@ export const MindmapOutlineView: React.FC<MindmapOutlineViewProps> = ({
                     {/* 悬停双行深色提示气泡（未展开菜单且未拖拽时显示） */}
                     {!isMenuOpen && !draggingId && (
                       <div className="pointer-events-none invisible absolute bottom-full left-1/2 z-30 mb-1.5 -translate-x-1/2 whitespace-nowrap rounded-lg bg-[#1F2329] px-2.5 py-1.5 text-center text-[11px] leading-[1.45] text-white opacity-0 shadow-lg transition-opacity duration-150 group-hover/bullet:visible group-hover/bullet:opacity-100">
-                        <div>拖拽-移动节点</div>
-                        <div>点击-更多操作</div>
+                        <div>{t('outline.dragToMove')}</div>
+                        <div>{t('outline.clickForMore')}</div>
                         <div className="absolute top-full left-1/2 -translate-x-1/2 border-4 border-transparent border-t-[#1F2329]" />
                       </div>
                     )}
@@ -704,13 +862,39 @@ export const MindmapOutlineView: React.FC<MindmapOutlineViewProps> = ({
                       else inputRefs.current.delete(row.id);
                     }}
                     readOnly={readOnly}
-                    value={node.text}
-                    placeholder={isRoot ? '中心主题' : undefined}
-                    onFocus={() => onSelect(row.id)}
-                    onChange={(e) => onUpdateText(row.id, e.target.value)}
+                    value={textDraft && textDraft.id === row.id ? textDraft.value : node.text}
+                    placeholder={isRoot ? t('defaults.centralTopic') : undefined}
+                    onFocus={() => {
+                      if (textDraftRef.current && textDraftRef.current.id !== row.id) {
+                        flushTextDraft();
+                      }
+                      onSelect(row.id);
+                    }}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      const next = { id: row.id, value: val };
+                      textDraftRef.current = next;
+                      setTextDraft(next);
+                      if (textCommitTimerRef.current !== null) {
+                        window.clearTimeout(textCommitTimerRef.current);
+                      }
+                      textCommitTimerRef.current = window.setTimeout(() => {
+                        flushTextDraft();
+                      }, 280);
+                    }}
+                    onBlur={() => {
+                      if (textDraftRef.current?.id === row.id) {
+                        flushTextDraft();
+                      }
+                    }}
                     onKeyDown={(e) => {
                       e.stopPropagation();
                       if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                      if (e.key === 'Enter' || e.key === 'Tab') {
+                        if (textDraftRef.current?.id === row.id) {
+                          flushTextDraft();
+                        }
+                      }
                       const mod = e.metaKey || e.ctrlKey;
                       const key = e.key.toLowerCase();
                       const activeTargets =
@@ -885,7 +1069,7 @@ export const MindmapOutlineView: React.FC<MindmapOutlineViewProps> = ({
                         e.stopPropagation();
                         onAddChild(row.id);
                       }}
-                      title="添加子节点"
+                      title={t('outline.addChild')}
                       className="rounded p-1 text-[var(--fg-muted)] opacity-0 hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] group-hover:opacity-100 cursor-pointer"
                     >
                       <Plus className="h-3.5 w-3.5" />
@@ -917,18 +1101,33 @@ export const MindmapOutlineView: React.FC<MindmapOutlineViewProps> = ({
                     }}
                     rows={1}
                     readOnly={readOnly}
-                    value={node.note ?? ''}
-                    placeholder="添加描述…"
+                    value={noteDraft && noteDraft.id === row.id ? noteDraft.value : (node.note ?? '')}
+                    placeholder={t('node.notePlaceholder')}
                     onFocus={() => {
+                      if (noteDraftRef.current && noteDraftRef.current.id !== row.id) {
+                        flushNoteDraft();
+                      }
                       onSelect(row.id);
                       if (!readOnly) setEditingNoteId(row.id);
                     }}
                     onChange={(e) => {
                       e.currentTarget.style.height = 'auto';
                       e.currentTarget.style.height = `${e.currentTarget.scrollHeight}px`;
-                      onUpdateNode(row.id, { note: e.target.value || undefined });
+                      const val = e.target.value;
+                      const next = { id: row.id, value: val };
+                      noteDraftRef.current = next;
+                      setNoteDraft(next);
+                      if (noteCommitTimerRef.current !== null) {
+                        window.clearTimeout(noteCommitTimerRef.current);
+                      }
+                      noteCommitTimerRef.current = window.setTimeout(() => {
+                        flushNoteDraft();
+                      }, 280);
                     }}
                     onBlur={() => {
+                      if (noteDraftRef.current?.id === row.id) {
+                        flushNoteDraft();
+                      }
                       if (editingNoteId === row.id) setEditingNoteId(null);
                     }}
                     onKeyDown={(e) => {
@@ -967,7 +1166,7 @@ export const MindmapOutlineView: React.FC<MindmapOutlineViewProps> = ({
           }}
           className="pointer-events-none fixed z-50 max-w-[220px] truncate rounded-lg border border-blue-500/40 bg-[var(--bg-elevated)]/95 px-2.5 py-1 text-xs font-medium text-[var(--fg-primary)] shadow-lg backdrop-blur-sm"
         >
-          {doc.nodes[draggingId]!.text || '未命名节点'}
+          {doc.nodes[draggingId]!.text || t('defaults.untitledNode')}
         </div>
       )}
 
@@ -999,15 +1198,15 @@ export const MindmapOutlineView: React.FC<MindmapOutlineViewProps> = ({
           <div
             style={{ left: `${menuState.x}px`, top: `${menuState.y}px` }}
             onKeyDown={(e) => e.stopPropagation()}
-            className="fixed z-50 w-64 rounded-2xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-3 text-xs shadow-[var(--shadow-lg)]"
+            className="fixed z-50 min-w-64 max-w-[300px] rounded-2xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-3 text-xs shadow-[var(--shadow-lg)]"
           >
             {!readOnly && (
               <>
-                <div className="mb-2 flex items-center justify-between text-[11px] font-medium text-[var(--fg-muted)]">
-                  <span>样式</span>
+                <div className="mb-2 flex items-center justify-between gap-2 text-[11px] font-medium text-[var(--fg-muted)]">
+                  <span className="truncate">{t('outline.styleSection')}</span>
                   {isMultiMenu && (
-                    <span className="rounded-full bg-[var(--accent)]/12 px-2 py-0.5 text-[10px] text-[var(--accent)] tabular-nums">
-                      已选 {menuTargetIds.length} 项
+                    <span className="shrink-0 whitespace-nowrap rounded-full bg-[var(--accent)]/12 px-2 py-0.5 text-[10px] text-[var(--accent)] tabular-nums">
+                      {t('outline.selectedCount', { count: menuTargetIds.length })}
                     </span>
                   )}
                 </div>
@@ -1023,7 +1222,7 @@ export const MindmapOutlineView: React.FC<MindmapOutlineViewProps> = ({
                       <button
                         key={sw.id}
                         type="button"
-                        title={sw.label}
+                        title={t(`outline.swatches.${sw.id}`)}
                         onClick={() =>
                           patchMenuNodeStyle({ highlightColor: isDefault ? undefined : sw.bg })
                         }
@@ -1046,7 +1245,7 @@ export const MindmapOutlineView: React.FC<MindmapOutlineViewProps> = ({
                       <button
                         key={h.label}
                         type="button"
-                        title={`${h.label} 标题`}
+                        title={t('outline.headingTitle', { label: h.label })}
                         onClick={() =>
                           patchMenuNodeStyle({ fontSize: active ? undefined : h.size })
                         }
@@ -1062,7 +1261,7 @@ export const MindmapOutlineView: React.FC<MindmapOutlineViewProps> = ({
                   })}
                   <button
                     type="button"
-                    title="加粗"
+                    title={t('textStyle.bold')}
                     onClick={() => patchMenuNodeStyle({ bold: !menuNodeStyle.bold })}
                     className={`flex h-7 w-7 items-center justify-center rounded-lg transition-colors cursor-pointer ${
                       menuNodeStyle.bold
@@ -1074,7 +1273,7 @@ export const MindmapOutlineView: React.FC<MindmapOutlineViewProps> = ({
                   </button>
                   <button
                     type="button"
-                    title="斜体"
+                    title={t('textStyle.italic')}
                     onClick={() => patchMenuNodeStyle({ italic: !menuNodeStyle.italic })}
                     className={`flex h-7 w-7 items-center justify-center rounded-lg transition-colors cursor-pointer ${
                       menuNodeStyle.italic
@@ -1086,7 +1285,7 @@ export const MindmapOutlineView: React.FC<MindmapOutlineViewProps> = ({
                   </button>
                   <button
                     type="button"
-                    title="下划线"
+                    title={t('textStyle.underline')}
                     onClick={() => patchMenuNodeStyle({ underline: !menuNodeStyle.underline })}
                     className={`flex h-7 w-7 items-center justify-center rounded-lg transition-colors cursor-pointer ${
                       menuNodeStyle.underline
@@ -1098,7 +1297,7 @@ export const MindmapOutlineView: React.FC<MindmapOutlineViewProps> = ({
                   </button>
                   <button
                     type="button"
-                    title="删除线"
+                    title={t('textStyle.strikethrough')}
                     onClick={() =>
                       patchMenuNodeStyle({ strikethrough: !menuNodeStyle.strikethrough })
                     }
@@ -1112,7 +1311,9 @@ export const MindmapOutlineView: React.FC<MindmapOutlineViewProps> = ({
                   </button>
                 </div>
 
-                <div className="mb-1.5 text-[11px] font-medium text-[var(--fg-muted)]">常用</div>
+                <div className="mb-1.5 text-[11px] font-medium text-[var(--fg-muted)]">
+                  {t('outline.commonSection')}
+                </div>
               </>
             )}
 
@@ -1126,13 +1327,13 @@ export const MindmapOutlineView: React.FC<MindmapOutlineViewProps> = ({
                         onBatchToggleTask(menuTargetIds);
                         setMenuState(null);
                       }}
-                      className="flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-left text-[var(--fg-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                      className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-[var(--fg-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
                     >
-                      <span className="inline-flex items-center gap-2">
-                        <CheckSquare className="h-3.5 w-3.5 text-indigo-500" />
-                        <span>切换完成状态</span>
+                      <span className="inline-flex min-w-0 items-center gap-2">
+                        <CheckSquare className="h-3.5 w-3.5 shrink-0 text-indigo-500" />
+                        <span className="truncate">{t('outline.toggleComplete')}</span>
                       </span>
-                      <span className="text-[11px] text-[var(--fg-muted)]">Ctrl+Enter</span>
+                      <span className="shrink-0 whitespace-nowrap text-[11px] text-[var(--fg-muted)]">Ctrl+Enter</span>
                     </button>
                   )}
 
@@ -1142,13 +1343,13 @@ export const MindmapOutlineView: React.FC<MindmapOutlineViewProps> = ({
                       onCopy(menuNode.id);
                       setMenuState(null);
                     }}
-                    className="flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-left text-[var(--fg-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                    className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-[var(--fg-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
                   >
-                    <span className="inline-flex items-center gap-2">
-                      <Copy className="h-3.5 w-3.5 text-sky-500" />
-                      <span>复制选中节点</span>
+                    <span className="inline-flex min-w-0 items-center gap-2">
+                      <Copy className="h-3.5 w-3.5 shrink-0 text-sky-500" />
+                      <span className="truncate">{t('outline.copySelected')}</span>
                     </span>
-                    <span className="text-[11px] text-[var(--fg-muted)]">Ctrl+C</span>
+                    <span className="shrink-0 whitespace-nowrap text-[11px] text-[var(--fg-muted)]">Ctrl+C</span>
                   </button>
 
                   {!readOnly && (
@@ -1160,13 +1361,13 @@ export const MindmapOutlineView: React.FC<MindmapOutlineViewProps> = ({
                           onPaste(menuNode.id);
                           setMenuState(null);
                         }}
-                        className="flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-left text-[var(--fg-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-40 cursor-pointer"
+                        className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-[var(--fg-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-40 cursor-pointer"
                       >
-                        <span className="inline-flex items-center gap-2">
-                          <ClipboardPaste className="h-3.5 w-3.5 text-emerald-500" />
-                          <span>粘贴为子节点</span>
+                        <span className="inline-flex min-w-0 items-center gap-2">
+                          <ClipboardPaste className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
+                          <span className="truncate">{t('outline.pasteAsChild')}</span>
                         </span>
-                        <span className="text-[11px] text-[var(--fg-muted)]">Ctrl+V</span>
+                        <span className="shrink-0 whitespace-nowrap text-[11px] text-[var(--fg-muted)]">Ctrl+V</span>
                       </button>
 
                       <button
@@ -1175,13 +1376,13 @@ export const MindmapOutlineView: React.FC<MindmapOutlineViewProps> = ({
                           onDeleteSubtree(menuNode.id);
                           setMenuState(null);
                         }}
-                        className="flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-left text-[var(--fg-primary)] hover:bg-[var(--danger-soft)] hover:text-[var(--danger)] cursor-pointer"
+                        className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-[var(--fg-primary)] hover:bg-[var(--danger-soft)] hover:text-[var(--danger)] cursor-pointer"
                       >
-                        <span className="inline-flex items-center gap-2">
-                          <Trash2 className="h-3.5 w-3.5 text-orange-500" />
-                          <span>批量删除</span>
+                        <span className="inline-flex min-w-0 items-center gap-2">
+                          <Trash2 className="h-3.5 w-3.5 shrink-0 text-orange-500" />
+                          <span className="truncate">{t('outline.batchDelete')}</span>
                         </span>
-                        <span className="text-[11px] text-[var(--fg-muted)]">Delete</span>
+                        <span className="shrink-0 whitespace-nowrap text-[11px] text-[var(--fg-muted)]">Delete</span>
                       </button>
                     </>
                   )}
@@ -1197,13 +1398,13 @@ export const MindmapOutlineView: React.FC<MindmapOutlineViewProps> = ({
                           setMenuState(null);
                           setEditingNoteId(targetId);
                         }}
-                        className="flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-left text-[var(--fg-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                        className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-[var(--fg-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
                       >
-                        <span className="inline-flex items-center gap-2">
-                          <StickyNote className="h-3.5 w-3.5 text-orange-500" />
-                          <span>编辑描述</span>
+                        <span className="inline-flex min-w-0 items-center gap-2">
+                          <StickyNote className="h-3.5 w-3.5 shrink-0 text-orange-500" />
+                          <span className="truncate">{t('outline.editDescription')}</span>
                         </span>
-                        <span className="text-[11px] text-[var(--fg-muted)]">Shift+Enter</span>
+                        <span className="shrink-0 whitespace-nowrap text-[11px] text-[var(--fg-muted)]">Shift+Enter</span>
                       </button>
 
                       <button
@@ -1212,13 +1413,17 @@ export const MindmapOutlineView: React.FC<MindmapOutlineViewProps> = ({
                           onToggleTask(menuNode.id);
                           setMenuState(null);
                         }}
-                        className="flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-left text-[var(--fg-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                        className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-[var(--fg-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
                       >
-                        <span className="inline-flex items-center gap-2">
-                          <CheckSquare className="h-3.5 w-3.5 text-indigo-500" />
-                          <span>{menuNode.task?.checked ? '取消完成' : '完成'}</span>
+                        <span className="inline-flex min-w-0 items-center gap-2">
+                          <CheckSquare className="h-3.5 w-3.5 shrink-0 text-indigo-500" />
+                          <span className="truncate">
+                            {menuNode.task?.checked
+                              ? t('outline.markIncomplete')
+                              : t('outline.markComplete')}
+                          </span>
                         </span>
-                        <span className="text-[11px] text-[var(--fg-muted)]">Ctrl+Enter</span>
+                        <span className="shrink-0 whitespace-nowrap text-[11px] text-[var(--fg-muted)]">Ctrl+Enter</span>
                       </button>
 
                       <button
@@ -1227,13 +1432,13 @@ export const MindmapOutlineView: React.FC<MindmapOutlineViewProps> = ({
                           onAddChild(menuNode.id);
                           setMenuState(null);
                         }}
-                        className="flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-left text-[var(--fg-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                        className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-[var(--fg-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
                       >
-                        <span className="inline-flex items-center gap-2">
-                          <Plus className="h-3.5 w-3.5 text-emerald-500" />
-                          <span>添加子节点</span>
+                        <span className="inline-flex min-w-0 items-center gap-2">
+                          <Plus className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
+                          <span className="truncate">{t('outline.addChild')}</span>
                         </span>
-                        <span className="text-[11px] text-[var(--fg-muted)]">Tab</span>
+                        <span className="shrink-0 whitespace-nowrap text-[11px] text-[var(--fg-muted)]">Tab</span>
                       </button>
                     </>
                   )}
@@ -1244,13 +1449,13 @@ export const MindmapOutlineView: React.FC<MindmapOutlineViewProps> = ({
                       onFocusBranch(menuNode.id);
                       setMenuState(null);
                     }}
-                    className="flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-left text-[var(--fg-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                    className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-[var(--fg-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
                   >
-                    <span className="inline-flex items-center gap-2">
-                      <LogIn className="h-3.5 w-3.5 text-blue-500" />
-                      <span>进入当前节点</span>
+                    <span className="inline-flex min-w-0 items-center gap-2">
+                      <LogIn className="h-3.5 w-3.5 shrink-0 text-blue-500" />
+                      <span className="truncate">{t('outline.focusNode')}</span>
                     </span>
-                    <span className="text-[11px] text-[var(--fg-muted)]">Ctrl+]</span>
+                    <span className="shrink-0 whitespace-nowrap text-[11px] text-[var(--fg-muted)]">Ctrl+]</span>
                   </button>
 
                   <button
@@ -1259,13 +1464,13 @@ export const MindmapOutlineView: React.FC<MindmapOutlineViewProps> = ({
                       onCopy(menuNode.id);
                       setMenuState(null);
                     }}
-                    className="flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-left text-[var(--fg-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                    className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-[var(--fg-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
                   >
-                    <span className="inline-flex items-center gap-2">
-                      <Copy className="h-3.5 w-3.5 text-sky-500" />
-                      <span>复制</span>
+                    <span className="inline-flex min-w-0 items-center gap-2">
+                      <Copy className="h-3.5 w-3.5 shrink-0 text-sky-500" />
+                      <span className="truncate">{t('outline.copy')}</span>
                     </span>
-                    <span className="text-[11px] text-[var(--fg-muted)]">Ctrl+C</span>
+                    <span className="shrink-0 whitespace-nowrap text-[11px] text-[var(--fg-muted)]">Ctrl+C</span>
                   </button>
 
                   {!readOnly && (
@@ -1277,13 +1482,13 @@ export const MindmapOutlineView: React.FC<MindmapOutlineViewProps> = ({
                             onPaste(menuNode.id);
                             setMenuState(null);
                           }}
-                          className="flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-left text-[var(--fg-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                          className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-[var(--fg-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
-                          <span className="inline-flex items-center gap-2">
-                            <ClipboardPaste className="h-3.5 w-3.5 text-emerald-500" />
-                            <span>粘贴为子节点</span>
+                          <span className="inline-flex min-w-0 items-center gap-2">
+                            <ClipboardPaste className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
+                            <span className="truncate">{t('outline.pasteAsChild')}</span>
                           </span>
-                          <span className="text-[11px] text-[var(--fg-muted)]">Ctrl+V</span>
+                          <span className="shrink-0 whitespace-nowrap text-[11px] text-[var(--fg-muted)]">Ctrl+V</span>
                         </button>
                       )}
 
@@ -1293,13 +1498,13 @@ export const MindmapOutlineView: React.FC<MindmapOutlineViewProps> = ({
                           onDuplicate(menuNode.id);
                           setMenuState(null);
                         }}
-                        className="flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-left text-[var(--fg-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                        className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-[var(--fg-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
                       >
-                        <span className="inline-flex items-center gap-2">
-                          <Copy className="h-3.5 w-3.5 text-sky-500" />
-                          <span>创建副本</span>
+                        <span className="inline-flex min-w-0 items-center gap-2">
+                          <Copy className="h-3.5 w-3.5 shrink-0 text-sky-500" />
+                          <span className="truncate">{t('outline.duplicate')}</span>
                         </span>
-                        <span className="text-[11px] text-[var(--fg-muted)]">Ctrl+D</span>
+                        <span className="shrink-0 whitespace-nowrap text-[11px] text-[var(--fg-muted)]">Ctrl+D</span>
                       </button>
 
                       <button
@@ -1308,13 +1513,13 @@ export const MindmapOutlineView: React.FC<MindmapOutlineViewProps> = ({
                           onDeleteSubtree(menuNode.id);
                           setMenuState(null);
                         }}
-                        className="flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-left text-[var(--fg-primary)] hover:bg-[var(--danger-soft)] hover:text-[var(--danger)] cursor-pointer"
+                        className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-[var(--fg-primary)] hover:bg-[var(--danger-soft)] hover:text-[var(--danger)] cursor-pointer"
                       >
-                        <span className="inline-flex items-center gap-2">
-                          <Trash2 className="h-3.5 w-3.5 text-orange-500" />
-                          <span>删除</span>
+                        <span className="inline-flex min-w-0 items-center gap-2">
+                          <Trash2 className="h-3.5 w-3.5 shrink-0 text-orange-500" />
+                          <span className="truncate">{t('outline.delete')}</span>
                         </span>
-                        <span className="text-[11px] text-[var(--fg-muted)]">Delete</span>
+                        <span className="shrink-0 whitespace-nowrap text-[11px] text-[var(--fg-muted)]">Delete</span>
                       </button>
                     </>
                   )}

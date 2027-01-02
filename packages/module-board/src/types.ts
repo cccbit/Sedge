@@ -230,6 +230,10 @@ export interface BoardImageElement extends BoardElementBase {
   assetPath: string;
   fileName?: string;
   caption?: string;
+  /** 图片原始像素宽度（用于保持原始比例与一键还原比例） */
+  naturalWidth?: number;
+  /** 图片原始像素高度（用于保持原始比例与一键还原比例） */
+  naturalHeight?: number;
 }
 
 export interface BoardSectionElement extends BoardElementBase {

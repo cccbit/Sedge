@@ -1,6 +1,7 @@
 import React from 'react';
 import { toast } from 'sonner';
 import { AlertCircle, CheckCircle2, ExternalLink, FolderOpen, Loader2, X } from 'lucide-react';
+import { formatBackendError, parseBackendErrorCode, t, useTranslation } from '@sedge/i18n';
 import { isTauriRuntime, openExportedFile, revealExportedFile } from '../platform/tauri-adapter';
 
 let exportToastSeq = 0;
@@ -23,24 +24,37 @@ export function extractBaseFileName(pathOrName: string): string {
   return parts[parts.length - 1] || pathOrName;
 }
 
-/** 将常见底层错误转化为简洁、可理解的中文原因 */
+/** 将常见底层错误转化为简洁、可理解的本地化原因（优先基于后端结构化错误码） */
 export function formatExportErrorMessage(err: unknown): string {
-  const raw = err instanceof Error ? err.message : String(err ?? '未知错误');
+  const unknown = t('shell:exportToast.unknownError');
+  const raw = err instanceof Error ? err.message : String(err ?? '');
+  const parsed = parseBackendErrorCode(raw);
+  if (parsed) {
+    if (parsed.code === 'PERMISSION_DENIED') return t('shell:exportToast.errorPermission');
+    if (parsed.code === 'DISK_FULL') return t('shell:exportToast.errorNoSpace');
+    if (parsed.code === 'FILE_BUSY') return t('shell:exportToast.errorFileBusy');
+    if (parsed.code === 'NOT_FOUND') return t('shell:exportToast.errorNotFound');
+    return formatBackendError(err, 'shell:exportToast.unknownError');
+  }
   const lower = raw.toLowerCase();
-  if (lower.includes('permission') || lower.includes('access is denied') || raw.includes('拒绝访问') || raw.includes('权限')) {
-    return '没有写入该位置的权限';
+  if (
+    lower.includes('permission') ||
+    lower.includes('access is denied') ||
+    lower.includes('eacces')
+  ) {
+    return t('shell:exportToast.errorPermission');
   }
-  if (lower.includes('no space') || lower.includes('disk full') || raw.includes('空间不足')) {
-    return '磁盘空间不足';
+  if (lower.includes('no space') || lower.includes('disk full') || lower.includes('enospc')) {
+    return t('shell:exportToast.errorNoSpace');
   }
-  if (lower.includes('being used') || lower.includes('busy') || raw.includes('占用')) {
-    return '目标文件正在被其他程序占用';
+  if (lower.includes('being used') || lower.includes('busy') || lower.includes('ebusy')) {
+    return t('shell:exportToast.errorFileBusy');
   }
-  if (lower.includes('not found') || raw.includes('找不到') || raw.includes('不存在')) {
-    return '目标目录不存在或已失效';
+  if (lower.includes('not found') || lower.includes('enoent')) {
+    return t('shell:exportToast.errorNotFound');
   }
   const cleaned = raw.replace(/^Error:\s*/i, '').trim();
-  return cleaned.length > 60 ? `${cleaned.slice(0, 60)}…` : cleaned || '未知错误';
+  return cleaned.length > 60 ? `${cleaned.slice(0, 60)}…` : cleaned || unknown;
 }
 
 export interface ExportSuccessOptions {
@@ -71,29 +85,30 @@ const ExportToastCard: React.FC<ExportToastCardProps> = ({
   allowOpen,
   onRetry,
 }) => {
+  const { t: tr } = useTranslation(['shell', 'common']);
   const displayFileName = truncateMiddleFileName(fileName);
   const canOpenLocal = state === 'success' && allowOpen && Boolean(fullPath);
 
   const handleOpenFile = () => {
     if (!fullPath) return;
     void openExportedFile(fullPath).catch((err) => {
-      toast.error(`无法打开文件：${formatExportErrorMessage(err)}`);
+      toast.error(tr('shell:exportToast.openFileFailed', { reason: formatExportErrorMessage(err) }));
     });
   };
 
   const handleRevealFile = () => {
     if (!fullPath) return;
     void revealExportedFile(fullPath).catch((err) => {
-      toast.error(`无法在文件夹中显示：${formatExportErrorMessage(err)}`);
+      toast.error(tr('shell:exportToast.revealFileFailed', { reason: formatExportErrorMessage(err) }));
     });
   };
 
   const statusTitle =
     state === 'loading'
-      ? '正在导出'
+      ? tr('shell:exportToast.exporting')
       : state === 'success'
-      ? '导出成功'
-      : '导出失败';
+      ? tr('shell:exportToast.exportSuccess')
+      : tr('shell:exportToast.exportFailed');
 
   return (
     <div
@@ -136,7 +151,7 @@ const ExportToastCard: React.FC<ExportToastCardProps> = ({
 
         <button
           type="button"
-          aria-label="关闭提示"
+          aria-label={tr('shell:exportToast.dismissAria')}
           onClick={() => toast.dismiss(id)}
           className="-mr-0.5 -mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-[var(--fg-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
         >
@@ -145,14 +160,14 @@ const ExportToastCard: React.FC<ExportToastCardProps> = ({
       </div>
 
       {canOpenLocal && (
-        <div className="mt-2.5 flex items-center justify-end gap-1.5 pl-6">
+        <div className="mt-2.5 flex flex-wrap items-center justify-end gap-1.5 pl-6">
           <button
             type="button"
             onClick={handleRevealFile}
             className="inline-flex h-[26px] items-center gap-1 rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] px-2 text-[11.5px] font-medium text-[var(--fg-primary)]/85 transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
           >
             <FolderOpen className="h-3 w-3 shrink-0" />
-            在文件夹中显示
+            {tr('shell:exportToast.revealInFolder')}
           </button>
           <button
             type="button"
@@ -160,7 +175,7 @@ const ExportToastCard: React.FC<ExportToastCardProps> = ({
             className="inline-flex h-[26px] items-center gap-1 rounded-md bg-[var(--accent)] px-2 text-[11.5px] font-medium text-[var(--accent-fg)] transition-opacity hover:opacity-90 cursor-pointer"
           >
             <ExternalLink className="h-3 w-3 shrink-0" />
-            打开文件
+            {tr('shell:exportToast.openFile')}
           </button>
         </div>
       )}
@@ -175,7 +190,7 @@ const ExportToastCard: React.FC<ExportToastCardProps> = ({
             }}
             className="inline-flex h-[26px] items-center rounded-md bg-[var(--accent)] px-2.5 text-[11.5px] font-medium text-[var(--accent-fg)] transition-opacity hover:opacity-90 cursor-pointer"
           >
-            重试
+            {tr('common:actions.retry')}
           </button>
         </div>
       )}

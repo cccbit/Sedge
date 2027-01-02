@@ -1,3 +1,4 @@
+import { t } from '@sedge/i18n';
 import { buildRoundedPolylineSvgPath, resolveConnectorGeometry } from './connector';
 import { estimateBoardLabelWidth } from './layout';
 import { getCachedMermaidRender } from './mermaidRenderer';
@@ -199,7 +200,7 @@ export function exportBoardToSvg(
           : `stroke="${escapeXml(stroke)}" stroke-width="${sw}"${
               el.dash?.length ? ` stroke-dasharray="${el.dash.join(' ')}"` : ''
             }`;
-      const titleText = el.title || '分区';
+      const titleText = el.title || t('board:common.section');
       const labelW = Math.max(54, estimateBoardLabelWidth(titleText, 13) + 14);
       const labelFill = isDark ? '#1E293B' : '#F3F4F6';
       const labelStroke = isDark ? '#475569' : '#CBD5E1';
@@ -434,7 +435,11 @@ export function exportBoardToSvg(
             `</g>`
         );
       } else {
-        const label = el.caption?.trim() || el.fileName?.trim() || el.assetPath || '图片附件';
+        const label =
+          el.caption?.trim() ||
+          el.fileName?.trim() ||
+          el.assetPath ||
+          t('board:export.imageAttachment');
         body.push(
           `<g${rotTransform}>` +
             `<rect x="${el.x}" y="${el.y}" width="${el.width}" height="${el.height}" rx="8" fill="${isDark ? '#1E293B' : '#F8FAFC'}" stroke="${isDark ? '#475569' : '#CBD5E1'}" stroke-width="1.25" stroke-dasharray="6 4"/>` +
@@ -484,7 +489,7 @@ export function exportBoardToSvg(
         body.push(
           `<g${rotTransform}>` +
             `<rect x="${el.x}" y="${el.y}" width="${el.width}" height="${el.height}" rx="8" fill="${isDark ? '#1E293B' : '#F8FAFC'}" stroke="${isDark ? '#475569' : '#CBD5E1'}" stroke-width="1.25"/>` +
-            renderMultilineSvgText('Mermaid 图表', el.x + el.width / 2, el.y + el.height / 2 + 4, 13, isDark ? '#94A3B8' : '#64748B', 'middle') +
+            renderMultilineSvgText(t('board:export.mermaidDiagram'), el.x + el.width / 2, el.y + el.height / 2 + 4, 13, isDark ? '#94A3B8' : '#64748B', 'middle') +
             `</g>`
         );
       }
@@ -511,7 +516,7 @@ export function exportBoardToSvg(
 
       const parts: string[] = [];
       if (el.showTitle) {
-        const titleText = el.title || '表格';
+        const titleText = el.title || t('board:common.table');
         const labelW = Math.max(46, estimateBoardLabelWidth(titleText, 12) + 16);
         const labelFill = isDark ? '#1E293B' : '#F3F4F6';
         const labelStroke = isDark ? '#475569' : '#CBD5E1';

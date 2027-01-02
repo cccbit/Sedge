@@ -38,6 +38,7 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import { readClipboardText } from '@sedge/core';
+import { useTranslation } from '@sedge/i18n';
 import { MindmapBottomBar } from './components/MindmapBottomBar';
 import { MindmapContextMenu } from './components/MindmapContextMenu';
 import { MindmapIoDialog, type IoModalMode } from './components/MindmapIoDialog';
@@ -57,6 +58,7 @@ import {
   MindmapSummaryNode,
   MindmapTreeEdge,
   type BoundaryNodeData,
+  type RelationEdgeCallbacks,
   type RelationEdgeData,
   type SummaryNodeData,
 } from './components/MindmapOverlays';
@@ -225,6 +227,7 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
   getWindowFullscreen,
   setWindowFullscreen,
 }) => {
+  const { t } = useTranslation('mindmap');
   const isDark = colorScheme === 'dark';
   const { fitView, getViewport, setCenter, zoomIn, zoomOut, zoomTo } = useReactFlow();
   const updateNodeInternals = useUpdateNodeInternals();
@@ -358,8 +361,45 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
     }, 150);
   };
   const [searchQuery, setSearchQuery] = useState('');
+  const [debouncedSearchQuery, setDebouncedSearchQuery] = useState('');
   const [replaceText, setReplaceText] = useState('');
   const [searchIdx, setSearchIdx] = useState(0);
+
+  useEffect(() => {
+    const trimmed = searchQuery.trim();
+    if (!trimmed) {
+      setDebouncedSearchQuery('');
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setDebouncedSearchQuery(searchQuery);
+    }, 80);
+    return () => window.clearTimeout(timer);
+  }, [searchQuery]);
+
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+  const pendingEmitDocRef = useRef<MindmapDocumentV1 | null>(null);
+  const emitTimerRef = useRef<number | null>(null);
+
+  const flushPendingEmit = useCallback(() => {
+    if (emitTimerRef.current !== null) {
+      window.clearTimeout(emitTimerRef.current);
+      emitTimerRef.current = null;
+    }
+    const pending = pendingEmitDocRef.current;
+    if (!pending) return;
+    pendingEmitDocRef.current = null;
+    const serialized = serializeMindmapDocument(pending);
+    lastEmittedRef.current = serialized;
+    onChangeRef.current(serialized);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      flushPendingEmit();
+    };
+  }, [flushPendingEmit]);
 
   const [ioModal, setIoModal] = useState<{
     open: boolean;
@@ -375,8 +415,15 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
 
   useEffect(() => {
     const pathChanged = lastPathRef.current !== relativePath;
+    if (pathChanged) {
+      flushPendingEmit();
+    }
     lastPathRef.current = relativePath;
     if (!pathChanged && rawContent === lastEmittedRef.current) return;
+    if (!pathChanged && pendingEmitDocRef.current) {
+      // 仍有未落盘的本地编辑，不让旧 rawContent 覆盖
+      return;
+    }
     const parsed = parseMindmapDocument(rawContent);
     docRef.current = parsed.document;
     setDoc(parsed.document);
@@ -412,14 +459,21 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
     }
   }, [relativePath, contentRevision, rawContent]);
 
-  const emitChange = useCallback(
-    (nextDoc: MindmapDocumentV1) => {
-      const serialized = serializeMindmapDocument(nextDoc);
+  const emitChange = useCallback((nextDoc: MindmapDocumentV1) => {
+    pendingEmitDocRef.current = nextDoc;
+    if (emitTimerRef.current !== null) {
+      window.clearTimeout(emitTimerRef.current);
+    }
+    emitTimerRef.current = window.setTimeout(() => {
+      emitTimerRef.current = null;
+      const pending = pendingEmitDocRef.current;
+      if (!pending) return;
+      pendingEmitDocRef.current = null;
+      const serialized = serializeMindmapDocument(pending);
       lastEmittedRef.current = serialized;
-      onChange(serialized);
-    },
-    [onChange]
-  );
+      onChangeRef.current(serialized);
+    }, 150);
+  }, []);
 
   // 打开或加载思维导图文件时，将文件内保存的 icon 同步至侧边栏与标签页
   useEffect(() => {
@@ -461,12 +515,12 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
   const applyMutation = useCallback(
     (
       mutator: (prev: MindmapDocumentV1) => MindmapDocumentV1,
-      options?: { recordHistory?: boolean }
+      options?: { recordHistory?: boolean; mergeKey?: string }
     ) => {
       if (isReadOnly) return;
       const prev = docRef.current;
       if (options?.recordHistory !== false) {
-        historyRef.current.recordBeforeChange(prev, selectedIdRef.current);
+        historyRef.current.recordBeforeChange(prev, selectedIdRef.current, options?.mergeKey);
       }
       const next = mutator(prev);
       if (next === prev) return;
@@ -515,12 +569,58 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
   const parentMap = useMemo(() => buildParentMap(doc), [doc]);
   const effectiveFocusRoot =
     focusRootId && doc.nodes[focusRootId] ? focusRootId : undefined;
-  const layoutResult = useMemo(
-    () => computeMindmapLayout(doc, measuredSizes, effectiveFocusRoot),
-    [doc, measuredSizes, effectiveFocusRoot]
-  );
+  const cachedLayoutRef = useRef<ReturnType<typeof computeMindmapLayout> | null>(null);
+  const layoutResult = useMemo(() => {
+    // 处于大纲视图时跳过后台全量 d3-flextree 布局计算；仅当几何相关字段变化且位于导图视图时重算
+    if (viewMode === 'outline' && cachedLayoutRef.current) {
+      return cachedLayoutRef.current;
+    }
+    const next = computeMindmapLayout(doc, measuredSizes, effectiveFocusRoot);
+    cachedLayoutRef.current = next;
+    return next;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    doc.nodes,
+    doc.rootId,
+    doc.layout,
+    doc.summaries,
+    doc.boundaries,
+    measuredSizes,
+    effectiveFocusRoot,
+    viewMode,
+  ]);
   const layoutRef = useRef(layoutResult);
   layoutRef.current = layoutResult;
+
+  // 单次 O(N) 自底向上计算全树待办进度，避免在 rfNodes 构建中对每个节点 O(N) 递归导致 O(N²)
+  const subtreeTaskProgressMap = useMemo(() => {
+    const map = new Map<string, { done: number; total: number }>();
+    const visited = new Set<string>();
+    const dfs = (id: string): { done: number; total: number } => {
+      if (visited.has(id)) return map.get(id) ?? { done: 0, total: 0 };
+      visited.add(id);
+      const node = doc.nodes[id];
+      if (!node) return { done: 0, total: 0 };
+      let done = 0;
+      let total = 0;
+      for (const cid of node.childrenIds) {
+        const child = doc.nodes[cid];
+        if (!child) continue;
+        if (child.task) {
+          total += 1;
+          if (child.task.checked) done += 1;
+        }
+        const sub = dfs(cid);
+        done += sub.done;
+        total += sub.total;
+      }
+      const res = { done, total };
+      map.set(id, res);
+      return res;
+    };
+    dfs(doc.rootId);
+    return map;
+  }, [doc.nodes, doc.rootId]);
   const preset = useMemo(() => getMindmapColorPreset(doc.colorPresetId), [doc.colorPresetId]);
   const mapCanvasBg =
     doc.canvasBg ??
@@ -572,11 +672,23 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
     [getViewport, setCenter, viewMode]
   );
 
+  const pendingMeasuredRef = useRef<Record<string, MeasuredSize>>({});
+  const measuredRafRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (measuredRafRef.current !== null) {
+        cancelAnimationFrame(measuredRafRef.current);
+        measuredRafRef.current = null;
+      }
+    };
+  }, []);
+
   /**
    * 监听 ReactFlow 真实 DOM 尺寸回填与框选（select）状态同步
    */
   const handleNodesChange = useCallback((changes: NodeChange[]) => {
-    let updates: Record<string, MeasuredSize> | null = null;
+    let hasUpdates = false;
     const selectAdded: string[] = [];
     const selectRemoved: string[] = [];
     let hasSelectChange = false;
@@ -594,8 +706,8 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
         if (ch.id === editingIdRef.current || ch.id === editingNoteIdRef.current) continue;
         const nextW = Math.ceil(ch.dimensions.width);
         const nextH = Math.ceil(ch.dimensions.height);
-        if (!updates) updates = {};
-        updates[ch.id] = { width: nextW, height: nextH };
+        pendingMeasuredRef.current[ch.id] = { width: nextW, height: nextH };
+        hasUpdates = true;
       } else if (ch.type === 'select') {
         if (ch.id.startsWith('bnd-') || ch.id.startsWith('sum-')) continue;
         hasSelectChange = true;
@@ -631,29 +743,36 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
       });
     }
 
-    if (!updates) return;
-    const batch = updates;
-    setMeasuredSizes((prev) => {
-      let changed = false;
-      for (const [id, sz] of Object.entries(batch)) {
-        const old = prev[id];
-        if (
-          !old ||
-          Math.abs(old.width - sz.width) >= 2 ||
-          Math.abs(old.height - sz.height) >= 1
-        ) {
-          changed = true;
-          break;
-        }
-      }
-      if (!changed) return prev;
-      return { ...prev, ...batch };
-    });
+    if (!hasUpdates) return;
+    if (measuredRafRef.current === null) {
+      measuredRafRef.current = requestAnimationFrame(() => {
+        measuredRafRef.current = null;
+        const batch = pendingMeasuredRef.current;
+        pendingMeasuredRef.current = {};
+        if (Object.keys(batch).length === 0) return;
+        setMeasuredSizes((prev) => {
+          let changed = false;
+          for (const [id, sz] of Object.entries(batch)) {
+            const old = prev[id];
+            if (
+              !old ||
+              Math.abs(old.width - sz.width) >= 2 ||
+              Math.abs(old.height - sz.height) >= 1
+            ) {
+              changed = true;
+              break;
+            }
+          }
+          if (!changed) return prev;
+          return { ...prev, ...batch };
+        });
+      });
+    }
   }, []);
 
-  // 搜索匹配节点集合
+  // 搜索匹配节点集合（使用 80ms 防抖后的搜索词，消除大导图每键全树扫描）
   const searchMatches = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const q = debouncedSearchQuery.trim().toLowerCase();
     if (!showSearch || !q) return [];
     const hits: string[] = [];
     for (const ln of layoutResult.nodes) {
@@ -667,7 +786,7 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
       }
     }
     return hits;
-  }, [showSearch, searchQuery, layoutResult.nodes]);
+  }, [showSearch, debouncedSearchQuery, layoutResult.nodes]);
 
   const searchMatchSet = useMemo(() => new Set(searchMatches), [searchMatches]);
   const safeSearchIdx = searchMatches.length > 0 ? searchIdx % searchMatches.length : 0;
@@ -680,8 +799,11 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
     }
   }, [currentSearchMatchId, ensureNodeVisible]);
 
+  const imeColorCacheRef = useRef<{ key: string; color: string } | null>(null);
+
   /**
    * 精确同步单例编辑框（imeProxyRef）的位置、尺寸与字体样式到目标节点的文字区域
+   * （读写彻底分离 + 缓存 getComputedStyle + 直接读取镜像占位框高度，零强制同步回流）
    */
   const positionImeProxy = useCallback(
     (targetNodeId?: string, kind?: 'node' | 'summary') => {
@@ -701,9 +823,22 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
         const sid = targetNodeId ?? editingIdRef.current ?? selectedSummaryIdRef.current;
         if (!sid) return;
         const rawSummary = (docRef.current.summaries ?? []).find((s) => s.id === sid);
-        const textBoxEl = wrapper.querySelector<HTMLElement>(`[data-summary-text-box="${sid}"]`);
-        const computedFg = textBoxEl ? window.getComputedStyle(textBoxEl).color : '';
         const sumStyle = rawSummary?.style;
+        const textBoxEl = wrapper.querySelector<HTMLElement>(`[data-summary-text-box="${sid}"]`);
+
+        // 1) 集中读取阶段（零写交错）
+        const colorKey = `summary:${sid}:${effectiveMapDark}:${sumStyle?.textColor ?? ''}`;
+        let computedFg = '';
+        if (imeColorCacheRef.current?.key === colorKey) {
+          computedFg = imeColorCacheRef.current.color;
+        } else if (textBoxEl) {
+          computedFg = window.getComputedStyle(textBoxEl).color;
+          imeColorCacheRef.current = { key: colorKey, color: computedFg };
+        }
+        const boxRect = textBoxEl ? textBoxEl.getBoundingClientRect() : null;
+        const wrapRect = boxRect ? wrapper.getBoundingClientRect() : null;
+
+        // 2) 集中写入阶段（直接使用镜像占位框高度，不触发 scrollHeight 回流）
         proxy.style.fontSize = `${12 * vp.zoom}px`;
         proxy.style.fontWeight = sumStyle?.bold ? '700' : '500';
         proxy.style.fontStyle = sumStyle?.italic ? 'italic' : 'normal';
@@ -711,16 +846,13 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
         proxy.style.textAlign = 'center';
         proxy.style.color = computedFg || sumStyle?.textColor || (effectiveMapDark ? '#F1F5F9' : '#0F172A');
 
-        if (textBoxEl) {
-          const boxRect = textBoxEl.getBoundingClientRect();
-          const wrapRect = wrapper.getBoundingClientRect();
+        if (boxRect && wrapRect) {
           const targetW = Math.max(boxRect.width + 6, 36 * vp.zoom);
           const boxCenterX = boxRect.left - wrapRect.left + boxRect.width / 2;
+          const neededH = Math.max(18, Math.ceil(boxRect.height) + 2);
           proxy.style.left = `${boxCenterX - targetW / 2}px`;
           proxy.style.top = `${boxRect.top - wrapRect.top}px`;
           proxy.style.width = `${targetW}px`;
-          proxy.style.height = '0px';
-          const neededH = Math.max(18, Math.ceil(boxRect.height) + 2, proxy.scrollHeight);
           proxy.style.height = `${neededH}px`;
         }
         proxy.scrollTop = 0;
@@ -736,7 +868,6 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
       const baseFontSize = customStyle?.fontSize ?? (isRootNode ? 15 : ln.depth === 1 ? 13.5 : 13);
       const isBold = customStyle?.bold ?? false;
       const isItalic = customStyle?.italic ?? false;
-      const textBoxEl = wrapper.querySelector<HTMLElement>(`[data-node-text-box="${nid}"]`);
       const isSolidPrimary =
         !isRootNode && ln.depth === 1 && Boolean(preset.fillPrimaryBranch) && customStyle?.shape !== 'underline';
       const fallbackFg =
@@ -746,9 +877,22 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
           : isSolidPrimary && !customStyle?.fillColor
             ? '#FFFFFF'
             : preset.nodeFg ?? (effectiveMapDark ? '#F1F5F9' : '#0F172A'));
-      const computedFg = textBoxEl ? window.getComputedStyle(textBoxEl).color : '';
-      const resolvedFg = computedFg || fallbackFg;
+      const textBoxEl = wrapper.querySelector<HTMLElement>(`[data-node-text-box="${nid}"]`);
 
+      // 1) 集中读取阶段
+      const colorKey = `node:${nid}:${effectiveMapDark}:${customStyle?.textColor ?? ''}:${customStyle?.fillColor ?? ''}:${preset.rootFg}:${preset.nodeFg ?? ''}:${ln.depth}`;
+      let computedFg = '';
+      if (imeColorCacheRef.current?.key === colorKey) {
+        computedFg = imeColorCacheRef.current.color;
+      } else if (textBoxEl) {
+        computedFg = window.getComputedStyle(textBoxEl).color;
+        imeColorCacheRef.current = { key: colorKey, color: computedFg };
+      }
+      const boxRect = textBoxEl ? textBoxEl.getBoundingClientRect() : null;
+      const wrapRect = boxRect ? wrapper.getBoundingClientRect() : null;
+
+      // 2) 集中写入阶段（直接使用镜像占位框高度，彻底消除 height='0px' + scrollHeight 回流）
+      const resolvedFg = computedFg || fallbackFg;
       proxy.style.fontSize = `${baseFontSize * vp.zoom}px`;
       proxy.style.fontWeight = isBold ? '600' : '400';
       proxy.style.fontStyle = isItalic ? 'italic' : 'normal';
@@ -756,15 +900,12 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
       proxy.style.textAlign = 'left';
       proxy.style.color = resolvedFg;
 
-      if (textBoxEl) {
-        const boxRect = textBoxEl.getBoundingClientRect();
-        const wrapRect = wrapper.getBoundingClientRect();
+      if (boxRect && wrapRect) {
         const targetW = Math.max(boxRect.width + 6, 32 * vp.zoom);
+        const neededH = Math.max(22, Math.ceil(boxRect.height) + 2);
         proxy.style.left = `${boxRect.left - wrapRect.left}px`;
         proxy.style.top = `${boxRect.top - wrapRect.top}px`;
         proxy.style.width = `${targetW}px`;
-        proxy.style.height = '0px';
-        const neededH = Math.max(22, Math.ceil(boxRect.height) + 2, proxy.scrollHeight);
         proxy.style.height = `${neededH}px`;
       } else {
         const left = Math.max(0, Math.round((ln.x + 14) * vp.zoom + vp.x));
@@ -772,9 +913,7 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
         proxy.style.left = `${left}px`;
         proxy.style.top = `${top}px`;
         proxy.style.width = `${Math.max(64, Math.round((ln.width - 28) * vp.zoom))}px`;
-        proxy.style.height = '0px';
-        const neededH = Math.max(24, Math.round((ln.height - 16) * vp.zoom), proxy.scrollHeight);
-        proxy.style.height = `${neededH}px`;
+        proxy.style.height = `${Math.max(24, Math.round((ln.height - 16) * vp.zoom))}px`;
       }
       proxy.scrollTop = 0;
       proxy.scrollLeft = 0;
@@ -782,13 +921,18 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
     [effectiveFocusRoot, effectiveMapDark, getViewport, preset.fillPrimaryBranch, preset.nodeFg, preset.rootFg]
   );
 
-  // 切回导图模式或节点数量变化时，主动刷新所有节点 Handle 坐标，确保所有连线首帧完整渲染且不闪烁
+  // 切回导图模式或节点变化时增量刷新 Handle 坐标（仅方向变化或切回 map 时全量更新）
   const layoutNodeIdsKey = useMemo(
     () => layoutResult.nodes.map((n) => n.id).join(','),
     [layoutResult.nodes]
   );
+  const prevLayoutNodeIdsRef = useRef<Set<string>>(new Set());
+  const prevLayoutDirRef = useRef(doc.layout);
+  const prevViewModeForInternalsRef = useRef<'map' | 'outline'>(viewMode);
 
   useEffect(() => {
+    const prevMode = prevViewModeForInternalsRef.current;
+    prevViewModeForInternalsRef.current = viewMode;
     if (viewMode !== 'map') {
       // 切到大纲模式时清理导图内联编辑态，避免污染
       if (editingIdRef.current) {
@@ -803,24 +947,51 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
       setShowThemePanel(false);
       return;
     }
-    const ids = layoutResult.nodes.map((n) => n.id);
-    if (ids.length === 0) return;
+    const allIds = layoutResult.nodes.map((n) => n.id);
+    if (allIds.length === 0) {
+      prevLayoutNodeIdsRef.current = new Set();
+      return;
+    }
+    const currentSet = new Set(allIds);
+    const prevSet = prevLayoutNodeIdsRef.current;
+    const layoutDirChanged = prevLayoutDirRef.current !== doc.layout;
+    prevLayoutDirRef.current = doc.layout;
+
+    let targetIds: string[];
+    if (prevMode !== 'map' || layoutDirChanged || prevSet.size === 0) {
+      targetIds = allIds;
+    } else {
+      const affected = new Set<string>();
+      const pMap = parentMap;
+      for (const id of currentSet) {
+        if (!prevSet.has(id)) {
+          affected.add(id);
+          const pid = pMap.get(id);
+          if (pid && currentSet.has(pid)) affected.add(pid);
+        }
+      }
+      for (const oldId of prevSet) {
+        if (!currentSet.has(oldId)) {
+          const pid = pMap.get(oldId);
+          if (pid && currentSet.has(pid)) affected.add(pid);
+        }
+      }
+      targetIds = Array.from(affected);
+    }
+    prevLayoutNodeIdsRef.current = currentSet;
+
+    if (targetIds.length === 0) return;
     const raf = requestAnimationFrame(() => {
-      updateNodeInternals(ids);
+      updateNodeInternals(targetIds);
     });
     return () => cancelAnimationFrame(raf);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [viewMode, layoutNodeIdsKey, doc.layout, updateNodeInternals]);
-  // 编辑草稿变化时，同步单例输入框尺寸与节点镜像文本盒严丝合缝贴合
+
+  // 编辑草稿变化时，同步单例输入框尺寸与节点镜像文本盒严丝合缝贴合（单次同步定位，无冗余二次 rAF）
   useLayoutEffect(() => {
     if (!editingId) return;
     positionImeProxy(editingId);
-    const raf = requestAnimationFrame(() => {
-      if (editingIdRef.current === editingId) {
-        positionImeProxy(editingId);
-      }
-    });
-    return () => cancelAnimationFrame(raf);
   }, [editingId, editingDraft, layoutResult, measuredSizes, positionImeProxy]);
 
   /**
@@ -855,6 +1026,7 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
       const proxy = imeProxyRef.current;
       if (proxy) {
         proxy.value = text;
+        imeColorCacheRef.current = null;
         positionImeProxy(nodeId, 'node');
         proxy.focus({ preventScroll: true });
         if (selectAll) {
@@ -862,9 +1034,6 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
         } else {
           proxy.setSelectionRange(text.length, text.length);
         }
-        requestAnimationFrame(() => {
-          positionImeProxy(nodeId, 'node');
-        });
       }
     },
     [isReadOnly, positionImeProxy]
@@ -892,6 +1061,7 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
       const proxy = imeProxyRef.current;
       if (proxy) {
         proxy.value = text;
+        imeColorCacheRef.current = null;
         positionImeProxy(summaryId, 'summary');
         proxy.focus({ preventScroll: true });
         if (selectAll) {
@@ -899,9 +1069,6 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
         } else {
           proxy.setSelectionRange(text.length, text.length);
         }
-        requestAnimationFrame(() => {
-          positionImeProxy(summaryId, 'summary');
-        });
       }
     },
     [isReadOnly, positionImeProxy]
@@ -1198,7 +1365,7 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
       if (idx === -1) return;
       let createdSummaryId = '';
       applyMutation((d) => {
-        const res = addSummary(d, pId, idx, idx, '概要');
+        const res = addSummary(d, pId, idx, idx);
         createdSummaryId = res.summaryId;
         return res.doc;
       });
@@ -1627,114 +1794,221 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
     }
   };
 
+  // 按节点复用的 ReactFlow Node 对象缓存 + 大纲视图冻结缓存，彻底消除 N 节点全量重渲染
+  const nodeCacheRef = useRef<Map<string, Node>>(new Map());
+  const frozenRfNodesRef = useRef<Node[] | null>(null);
+  const relationCallbacksRef = useRef<RelationEdgeCallbacks>({
+    onSelectRelation: () => undefined,
+    onUpdateRelation: () => undefined,
+    onDeleteRelation: () => undefined,
+  });
+  relationCallbacksRef.current = {
+    onSelectRelation: (rid) => {
+      setSelectedRelationId(rid);
+      setSelectedSummaryId(null);
+      setHasActiveSelection(false);
+      setMultiSelectedIds(new Set());
+      setSelectionSwitchTick((t) => t + 1);
+    },
+    onUpdateRelation: (rid, patch) => applyMutation((prev) => updateRelation(prev, rid, patch)),
+    onDeleteRelation: (rid) => {
+      setSelectedRelationId((cur) => (cur === rid ? null : cur));
+      applyMutation((prev) => deleteRelation(prev, rid));
+    },
+  };
+
   // 将布局结果映射为 ReactFlow Nodes（主节点 + 外框背景节点 + 概要大括号节点）
   const rfNodes = useMemo<Node[]>(() => {
-    const boundaryNodes: Node<BoundaryNodeData>[] = layoutResult.boundaries.map((b) => ({
-      id: `bnd-${b.id}`,
-      type: 'mindmapBoundary',
-      position: { x: b.x, y: b.y },
-      draggable: false,
-      selectable: false,
-      focusable: false,
-      zIndex: -10,
-      data: {
-        boundary: b,
-        readOnly: isReadOnly,
-        onDeleteBoundary: (bid) =>
-          applyMutation((prev) => {
-            const target = (prev.boundaries ?? []).find((item) => item.id === bid);
-            return target ? toggleBoundary(prev, target.nodeId) : prev;
-          }),
-      },
-    }));
+    if (viewMode === 'outline' && frozenRfNodesRef.current) {
+      return frozenRfNodesRef.current;
+    }
+
+    const cache = nodeCacheRef.current;
+    const activeIds = new Set<string>();
+
+    const boundaryNodes: Node<BoundaryNodeData>[] = layoutResult.boundaries.map((b) => {
+      const id = `bnd-${b.id}`;
+      activeIds.add(id);
+      return {
+        id,
+        type: 'mindmapBoundary',
+        position: { x: b.x, y: b.y },
+        draggable: false,
+        selectable: false,
+        focusable: false,
+        zIndex: -10,
+        data: {
+          boundary: b,
+          readOnly: isReadOnly,
+          onDeleteBoundary: (bid) =>
+            applyMutation((prev) => {
+              const target = (prev.boundaries ?? []).find((item) => item.id === bid);
+              return target ? toggleBoundary(prev, target.nodeId) : prev;
+            }),
+        },
+      };
+    });
 
     const summaryById = new Map((doc.summaries ?? []).map((item) => [item.id, item]));
-    const summaryNodes: Node<SummaryNodeData>[] = layoutResult.summaries.map((s) => ({
-      id: `sum-${s.id}`,
-      type: 'mindmapSummary',
-      position: { x: s.braceX, y: s.braceY },
-      draggable: false,
-      selectable: false,
-      focusable: false,
-      zIndex: s.id === selectedSummaryId ? 25 : 5,
-      data: {
-        summary: s,
-        summaryStyle: summaryById.get(s.id)?.style,
-        isSelected: s.id === selectedSummaryId,
-        isEditing: editingId === s.id && editingTargetKindRef.current === 'summary',
-        editingDraft:
-          editingId === s.id && editingTargetKindRef.current === 'summary'
-            ? editingDraft
-            : undefined,
-        isDark,
-        readOnly: isReadOnly,
-        onSelectSummary: (sid) => {
-          if (editingIdRef.current) commitActiveEditor(false);
-          selectedSummaryIdRef.current = sid;
-          selectedRelationIdRef.current = null;
-          hasActiveSelectionRef.current = false;
-          setSelectedSummaryId(sid);
-          setSelectedRelationId(null);
-          setHasActiveSelection(false);
-          setMultiSelectedIds(new Set());
-          setSelectionSwitchTick((t) => t + 1);
-          focusCanvas();
+    const summaryNodes: Node<SummaryNodeData>[] = layoutResult.summaries.map((s) => {
+      const id = `sum-${s.id}`;
+      activeIds.add(id);
+      return {
+        id,
+        type: 'mindmapSummary',
+        position: { x: s.braceX, y: s.braceY },
+        draggable: false,
+        selectable: false,
+        focusable: false,
+        zIndex: s.id === selectedSummaryId ? 25 : 5,
+        data: {
+          summary: s,
+          summaryStyle: summaryById.get(s.id)?.style,
+          isSelected: s.id === selectedSummaryId,
+          isEditing: editingId === s.id && editingTargetKindRef.current === 'summary',
+          editingDraft:
+            editingId === s.id && editingTargetKindRef.current === 'summary'
+              ? editingDraft
+              : undefined,
+          isDark,
+          readOnly: isReadOnly,
+          onSelectSummary: (sid) => {
+            if (editingIdRef.current) commitActiveEditor(false);
+            selectedSummaryIdRef.current = sid;
+            selectedRelationIdRef.current = null;
+            hasActiveSelectionRef.current = false;
+            setSelectedSummaryId(sid);
+            setSelectedRelationId(null);
+            setHasActiveSelection(false);
+            setMultiSelectedIds(new Set());
+            setSelectionSwitchTick((t) => t + 1);
+            focusCanvas();
+          },
+          onStartEdit: (sid) => {
+            if (editingIdRef.current) commitActiveEditor(false);
+            openSummaryEditor(sid, undefined, true);
+          },
+          onUpdateSummary: (sid, text) => applyMutation((prev) => updateSummary(prev, sid, { text })),
+          onDeleteSummary: (sid) => {
+            setSelectedSummaryId((cur) => (cur === sid ? null : cur));
+            applyMutation((prev) => deleteSummary(prev, sid));
+          },
         },
-        onStartEdit: (sid) => {
-          if (editingIdRef.current) commitActiveEditor(false);
-          openSummaryEditor(sid, undefined, true);
-        },
-        onUpdateSummary: (sid, text) => applyMutation((prev) => updateSummary(prev, sid, { text })),
-        onDeleteSummary: (sid) => {
-          setSelectedSummaryId((cur) => (cur === sid ? null : cur));
-          applyMutation((prev) => deleteSummary(prev, sid));
-        },
-      },
-    }));
+      };
+    });
+
+    const presetNodeBg = isDark && !preset.isDarkSurface ? undefined : preset.nodeBg;
+    const presetNodeFg = isDark && !preset.isDarkSurface ? undefined : preset.nodeFg;
+    const presetNodeBorder = isDark && !preset.isDarkSurface ? undefined : preset.nodeBorder;
+    const isRelationMode = Boolean(relationSourceId);
 
     const mainNodes: Node<CustomNodeData>[] = layoutResult.nodes.map((ln) => {
-      const progress = getSubtreeTaskProgress(doc, ln.id);
+      activeIds.add(ln.id);
+      const progress = subtreeTaskProgressMap.get(ln.id);
+      const taskProgress = progress && progress.total > 0 ? progress : undefined;
+      const isRoot = ln.id === doc.rootId || ln.id === effectiveFocusRoot;
+      const isSelected = hasActiveSelection && ln.id === selectedId;
+      const isMultiSelected = multiSelectedIds.has(ln.id);
       const isEditingThis = ln.id === editingId;
       const isEditingNoteThis = ln.id === editingNoteId;
+      const nextEditingDraft = isEditingThis ? editingDraft : undefined;
+      const isSearchMatch = searchMatchSet.has(ln.id);
+      const isCurrentSearchMatch = ln.id === currentSearchMatchId;
+      const isRelationSource = ln.id === relationSourceId;
+      const isDropTarget = ln.id === dropIntent?.targetId;
+      const dropZone = isDropTarget ? dropIntent?.zone : undefined;
+      const hiddenCount = ln.node.collapsed ? countHiddenDescendants(doc, ln.id) : 0;
       const measured = rawMeasuredRef.current[ln.id];
-      return {
+      const rfSelected = hasActiveSelection && (ln.id === selectedId || isMultiSelected);
+      const draggable =
+        !isReadOnly &&
+        !handPanMode &&
+        !isEditingThis &&
+        !isEditingNoteThis &&
+        !isRoot;
+      const zIndex = ln.id === selectedId ? 20 : 10;
+
+      const prev = cache.get(ln.id) as Node<CustomNodeData> | undefined;
+      if (prev) {
+        const pd = prev.data;
+        const prevMeasured = prev.measured;
+        const sameMeasured =
+          prevMeasured?.width === measured?.width && prevMeasured?.height === measured?.height;
+        if (
+          prev.position.x === ln.x &&
+          prev.position.y === ln.y &&
+          prev.initialWidth === ln.width &&
+          prev.initialHeight === ln.height &&
+          sameMeasured &&
+          prev.selected === rfSelected &&
+          prev.draggable === draggable &&
+          prev.zIndex === zIndex &&
+          pd.layoutNode.node === ln.node &&
+          pd.layoutNode.branchColor === ln.branchColor &&
+          pd.layoutNode.depth === ln.depth &&
+          pd.layoutNode.side === ln.side &&
+          pd.isRoot === isRoot &&
+          pd.isSelected === isSelected &&
+          pd.isMultiSelected === isMultiSelected &&
+          pd.isEditing === isEditingThis &&
+          pd.isEditingNote === isEditingNoteThis &&
+          pd.editingDraft === nextEditingDraft &&
+          pd.isSearchMatch === isSearchMatch &&
+          pd.isCurrentSearchMatch === isCurrentSearchMatch &&
+          pd.isRelationSource === isRelationSource &&
+          pd.isRelationMode === isRelationMode &&
+          pd.isDropTarget === isDropTarget &&
+          pd.dropZone === dropZone &&
+          pd.hiddenCount === hiddenCount &&
+          pd.taskProgress?.done === taskProgress?.done &&
+          pd.taskProgress?.total === taskProgress?.total &&
+          pd.rootBg === preset.rootBg &&
+          pd.rootFg === preset.rootFg &&
+          pd.rootBorder === preset.rootBorder &&
+          pd.presetNodeBg === presetNodeBg &&
+          pd.presetNodeFg === presetNodeFg &&
+          pd.presetNodeBorder === presetNodeBorder &&
+          pd.fillPrimaryBranch === preset.fillPrimaryBranch &&
+          pd.isDark === effectiveMapDark &&
+          pd.layoutMode === doc.layout &&
+          pd.readOnly === isReadOnly
+        ) {
+          return prev;
+        }
+      }
+
+      const nextNode: Node<CustomNodeData> = {
         id: ln.id,
         type: 'mindmapNode',
         position: { x: ln.x, y: ln.y },
         initialWidth: ln.width,
         initialHeight: ln.height,
         ...(measured ? { measured } : {}),
-        selected: hasActiveSelection && (ln.id === selectedId || multiSelectedIds.has(ln.id)),
-        draggable:
-          !isReadOnly &&
-          !handPanMode &&
-          !isEditingThis &&
-          !isEditingNoteThis &&
-          ln.id !== doc.rootId &&
-          ln.id !== effectiveFocusRoot,
-        zIndex: ln.id === selectedId ? 20 : 10,
+        selected: rfSelected,
+        draggable,
+        zIndex,
         data: {
           layoutNode: ln,
-          isRoot: ln.id === doc.rootId || ln.id === effectiveFocusRoot,
-          isSelected: hasActiveSelection && ln.id === selectedId,
-          isMultiSelected: multiSelectedIds.has(ln.id),
+          isRoot,
+          isSelected,
+          isMultiSelected,
           isEditing: isEditingThis,
           isEditingNote: isEditingNoteThis,
-          editingDraft: isEditingThis ? editingDraft : undefined,
-          isSearchMatch: searchMatchSet.has(ln.id),
-          isCurrentSearchMatch: ln.id === currentSearchMatchId,
-          isRelationSource: ln.id === relationSourceId,
-          isRelationMode: Boolean(relationSourceId),
-          isDropTarget: ln.id === dropIntent?.targetId,
-          dropZone: ln.id === dropIntent?.targetId ? dropIntent.zone : undefined,
-          hiddenCount: ln.node.collapsed ? countHiddenDescendants(doc, ln.id) : 0,
-          taskProgress: progress.total > 0 ? progress : undefined,
+          editingDraft: nextEditingDraft,
+          isSearchMatch,
+          isCurrentSearchMatch,
+          isRelationSource,
+          isRelationMode,
+          isDropTarget,
+          dropZone,
+          hiddenCount,
+          taskProgress,
           rootBg: preset.rootBg,
           rootFg: preset.rootFg,
           rootBorder: preset.rootBorder,
-          presetNodeBg: isDark && !preset.isDarkSurface ? undefined : preset.nodeBg,
-          presetNodeFg: isDark && !preset.isDarkSurface ? undefined : preset.nodeFg,
-          presetNodeBorder: isDark && !preset.isDarkSurface ? undefined : preset.nodeBorder,
+          presetNodeBg,
+          presetNodeFg,
+          presetNodeBorder,
           fillPrimaryBranch: preset.fillPrimaryBranch,
           isDark: effectiveMapDark,
           layoutMode: doc.layout,
@@ -1742,11 +2016,23 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
           callbacksRef,
         },
       };
+      cache.set(ln.id, nextNode);
+      return nextNode;
     });
 
-    return [...boundaryNodes, ...mainNodes, ...summaryNodes];
+    for (const key of cache.keys()) {
+      if (!activeIds.has(key)) {
+        cache.delete(key);
+      }
+    }
+
+    const result = [...boundaryNodes, ...mainNodes, ...summaryNodes];
+    frozenRfNodesRef.current = result;
+    return result;
   }, [
+    viewMode,
     layoutResult,
+    subtreeTaskProgressMap,
     doc,
     effectiveFocusRoot,
     selectedId,
@@ -1763,13 +2049,20 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
     dropIntent,
     preset,
     isDark,
+    effectiveMapDark,
     isReadOnly,
     handPanMode,
     applyMutation,
   ]);
 
-  // 树连线 + 可编辑跨分支连接线
+  const frozenRfEdgesRef = useRef<Edge[] | null>(null);
+
+  // 树连线 + 可编辑跨分支连接线（大纲视图时冻结引用，关系边走稳定 callbacksRef）
   const rfEdges = useMemo<Edge[]>(() => {
+    if (viewMode === 'outline' && frozenRfEdgesRef.current) {
+      return frozenRfEdgesRef.current;
+    }
+
     const globalEdgeStyle: MindmapEdgeStyle = doc.edgeStyle ?? 'step';
     const globalBranchLine = doc.branchLineStyle;
 
@@ -1866,25 +2159,16 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
             },
             isSelected: r.id === selectedRelationId,
             readOnly: isReadOnly,
-            onSelectRelation: (rid) => {
-              setSelectedRelationId(rid);
-              setSelectedSummaryId(null);
-              setHasActiveSelection(false);
-              setMultiSelectedIds(new Set());
-              setSelectionSwitchTick((t) => t + 1);
-            },
-            onUpdateRelation: (rid, patch) =>
-              applyMutation((prev) => updateRelation(prev, rid, patch)),
-            onDeleteRelation: (rid) => {
-              setSelectedRelationId((cur) => (cur === rid ? null : cur));
-              applyMutation((prev) => deleteRelation(prev, rid));
-            },
+            callbacksRef: relationCallbacksRef,
           },
         };
       });
 
-    return [...treeEdges, ...crossEdges];
+    const result = [...treeEdges, ...crossEdges];
+    frozenRfEdgesRef.current = result;
+    return result;
   }, [
+    viewMode,
     layoutResult.edges,
     layoutResult.nodeMap,
     doc.edgeStyle,
@@ -1896,7 +2180,6 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
     effectiveFocusRoot,
     selectedRelationId,
     isReadOnly,
-    applyMutation,
   ]);
 
   // 拖拽节点投放意图：组织图按 X 轴判断同级前后，横向布局按 Y 轴判断
@@ -2192,10 +2475,12 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
 
       {/* 聚焦分支横幅 */}
       {effectiveFocusRoot && doc.nodes[effectiveFocusRoot] && (
-        <div className="flex items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--accent)]/8 px-4 py-1.5 text-xs text-[var(--fg-primary)]">
-          <span className="inline-flex items-center gap-1.5 font-medium">
-            <Focus className="h-3.5 w-3.5 text-[var(--accent)]" />
-            正在聚焦分支：{doc.nodes[effectiveFocusRoot]!.text}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--accent)]/8 px-4 py-1.5 text-xs text-[var(--fg-primary)]">
+          <span className="inline-flex min-w-0 items-center gap-1.5 font-medium">
+            <Focus className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+            <span className="truncate">
+              {t('editor.focusBanner', { title: doc.nodes[effectiveFocusRoot]!.text })}
+            </span>
           </span>
           <button
             type="button"
@@ -2203,20 +2488,22 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
               setFocusRootId(undefined);
               setTimeout(() => void fitView({ padding: 0.25, maxZoom: 1 }), 60);
             }}
-            className="inline-flex items-center gap-1 rounded-lg bg-[var(--bg-elevated)] px-2.5 py-0.5 text-xs font-medium text-[var(--accent)] shadow-xs hover:bg-[var(--bg-muted)] cursor-pointer"
+            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-[var(--bg-elevated)] px-2.5 py-0.5 text-xs font-medium text-[var(--accent)] shadow-xs hover:bg-[var(--bg-muted)] cursor-pointer"
           >
-            <ArrowLeft className="h-3 w-3" />
-            返回完整导图
+            <ArrowLeft className="h-3 w-3 shrink-0" />
+            {t('editor.backToFullMap')}
           </button>
         </div>
       )}
 
       {/* 连接绘制提示横幅 */}
       {relationSourceId && (
-        <div className="flex items-center justify-center gap-2 border-b border-indigo-500/25 bg-indigo-500/8 px-4 py-1.5 text-xs text-indigo-700 dark:text-indigo-300">
-          <Spline className="h-3.5 w-3.5" />
-          <span>
-            正在绘制连接（起点：{doc.nodes[relationSourceId]?.text.slice(0, 14) || '节点'}），移动鼠标并点击目标节点，按 Esc 取消
+        <div className="flex flex-wrap items-center justify-center gap-2 border-b border-indigo-500/25 bg-indigo-500/8 px-4 py-1.5 text-xs text-indigo-700 dark:text-indigo-300">
+          <Spline className="h-3.5 w-3.5 shrink-0" />
+          <span className="min-w-0 truncate">
+            {t('editor.relationBanner', {
+              name: doc.nodes[relationSourceId]?.text.slice(0, 14) || t('defaults.nodeFallback'),
+            })}
           </span>
           <button
             type="button"
@@ -2225,9 +2512,9 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
               setRelationCursorPos(null);
               setHoveredRelationTargetId(null);
             }}
-            className="ml-2 rounded bg-indigo-500/15 px-2 py-0.5 text-[11px] font-medium hover:bg-indigo-500/25 cursor-pointer"
+            className="ml-2 shrink-0 whitespace-nowrap rounded bg-indigo-500/15 px-2 py-0.5 text-[11px] font-medium hover:bg-indigo-500/25 cursor-pointer"
           >
-            取消
+            {t('editor.cancel')}
           </button>
         </div>
       )}
@@ -2244,8 +2531,8 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
               <>
                 <button
                   type="button"
-                  title="撤销 (Ctrl+Z)"
-                  aria-label="撤销"
+                  title={t('editor.toolbar.undoTitle')}
+                  aria-label={t('editor.toolbar.undo')}
                   disabled={!historyRef.current.canUndo}
                   onClick={handleUndo}
                   className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] disabled:opacity-35 cursor-pointer"
@@ -2254,8 +2541,8 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
                 </button>
                 <button
                   type="button"
-                  title="重做 (Ctrl+Y)"
-                  aria-label="重做"
+                  title={t('editor.toolbar.redoTitle')}
+                  aria-label={t('editor.toolbar.redo')}
                   disabled={!historyRef.current.canRedo}
                   onClick={handleRedo}
                   className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] disabled:opacity-35 cursor-pointer"
@@ -2267,8 +2554,8 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
             )}
             <button
               type="button"
-              title="搜索与替换 (Ctrl+F)"
-              aria-label="搜索"
+              title={t('editor.toolbar.searchTitle')}
+              aria-label={t('editor.toolbar.search')}
               onClick={() => setShowSearch((v) => !v)}
               className={`flex h-7 w-7 items-center justify-center rounded-lg transition-colors cursor-pointer ${
                 showSearch
@@ -2281,8 +2568,8 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
             <div className="relative">
               <button
                 type="button"
-                title="展开/折叠主题"
-                aria-label="展开/折叠主题"
+                title={t('editor.toolbar.expandCollapseTitle')}
+                aria-label={t('editor.toolbar.expandCollapseTitle')}
                 onClick={() => setFallbackExpandMenuOpen((v) => !v)}
                 className={`flex h-7 w-7 items-center justify-center rounded-lg transition-colors cursor-pointer ${
                   fallbackExpandMenuOpen
@@ -2313,15 +2600,15 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
                     className="fixed inset-0 z-30"
                     onClick={() => setFallbackExpandMenuOpen(false)}
                   />
-                  <div className="absolute top-full right-0 z-40 mt-1.5 w-52 space-y-0.5 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 text-xs shadow-[var(--shadow-md)]">
+                  <div className="absolute top-full right-0 z-40 mt-1.5 min-w-52 max-w-[260px] space-y-0.5 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 text-xs shadow-[var(--shadow-md)]">
                     {[
-                      { label: '全部主题', shortcut: 'Alt+Shift+.', level: Infinity },
-                      { label: '1 级主题', shortcut: 'Ctrl+Alt+1', level: 1 },
-                      { label: '2 级主题', shortcut: 'Ctrl+Alt+2', level: 2 },
-                      { label: '3 级主题', shortcut: 'Ctrl+Alt+3', level: 3 },
+                      { key: 'expandAll', shortcut: 'Alt+Shift+.', level: Infinity },
+                      { key: 'expandLevel1', shortcut: 'Ctrl+Alt+1', level: 1 },
+                      { key: 'expandLevel2', shortcut: 'Ctrl+Alt+2', level: 2 },
+                      { key: 'expandLevel3', shortcut: 'Ctrl+Alt+3', level: 3 },
                     ].map((opt) => (
                       <button
-                        key={opt.label}
+                        key={opt.key}
                         type="button"
                         onClick={() => {
                           applyMutation((prev) => expandToLevel(prev, opt.level), {
@@ -2330,10 +2617,12 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
                           setTimeout(() => void fitView({ padding: 0.25, maxZoom: 1 }), 60);
                           setFallbackExpandMenuOpen(false);
                         }}
-                        className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-[var(--fg-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                        className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-[var(--fg-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
                       >
-                        <span>{opt.label}</span>
-                        <span className="text-[11px] text-[var(--fg-muted)]">{opt.shortcut}</span>
+                        <span className="min-w-0 truncate">{t(`editor.toolbar.${opt.key}`)}</span>
+                        <span className="shrink-0 whitespace-nowrap text-[11px] text-[var(--fg-muted)]">
+                          {opt.shortcut}
+                        </span>
                       </button>
                     ))}
                   </div>
@@ -2343,8 +2632,8 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
             {viewMode === 'map' && (
               <button
                 type="button"
-                title="全局主题设置"
-                aria-label="全局主题设置"
+                title={t('editor.toolbar.themeSettings')}
+                aria-label={t('editor.toolbar.themeSettings')}
                 onClick={() =>
                   setShowThemePanel((v) => {
                     const next = !v;
@@ -2367,8 +2656,8 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
             <div className="relative">
               <button
                 type="button"
-                title="更多操作"
-                aria-label="更多操作"
+                title={t('editor.toolbar.moreActions')}
+                aria-label={t('editor.toolbar.moreActions')}
                 onClick={() => {
                   setFallbackMenuOpen((v) => !v);
                   setFallbackExportOpen(false);
@@ -2386,15 +2675,15 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
                       setFallbackExportOpen(false);
                     }}
                   />
-                  <div className="absolute top-full right-0 z-40 mt-1.5 w-48 space-y-0.5 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 text-xs shadow-xl">
+                  <div className="absolute top-full right-0 z-40 mt-1.5 min-w-48 max-w-[260px] space-y-0.5 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 text-xs shadow-xl">
                     <button
                       type="button"
                       onClick={() => setMinimapOpen((v) => !v)}
                       className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-[var(--fg-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
                     >
-                      <span className="flex items-center gap-2">
-                        <MapIcon className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
-                        <span>小地图</span>
+                      <span className="flex min-w-0 items-center gap-2">
+                        <MapIcon className="h-3.5 w-3.5 shrink-0 text-[var(--fg-muted)]" />
+                        <span className="truncate">{t('editor.toolbar.minimap')}</span>
                       </span>
                       <span
                         aria-hidden="true"
@@ -2419,8 +2708,8 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
                       }}
                       className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[var(--fg-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
                     >
-                      <Presentation className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
-                      <span>演示放映</span>
+                      <Presentation className="h-3.5 w-3.5 shrink-0 text-[var(--fg-muted)]" />
+                      <span className="truncate">{t('editor.toolbar.presentation')}</span>
                     </button>
                     {!isReadOnly && (
                       <button
@@ -2431,8 +2720,8 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
                         }}
                         className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[var(--fg-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
                       >
-                        <Upload className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
-                        <span>导入…</span>
+                        <Upload className="h-3.5 w-3.5 shrink-0 text-[var(--fg-muted)]" />
+                        <span className="truncate">{t('editor.toolbar.import')}</span>
                       </button>
                     )}
                     <div
@@ -2442,17 +2731,17 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
                       <button
                         type="button"
                         onClick={() => setFallbackExportOpen((v) => !v)}
-                        className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-[var(--fg-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                        className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-[var(--fg-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
                       >
-                        <span className="flex items-center gap-2">
-                          <Download className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
-                          <span>导出</span>
+                        <span className="flex min-w-0 items-center gap-2">
+                          <Download className="h-3.5 w-3.5 shrink-0 text-[var(--fg-muted)]" />
+                          <span className="truncate">{t('editor.toolbar.export')}</span>
                         </span>
-                        <ChevronRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                        <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--fg-muted)]" />
                       </button>
                       {fallbackExportOpen && (
                         <div className="absolute top-0 right-full z-50 pr-1.5">
-                          <div className="w-48 space-y-0.5 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 shadow-xl">
+                          <div className="min-w-48 max-w-[260px] space-y-0.5 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 shadow-xl">
                             <button
                               type="button"
                               onClick={() => {
@@ -2466,8 +2755,8 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
                               }}
                               className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[var(--fg-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
                             >
-                              <FileText className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
-                              <span>OPML / Markdown…</span>
+                              <FileText className="h-3.5 w-3.5 shrink-0 text-[var(--fg-muted)]" />
+                              <span className="truncate">{t('editor.toolbar.exportOpmlMd')}</span>
                             </button>
                             <button
                               type="button"
@@ -2482,8 +2771,8 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
                               }}
                               className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[var(--fg-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
                             >
-                              <ImageIcon className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
-                              <span>导出 PNG / SVG…</span>
+                              <ImageIcon className="h-3.5 w-3.5 shrink-0 text-[var(--fg-muted)]" />
+                              <span className="truncate">{t('editor.toolbar.exportPngSvg')}</span>
                             </button>
                             <button
                               type="button"
@@ -2497,8 +2786,8 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
                               }}
                               className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[var(--fg-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
                             >
-                              <FileText className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
-                              <span>导出 PDF…</span>
+                              <FileText className="h-3.5 w-3.5 shrink-0 text-[var(--fg-muted)]" />
+                              <span className="truncate">{t('editor.toolbar.exportPdf')}</span>
                             </button>
                             <div className="my-1 h-px bg-[var(--border-subtle)]" />
                             <button
@@ -2513,8 +2802,8 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
                               }}
                               className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[var(--fg-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
                             >
-                              <Copy className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
-                              <span>复制为图片</span>
+                              <Copy className="h-3.5 w-3.5 shrink-0 text-[var(--fg-muted)]" />
+                              <span className="truncate">{t('editor.toolbar.copyAsImage')}</span>
                             </button>
                           </div>
                         </div>
@@ -2531,8 +2820,8 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
                       }}
                       className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[var(--fg-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
                     >
-                      <Printer className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
-                      <span>打印</span>
+                      <Printer className="h-3.5 w-3.5 shrink-0 text-[var(--fg-muted)]" />
+                      <span className="truncate">{t('editor.toolbar.print')}</span>
                     </button>
                     <div className="my-1 h-px bg-[var(--border-subtle)]" />
                     <button
@@ -2543,8 +2832,8 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
                       }}
                       className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[var(--fg-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
                     >
-                      <Keyboard className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
-                      <span>快捷键说明</span>
+                      <Keyboard className="h-3.5 w-3.5 shrink-0 text-[var(--fg-muted)]" />
+                      <span className="truncate">{t('editor.toolbar.shortcuts')}</span>
                     </button>
                   </div>
                 </>
@@ -2784,8 +3073,8 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
             <textarea
               ref={imeProxyRef}
               data-ime-proxy="true"
-              aria-label="编辑节点内容"
-              placeholder={editingId ? '输入文字' : undefined}
+              aria-label={t('node.editAriaLabel')}
+              placeholder={editingId ? t('node.inputPlaceholder') : undefined}
               tabIndex={-1}
               autoComplete="off"
               autoCorrect="off"
@@ -2894,12 +3183,13 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
               edges={rfEdges}
               nodeTypes={NODE_TYPES}
               edgeTypes={EDGE_TYPES}
+              onlyRenderVisibleElements
               onNodesChange={handleNodesChange}
               onMoveStart={(event) => {
                 if (event) pendingInitialFitRef.current = false;
                 if (editingIdRef.current) commitActiveEditor(false);
               }}
-              onMove={(_, vp) => {
+              onMoveEnd={(_, vp) => {
                 setZoomLevel(vp.zoom);
               }}
               onInit={(inst) => {
@@ -3083,8 +3373,8 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
               >
                 <button
                   type="button"
-                  title={handPanMode ? '抓手模式' : '选择模式'}
-                  aria-label={handPanMode ? '抓手模式' : '选择模式'}
+                  title={handPanMode ? t('editor.zoom.handMode') : t('editor.zoom.selectMode')}
+                  aria-label={handPanMode ? t('editor.zoom.handMode') : t('editor.zoom.selectMode')}
                   onClick={() => setHandPanMode((v) => !v)}
                   className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors cursor-pointer ${
                     handPanMode
@@ -3098,8 +3388,8 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
                 {!isCompactZoom && (
                   <button
                     type="button"
-                    title="缩小"
-                    aria-label="缩小"
+                    title={t('editor.zoom.zoomOut')}
+                    aria-label={t('editor.zoom.zoomOut')}
                     onClick={() => void zoomOut({ duration: 150 })}
                     className="flex h-8 w-8 items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
                   >
@@ -3113,7 +3403,7 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
                 >
                   <button
                     type="button"
-                    title="缩放选项"
+                    title={t('editor.zoom.zoomOptions')}
                     onClick={() => setZoomMenuOpen((v) => !v)}
                     className={`flex h-8 min-w-12 items-center justify-center rounded-lg px-2 text-center font-mono text-[12px] font-medium tabular-nums transition-colors cursor-pointer ${
                       zoomMenuOpen
@@ -3136,8 +3426,8 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
                             <div className="flex items-center justify-between gap-1 px-1.5 pb-1.5">
                               <button
                                 type="button"
-                                title="缩小"
-                                aria-label="缩小"
+                                title={t('editor.zoom.zoomOut')}
+                                aria-label={t('editor.zoom.zoomOut')}
                                 onClick={() => void zoomOut({ duration: 150 })}
                                 className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
                               >
@@ -3148,8 +3438,8 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
                               </span>
                               <button
                                 type="button"
-                                title="放大"
-                                aria-label="放大"
+                                title={t('editor.zoom.zoomIn')}
+                                aria-label={t('editor.zoom.zoomIn')}
                                 onClick={() => void zoomIn({ duration: 150 })}
                                 className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
                               >
@@ -3167,7 +3457,7 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
                           }}
                           className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
-                          <span>缩放至 100%</span>
+                          <span className="truncate">{t('editor.zoom.zoomTo100')}</span>
                         </button>
                         <button
                           type="button"
@@ -3177,7 +3467,7 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
                           }}
                           className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
-                          <span>适应画布</span>
+                          <span className="truncate">{t('editor.zoom.fitCanvas')}</span>
                         </button>
                         <div className="my-1 h-px bg-[var(--border-subtle)]" />
                         {[0.5, 0.75, 1.25, 1.5, 2].map((z) => (
@@ -3202,8 +3492,8 @@ const MindmapInner: React.FC<MindmapEditorProps> = ({
                 {!isCompactZoom && (
                   <button
                     type="button"
-                    title="放大"
-                    aria-label="放大"
+                    title={t('editor.zoom.zoomIn')}
+                    aria-label={t('editor.zoom.zoomIn')}
                     onClick={() => void zoomIn({ duration: 150 })}
                     className="flex h-8 w-8 items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
                   >

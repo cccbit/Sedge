@@ -1,3 +1,4 @@
+import { t } from '@sedge/i18n';
 import type { BoardPoint, BoardShapeVariant } from './types';
 
 export type ShapeCategoryId =
@@ -244,16 +245,16 @@ function buildOvalCalloutPath(
 }
 
 export const SHAPE_CATEGORIES: readonly ShapeCategoryMeta[] = [
-  { id: 'basic', label: '基础图形' },
-  { id: 'flowchart', label: '流程图' },
-  { id: 'architecture', label: '架构与标注' },
-  { id: 'arrows', label: '箭头与装饰' },
-  { id: 'uml-class', label: '类图' },
-  { id: 'sequence', label: '时序图' },
-  { id: 'dfd', label: '数据流图' },
-  { id: 'er', label: '实体关系图' },
-  { id: 'component', label: '组件图' },
-  { id: 'state', label: '状态图' },
+  { id: 'basic', get label() { return t('board:shapes.categories.basic'); } },
+  { id: 'flowchart', get label() { return t('board:shapes.categories.flowchart'); } },
+  { id: 'architecture', get label() { return t('board:shapes.categories.architecture'); } },
+  { id: 'arrows', get label() { return t('board:shapes.categories.arrows'); } },
+  { id: 'uml-class', get label() { return t('board:shapes.categories.uml-class'); } },
+  { id: 'sequence', get label() { return t('board:shapes.categories.sequence'); } },
+  { id: 'dfd', get label() { return t('board:shapes.categories.dfd'); } },
+  { id: 'er', get label() { return t('board:shapes.categories.er'); } },
+  { id: 'component', get label() { return t('board:shapes.categories.component'); } },
+  { id: 'state', get label() { return t('board:shapes.categories.state'); } },
 ] as const;
 
 function n(v: number): string {
@@ -373,11 +374,11 @@ export const SHAPE_DEFINITIONS: readonly ShapeDefinition[] = [
   // ==================== 基础图形（10） ====================
   {
     id: 'rounded-rect',
-    label: '圆角矩形',
+    get label() { return t('board:shapes.items.rounded-rect.label'); },
     category: 'basic',
     defaultWidth: 136,
     defaultHeight: 68,
-    defaultText: '节点',
+    get defaultText() { return t('board:shapes.items.rounded-rect.defaultText'); },
     iconWidth: 20,
     iconHeight: 14,
     getTextPadding: defaultPad,
@@ -387,11 +388,11 @@ export const SHAPE_DEFINITIONS: readonly ShapeDefinition[] = [
   },
   {
     id: 'rect',
-    label: '直角矩形',
+    get label() { return t('board:shapes.items.rect.label'); },
     category: 'basic',
     defaultWidth: 136,
     defaultHeight: 68,
-    defaultText: '节点',
+    get defaultText() { return t('board:shapes.items.rect.defaultText'); },
     iconWidth: 20,
     iconHeight: 14,
     getTextPadding: defaultPad,
@@ -401,11 +402,11 @@ export const SHAPE_DEFINITIONS: readonly ShapeDefinition[] = [
   },
   {
     id: 'ellipse',
-    label: '椭圆',
+    get label() { return t('board:shapes.items.ellipse.label'); },
     category: 'basic',
     defaultWidth: 128,
     defaultHeight: 76,
-    defaultText: '节点',
+    get defaultText() { return t('board:shapes.items.ellipse.defaultText'); },
     iconWidth: 20,
     iconHeight: 14,
     getTextPadding: (w, h) => ({
@@ -420,11 +421,11 @@ export const SHAPE_DEFINITIONS: readonly ShapeDefinition[] = [
   },
   {
     id: 'diamond',
-    label: '菱形判断',
+    get label() { return t('board:shapes.items.diamond.label'); },
     category: 'basic',
     defaultWidth: 128,
     defaultHeight: 88,
-    defaultText: '条件？',
+    get defaultText() { return t('board:shapes.items.diamond.defaultText'); },
     iconWidth: 18,
     iconHeight: 18,
     getTextPadding: (w, h) => ({
@@ -446,11 +447,11 @@ export const SHAPE_DEFINITIONS: readonly ShapeDefinition[] = [
   },
   {
     id: 'triangle',
-    label: '三角形',
+    get label() { return t('board:shapes.items.triangle.label'); },
     category: 'basic',
     defaultWidth: 120,
     defaultHeight: 96,
-    defaultText: '重点',
+    get defaultText() { return t('board:shapes.items.triangle.defaultText'); },
     iconWidth: 18,
     iconHeight: 16,
     getTextPadding: (w, h) => ({
@@ -471,11 +472,11 @@ export const SHAPE_DEFINITIONS: readonly ShapeDefinition[] = [
   },
   {
     id: 'parallelogram',
-    label: '平行四边形',
+    get label() { return t('board:shapes.items.parallelogram.label'); },
     category: 'basic',
     defaultWidth: 136,
     defaultHeight: 68,
-    defaultText: '输入 / 输出',
+    get defaultText() { return t('board:shapes.items.parallelogram.defaultText'); },
     iconWidth: 20,
     iconHeight: 14,
     getTextPadding: (w) => {
@@ -498,11 +499,11 @@ export const SHAPE_DEFINITIONS: readonly ShapeDefinition[] = [
   },
   {
     id: 'trapezoid',
-    label: '梯形',
+    get label() { return t('board:shapes.items.trapezoid.label'); },
     category: 'basic',
     defaultWidth: 136,
     defaultHeight: 68,
-    defaultText: '手动操作',
+    get defaultText() { return t('board:shapes.items.trapezoid.defaultText'); },
     iconWidth: 20,
     iconHeight: 14,
     getTextPadding: (w) => {
@@ -525,11 +526,11 @@ export const SHAPE_DEFINITIONS: readonly ShapeDefinition[] = [
   },
   {
     id: 'pentagon',
-    label: '五边形',
+    get label() { return t('board:shapes.items.pentagon.label'); },
     category: 'basic',
     defaultWidth: 112,
     defaultHeight: 104,
-    defaultText: '节点',
+    get defaultText() { return t('board:shapes.items.pentagon.defaultText'); },
     iconWidth: 18,
     iconHeight: 17,
     getTextPadding: (w, h) => ({
@@ -544,11 +545,11 @@ export const SHAPE_DEFINITIONS: readonly ShapeDefinition[] = [
   },
   {
     id: 'hexagon',
-    label: '六边形',
+    get label() { return t('board:shapes.items.hexagon.label'); },
     category: 'basic',
     defaultWidth: 136,
     defaultHeight: 76,
-    defaultText: '准备',
+    get defaultText() { return t('board:shapes.items.hexagon.defaultText'); },
     iconWidth: 20,
     iconHeight: 15,
     getTextPadding: (w) => {
@@ -573,11 +574,11 @@ export const SHAPE_DEFINITIONS: readonly ShapeDefinition[] = [
   },
   {
     id: 'octagon',
-    label: '八边形',
+    get label() { return t('board:shapes.items.octagon.label'); },
     category: 'basic',
     defaultWidth: 112,
     defaultHeight: 100,
-    defaultText: '停止',
+    get defaultText() { return t('board:shapes.items.octagon.defaultText'); },
     iconWidth: 18,
     iconHeight: 18,
     getTextPadding: (w, h) => ({
@@ -609,11 +610,11 @@ export const SHAPE_DEFINITIONS: readonly ShapeDefinition[] = [
   // ==================== 流程图（8） ====================
   {
     id: 'pill',
-    label: '胶囊起止符',
+    get label() { return t('board:shapes.items.pill.label'); },
     category: 'flowchart',
     defaultWidth: 124,
     defaultHeight: 48,
-    defaultText: '开始 / 结束',
+    get defaultText() { return t('board:shapes.items.pill.defaultText'); },
     iconWidth: 20,
     iconHeight: 11,
     getTextPadding: () => ({ top: 6, right: 18, bottom: 6, left: 18 }),
@@ -623,11 +624,11 @@ export const SHAPE_DEFINITIONS: readonly ShapeDefinition[] = [
   },
   {
     id: 'cylinder',
-    label: '圆柱数据库',
+    get label() { return t('board:shapes.items.cylinder.label'); },
     category: 'flowchart',
     defaultWidth: 116,
     defaultHeight: 92,
-    defaultText: '数据库',
+    get defaultText() { return t('board:shapes.items.cylinder.defaultText'); },
     iconWidth: 16,
     iconHeight: 18,
     getTextPadding: (_w, h) => {
@@ -653,11 +654,11 @@ export const SHAPE_DEFINITIONS: readonly ShapeDefinition[] = [
   },
   {
     id: 'subprocess',
-    label: '子流程',
+    get label() { return t('board:shapes.items.subprocess.label'); },
     category: 'flowchart',
     defaultWidth: 136,
     defaultHeight: 68,
-    defaultText: '子流程',
+    get defaultText() { return t('board:shapes.items.subprocess.defaultText'); },
     iconWidth: 20,
     iconHeight: 14,
     getTextPadding: (w) => {
@@ -677,11 +678,11 @@ export const SHAPE_DEFINITIONS: readonly ShapeDefinition[] = [
   },
   {
     id: 'document',
-    label: '文档',
+    get label() { return t('board:shapes.items.document.label'); },
     category: 'flowchart',
     defaultWidth: 136,
     defaultHeight: 84,
-    defaultText: '文档',
+    get defaultText() { return t('board:shapes.items.document.defaultText'); },
     iconWidth: 18,
     iconHeight: 15,
     getTextPadding: (_w, h) => ({
@@ -696,11 +697,11 @@ export const SHAPE_DEFINITIONS: readonly ShapeDefinition[] = [
   },
   {
     id: 'multi-document',
-    label: '多文档',
+    get label() { return t('board:shapes.items.multi-document.label'); },
     category: 'flowchart',
     defaultWidth: 140,
     defaultHeight: 88,
-    defaultText: '文档集合',
+    get defaultText() { return t('board:shapes.items.multi-document.defaultText'); },
     iconWidth: 20,
     iconHeight: 16,
     getTextPadding: (w, h) => {
@@ -738,11 +739,11 @@ export const SHAPE_DEFINITIONS: readonly ShapeDefinition[] = [
   },
   {
     id: 'manual-input',
-    label: '人工输入',
+    get label() { return t('board:shapes.items.manual-input.label'); },
     category: 'flowchart',
     defaultWidth: 136,
     defaultHeight: 72,
-    defaultText: '人工输入',
+    get defaultText() { return t('board:shapes.items.manual-input.defaultText'); },
     iconWidth: 20,
     iconHeight: 15,
     getTextPadding: (_w, h) => ({
@@ -767,11 +768,11 @@ export const SHAPE_DEFINITIONS: readonly ShapeDefinition[] = [
   },
   {
     id: 'card',
-    label: '卡片',
+    get label() { return t('board:shapes.items.card.label'); },
     category: 'flowchart',
     defaultWidth: 136,
     defaultHeight: 72,
-    defaultText: '卡片',
+    get defaultText() { return t('board:shapes.items.card.defaultText'); },
     iconWidth: 20,
     iconHeight: 14,
     getTextPadding: (w, h) => ({
@@ -797,11 +798,11 @@ export const SHAPE_DEFINITIONS: readonly ShapeDefinition[] = [
   },
   {
     id: 'delay',
-    label: '延迟',
+    get label() { return t('board:shapes.items.delay.label'); },
     category: 'flowchart',
     defaultWidth: 136,
     defaultHeight: 68,
-    defaultText: '等待',
+    get defaultText() { return t('board:shapes.items.delay.defaultText'); },
     iconWidth: 20,
     iconHeight: 13,
     getTextPadding: (_w, h) => ({
@@ -829,11 +830,11 @@ export const SHAPE_DEFINITIONS: readonly ShapeDefinition[] = [
   // ==================== 架构与标注（5） ====================
   {
     id: 'cloud',
-    label: '云朵',
+    get label() { return t('board:shapes.items.cloud.label'); },
     category: 'architecture',
     defaultWidth: 148,
     defaultHeight: 92,
-    defaultText: '云服务',
+    get defaultText() { return t('board:shapes.items.cloud.defaultText'); },
     iconWidth: 22,
     iconHeight: 14,
     getTextPadding: (w, h) => ({
@@ -861,11 +862,11 @@ export const SHAPE_DEFINITIONS: readonly ShapeDefinition[] = [
   },
   {
     id: 'note',
-    label: '折角笔记',
+    get label() { return t('board:shapes.items.note.label'); },
     category: 'architecture',
     defaultWidth: 132,
     defaultHeight: 96,
-    defaultText: '注释',
+    get defaultText() { return t('board:shapes.items.note.defaultText'); },
     iconWidth: 16,
     iconHeight: 18,
     getTextPadding: (w, h) => ({
@@ -894,11 +895,11 @@ export const SHAPE_DEFINITIONS: readonly ShapeDefinition[] = [
   },
   {
     id: 'actor',
-    label: '用户角色',
+    get label() { return t('board:shapes.items.actor.label'); },
     category: 'architecture',
     defaultWidth: 96,
     defaultHeight: 120,
-    defaultText: '用户',
+    get defaultText() { return t('board:shapes.items.actor.defaultText'); },
     iconWidth: 14,
     iconHeight: 18,
     getTextPadding: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
@@ -925,11 +926,11 @@ export const SHAPE_DEFINITIONS: readonly ShapeDefinition[] = [
   },
   {
     id: 'internal-storage',
-    label: '内部存储',
+    get label() { return t('board:shapes.items.internal-storage.label'); },
     category: 'architecture',
     defaultWidth: 136,
     defaultHeight: 84,
-    defaultText: '内存',
+    get defaultText() { return t('board:shapes.items.internal-storage.defaultText'); },
     iconWidth: 20,
     iconHeight: 15,
     getTextPadding: (w, h) => ({
@@ -953,11 +954,11 @@ export const SHAPE_DEFINITIONS: readonly ShapeDefinition[] = [
   // ==================== 箭头与装饰（5） ====================
   {
     id: 'arrow-right',
-    label: '右箭头',
+    get label() { return t('board:shapes.items.arrow-right.label'); },
     category: 'arrows',
     defaultWidth: 132,
     defaultHeight: 56,
-    defaultText: '流向',
+    get defaultText() { return t('board:shapes.items.arrow-right.defaultText'); },
     iconWidth: 20,
     iconHeight: 14,
     getTextPadding: (w, h) => ({
@@ -987,11 +988,11 @@ export const SHAPE_DEFINITIONS: readonly ShapeDefinition[] = [
   },
   {
     id: 'arrow-left',
-    label: '左箭头',
+    get label() { return t('board:shapes.items.arrow-left.label'); },
     category: 'arrows',
     defaultWidth: 132,
     defaultHeight: 56,
-    defaultText: '返回',
+    get defaultText() { return t('board:shapes.items.arrow-left.defaultText'); },
     iconWidth: 20,
     iconHeight: 14,
     getTextPadding: (w, h) => ({
@@ -1021,11 +1022,11 @@ export const SHAPE_DEFINITIONS: readonly ShapeDefinition[] = [
   },
   {
     id: 'arrow-both',
-    label: '双箭头',
+    get label() { return t('board:shapes.items.arrow-both.label'); },
     category: 'arrows',
     defaultWidth: 140,
     defaultHeight: 56,
-    defaultText: '双向',
+    get defaultText() { return t('board:shapes.items.arrow-both.defaultText'); },
     iconWidth: 22,
     iconHeight: 14,
     getTextPadding: (w, h) => ({
@@ -1058,7 +1059,7 @@ export const SHAPE_DEFINITIONS: readonly ShapeDefinition[] = [
   },
   {
     id: 'star',
-    label: '五角星',
+    get label() { return t('board:shapes.items.star.label'); },
     category: 'arrows',
     defaultWidth: 120,
     defaultHeight: 116,
@@ -1090,7 +1091,7 @@ export const SHAPE_DEFINITIONS: readonly ShapeDefinition[] = [
   },
   {
     id: 'plus',
-    label: '十字',
+    get label() { return t('board:shapes.items.plus.label'); },
     category: 'arrows',
     defaultWidth: 110,
     defaultHeight: 110,
@@ -1132,11 +1133,11 @@ export const SHAPE_DEFINITIONS: readonly ShapeDefinition[] = [
   // ==================== 基础图形补充（10） ====================
   {
     id: 'circle',
-    label: '正圆',
+    get label() { return t('board:shapes.items.circle.label'); },
     category: 'basic',
     defaultWidth: 108,
     defaultHeight: 108,
-    defaultText: '节点',
+    get defaultText() { return t('board:shapes.items.circle.defaultText'); },
     iconWidth: 18,
     iconHeight: 18,
     getTextPadding: (w, h) => ({
@@ -1152,11 +1153,11 @@ export const SHAPE_DEFINITIONS: readonly ShapeDefinition[] = [
   },
   {
     id: 'chevron',
-    label: '燕尾箭头',
+    get label() { return t('board:shapes.items.chevron.label'); },
     category: 'basic',
     defaultWidth: 136,
     defaultHeight: 60,
-    defaultText: '阶段',
+    get defaultText() { return t('board:shapes.items.chevron.defaultText'); },
     iconWidth: 20,
     iconHeight: 14,
     getTextPadding: (w) => {
@@ -1181,11 +1182,11 @@ export const SHAPE_DEFINITIONS: readonly ShapeDefinition[] = [
   },
   {
     id: 'pentagon-arrow',
-    label: '五边步骤箭头',
+    get label() { return t('board:shapes.items.pentagon-arrow.label'); },
     category: 'basic',
     defaultWidth: 136,
     defaultHeight: 60,
-    defaultText: '步骤',
+    get defaultText() { return t('board:shapes.items.pentagon-arrow.defaultText'); },
     iconWidth: 20,
     iconHeight: 14,
     getTextPadding: (w) => {
@@ -1209,11 +1210,11 @@ export const SHAPE_DEFINITIONS: readonly ShapeDefinition[] = [
   },
   {
     id: 'callout-oval',
-    label: '椭圆对话气泡',
+    get label() { return t('board:shapes.items.callout-oval.label'); },
     category: 'basic',
     defaultWidth: 144,
     defaultHeight: 84,
-    defaultText: '说明',
+    get defaultText() { return t('board:shapes.items.callout-oval.defaultText'); },
     iconWidth: 20,
     iconHeight: 16,
     getTextPadding: (w, h) => ({
@@ -1228,11 +1229,11 @@ export const SHAPE_DEFINITIONS: readonly ShapeDefinition[] = [
   },
   {
     id: 'callout',
-    label: '矩形对话气泡',
+    get label() { return t('board:shapes.items.callout.label'); },
     category: 'basic',
     defaultWidth: 144,
     defaultHeight: 84,
-    defaultText: '说明气泡',
+    get defaultText() { return t('board:shapes.items.callout.defaultText'); },
     iconWidth: 20,
     iconHeight: 17,
     getTextPadding: (_w, h) => ({
@@ -1247,7 +1248,7 @@ export const SHAPE_DEFINITIONS: readonly ShapeDefinition[] = [
   },
   {
     id: 'right-triangle',
-    label: '直角三角形',
+    get label() { return t('board:shapes.items.right-triangle.label'); },
     category: 'basic',
     defaultWidth: 120,
     defaultHeight: 96,
@@ -1272,11 +1273,11 @@ export const SHAPE_DEFINITIONS: readonly ShapeDefinition[] = [
   },
   {
     id: 'brace-left',
-    label: '左大括号',
+    get label() { return t('board:shapes.items.brace-left.label'); },
     category: 'basic',
     defaultWidth: 120,
     defaultHeight: 120,
-    defaultText: '注释',
+    get defaultText() { return t('board:shapes.items.brace-left.defaultText'); },
     iconWidth: 14,
     iconHeight: 18,
     getTextPadding: (w) => ({ top: 8, right: Math.round(w * 0.34), bottom: 8, left: 6 }),
@@ -1298,11 +1299,11 @@ export const SHAPE_DEFINITIONS: readonly ShapeDefinition[] = [
   },
   {
     id: 'brace-right',
-    label: '右大括号',
+    get label() { return t('board:shapes.items.brace-right.label'); },
     category: 'basic',
     defaultWidth: 120,
     defaultHeight: 120,
-    defaultText: '注释',
+    get defaultText() { return t('board:shapes.items.brace-right.defaultText'); },
     iconWidth: 14,
     iconHeight: 18,
     getTextPadding: (w) => ({ top: 8, right: 6, bottom: 8, left: Math.round(w * 0.34) }),
@@ -1324,7 +1325,7 @@ export const SHAPE_DEFINITIONS: readonly ShapeDefinition[] = [
   },
   {
     id: 'moon',
-    label: '圆环弧',
+    get label() { return t('board:shapes.items.moon.label'); },
     category: 'basic',
     defaultWidth: 112,
     defaultHeight: 112,
@@ -1351,7 +1352,7 @@ export const SHAPE_DEFINITIONS: readonly ShapeDefinition[] = [
   },
   {
     id: 'pie-three-quarter',
-    label: '扇形（3/4）',
+    get label() { return t('board:shapes.items.pie-three-quarter.label'); },
     category: 'basic',
     defaultWidth: 108,
     defaultHeight: 108,
@@ -1375,11 +1376,11 @@ export const SHAPE_DEFINITIONS: readonly ShapeDefinition[] = [
   },
   {
     id: 'cube',
-    label: '立方体',
+    get label() { return t('board:shapes.items.cube.label'); },
     category: 'basic',
     defaultWidth: 120,
     defaultHeight: 96,
-    defaultText: '模块',
+    get defaultText() { return t('board:shapes.items.cube.defaultText'); },
     iconWidth: 18,
     iconHeight: 16,
     getTextPadding: (w, h) => {
@@ -1407,11 +1408,11 @@ export const SHAPE_DEFINITIONS: readonly ShapeDefinition[] = [
   // ==================== 流程图补充（4） ====================
   {
     id: 'cylinder-h',
-    label: '横向圆柱',
+    get label() { return t('board:shapes.items.cylinder-h.label'); },
     category: 'flowchart',
     defaultWidth: 132,
     defaultHeight: 80,
-    defaultText: '直接存储',
+    get defaultText() { return t('board:shapes.items.cylinder-h.defaultText'); },
     iconWidth: 20,
     iconHeight: 15,
     getTextPadding: (w) => {
@@ -1422,11 +1423,11 @@ export const SHAPE_DEFINITIONS: readonly ShapeDefinition[] = [
   },
   {
     id: 'trapezoid-inv',
-    label: '倒梯形（手动操作）',
+    get label() { return t('board:shapes.items.trapezoid-inv.label'); },
     category: 'flowchart',
     defaultWidth: 136,
     defaultHeight: 68,
-    defaultText: '手动操作',
+    get defaultText() { return t('board:shapes.items.trapezoid-inv.defaultText'); },
     iconWidth: 20,
     iconHeight: 14,
     getTextPadding: (w) => {
@@ -1449,11 +1450,11 @@ export const SHAPE_DEFINITIONS: readonly ShapeDefinition[] = [
   },
   {
     id: 'off-page',
-    label: '离页引用',
+    get label() { return t('board:shapes.items.off-page.label'); },
     category: 'flowchart',
     defaultWidth: 120,
     defaultHeight: 112,
-    defaultText: '跳转',
+    get defaultText() { return t('board:shapes.items.off-page.defaultText'); },
     iconWidth: 16,
     iconHeight: 17,
     getTextPadding: (_w, h) => ({
@@ -1476,11 +1477,11 @@ export const SHAPE_DEFINITIONS: readonly ShapeDefinition[] = [
   },
   {
     id: 'sequential-data',
-    label: '顺序存储（磁带）',
+    get label() { return t('board:shapes.items.sequential-data.label'); },
     category: 'flowchart',
     defaultWidth: 120,
     defaultHeight: 108,
-    defaultText: '磁带',
+    get defaultText() { return t('board:shapes.items.sequential-data.defaultText'); },
     iconWidth: 18,
     iconHeight: 16,
     getTextPadding: (w, h) => ({
@@ -1503,7 +1504,7 @@ export const SHAPE_DEFINITIONS: readonly ShapeDefinition[] = [
   // ==================== 装饰补充（3） ====================
   {
     id: 'star-4',
-    label: '四角星',
+    get label() { return t('board:shapes.items.star-4.label'); },
     category: 'arrows',
     defaultWidth: 112,
     defaultHeight: 112,
@@ -1520,7 +1521,7 @@ export const SHAPE_DEFINITIONS: readonly ShapeDefinition[] = [
   },
   {
     id: 'star-6',
-    label: '六角星',
+    get label() { return t('board:shapes.items.star-6.label'); },
     category: 'arrows',
     defaultWidth: 116,
     defaultHeight: 116,
@@ -1537,11 +1538,11 @@ export const SHAPE_DEFINITIONS: readonly ShapeDefinition[] = [
   },
   {
     id: 'burst',
-    label: '爆炸形',
+    get label() { return t('board:shapes.items.burst.label'); },
     category: 'arrows',
     defaultWidth: 128,
     defaultHeight: 96,
-    defaultText: '强调',
+    get defaultText() { return t('board:shapes.items.burst.defaultText'); },
     iconWidth: 20,
     iconHeight: 16,
     getTextPadding: (w, h) => ({
@@ -1556,7 +1557,7 @@ export const SHAPE_DEFINITIONS: readonly ShapeDefinition[] = [
   // ==================== 类图（3） ====================
   {
     id: 'uml-class',
-    label: '类（三栏）',
+    get label() { return t('board:shapes.items.uml-class.label'); },
     category: 'uml-class',
     defaultWidth: 156,
     defaultHeight: 112,
@@ -1574,7 +1575,7 @@ export const SHAPE_DEFINITIONS: readonly ShapeDefinition[] = [
   },
   {
     id: 'uml-class-2',
-    label: '类（双栏）',
+    get label() { return t('board:shapes.items.uml-class-2.label'); },
     category: 'uml-class',
     defaultWidth: 156,
     defaultHeight: 96,
@@ -1589,7 +1590,7 @@ export const SHAPE_DEFINITIONS: readonly ShapeDefinition[] = [
   },
   {
     id: 'uml-package',
-    label: '包 / 文件夹',
+    get label() { return t('board:shapes.items.uml-package.label'); },
     category: 'uml-class',
     defaultWidth: 144,
     defaultHeight: 96,
@@ -1608,11 +1609,11 @@ export const SHAPE_DEFINITIONS: readonly ShapeDefinition[] = [
   // ==================== 时序图（10） ====================
   {
     id: 'seq-actor',
-    label: '参与者生命线',
+    get label() { return t('board:shapes.items.seq-actor.label'); },
     category: 'sequence',
     defaultWidth: 80,
     defaultHeight: 196,
-    defaultText: '角色',
+    get defaultText() { return t('board:shapes.items.seq-actor.defaultText'); },
     iconWidth: 12,
     iconHeight: 20,
     getTextPadding: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
@@ -1644,7 +1645,7 @@ export const SHAPE_DEFINITIONS: readonly ShapeDefinition[] = [
   },
   {
     id: 'seq-object',
-    label: '对象生命线',
+    get label() { return t('board:shapes.items.seq-object.label'); },
     category: 'sequence',
     defaultWidth: 120,
     defaultHeight: 180,
@@ -1670,7 +1671,7 @@ export const SHAPE_DEFINITIONS: readonly ShapeDefinition[] = [
   },
   {
     id: 'seq-db',
-    label: '数据库生命线',
+    get label() { return t('board:shapes.items.seq-db.label'); },
     category: 'sequence',
     defaultWidth: 88,
     defaultHeight: 180,
@@ -1707,7 +1708,7 @@ export const SHAPE_DEFINITIONS: readonly ShapeDefinition[] = [
   },
   {
     id: 'seq-storage',
-    label: '横向存储生命线',
+    get label() { return t('board:shapes.items.seq-storage.label'); },
     category: 'sequence',
     defaultWidth: 100,
     defaultHeight: 180,
@@ -1744,7 +1745,7 @@ export const SHAPE_DEFINITIONS: readonly ShapeDefinition[] = [
   },
   {
     id: 'seq-boundary',
-    label: '边界生命线',
+    get label() { return t('board:shapes.items.seq-boundary.label'); },
     category: 'sequence',
     defaultWidth: 96,
     defaultHeight: 188,
@@ -1776,7 +1777,7 @@ export const SHAPE_DEFINITIONS: readonly ShapeDefinition[] = [
   },
   {
     id: 'seq-control',
-    label: '控制生命线',
+    get label() { return t('board:shapes.items.seq-control.label'); },
     category: 'sequence',
     defaultWidth: 88,
     defaultHeight: 188,
@@ -1807,7 +1808,7 @@ export const SHAPE_DEFINITIONS: readonly ShapeDefinition[] = [
   },
   {
     id: 'seq-entity',
-    label: '实体生命线',
+    get label() { return t('board:shapes.items.seq-entity.label'); },
     category: 'sequence',
     defaultWidth: 88,
     defaultHeight: 188,
@@ -1835,7 +1836,7 @@ export const SHAPE_DEFINITIONS: readonly ShapeDefinition[] = [
   },
   {
     id: 'seq-multi-object',
-    label: '多对象生命线',
+    get label() { return t('board:shapes.items.seq-multi-object.label'); },
     category: 'sequence',
     defaultWidth: 126,
     defaultHeight: 180,
@@ -1867,7 +1868,7 @@ export const SHAPE_DEFINITIONS: readonly ShapeDefinition[] = [
   },
   {
     id: 'activation-bar',
-    label: '激活条',
+    get label() { return t('board:shapes.items.activation-bar.label'); },
     category: 'sequence',
     defaultWidth: 20,
     defaultHeight: 96,
@@ -1882,7 +1883,7 @@ export const SHAPE_DEFINITIONS: readonly ShapeDefinition[] = [
   },
   {
     id: 'uml-frame',
-    label: '组合片段 / 框架',
+    get label() { return t('board:shapes.items.uml-frame.label'); },
     category: 'sequence',
     defaultWidth: 180,
     defaultHeight: 120,
@@ -1906,11 +1907,11 @@ export const SHAPE_DEFINITIONS: readonly ShapeDefinition[] = [
   // ==================== 数据流图（4） ====================
   {
     id: 'dfd-process',
-    label: 'DFD 处理框',
+    get label() { return t('board:shapes.items.dfd-process.label'); },
     category: 'dfd',
     defaultWidth: 136,
     defaultHeight: 84,
-    defaultText: '处理',
+    get defaultText() { return t('board:shapes.items.dfd-process.defaultText'); },
     iconWidth: 18,
     iconHeight: 15,
     getTextPadding: (_w, h) => ({
@@ -1926,11 +1927,11 @@ export const SHAPE_DEFINITIONS: readonly ShapeDefinition[] = [
   },
   {
     id: 'dfd-store-open',
-    label: 'DFD 双线存储',
+    get label() { return t('board:shapes.items.dfd-store-open.label'); },
     category: 'dfd',
     defaultWidth: 136,
     defaultHeight: 64,
-    defaultText: '数据存储',
+    get defaultText() { return t('board:shapes.items.dfd-store-open.defaultText'); },
     iconWidth: 20,
     iconHeight: 12,
     getTextPadding: defaultPad,
@@ -1941,11 +1942,11 @@ export const SHAPE_DEFINITIONS: readonly ShapeDefinition[] = [
   },
   {
     id: 'dfd-store-left',
-    label: 'DFD 左封口存储',
+    get label() { return t('board:shapes.items.dfd-store-left.label'); },
     category: 'dfd',
     defaultWidth: 136,
     defaultHeight: 68,
-    defaultText: 'D1 存储',
+    get defaultText() { return t('board:shapes.items.dfd-store-left.defaultText'); },
     iconWidth: 20,
     iconHeight: 13,
     getTextPadding: (w) => ({
@@ -1967,11 +1968,11 @@ export const SHAPE_DEFINITIONS: readonly ShapeDefinition[] = [
   },
   {
     id: 'dfd-store-u',
-    label: 'DFD 半开放存储',
+    get label() { return t('board:shapes.items.dfd-store-u.label'); },
     category: 'dfd',
     defaultWidth: 136,
     defaultHeight: 68,
-    defaultText: '数据存储',
+    get defaultText() { return t('board:shapes.items.dfd-store-u.defaultText'); },
     iconWidth: 20,
     iconHeight: 13,
     getTextPadding: defaultPad,
@@ -1984,7 +1985,7 @@ export const SHAPE_DEFINITIONS: readonly ShapeDefinition[] = [
   // ==================== 实体关系图（4） ====================
   {
     id: 'er-table',
-    label: 'ER 表框（顶栏）',
+    get label() { return t('board:shapes.items.er-table.label'); },
     category: 'er',
     defaultWidth: 152,
     defaultHeight: 104,
@@ -1999,7 +2000,7 @@ export const SHAPE_DEFINITIONS: readonly ShapeDefinition[] = [
   },
   {
     id: 'er-table-2',
-    label: 'ER 表框（双列）',
+    get label() { return t('board:shapes.items.er-table-2.label'); },
     category: 'er',
     defaultWidth: 160,
     defaultHeight: 104,
@@ -2017,7 +2018,7 @@ export const SHAPE_DEFINITIONS: readonly ShapeDefinition[] = [
   },
   {
     id: 'er-table-split',
-    label: 'ER 表框（等分双列）',
+    get label() { return t('board:shapes.items.er-table-split.label'); },
     category: 'er',
     defaultWidth: 160,
     defaultHeight: 104,
@@ -2035,7 +2036,7 @@ export const SHAPE_DEFINITIONS: readonly ShapeDefinition[] = [
   },
   {
     id: 'er-table-3',
-    label: 'ER 表框（三列）',
+    get label() { return t('board:shapes.items.er-table-3.label'); },
     category: 'er',
     defaultWidth: 168,
     defaultHeight: 104,
@@ -2056,7 +2057,7 @@ export const SHAPE_DEFINITIONS: readonly ShapeDefinition[] = [
   // ==================== 组件图（5） ====================
   {
     id: 'uml-component',
-    label: '组件（双插槽）',
+    get label() { return t('board:shapes.items.uml-component.label'); },
     category: 'component',
     defaultWidth: 148,
     defaultHeight: 84,
@@ -2081,7 +2082,7 @@ export const SHAPE_DEFINITIONS: readonly ShapeDefinition[] = [
   },
   {
     id: 'uml-component-alt',
-    label: '组件（右上角标）',
+    get label() { return t('board:shapes.items.uml-component-alt.label'); },
     category: 'component',
     defaultWidth: 148,
     defaultHeight: 84,
@@ -2107,7 +2108,7 @@ export const SHAPE_DEFINITIONS: readonly ShapeDefinition[] = [
   },
   {
     id: 'uml-provided-interface',
-    label: '提供接口',
+    get label() { return t('board:shapes.items.uml-provided-interface.label'); },
     category: 'component',
     defaultWidth: 92,
     defaultHeight: 56,
@@ -2128,7 +2129,7 @@ export const SHAPE_DEFINITIONS: readonly ShapeDefinition[] = [
   },
   {
     id: 'uml-interface-pair',
-    label: '组合接口',
+    get label() { return t('board:shapes.items.uml-interface-pair.label'); },
     category: 'component',
     defaultWidth: 96,
     defaultHeight: 56,
@@ -2155,7 +2156,7 @@ export const SHAPE_DEFINITIONS: readonly ShapeDefinition[] = [
   },
   {
     id: 'uml-required-interface',
-    label: '需求接口',
+    get label() { return t('board:shapes.items.uml-required-interface.label'); },
     category: 'component',
     defaultWidth: 92,
     defaultHeight: 56,
@@ -2179,7 +2180,7 @@ export const SHAPE_DEFINITIONS: readonly ShapeDefinition[] = [
   // ==================== 状态图（3） ====================
   {
     id: 'state-start',
-    label: '初始状态',
+    get label() { return t('board:shapes.items.state-start.label'); },
     category: 'state',
     defaultWidth: 44,
     defaultHeight: 44,
@@ -2197,7 +2198,7 @@ export const SHAPE_DEFINITIONS: readonly ShapeDefinition[] = [
   },
   {
     id: 'state-end',
-    label: '终止状态',
+    get label() { return t('board:shapes.items.state-end.label'); },
     category: 'state',
     defaultWidth: 48,
     defaultHeight: 48,
@@ -2216,7 +2217,7 @@ export const SHAPE_DEFINITIONS: readonly ShapeDefinition[] = [
   },
   {
     id: 'state-fork',
-    label: '分叉 / 汇合条',
+    get label() { return t('board:shapes.items.state-fork.label'); },
     category: 'state',
     defaultWidth: 120,
     defaultHeight: 14,

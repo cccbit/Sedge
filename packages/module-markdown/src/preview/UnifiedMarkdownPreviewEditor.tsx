@@ -2,6 +2,7 @@ import React, { forwardRef, useCallback, useImperativeHandle, useMemo, useRef } 
 import type { Editor, JSONContent } from '@tiptap/core';
 import { TextSelection } from '@tiptap/pm/state';
 import type { LinkSuggestionItem } from '@sedge/shared-types';
+import { t } from '@sedge/i18n';
 import {
   MARKDOWN_CAPABILITIES,
   RichDocumentEditor,
@@ -44,6 +45,8 @@ export interface UnifiedMarkdownPreviewHandle extends MarkdownWysiwygHandle {
   ) => void;
   /** 聚焦到指定块与块内文本偏移 */
   focusBlockAnchor: (anchor: CursorBlockAnchor, scrollIntoView?: boolean) => void;
+  /** 取消挂起的 180ms 防抖序列化，防止切到源码模式后滞后回调覆盖新内容 */
+  cancelPendingSerialize: () => void;
 }
 
 export interface UnifiedMarkdownPreviewEditorProps {
@@ -54,9 +57,18 @@ export interface UnifiedMarkdownPreviewEditorProps {
   readonly contentRevision?: number;
   readonly locked: boolean;
   readonly embedded?: boolean;
+  readonly isActive?: boolean;
   readonly pageWidthOverride?: 'standard' | 'wide' | 'full';
   readonly findReplaceRequest?: { mode: 'find' | 'replace'; token: number } | null;
   readonly findBarContainerRef?: React.RefObject<HTMLElement | null>;
+  readonly formatActionRequest?: {
+    type: 'first-line-indent' | 'capitalize-first-letter';
+    token: number;
+  } | null;
+  readonly onFormatActionResult?: (result: {
+    type: 'first-line-indent' | 'capitalize-first-letter';
+    count: number;
+  }) => void;
   readonly session: MarkdownDocumentSession;
   readonly onChange: (nextMarkdown: string) => void;
   readonly onOpenLink: (target: string) => void;
@@ -173,9 +185,12 @@ export const UnifiedMarkdownPreviewEditor = forwardRef<
     contentRevision = 0,
     locked,
     embedded = false,
+    isActive = true,
     pageWidthOverride,
     findReplaceRequest,
     findBarContainerRef,
+    formatActionRequest,
+    onFormatActionResult,
     session,
     onChange,
     onOpenLink,
@@ -190,6 +205,11 @@ export const UnifiedMarkdownPreviewEditor = forwardRef<
   ref
 ) {
   const editorRef = useRef<Editor | null>(null);
+  const pendingSerializeControlRef = useRef<{ flush: () => void; cancel: () => void } | null>(
+    null
+  );
+  const isActiveRef = useRef(isActive);
+  isActiveRef.current = isActive;
   const sessionRef = useRef(session);
   sessionRef.current = session;
   const onChangeRef = useRef(onChange);
@@ -227,6 +247,7 @@ export const UnifiedMarkdownPreviewEditor = forwardRef<
   );
 
   const handleDocJsonChange = useCallback((nextDoc: JSONContent) => {
+    if (!isActiveRef.current) return;
     const anchor = getEditorCursorAnchor(editorRef.current);
     const result = sessionRef.current.commitFromPreview(nextDoc, { cursorAnchor: anchor });
     onChangeRef.current(result.markdown);
@@ -235,7 +256,11 @@ export const UnifiedMarkdownPreviewEditor = forwardRef<
   useImperativeHandle(
     ref,
     () => ({
+      cancelPendingSerialize() {
+        pendingSerializeControlRef.current?.cancel();
+      },
       flush() {
+        pendingSerializeControlRef.current?.cancel();
         const editor = editorRef.current;
         if (!editor || editor.isDestroyed) {
           return sessionRef.current.getMarkdown();
@@ -307,7 +332,7 @@ export const UnifiedMarkdownPreviewEditor = forwardRef<
           .focus()
           .insertContent({
             type: 'sedgeVideo',
-            attrs: { assetPath: src, fileName: title ?? '视频' },
+            attrs: { assetPath: src, fileName: title ?? t('markdown:media.defaultVideoName') },
           })
           .run();
       },
@@ -354,10 +379,13 @@ export const UnifiedMarkdownPreviewEditor = forwardRef<
       pageWidthOverride={pageWidthOverride}
       findReplaceRequest={findReplaceRequest}
       findBarContainerRef={findBarContainerRef}
+      formatActionRequest={formatActionRequest}
+      onFormatActionResult={onFormatActionResult}
       headless={true}
       capabilities={MARKDOWN_CAPABILITIES}
       initialDocJson={initialDocJson}
       onDocJsonChange={handleDocJsonChange}
+      pendingSerializeControlRef={pendingSerializeControlRef}
       onEditorReady={(ed) => {
         editorRef.current = ed;
       }}

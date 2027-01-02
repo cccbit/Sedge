@@ -5,6 +5,7 @@ export {
   LinkEditPanel,
   LinkMenuIcon,
   UnlinkSlashIcon,
+  getLinkRuleHint,
   normalizeLinkHref,
   openExternalUrl,
 } from './LinkEditPanel';
@@ -49,6 +50,7 @@ export {
   formatAlignBlock,
   formatImageMarkdown,
   formatVideoTag,
+  getCalloutTitle,
   openMarkdownExternalUrl,
   parseAlignBlock,
   parseCalloutHeader,

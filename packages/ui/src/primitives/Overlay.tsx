@@ -8,6 +8,7 @@ import * as TooltipPrimitive from '@radix-ui/react-tooltip';
 import * as SwitchPrimitive from '@radix-ui/react-switch';
 import * as TabsPrimitive from '@radix-ui/react-tabs';
 import { X } from 'lucide-react';
+import { useTranslation } from '@sedge/i18n';
 import { cn } from './cn';
 import { formatShortcutDisplay } from './Kbd';
 
@@ -25,6 +26,7 @@ export function DialogContent({
   description,
   srTitle,
   hideClose,
+  onKeyDown,
 }: {
   className?: string;
   overlayClassName?: string;
@@ -34,7 +36,9 @@ export function DialogContent({
   description?: string;
   srTitle?: string;
   hideClose?: boolean;
+  onKeyDown?: React.KeyboardEventHandler<HTMLDivElement>;
 }) {
+  const { t } = useTranslation('ui');
   return (
     <DialogPrimitive.Portal>
       <DialogPrimitive.Overlay
@@ -45,6 +49,7 @@ export function DialogContent({
       />
       <DialogPrimitive.Content
         data-radix-dialog-content=""
+        onKeyDown={onKeyDown}
         style={style}
         className={cn(
           'fixed left-1/2 top-1/2 z-[var(--z-modal)] w-full max-w-lg -translate-x-1/2 -translate-y-1/2',
@@ -55,12 +60,12 @@ export function DialogContent({
       >
         {!title && (
           <DialogPrimitive.Title className="sr-only">
-            {srTitle ?? '对话框'}
+            {srTitle ?? t('dialog.defaultTitle')}
           </DialogPrimitive.Title>
         )}
         {!description && (
           <DialogPrimitive.Description className="sr-only">
-            {srTitle ?? title ?? 'Sedge 对话框内容'}
+            {srTitle ?? title ?? t('dialog.defaultDescription')}
           </DialogPrimitive.Description>
         )}
         {(title || description) && (
@@ -80,8 +85,8 @@ export function DialogContent({
         {children}
         {!hideClose && (
           <DialogPrimitive.Close
-            aria-label="关闭"
-            title="关闭 (Esc)"
+            aria-label={t('dialog.close')}
+            title={t('dialog.closeWithShortcut')}
             className="absolute right-3.5 top-3.5 rounded-[var(--radius-sm)] p-1 text-[var(--fg-muted)] transition-colors duration-[var(--duration-fast)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
           >
             <X className="h-4 w-4" strokeWidth={1.75} />
@@ -399,6 +404,7 @@ function GlobalNativeTooltipHost() {
   const savedTitlesRef = useRef(new WeakMap<Element, string>());
   const currentTargetRef = useRef<Element | null>(null);
   const timerRef = useRef<number | null>(null);
+  const isActiveRef = useRef(false);
 
   useEffect(() => {
     const clearTimer = () => {
@@ -412,17 +418,30 @@ function GlobalNativeTooltipHost() {
       if (!el) return;
       const orig = savedTitlesRef.current.get(el);
       if (orig !== undefined) {
-        el.setAttribute('title', orig);
+        // 仅当悬停期间 React 未动态设置新 title 时才回写旧值，避免覆盖最新属性
+        if (!el.getAttribute('title')) {
+          el.setAttribute('title', orig);
+        }
         savedTitlesRef.current.delete(el);
       }
     };
 
     const hide = () => {
+      if (
+        timerRef.current === null &&
+        currentTargetRef.current === null &&
+        !isActiveRef.current
+      ) {
+        return;
+      }
       clearTimer();
       restoreTarget(currentTargetRef.current);
       currentTargetRef.current = null;
-      setActive(null);
-      setCoords(null);
+      if (isActiveRef.current) {
+        isActiveRef.current = false;
+        setActive(null);
+        setCoords(null);
+      }
     };
 
     const onPointerOver = (e: PointerEvent) => {
@@ -446,9 +465,11 @@ function GlobalNativeTooltipHost() {
       currentTargetRef.current = el;
 
       timerRef.current = window.setTimeout(() => {
+        timerRef.current = null;
         if (currentTargetRef.current !== el || !el.isConnected) return;
         const rect = el.getBoundingClientRect();
         if (rect.width === 0 && rect.height === 0) return;
+        isActiveRef.current = true;
         setActive({ text, rect });
       }, 320);
     };
@@ -464,7 +485,7 @@ function GlobalNativeTooltipHost() {
     document.addEventListener('pointerover', onPointerOver, true);
     document.addEventListener('pointerout', onPointerOut, true);
     window.addEventListener('pointerdown', hide, true);
-    window.addEventListener('scroll', hide, true);
+    window.addEventListener('scroll', hide, { capture: true, passive: true });
     window.addEventListener('keydown', hide, true);
     window.addEventListener('blur', hide);
 
@@ -473,7 +494,7 @@ function GlobalNativeTooltipHost() {
       document.removeEventListener('pointerover', onPointerOver, true);
       document.removeEventListener('pointerout', onPointerOut, true);
       window.removeEventListener('pointerdown', hide, true);
-      window.removeEventListener('scroll', hide, true);
+      window.removeEventListener('scroll', hide, { capture: true });
       window.removeEventListener('keydown', hide, true);
       window.removeEventListener('blur', hide);
     };

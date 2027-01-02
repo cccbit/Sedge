@@ -123,6 +123,8 @@ export interface WorkspaceConfig {
 export interface WorkspaceInfo {
   readonly rootPath: string;
   readonly config: WorkspaceConfig;
+  /** 桌面端自定义流式资源协议的确定性工作空间 ID（用于前端零 IPC 拼接资源 URL） */
+  readonly vaultProtocolId?: string;
 }
 
 export interface DocumentMetadataEntry {

@@ -5,6 +5,7 @@ import remarkFrontmatter from 'remark-frontmatter';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import { extractSemanticDocumentView, stripContentExtension } from '@sedge/core';
+import { t } from '@sedge/i18n';
 import {
   formatVideoTag,
   parseAlignBlock,
@@ -170,7 +171,7 @@ function convertMdastInline(nodes: readonly MdastNode[] | undefined, inheritedMa
       case 'image': {
         // 段落内混排图片降级保留可读文本链接或描述
         const meta = parseImageMeta(node.alt ?? '');
-        const label = meta.cleanAlt || node.url || '图片';
+        const label = meta.cleanAlt || node.url || t('document:converter.defaultImage');
         out.push({
           type: 'text',
           text: label,
@@ -232,7 +233,7 @@ function convertMdastParagraph(node: MdastNode, isTopLevel: boolean): JSONConten
         type: 'sedgeVideo',
         attrs: {
           assetPath: video.src,
-          fileName: video.title || video.src.split('/').pop() || '视频',
+          fileName: video.title || video.src.split('/').pop() || t('document:converter.defaultVideo'),
           blockId: nextBlockId(),
         },
       };
@@ -490,7 +491,7 @@ function convertMdastBlocks(nodes: readonly MdastNode[] | undefined, isTopLevel:
             type: 'sedgeVideo',
             attrs: {
               assetPath: video.src,
-              fileName: video.title || video.src.split('/').pop() || '视频',
+              fileName: video.title || video.src.split('/').pop() || t('document:converter.defaultVideo'),
               ...(isTopLevel ? { blockId: nextBlockId() } : {}),
             },
           });
@@ -500,7 +501,7 @@ function convertMdastBlocks(nodes: readonly MdastNode[] | undefined, isTopLevel:
         // 3. <details><summary>...</summary>...</details> 折叠块
         const detailsOpen = /^<details\b[^>]*>\s*<summary>([\s\S]*?)<\/summary>/i.exec(raw);
         if (detailsOpen) {
-          const summary = (detailsOpen[1] ?? '').trim() || '折叠列表';
+          const summary = (detailsOpen[1] ?? '').trim() || t('document:converter.defaultDetailsSummary');
           const collectedInner: MdastNode[] = [];
           const tailAfterSummary = raw
             .slice(detailsOpen[0].length)
@@ -590,7 +591,7 @@ export function richDocumentToMarkdownWithReport(
 ): RichDocToMarkdownResult {
   const payload =
     typeof rawOrPayload === 'string'
-      ? parseAndMigrateRichDocument(rawOrPayload, '未命名文档').payload
+      ? parseAndMigrateRichDocument(rawOrPayload, t('document:converter.untitledDoc')).payload
       : rawOrPayload;
 
   const counts = {
@@ -630,7 +631,7 @@ export function richDocumentToMarkdownWithReport(
         }
         if (node.type === 'sedgeFileInline') {
           const assetPath = String(node.attrs?.assetPath ?? '');
-          const fileName = String(node.attrs?.fileName ?? '') || assetPath.split('/').pop() || '附件';
+          const fileName = String(node.attrs?.fileName ?? '') || assetPath.split('/').pop() || t('document:converter.defaultAttachment');
           return `[📎 ${fileName}](${assetPath})`;
         }
         if (node.type !== 'text') return '';
@@ -739,7 +740,7 @@ export function richDocumentToMarkdownWithReport(
         }
         case 'detailsBlock': {
           counts.detailsState += 1;
-          const summary = String(node.attrs?.summary ?? '展开详情');
+          const summary = String(node.attrs?.summary ?? t('document:converter.defaultDetailsSummaryExport'));
           const inner = renderBlocks(node.content);
           blocks.push(`<details>\n<summary>${summary}</summary>\n\n${inner}\n\n</details>`);
           break;
@@ -758,7 +759,7 @@ export function richDocumentToMarkdownWithReport(
         }
         case 'actionButton': {
           counts.interactiveBlock += 1;
-          const label = String(node.attrs?.label ?? '按钮');
+          const label = String(node.attrs?.label ?? t('document:converter.defaultButton'));
           const url = String(node.attrs?.url ?? '').trim();
           blocks.push(url ? `[${label}](${url})` : `> 🔘 ${label}`);
           break;
@@ -772,16 +773,16 @@ export function richDocumentToMarkdownWithReport(
           if (targetAt) {
             const pad = (n: number) => String(n).padStart(2, '0');
             const formatted = `${targetAt.getFullYear()}-${pad(targetAt.getMonth() + 1)}-${pad(targetAt.getDate())} ${pad(targetAt.getHours())}:${pad(targetAt.getMinutes())}`;
-            blocks.push(`> ⏱ 倒计时（目标时间：${formatted}）`);
+            blocks.push(`> ⏱ ${t('document:converter.countdownWithTarget', { time: formatted })}`);
           } else {
-            blocks.push(`> ⏱ 倒计时`);
+            blocks.push(`> ⏱ ${t('document:converter.countdownNoTarget')}`);
           }
           break;
         }
         case 'htmlPreviewBlock': {
           counts.interactiveBlock += 1;
           const assetPath = String(node.attrs?.assetPath ?? '').trim();
-          const title = String(node.attrs?.title ?? '').trim() || 'HTML 预览';
+          const title = String(node.attrs?.title ?? '').trim() || t('document:converter.defaultHtmlPreview');
           const html = String(node.attrs?.html ?? '').trim();
           if (assetPath) {
             blocks.push(`[🌐 ${title}](${assetPath})`);
@@ -805,13 +806,13 @@ export function richDocumentToMarkdownWithReport(
         }
         case 'sedgeVideo': {
           const assetPath = String(node.attrs?.assetPath ?? '');
-          const fileName = String(node.attrs?.fileName ?? '') || assetPath.split('/').pop() || '视频';
+          const fileName = String(node.attrs?.fileName ?? '') || assetPath.split('/').pop() || t('document:converter.defaultVideo');
           blocks.push(formatVideoTag(assetPath, fileName));
           break;
         }
         case 'sedgeFile': {
           const assetPath = String(node.attrs?.assetPath ?? '');
-          const fileName = String(node.attrs?.fileName ?? '') || assetPath.split('/').pop() || '附件';
+          const fileName = String(node.attrs?.fileName ?? '') || assetPath.split('/').pop() || t('document:converter.defaultAttachment');
           blocks.push(`[📎 ${fileName}](${assetPath})`);
           break;
         }
@@ -866,81 +867,81 @@ export function richDocumentToMarkdownWithReport(
   if (counts.textColor > 0) {
     warnings.push({
       code: 'text-color',
-      label: '自定义文字颜色',
+      label: t('document:converter.warnings.textColor.label'),
       count: counts.textColor,
-      detail: '标准 Markdown 不支持文字颜色属性，将降级为普通纯文本。',
+      detail: t('document:converter.warnings.textColor.detail'),
     });
   }
   if (counts.highlight > 0) {
     warnings.push({
       code: 'highlight',
-      label: '荧光高亮底色',
+      label: t('document:converter.warnings.highlight.label'),
       count: counts.highlight,
-      detail: '文字背景高亮底色将移除，保留文字内容。',
+      detail: t('document:converter.warnings.highlight.detail'),
     });
   }
   if (counts.underline > 0) {
     warnings.push({
       code: 'underline',
-      label: '下划线样式',
+      label: t('document:converter.warnings.underline.label'),
       count: counts.underline,
-      detail: 'CommonMark 无原生下划线语法，将降级为常规文本。',
+      detail: t('document:converter.warnings.underline.detail'),
     });
   }
   if (counts.detailsState > 0) {
     warnings.push({
       code: 'details-state',
-      label: '折叠详情块展开状态',
+      label: t('document:converter.warnings.detailsState.label'),
       count: counts.detailsState,
-      detail: '将降级为标准 HTML <details> 块，不保留编辑器私有折叠状态属性。',
+      detail: t('document:converter.warnings.detailsState.detail'),
     });
   }
   if (counts.imageWidth > 0) {
     warnings.push({
       code: 'image-width',
-      label: '图片自定义排版宽度比例',
+      label: t('document:converter.warnings.imageWidth.label'),
       count: counts.imageWidth,
-      detail: '将降级为标准相对路径图片语法 ![图注](路径)，自定义缩放百分比不保留。',
+      detail: t('document:converter.warnings.imageWidth.detail'),
     });
   }
   if (counts.imageCrop > 0) {
     warnings.push({
       code: 'image-crop',
-      label: '图片非破坏性裁剪区域',
+      label: t('document:converter.warnings.imageCrop.label'),
       count: counts.imageCrop,
-      detail: 'Markdown 不支持记录图片裁剪框坐标，将恢复展示原图。',
+      detail: t('document:converter.warnings.imageCrop.detail'),
     });
   }
   if (counts.columns > 0) {
     warnings.push({
       code: 'columns',
-      label: '多栏排版布局',
+      label: t('document:converter.warnings.columns.label'),
       count: counts.columns,
-      detail: '标准 Markdown 不支持多栏布局，将按栏顺序展开并以分割线分隔。',
+      detail: t('document:converter.warnings.columns.detail'),
     });
   }
   if (counts.interactiveBlock > 0) {
     warnings.push({
       code: 'interactive-block',
-      label: 'Sedge文档互动组件（按钮/倒计时/日期提醒/HTML 沙箱）',
+      label: t('document:converter.warnings.interactiveBlock.label'),
       count: counts.interactiveBlock,
-      detail: '将降级为可读的文本/链接摘要，不保留交互状态。',
+      detail: t('document:converter.warnings.interactiveBlock.detail'),
     });
   }
   if (counts.docRefCard > 0) {
     warnings.push({
       code: 'doc-ref-card',
-      label: '文档引用卡片元数据',
+      label: t('document:converter.warnings.docRefCard.label'),
       count: counts.docRefCard,
-      detail: '将转换为标准 [[目标路径|标题]] 双链语法，丢失卡片类型徽章元数据。',
+      detail: t('document:converter.warnings.docRefCard.detail'),
     });
   }
   if (counts.blockIds > 0) {
     warnings.push({
       code: 'block-ids',
-      label: '块级稳定锚点 ID (blockId)',
+      label: t('document:converter.warnings.blockIds.label'),
       count: counts.blockIds,
-      detail: 'Markdown 纯文本不包含 Sedge文档块的唯一 blockId 锚点标识。',
+      detail: t('document:converter.warnings.blockIds.detail'),
     });
   }
 

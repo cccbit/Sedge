@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { RotateCcw, Search, Trash2 } from 'lucide-react';
+import { useTranslation } from '@sedge/i18n';
 import type { TrashItem } from '@sedge/shared-types';
 import { Dialog, DialogContent } from '../primitives/Overlay';
 import { Button } from '../primitives/Button';
@@ -23,7 +24,28 @@ export function TrashDialog({
   onRestore: (trashId: string) => void;
   onPermanentDelete: (trashId: string) => void;
 }) {
+  const { t } = useTranslation('ui');
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
+  const [pendingIds, setPendingIds] = useState<Set<string>>(() => new Set());
+
+  const runTrashAction = async (id: string, fn: () => void | Promise<void>) => {
+    if (pendingIds.has(id)) return;
+    setPendingIds((prev) => {
+      const next = new Set(prev);
+      next.add(id);
+      return next;
+    });
+    try {
+      await Promise.resolve(fn());
+    } finally {
+      setPendingIds((prev) => {
+        if (!prev.has(id)) return prev;
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
+    }
+  };
   const [query, setQuery] = useState('');
 
   const filteredItems = useMemo(() => {
@@ -52,8 +74,8 @@ export function TrashDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
-        title="回收站"
-        description="已删除的文档与文件夹会暂存在这里，可随时一键还原到原位置。"
+        title={t('trash.title')}
+        description={t('trash.description')}
         className="max-w-xl"
       >
         {items.length > 0 && (
@@ -62,7 +84,7 @@ export function TrashDialog({
             <input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="搜索已删除的文档或文件夹…"
+              placeholder={t('trash.searchPlaceholder')}
               className="w-full bg-transparent text-xs text-[var(--fg-primary)] placeholder:text-[var(--fg-muted)] outline-none"
             />
           </div>
@@ -70,27 +92,29 @@ export function TrashDialog({
         {items.length === 0 ? (
           <EmptyState
             icon={<Trash2 className="h-5 w-5" />}
-            title="回收站为空"
-            description="删除文档或文件夹时将默认先移入此处，保障本地数据安全。"
+            title={t('trash.emptyTitle')}
+            description={t('trash.emptyDescription')}
             className="py-8"
           />
         ) : filteredItems.length === 0 ? (
           <EmptyState
             icon={<Search className="h-5 w-5" />}
-            title="未找到匹配的项"
-            description="尝试更换关键词查看其他已删除内容。"
+            title={t('trash.noMatchTitle')}
+            description={t('trash.noMatchDescription')}
             className="py-8"
           />
         ) : (
           <div className="sedge-scroll max-h-[340px] space-y-1.5 overflow-y-auto pr-1">
             {filteredItems.map((item) => {
               const isConfirming = confirmingId === item.trashId;
+              const displayName = formatTrashDisplayPath(item.fileName);
+              const originalPath = formatTrashDisplayPath(item.originalRelativePath);
               return (
                 <div
                   key={item.trashId}
-                  className="flex items-center justify-between gap-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2"
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2"
                 >
-                  <div className="flex min-w-0 items-center gap-2.5">
+                  <div className="flex min-w-0 flex-1 items-center gap-2.5">
                     {item.nodeType === 'folder' ? (
                       <FolderNodeIcon expanded={false} className="text-[var(--sidebar-icon)]" />
                     ) : item.icon ? (
@@ -100,37 +124,50 @@ export function TrashDialog({
                     ) : item.contentKind ? (
                       <ContentKindIcon kind={item.contentKind} className="text-[var(--sidebar-icon)]" />
                     ) : null}
-                    <div className="min-w-0">
-                      <div className="truncate text-[13px] font-medium text-[var(--fg-primary)]">
-                        {formatTrashDisplayPath(item.fileName)}
+                    <div className="min-w-0 flex-1">
+                      <div
+                        title={displayName}
+                        className="truncate text-[13px] font-medium text-[var(--fg-primary)]"
+                      >
+                        {displayName}
                       </div>
-                      <div className="truncate text-[11px] text-[var(--fg-muted)]">
-                        原位置：{formatTrashDisplayPath(item.originalRelativePath)}
+                      <div
+                        title={originalPath}
+                        className="truncate text-[11px] text-[var(--fg-muted)]"
+                      >
+                        {t('trash.originalLocation', { path: originalPath })}
                       </div>
                     </div>
                   </div>
-                  <div className="flex shrink-0 items-center gap-1.5">
+                  <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
                     {isConfirming ? (
                       <>
                         <span className="text-[11px] text-[var(--danger)]">
-                          {item.nodeType === 'folder' ? '含子文档，确认永久删除？' : '确认永久删除？'}
+                          {item.nodeType === 'folder'
+                            ? t('trash.confirmDeleteFolder')
+                            : t('trash.confirmDeleteFile')}
                         </span>
                         <Button
                           variant="danger"
                           size="xs"
+                          disabled={pendingIds.has(item.trashId)}
+                          loading={pendingIds.has(item.trashId)}
                           onClick={() => {
                             setConfirmingId(null);
-                            onPermanentDelete(item.trashId);
+                            void runTrashAction(item.trashId, () =>
+                              onPermanentDelete(item.trashId)
+                            );
                           }}
                         >
-                          确认
+                          {t('trash.confirm')}
                         </Button>
                         <Button
                           variant="ghost"
                           size="xs"
+                          disabled={pendingIds.has(item.trashId)}
                           onClick={() => setConfirmingId(null)}
                         >
-                          取消
+                          {t('trash.cancel')}
                         </Button>
                       </>
                     ) : (
@@ -138,17 +175,22 @@ export function TrashDialog({
                         <Button
                           variant="secondary"
                           size="xs"
-                          onClick={() => onRestore(item.trashId)}
+                          disabled={pendingIds.has(item.trashId)}
+                          loading={pendingIds.has(item.trashId)}
+                          onClick={() =>
+                            void runTrashAction(item.trashId, () => onRestore(item.trashId))
+                          }
                         >
                           <RotateCcw className="h-3 w-3" />
-                          还原
+                          {t('trash.restore')}
                         </Button>
                         <Button
                           variant="danger"
                           size="xs"
+                          disabled={pendingIds.has(item.trashId)}
                           onClick={() => setConfirmingId(item.trashId)}
                         >
-                          彻底删除
+                          {t('trash.permanentDelete')}
                         </Button>
                       </>
                     )}

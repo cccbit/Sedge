@@ -1,10 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { CornerDownLeft, Loader2, Search, X } from 'lucide-react';
-import {
-  CONTENT_KIND_META,
-  type ContentKind,
-  type SearchResultItem,
-} from '@sedge/shared-types';
+import { useTranslation } from '@sedge/i18n';
+import type { ContentKind, SearchResultItem } from '@sedge/shared-types';
 import { cn } from '../primitives/cn';
 import { Kbd } from '../primitives/Kbd';
 import { Dialog, DialogContent } from '../primitives/Overlay';
@@ -64,6 +61,7 @@ export function GlobalSearchDialog({
   onSelectResult,
   documentIcons,
 }: GlobalSearchDialogProps) {
+  const { t } = useTranslation('ui');
   const [keyword, setKeyword] = useState('');
   const [selectedKind, setSelectedKind] = useState<ContentKind | 'all'>('all');
   const [results, setResults] = useState<SearchResultItem[]>([]);
@@ -74,6 +72,9 @@ export function GlobalSearchDialog({
 
   const isSearching = keyword.trim().length > 0;
   const visibleResults = isSearching ? results : results.slice(0, 20);
+  const [searchError, setSearchError] = useState<string | null>(null);
+  const onSearchRef = useRef(onSearch);
+  onSearchRef.current = onSearch;
 
   useEffect(() => {
     if (!open || visibleResults.length === 0) return;
@@ -91,10 +92,13 @@ export function GlobalSearchDialog({
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
-    setLoading(true);
+    setSearchError(null);
     const kinds = selectedKind === 'all' ? [] : [selectedKind];
     const timer = setTimeout(() => {
-      void onSearch(keyword, kinds)
+      if (cancelled) return;
+      setLoading(true);
+      void onSearchRef
+        .current(keyword, kinds)
         .then((items) => {
           if (!cancelled) {
             setResults(items);
@@ -102,10 +106,13 @@ export function GlobalSearchDialog({
             setLoading(false);
           }
         })
-        .catch(() => {
+        .catch((err) => {
           if (!cancelled) {
             setResults([]);
             setActiveIndex(0);
+            setSearchError(
+              err instanceof Error ? err.message : t('globalSearch.searchErrorFallback')
+            );
             setLoading(false);
           }
         });
@@ -114,16 +121,17 @@ export function GlobalSearchDialog({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [open, keyword, selectedKind, onSearch]);
+  }, [open, keyword, selectedKind, t]);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
     if (e.key === 'ArrowDown') {
       e.preventDefault();
       setActiveIndex((prev) => Math.min(prev + 1, Math.max(0, visibleResults.length - 1)));
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
       setActiveIndex((prev) => Math.max(prev - 1, 0));
-    } else if (e.key === 'Enter' && visibleResults[activeIndex]) {
+    } else if (e.key === 'Enter' && !loading && visibleResults[activeIndex]) {
       e.preventDefault();
       onSelectResult(visibleResults[activeIndex]!);
       onOpenChange(false);
@@ -134,11 +142,12 @@ export function GlobalSearchDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         hideClose
+        onKeyDown={handleKeyDown}
         overlayClassName="bg-black/25"
         style={{
-          backgroundColor: 'color-mix(in srgb, var(--bg-elevated) 88%, transparent)',
-          backdropFilter: 'blur(24px) saturate(160%)',
-          WebkitBackdropFilter: 'blur(24px) saturate(160%)',
+          backgroundColor: 'color-mix(in srgb, var(--bg-elevated) 92%, transparent)',
+          backdropFilter: 'blur(10px) saturate(130%)',
+          WebkitBackdropFilter: 'blur(10px) saturate(130%)',
           borderColor: 'color-mix(in srgb, var(--border-default) 70%, transparent)',
         }}
         className="top-1/2 flex max-h-[calc(100vh-48px)] w-[min(620px,calc(100vw-32px))] max-w-[620px] flex-col overflow-hidden rounded-xl p-0 font-[family-name:var(--font-ui)] shadow-[var(--shadow-xl)]"
@@ -149,7 +158,6 @@ export function GlobalSearchDialog({
             borderBottomColor: 'color-mix(in srgb, var(--border-subtle) 65%, transparent)',
           }}
           className="flex h-[52px] shrink-0 items-center gap-3 border-b px-4"
-          onKeyDown={handleKeyDown}
         >
           {loading ? (
             <Loader2 className="h-4 w-4 shrink-0 animate-spin text-[var(--accent)]" />
@@ -160,8 +168,8 @@ export function GlobalSearchDialog({
             ref={inputRef}
             value={keyword}
             onChange={(e) => setKeyword(e.target.value)}
-            placeholder="搜索"
-            aria-label="搜索"
+            placeholder={t('globalSearch.placeholder')}
+            aria-label={t('globalSearch.placeholder')}
             role="combobox"
             aria-expanded={open}
             aria-controls="sedge-global-search-listbox"
@@ -171,7 +179,7 @@ export function GlobalSearchDialog({
             {keyword && (
               <button
                 type="button"
-                aria-label="清空搜索词"
+                aria-label={t('globalSearch.clearSearch')}
                 onClick={() => {
                   setKeyword('');
                   inputRef.current?.focus();
@@ -189,33 +197,46 @@ export function GlobalSearchDialog({
         <div
           id="sedge-global-search-listbox"
           role="listbox"
-          aria-label="搜索结果"
+          aria-label={t('globalSearch.resultsAriaLabel')}
           style={{ height: 'clamp(220px, 52vh, 440px)' }}
           className="sedge-scroll min-h-0 shrink overflow-y-auto p-1.5"
         >
-          {loading && results.length === 0 ? (
+          {searchError ? (
+            <div className="flex h-full flex-col items-center justify-center gap-1.5 px-4 text-center">
+              <p className="text-[13px] font-medium text-[var(--danger)]">
+                {t('globalSearch.searchFailed')}
+              </p>
+              <p className="text-[12px] text-[var(--fg-muted)]">{searchError}</p>
+            </div>
+          ) : loading && results.length === 0 ? (
             <div className="flex h-full flex-col items-center justify-center gap-2 px-4 text-[12.5px] text-[var(--fg-muted)]">
               <Loader2 className="h-4 w-4 animate-spin opacity-60" />
-              <span>正在搜索…</span>
+              <span>{t('globalSearch.searching')}</span>
             </div>
           ) : results.length === 0 ? (
             <div className="flex h-full flex-col items-center justify-center gap-1.5 px-4 text-center">
               <Search className="mb-1 h-5 w-5 text-[var(--fg-muted)]/50" />
               <p className="text-[13px] font-medium text-[var(--fg-secondary)]">
-                {keyword.trim() ? `未找到「${keyword.trim()}」` : '暂无可显示的文档'}
+                {keyword.trim()
+                  ? t('globalSearch.noMatchForKeyword', { keyword: keyword.trim() })
+                  : t('globalSearch.noDocuments')}
               </p>
               {keyword.trim() && (
                 <p className="text-[12px] text-[var(--fg-muted)]">
-                  可尝试更换关键词或切换下方类型筛选
+                  {t('globalSearch.tryDifferentKeyword')}
                 </p>
               )}
             </div>
           ) : (
-            <div className="space-y-0.5">
+            <div className={cn('space-y-0.5 transition-opacity', loading && 'opacity-60')}>
               <div className="flex items-center justify-between px-2.5 pb-1 pt-1.5 text-[11px] font-medium text-[var(--fg-muted)]">
-                <span>{isSearching ? '搜索结果' : '最近文档'}</span>
+                <span>
+                  {isSearching ? t('globalSearch.sectionResults') : t('globalSearch.sectionRecent')}
+                </span>
                 {isSearching && (
-                  <span className="tabular-nums opacity-80">{visibleResults.length} 项</span>
+                  <span className="tabular-nums opacity-80">
+                    {t('globalSearch.resultCount', { count: visibleResults.length })}
+                  </span>
                 )}
               </div>
               {visibleResults.map((item, idx) => {
@@ -264,7 +285,7 @@ export function GlobalSearchDialog({
                       </div>
                       <div className="flex shrink-0 items-center gap-1.5">
                         <span className="inline-flex h-5 items-center rounded bg-[var(--bg-muted)]/60 px-1.5 text-[11px] text-[var(--fg-muted)]">
-                          {CONTENT_KIND_META[item.contentKind].shortLabel}
+                          {t(`contentKinds.short.${item.contentKind}`)}
                         </span>
                         {active && (
                           <CornerDownLeft className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
@@ -308,12 +329,15 @@ export function GlobalSearchDialog({
           style={{
             borderTopColor: 'color-mix(in srgb, var(--border-subtle) 65%, transparent)',
           }}
-          className="flex shrink-0 items-center justify-between gap-2 border-t px-3 py-2 text-[11px] text-[var(--fg-muted)]"
+          className="flex flex-wrap shrink-0 items-center justify-between gap-2 border-t px-3 py-2 text-[11px] text-[var(--fg-muted)]"
         >
           <div className="flex flex-wrap items-center gap-1">
             <button
               type="button"
-              onClick={() => setSelectedKind('all')}
+              onClick={() => {
+                setSelectedKind('all');
+                inputRef.current?.focus();
+              }}
               className={cn(
                 'inline-flex h-6 items-center rounded-md px-2 text-[11.5px] transition-colors cursor-pointer',
                 selectedKind === 'all'
@@ -321,13 +345,16 @@ export function GlobalSearchDialog({
                   : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)]/70 hover:text-[var(--fg-primary)]'
               )}
             >
-              全部
+              {t('globalSearch.filterAll')}
             </button>
             {ALL_KINDS.map((kind) => (
               <button
                 key={kind}
                 type="button"
-                onClick={() => setSelectedKind(kind)}
+                onClick={() => {
+                  setSelectedKind(kind);
+                  inputRef.current?.focus();
+                }}
                 className={cn(
                   'inline-flex h-6 items-center gap-1 rounded-md px-2 text-[11.5px] transition-colors cursor-pointer',
                   selectedKind === kind
@@ -339,7 +366,7 @@ export function GlobalSearchDialog({
                   kind={kind}
                   className="h-3 w-3 shrink-0 text-[var(--sidebar-icon)]"
                 />
-                {CONTENT_KIND_META[kind].shortLabel}
+                {t(`contentKinds.short.${kind}`)}
               </button>
             ))}
           </div>
@@ -347,11 +374,11 @@ export function GlobalSearchDialog({
             <span className="inline-flex items-center gap-1">
               <Kbd>↑</Kbd>
               <Kbd>↓</Kbd>
-              <span>选择</span>
+              <span>{t('globalSearch.kbdSelect')}</span>
             </span>
             <span className="inline-flex items-center gap-1">
               <Kbd>↵</Kbd>
-              <span>打开</span>
+              <span>{t('globalSearch.kbdOpen')}</span>
             </span>
           </div>
         </div>

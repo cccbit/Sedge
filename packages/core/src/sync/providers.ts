@@ -4,8 +4,9 @@ import type {
   SyncRemoteConfig,
   WebDavSyncConfig,
 } from '@sedge/shared-types';
+import { t } from '@sedge/i18n';
 import { normalizeRelativePath } from '../workspace/paths';
-import { bytesToHex, hmacSha256BytesSync, sha256HexSync } from './hash';
+import { bytesToHex, hmacSha256BytesSync, sha256Hex } from './hash';
 
 const SYNC_TEXT_ENCODER = new TextEncoder();
 const DEFAULT_FETCH_TIMEOUT_MS = 30_000;
@@ -20,15 +21,15 @@ function fetchWithTimeout(url: string, init: RequestInit): Promise<Response> {
 function parseValidatedManifest(text: string): SyncManifestV1 {
   const parsed = JSON.parse(text) as Partial<SyncManifestV1>;
   if (!parsed || typeof parsed !== 'object' || typeof parsed.schemaVersion !== 'number') {
-    throw new Error('远端同步清单格式损坏：缺少有效的 schemaVersion');
+    throw new Error(t('core:sync.errors.manifestMissingSchemaVersion'));
   }
   if (parsed.schemaVersion > 1) {
     throw new Error(
-      `远端同步清单版本 (v${parsed.schemaVersion}) 高于当前客户端支持版本 (v1)，已拒绝覆写以保护数据`
+      t('core:sync.errors.manifestUnsupportedVersion', { version: parsed.schemaVersion })
     );
   }
   if (!parsed.entries || typeof parsed.entries !== 'object' || Array.isArray(parsed.entries)) {
-    throw new Error('远端同步清单格式损坏：缺少 entries 索引表');
+    throw new Error(t('core:sync.errors.manifestMissingEntries'));
   }
   return parsed as SyncManifestV1;
 }
@@ -81,6 +82,7 @@ export class WebDavSyncProvider implements SyncRemoteProvider {
   private readonly authHeader: string;
   private readonly baseUrl: string;
   private readonly createdDirs = new Set<string>();
+  private readonly creatingDirs = new Map<string, Promise<void>>();
 
   constructor(private readonly config: WebDavSyncConfig) {
     const utf8 = SYNC_TEXT_ENCODER.encode(`${config.username}:${config.password}`);
@@ -98,6 +100,33 @@ export class WebDavSyncProvider implements SyncRemoteProvider {
     return `${this.baseUrl}/${encodePathSegments(relativePath)}`;
   }
 
+  private async mkcolOnce(cacheKey: string, url: string, label: string): Promise<void> {
+    if (this.createdDirs.has(cacheKey)) return;
+    const inflight = this.creatingDirs.get(cacheKey);
+    if (inflight) {
+      await inflight;
+      return;
+    }
+    const task = (async () => {
+      const res = await fetchWithTimeout(url, {
+        method: 'MKCOL',
+        headers: { Authorization: this.authHeader },
+      });
+      // 201 Created / 405 Method Not Allowed (已存在) / 301 / 200 均可继续；409 表示父目录缺失不可误缓存
+      if (res.ok || res.status === 405 || res.status === 301) {
+        this.createdDirs.add(cacheKey);
+      } else {
+        throw new Error(
+          t('core:sync.errors.webdavMkcolFailed', { label, status: res.status })
+        );
+      }
+    })().finally(() => {
+      this.creatingDirs.delete(cacheKey);
+    });
+    this.creatingDirs.set(cacheKey, task);
+    await task;
+  }
+
   private async ensureBaseDir(): Promise<void> {
     if (!this.config.remoteBasePath || this.createdDirs.has('__base__')) return;
     const baseEndpoint = normalizeBaseUrl(this.config.endpointUrl);
@@ -106,16 +135,7 @@ export class WebDavSyncProvider implements SyncRemoteProvider {
     for (const part of baseParts) {
       acc = acc ? `${acc}/${part}` : part;
       const cacheKey = `__base__/${acc}`;
-      if (this.createdDirs.has(cacheKey)) continue;
-      const res = await fetchWithTimeout(`${baseEndpoint}/${encodePathSegments(acc)}/`, {
-        method: 'MKCOL',
-        headers: { Authorization: this.authHeader },
-      });
-      if (res.ok || res.status === 405 || res.status === 301) {
-        this.createdDirs.add(cacheKey);
-      } else {
-        throw new Error(`创建 WebDAV 基础目录失败 (${acc}): HTTP ${res.status}`);
-      }
+      await this.mkcolOnce(cacheKey, `${baseEndpoint}/${encodePathSegments(acc)}/`, acc);
     }
     this.createdDirs.add('__base__');
   }
@@ -127,17 +147,7 @@ export class WebDavSyncProvider implements SyncRemoteProvider {
     let acc = '';
     for (let i = 0; i < parts.length - 1; i += 1) {
       acc = acc ? `${acc}/${parts[i]}` : parts[i]!;
-      if (this.createdDirs.has(acc)) continue;
-      const res = await fetchWithTimeout(`${this.baseUrl}/${encodePathSegments(acc)}/`, {
-        method: 'MKCOL',
-        headers: { Authorization: this.authHeader },
-      });
-      // 201 Created / 405 Method Not Allowed (已存在) / 301 / 200 均可继续；409 表示父目录缺失不可误缓存
-      if (res.ok || res.status === 405 || res.status === 301) {
-        this.createdDirs.add(acc);
-      } else {
-        throw new Error(`创建 WebDAV 目录失败 (${acc}): HTTP ${res.status}`);
-      }
+      await this.mkcolOnce(acc, `${this.baseUrl}/${encodePathSegments(acc)}/`, acc);
     }
   }
 
@@ -148,11 +158,20 @@ export class WebDavSyncProvider implements SyncRemoteProvider {
         headers: { Authorization: this.authHeader },
       });
       if (res.ok || res.status === 405 || res.status === 207) {
-        return { ok: true, message: `WebDAV 连接成功 (HTTP ${res.status})` };
+        return { ok: true, message: t('core:sync.messages.webdavConnected', { status: res.status }) };
       }
-      return { ok: false, message: `WebDAV 响应异常: HTTP ${res.status} ${res.statusText}` };
+      return {
+        ok: false,
+        message: t('core:sync.errors.webdavUnexpectedResponse', {
+          status: res.status,
+          statusText: res.statusText,
+        }),
+      };
     } catch (err) {
-      return { ok: false, message: `WebDAV 网络请求失败: ${String(err)}` };
+      return {
+        ok: false,
+        message: t('core:sync.errors.webdavNetworkError', { error: String(err) }),
+      };
     }
   }
 
@@ -165,7 +184,7 @@ export class WebDavSyncProvider implements SyncRemoteProvider {
       return { manifest: null };
     }
     if (!res.ok) {
-      throw new Error(`拉取 WebDAV 同步清单失败: HTTP ${res.status}`);
+      throw new Error(t('core:sync.errors.webdavFetchManifestFailed', { status: res.status }));
     }
     const text = await res.text();
     const etag = res.headers.get('etag') ?? undefined;
@@ -193,7 +212,7 @@ export class WebDavSyncProvider implements SyncRemoteProvider {
       body: JSON.stringify(manifest, null, 2),
     });
     if (!res.ok) {
-      throw new Error(`写入 WebDAV 同步清单失败: HTTP ${res.status}`);
+      throw new Error(t('core:sync.errors.webdavWriteManifestFailed', { status: res.status }));
     }
     const etag = res.headers.get('etag') ?? undefined;
     return etag ? { etag } : {};
@@ -205,7 +224,11 @@ export class WebDavSyncProvider implements SyncRemoteProvider {
       headers: { Authorization: this.authHeader },
     });
     if (res.status === 404) return null;
-    if (!res.ok) throw new Error(`下载 WebDAV 文件失败 (${relativePath}): HTTP ${res.status}`);
+    if (!res.ok) {
+      throw new Error(
+        t('core:sync.errors.webdavDownloadFailed', { path: relativePath, status: res.status })
+      );
+    }
     return res.text();
   }
 
@@ -220,7 +243,9 @@ export class WebDavSyncProvider implements SyncRemoteProvider {
       body: content,
     });
     if (!res.ok) {
-      throw new Error(`上传 WebDAV 文件失败 (${relativePath}): HTTP ${res.status}`);
+      throw new Error(
+        t('core:sync.errors.webdavUploadFailed', { path: relativePath, status: res.status })
+      );
     }
   }
 
@@ -230,7 +255,9 @@ export class WebDavSyncProvider implements SyncRemoteProvider {
       headers: { Authorization: this.authHeader },
     });
     if (!res.ok && res.status !== 404) {
-      throw new Error(`删除 WebDAV 文件失败 (${relativePath}): HTTP ${res.status}`);
+      throw new Error(
+        t('core:sync.errors.webdavDeleteFailed', { path: relativePath, status: res.status })
+      );
     }
   }
 }
@@ -250,12 +277,12 @@ export class S3CompatibleSyncProvider implements SyncRemoteProvider {
     return prefix ? `${prefix}/${clean}` : clean;
   }
 
-  private buildSignedRequest(
+  private async buildSignedRequest(
     method: 'GET' | 'PUT' | 'DELETE' | 'HEAD',
     objectKey: string,
     bodyText = '',
     extraHeaders: Record<string, string> = {}
-  ): { url: string; headers: Record<string, string> } {
+  ): Promise<{ url: string; headers: Record<string, string> }> {
     const endpoint = new URL(this.config.endpointUrl);
     const encodedKey = encodePathSegments(objectKey);
     const pathStyle = this.config.forcePathStyle !== false;
@@ -272,7 +299,7 @@ export class S3CompatibleSyncProvider implements SyncRemoteProvider {
       .toISOString()
       .replace(/[:-]|\.\d{3}/g, '');
     const dateStamp = amzDate.slice(0, 8);
-    const payloadHash = sha256HexSync(bodyText);
+    const payloadHash = await sha256Hex(bodyText);
 
     const headersLower: Record<string, string> = {
       host,
@@ -301,7 +328,7 @@ export class S3CompatibleSyncProvider implements SyncRemoteProvider {
       'AWS4-HMAC-SHA256',
       amzDate,
       credentialScope,
-      sha256HexSync(canonicalRequest),
+      await sha256Hex(canonicalRequest),
     ].join('\n');
 
     const kDate = hmacSha256BytesSync(
@@ -329,22 +356,30 @@ export class S3CompatibleSyncProvider implements SyncRemoteProvider {
 
   async testConnection(): Promise<{ ok: boolean; message: string }> {
     try {
-      const req = this.buildSignedRequest('HEAD', this.buildObjectKey(REMOTE_MANIFEST_FILE));
+      const req = await this.buildSignedRequest('HEAD', this.buildObjectKey(REMOTE_MANIFEST_FILE));
       const res = await fetchWithTimeout(req.url, { method: 'HEAD', headers: req.headers });
       if (res.ok || res.status === 404) {
-        return { ok: true, message: `S3 对象存储连通正常 (HTTP ${res.status})` };
+        return { ok: true, message: t('core:sync.messages.s3Connected', { status: res.status }) };
       }
-      return { ok: false, message: `S3 鉴权或桶访问失败: HTTP ${res.status}` };
+      return {
+        ok: false,
+        message: t('core:sync.errors.s3AuthOrBucketFailed', { status: res.status }),
+      };
     } catch (err) {
-      return { ok: false, message: `S3 连接异常: ${String(err)}` };
+      return {
+        ok: false,
+        message: t('core:sync.errors.s3ConnectionError', { error: String(err) }),
+      };
     }
   }
 
   async getRemoteManifest(): Promise<RemoteManifestReadResult> {
-    const req = this.buildSignedRequest('GET', this.buildObjectKey(REMOTE_MANIFEST_FILE));
+    const req = await this.buildSignedRequest('GET', this.buildObjectKey(REMOTE_MANIFEST_FILE));
     const res = await fetchWithTimeout(req.url, { method: 'GET', headers: req.headers });
     if (res.status === 404) return { manifest: null };
-    if (!res.ok) throw new Error(`拉取 S3 同步清单失败: HTTP ${res.status}`);
+    if (!res.ok) {
+      throw new Error(t('core:sync.errors.s3FetchManifestFailed', { status: res.status }));
+    }
     const text = await res.text();
     const etag = res.headers.get('etag') ?? undefined;
     return {
@@ -366,38 +401,46 @@ export class S3CompatibleSyncProvider implements SyncRemoteProvider {
     } else {
       extra['If-None-Match'] = '*';
     }
-    const req = this.buildSignedRequest('PUT', this.buildObjectKey(REMOTE_MANIFEST_FILE), body, extra);
+    const req = await this.buildSignedRequest('PUT', this.buildObjectKey(REMOTE_MANIFEST_FILE), body, extra);
     const res = await fetchWithTimeout(req.url, { method: 'PUT', headers: req.headers, body });
     if (!res.ok) {
-      throw new Error(`写入 S3 同步清单失败: HTTP ${res.status}`);
+      throw new Error(t('core:sync.errors.s3WriteManifestFailed', { status: res.status }));
     }
     const etag = res.headers.get('etag') ?? undefined;
     return etag ? { etag } : {};
   }
 
   async getFile(relativePath: string): Promise<string | null> {
-    const req = this.buildSignedRequest('GET', this.buildObjectKey(relativePath));
+    const req = await this.buildSignedRequest('GET', this.buildObjectKey(relativePath));
     const res = await fetchWithTimeout(req.url, { method: 'GET', headers: req.headers });
     if (res.status === 404) return null;
-    if (!res.ok) throw new Error(`下载 S3 文件失败 (${relativePath}): HTTP ${res.status}`);
+    if (!res.ok) {
+      throw new Error(
+        t('core:sync.errors.s3DownloadFailed', { path: relativePath, status: res.status })
+      );
+    }
     return res.text();
   }
 
   async putFile(relativePath: string, content: string): Promise<void> {
-    const req = this.buildSignedRequest('PUT', this.buildObjectKey(relativePath), content, {
+    const req = await this.buildSignedRequest('PUT', this.buildObjectKey(relativePath), content, {
       'Content-Type': 'application/octet-stream',
     });
     const res = await fetchWithTimeout(req.url, { method: 'PUT', headers: req.headers, body: content });
     if (!res.ok) {
-      throw new Error(`上传 S3 文件失败 (${relativePath}): HTTP ${res.status}`);
+      throw new Error(
+        t('core:sync.errors.s3UploadFailed', { path: relativePath, status: res.status })
+      );
     }
   }
 
   async deleteFile(relativePath: string): Promise<void> {
-    const req = this.buildSignedRequest('DELETE', this.buildObjectKey(relativePath));
+    const req = await this.buildSignedRequest('DELETE', this.buildObjectKey(relativePath));
     const res = await fetchWithTimeout(req.url, { method: 'DELETE', headers: req.headers });
     if (!res.ok && res.status !== 404) {
-      throw new Error(`删除 S3 文件失败 (${relativePath}): HTTP ${res.status}`);
+      throw new Error(
+        t('core:sync.errors.s3DeleteFailed', { path: relativePath, status: res.status })
+      );
     }
   }
 }

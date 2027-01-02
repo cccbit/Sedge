@@ -4,6 +4,7 @@ import type {
   SyncManifestV1,
   SyncRunReport,
 } from '@sedge/shared-types';
+import { t } from '@sedge/i18n';
 import { inferContentKindFromPath, normalizeRelativePath } from '../workspace/paths';
 import {
   buildConflictCopyPath,
@@ -12,13 +13,35 @@ import {
   resolveConflictKindForPath,
   type DatabaseBundleSnapshot,
 } from './conflict';
-import { sha256HexSync } from './hash';
+import { sha256Hex } from './hash';
 import type { SyncRemoteProvider } from './providers';
+
+const SYNC_CONCURRENCY = 6;
+
+async function runWithConcurrency<T>(
+  items: readonly T[],
+  concurrency: number,
+  worker: (item: T) => Promise<void>
+): Promise<void> {
+  if (items.length === 0) return;
+  let cursor = 0;
+  const count = Math.min(Math.max(1, concurrency), items.length);
+  await Promise.all(
+    Array.from({ length: count }, async () => {
+      while (cursor < items.length) {
+        const item = items[cursor++]!;
+        await worker(item);
+      }
+    })
+  );
+}
 
 export interface SyncLocalStore {
   readonly deviceId: string;
   readonly deviceName: string;
   listSyncablePaths(): Promise<string[]>;
+  /** 可选：一次性获取全库路径与内容 SHA-256 哈希，避免无变更文件全量读盘 */
+  listLocalHashes?(): Promise<Record<string, string>>;
   readFile(relativePath: string): Promise<string | null>;
   writeFile(relativePath: string, content: string): Promise<void>;
   deleteFile(relativePath: string): Promise<void>;
@@ -73,7 +96,7 @@ export class IncrementalSyncEngine {
 
   async syncOnce(now: Date = new Date()): Promise<SyncRunReport> {
     if (this.syncing) {
-      throw new Error('已有正在进行的同步任务，请等待当前同步完成后重试');
+      throw new Error(t('core:sync.errors.syncInProgress'));
     }
     this.syncing = true;
     try {
@@ -101,113 +124,183 @@ export class IncrementalSyncEngine {
     const remoteManifest =
       remoteManifestRaw ?? createEmptySyncManifest('remote-init', 'Remote');
 
-    const localPaths = await this.local.listSyncablePaths();
     const localContents = new Map<string, string>();
     const localHashes = new Map<string, string>();
 
-    for (const relPath of localPaths) {
+    if (this.local.listLocalHashes) {
+      const fastHashes = await this.local.listLocalHashes();
+      for (const [relPath, hash] of Object.entries(fastHashes)) {
+        if (hash) {
+          localHashes.set(relPath, hash);
+        }
+      }
+    } else {
+      const localPaths = await this.local.listSyncablePaths();
+      await runWithConcurrency(localPaths, SYNC_CONCURRENCY, async (relPath) => {
+        const content = await this.local.readFile(relPath);
+        if (content !== null) {
+          localContents.set(relPath, content);
+          localHashes.set(relPath, await sha256Hex(content));
+        }
+      });
+    }
+
+    const readLocalContentLazy = async (relPath: string): Promise<string | null> => {
+      if (localContents.has(relPath)) return localContents.get(relPath)!;
+      if (!localHashes.has(relPath)) return null;
       const content = await this.local.readFile(relPath);
       if (content !== null) {
         localContents.set(relPath, content);
-        localHashes.set(relPath, sha256HexSync(content));
       }
-    }
+      return content;
+    };
 
     const allPaths = new Set<string>([
       ...Object.keys(baseManifest.entries),
       ...Object.keys(remoteManifest.entries),
-      ...localContents.keys(),
+      ...localHashes.keys(),
     ]);
 
     const nextEntries: Record<string, SyncManifestEntry> = {};
     let hasMutation = remoteManifestRaw === null;
+
+    interface PlannedSyncItem {
+      readonly relPath: string;
+      readonly action: ReturnType<typeof detectThreeWayAction>;
+      readonly baseHash: string | undefined;
+      readonly localHash: string | undefined;
+      readonly remoteHash: string | undefined;
+      readonly remoteEntry: SyncManifestEntry | undefined;
+      readonly contentKind: ReturnType<typeof inferContentKindFromPath> | undefined;
+    }
+
+    const independentTasks: PlannedSyncItem[] = [];
+    const conflictTasks: PlannedSyncItem[] = [];
 
     for (const rawPath of Array.from(allPaths).sort()) {
       let relPath: string;
       try {
         relPath = normalizeRelativePath(rawPath);
         if (!relPath || relPath !== rawPath.replace(/\\/g, '/')) {
-          throw new Error(`远端或本地包含非规范路径: ${rawPath}`);
+          throw new Error(t('core:sync.errors.nonCanonicalPath', { path: rawPath }));
         }
       } catch (err) {
-        errors.push({ path: rawPath, message: `拒绝同步不安全路径: ${String(err)}` });
+        errors.push({
+          path: rawPath,
+          message: t('core:sync.errors.unsafePathRejected', { error: String(err) }),
+        });
         continue;
       }
 
-      try {
-        const baseEntry = baseManifest.entries[relPath];
-        const remoteEntry = remoteManifest.entries[relPath];
-        const baseHash = baseEntry && !baseEntry.deleted ? baseEntry.hash : undefined;
-        const remoteHash = remoteEntry && !remoteEntry.deleted ? remoteEntry.hash : undefined;
-        const localHash = localHashes.get(relPath);
+      const baseEntry = baseManifest.entries[relPath];
+      const remoteEntry = remoteManifest.entries[relPath];
+      const baseHash = baseEntry && !baseEntry.deleted ? baseEntry.hash : undefined;
+      const remoteHash = remoteEntry && !remoteEntry.deleted ? remoteEntry.hash : undefined;
+      const localHash = localHashes.get(relPath);
 
-        const action = detectThreeWayAction(baseHash, localHash, remoteHash);
-        const contentKind = inferContentKindFromPath(relPath) ?? undefined;
+      const action = detectThreeWayAction(baseHash, localHash, remoteHash);
+      const contentKind = inferContentKindFromPath(relPath) ?? undefined;
 
-        if (action === 'noop') {
-          if (localHash) {
-            nextEntries[relPath] = {
-              path: relPath,
-              hash: localHash,
-              size: utf8ByteLength(localContents.get(relPath) ?? ''),
-              updatedAtMs: remoteEntry?.updatedAtMs ?? baseEntry?.updatedAtMs ?? startedAtMs,
-              ...(contentKind ? { contentKind } : {}),
-            };
-          }
-          continue;
+      if (action === 'noop') {
+        if (localHash) {
+          const loaded = localContents.get(relPath);
+          nextEntries[relPath] = {
+            path: relPath,
+            hash: localHash,
+            size:
+              loaded !== undefined
+                ? utf8ByteLength(loaded)
+                : (remoteEntry?.size ?? baseEntry?.size ?? 0),
+            updatedAtMs: remoteEntry?.updatedAtMs ?? baseEntry?.updatedAtMs ?? startedAtMs,
+            ...(contentKind ? { contentKind } : {}),
+          };
         }
+        continue;
+      }
 
-        hasMutation = true;
+      hasMutation = true;
+      const planned: PlannedSyncItem = {
+        relPath,
+        action,
+        baseHash,
+        localHash,
+        remoteHash,
+        remoteEntry,
+        contentKind,
+      };
+      if (action === 'conflict') {
+        conflictTasks.push(planned);
+      } else {
+        independentTasks.push(planned);
+      }
+    }
 
+    // 独立上传 / 下载 / 删除任务使用并发度 6 的有界并发池执行
+    await runWithConcurrency(independentTasks, SYNC_CONCURRENCY, async (task) => {
+      const { relPath, action, localHash, remoteEntry, contentKind } = task;
+      try {
         if (action === 'upload') {
-          const content = localContents.get(relPath)!;
+          const content = await readLocalContentLazy(relPath);
+          if (content === null) {
+            return;
+          }
+          const actualHash = await sha256Hex(content);
           await this.remote.putFile(relPath, content);
           await this.local.writeBaseSnapshot?.(relPath, content);
           uploaded.push(relPath);
           nextEntries[relPath] = {
             path: relPath,
-            hash: localHash!,
+            hash: actualHash || localHash!,
             size: utf8ByteLength(content),
             updatedAtMs: startedAtMs,
             ...(contentKind ? { contentKind } : {}),
           };
-          continue;
+          return;
         }
 
         if (action === 'download') {
           const remoteContent = await this.remote.getFile(relPath);
           if (remoteContent === null) {
-            errors.push({ path: relPath, message: '远端清单声明该文件存在，但实际下载返回 404，已中止该条目以防误删' });
+            errors.push({
+              path: relPath,
+              message: t('core:sync.errors.remoteMissing404'),
+            });
             if (remoteEntry) nextEntries[relPath] = remoteEntry;
-            continue;
+            return;
           }
           await this.local.writeFile(relPath, remoteContent);
           await this.local.writeBaseSnapshot?.(relPath, remoteContent);
           downloaded.push(relPath);
           nextEntries[relPath] = {
             path: relPath,
-            hash: sha256HexSync(remoteContent),
+            hash: await sha256Hex(remoteContent),
             size: utf8ByteLength(remoteContent),
             updatedAtMs: startedAtMs,
             ...(contentKind ? { contentKind } : {}),
           };
-          continue;
+          return;
         }
 
         if (action === 'delete-remote') {
           await this.remote.deleteFile(relPath);
           deletedRemote.push(relPath);
-          continue;
+          return;
         }
 
         if (action === 'delete-local') {
           await this.local.deleteFile(relPath);
           deletedLocal.push(relPath);
-          continue;
         }
+      } catch (err) {
+        errors.push({ path: relPath, message: String(err) });
+      }
+    });
 
-        // === 并发冲突分支：按五类内容模块执行差异化 100% 数据保留策略 ===
-        const localContent = localContents.get(relPath) ?? null;
+    // === 并发冲突分支：按五类内容模块执行差异化 100% 数据保留策略 ===
+    for (const task of conflictTasks) {
+      const { relPath, baseHash, localHash, remoteHash, contentKind } = task;
+      try {
+        const localContent = await readLocalContentLazy(relPath);
         const remoteContent = remoteHash ? await this.remote.getFile(relPath) : null;
         const remoteDeviceName = remoteManifest.deviceName || 'Remote';
         const { resolutionKind } = resolveConflictKindForPath(relPath);
@@ -219,7 +312,7 @@ export class IncrementalSyncEngine {
           downloaded.push(relPath);
           nextEntries[relPath] = {
             path: relPath,
-            hash: sha256HexSync(remoteContent),
+            hash: await sha256Hex(remoteContent),
             size: remoteContent.length,
             updatedAtMs: startedAtMs,
             ...(contentKind ? { contentKind } : {}),
@@ -237,12 +330,13 @@ export class IncrementalSyncEngine {
         }
 
         if (localContent !== null && remoteContent === null) {
+          const actualLocalHash = await sha256Hex(localContent);
           await this.remote.putFile(relPath, localContent);
           await this.local.writeBaseSnapshot?.(relPath, localContent);
           uploaded.push(relPath);
           nextEntries[relPath] = {
             path: relPath,
-            hash: localHash!,
+            hash: actualLocalHash || localHash!,
             size: localContent.length,
             updatedAtMs: startedAtMs,
             ...(contentKind ? { contentKind } : {}),
@@ -252,7 +346,7 @@ export class IncrementalSyncEngine {
             ...(contentKind ? { contentKind } : {}),
             resolutionKind,
             ...(baseHash ? { baseHash } : {}),
-            localHash: localHash!,
+            localHash: actualLocalHash || localHash!,
             remoteHash: 'DELETED',
             detectedAt: now.toISOString(),
           });
@@ -262,6 +356,8 @@ export class IncrementalSyncEngine {
         if (localContent === null || remoteContent === null) {
           continue;
         }
+
+        const effectiveLocalHash = (await sha256Hex(localContent)) || localHash!;
 
         // 场景 B：数据库模块 -> 字段级三路合并 + Schema 冲突整表副本
         if (contentKind === 'database') {
@@ -288,7 +384,7 @@ export class IncrementalSyncEngine {
 
               nextEntries[relPath] = {
                 path: relPath,
-                hash: localHash!,
+                hash: effectiveLocalHash,
                 size: localContent.length,
                 updatedAtMs: startedAtMs,
                 contentKind: 'database',
@@ -307,7 +403,7 @@ export class IncrementalSyncEngine {
                 resolutionKind: 'database-schema-conflict-copy',
                 conflictCopyPath,
                 ...(baseHash ? { baseHash } : {}),
-                localHash: localHash!,
+                localHash: effectiveLocalHash,
                 remoteHash: remoteHash!,
                 detectedAt: now.toISOString(),
               });
@@ -316,7 +412,7 @@ export class IncrementalSyncEngine {
 
             if (merged.mergedBundle) {
               const mergedJson = JSON.stringify(merged.mergedBundle, null, 2);
-              const mergedHash = sha256HexSync(mergedJson);
+              const mergedHash = await sha256Hex(mergedJson);
               await this.local.writeFile(relPath, mergedJson);
               await this.remote.putFile(relPath, mergedJson);
               await this.local.writeBaseSnapshot?.(relPath, mergedJson);
@@ -338,7 +434,7 @@ export class IncrementalSyncEngine {
                   resolutionKind: 'database-field-conflicts',
                   fieldConflicts: merged.fieldConflicts,
                   ...(baseHash ? { baseHash } : {}),
-                  localHash: localHash!,
+                  localHash: effectiveLocalHash,
                   remoteHash: remoteHash!,
                   detectedAt: now.toISOString(),
                 });
@@ -357,7 +453,7 @@ export class IncrementalSyncEngine {
 
         nextEntries[relPath] = {
           path: relPath,
-          hash: localHash!,
+          hash: effectiveLocalHash,
           size: localContent.length,
           updatedAtMs: startedAtMs,
           ...(contentKind ? { contentKind } : {}),
@@ -376,7 +472,7 @@ export class IncrementalSyncEngine {
           resolutionKind,
           conflictCopyPath,
           ...(baseHash ? { baseHash } : {}),
-          localHash: localHash!,
+          localHash: effectiveLocalHash,
           remoteHash: remoteHash!,
           detectedAt: now.toISOString(),
         });
@@ -384,6 +480,11 @@ export class IncrementalSyncEngine {
         errors.push({ path: relPath, message: String(err) });
       }
     }
+
+    uploaded.sort();
+    downloaded.sort();
+    deletedLocal.sort();
+    deletedRemote.sort();
 
     if (errors.length === 0) {
       if (hasMutation) {

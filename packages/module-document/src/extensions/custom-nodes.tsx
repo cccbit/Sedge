@@ -1,4 +1,5 @@
 ﻿import React, { useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { t as i18nT, useTranslation } from '@sedge/i18n';
 import { Extension, InputRule, Node, mergeAttributes } from '@tiptap/core';
 import { Plugin, PluginKey, TextSelection } from '@tiptap/pm/state';
 import {
@@ -7,7 +8,6 @@ import {
   ReactNodeViewRenderer,
   type NodeViewProps,
 } from '@tiptap/react';
-import katex from 'katex';
 import DOMPurify from 'dompurify';
 import {
   AlertTriangle,
@@ -98,8 +98,45 @@ const BLOCK_ID_TYPES = [
   'horizontalRule',
 ];
 
+const BLOCK_ID_TYPE_SET = new Set(BLOCK_ID_TYPES);
+
 function createBlockId(): string {
   return `blk_${Math.random().toString(36).slice(2, 10)}`;
+}
+
+/**
+ * 从 transactions 的 StepMap 中提取新文档坐标系下的变更区间。
+ */
+function collectChangedRangesInNewDoc(
+  transactions: readonly import('@tiptap/pm/state').Transaction[],
+  docSize: number
+): Array<{ from: number; to: number }> {
+  const ranges: Array<{ from: number; to: number }> = [];
+  for (let t = 0; t < transactions.length; t += 1) {
+    const tr = transactions[t]!;
+    if (!tr.docChanged) continue;
+    const maps = tr.mapping.maps;
+    for (let m = 0; m < maps.length; m += 1) {
+      maps[m]!.forEach((_oldStart, _oldEnd, newStart, newEnd) => {
+        let from = newStart;
+        let to = newEnd;
+        for (let nm = m + 1; nm < maps.length; nm += 1) {
+          from = maps[nm]!.map(from, -1);
+          to = maps[nm]!.map(to, 1);
+        }
+        for (let nt = t + 1; nt < transactions.length; nt += 1) {
+          const nextMapping = transactions[nt]!.mapping;
+          from = nextMapping.map(from, -1);
+          to = nextMapping.map(to, 1);
+        }
+        ranges.push({
+          from: Math.max(0, Math.min(from, docSize)),
+          to: Math.max(0, Math.min(to, docSize)),
+        });
+      });
+    }
+  }
+  return ranges;
 }
 
 /**
@@ -130,8 +167,40 @@ export const UniqueBlockId = Extension.create({
     return [
       new Plugin({
         key: new PluginKey('sedgeUniqueBlockId'),
-        appendTransaction(transactions, _oldState, newState) {
+        appendTransaction(transactions, oldState, newState) {
           if (!transactions.some((tr) => tr.docChanged)) return null;
+
+          // 增量快速路径：顶层块数量未变且受影响顶层块均已持有与旧文档一致的有效 blockId 时 O(1) 跳过全树扫描
+          if (oldState.doc.childCount === newState.doc.childCount && newState.doc.childCount > 0) {
+            const changedRanges = collectChangedRangesInNewDoc(
+              transactions,
+              newState.doc.content.size
+            );
+            if (changedRanges.length > 0) {
+              let allTouchedBlocksStable = true;
+              for (const range of changedRanges) {
+                const startIdx = newState.doc.resolve(range.from).index(0);
+                const endIdx = Math.min(
+                  newState.doc.childCount - 1,
+                  newState.doc.resolve(range.to).index(0)
+                );
+                for (let idx = startIdx; idx <= endIdx; idx += 1) {
+                  const newChild = newState.doc.child(idx);
+                  if (!BLOCK_ID_TYPE_SET.has(newChild.type.name)) continue;
+                  const newId = newChild.attrs.blockId as string | null | undefined;
+                  const oldChild = oldState.doc.child(idx);
+                  const oldId = oldChild.attrs.blockId as string | null | undefined;
+                  if (!newId || newId !== oldId) {
+                    allTouchedBlocksStable = false;
+                    break;
+                  }
+                }
+                if (!allTouchedBlocksStable) break;
+              }
+              if (allTouchedBlocksStable) return null;
+            }
+          }
+
           const isInternal = transactions.every(
             (tr) => Boolean(tr.getMeta('preventUpdate') || tr.getMeta('sedgeInternal'))
           );
@@ -140,7 +209,7 @@ export const UniqueBlockId = Extension.create({
           let modified = false;
 
           newState.doc.forEach((node, pos) => {
-            if (!BLOCK_ID_TYPES.includes(node.type.name)) return;
+            if (!BLOCK_ID_TYPE_SET.has(node.type.name)) return;
             const existing = node.attrs.blockId as string | null | undefined;
             if (!existing || seen.has(existing)) {
               const id = createBlockId();
@@ -172,16 +241,17 @@ export const UniqueBlockId = Extension.create({
    ============================================================================ */
 const CALLOUT_META: Record<
   string,
-  { label: string; colorClass: string; icon: React.ComponentType<{ className?: string }> }
+  { labelKey: string; colorClass: string; icon: React.ComponentType<{ className?: string }> }
 > = {
-  note: { label: '说明', colorClass: 'sedge-rt-callout-note', icon: Info },
-  tip: { label: '提示', colorClass: 'sedge-rt-callout-tip', icon: Lightbulb },
-  important: { label: '重要', colorClass: 'sedge-rt-callout-important', icon: Sparkles },
-  warning: { label: '注意', colorClass: 'sedge-rt-callout-warning', icon: AlertTriangle },
-  caution: { label: '警告', colorClass: 'sedge-rt-callout-caution', icon: Flame },
+  note: { labelKey: 'callout.note', colorClass: 'sedge-rt-callout-note', icon: Info },
+  tip: { labelKey: 'callout.tip', colorClass: 'sedge-rt-callout-tip', icon: Lightbulb },
+  important: { labelKey: 'callout.important', colorClass: 'sedge-rt-callout-important', icon: Sparkles },
+  warning: { labelKey: 'callout.warning', colorClass: 'sedge-rt-callout-warning', icon: AlertTriangle },
+  caution: { labelKey: 'callout.caution', colorClass: 'sedge-rt-callout-caution', icon: Flame },
 };
 
 function CalloutNodeView({ node, updateAttributes, editor }: NodeViewProps) {
+  const { t } = useTranslation('document');
   const kind = String(node.attrs.calloutType || 'note');
   const meta = CALLOUT_META[kind] ?? CALLOUT_META.note!;
   const Icon = meta.icon;
@@ -193,23 +263,23 @@ function CalloutNodeView({ node, updateAttributes, editor }: NodeViewProps) {
     >
       <div className="sedge-rt-callout-header" contentEditable={false}>
         <span className="inline-flex items-center gap-1.5 font-medium">
-          <Icon className="h-3.5 w-3.5" />
-          {meta.label}
+          <Icon className="h-3.5 w-3.5 shrink-0" />
+          <span className="whitespace-nowrap">{t(meta.labelKey)}</span>
         </span>
         {editor.isEditable && (
-          <div className="flex items-center gap-1">
+          <div className="flex flex-wrap items-center gap-1">
             {Object.entries(CALLOUT_META).map(([k, info]) => (
               <button
                 key={k}
                 type="button"
                 onClick={() => updateAttributes({ calloutType: k })}
-                className={`rounded px-1.5 py-0.5 text-[10.5px] transition-colors cursor-pointer ${
+                className={`whitespace-nowrap rounded px-1.5 py-0.5 text-[10.5px] transition-colors cursor-pointer ${
                   k === kind
                     ? 'bg-[var(--bg-surface)] font-medium text-[var(--fg-primary)] shadow-xs'
                     : 'opacity-65 hover:opacity-100'
                 }`}
               >
-                {info.label}
+                {t(info.labelKey)}
               </button>
             ))}
           </div>
@@ -292,37 +362,37 @@ const HIGHLIGHT_BLOCK_PALETTES: Record<
   },
 };
 
-const HIGHLIGHT_BORDER_COLORS: Array<{ label: string; value: string }> = [
-  { label: '无边框', value: 'none' },
-  { label: '灰', value: '#dee0e3' },
-  { label: '红', value: '#f98e8b' },
-  { label: '橙', value: '#ffba6b' },
-  { label: '黄', value: '#fff67a' },
-  { label: '绿', value: '#8ee085' },
-  { label: '蓝', value: '#82a7fc' },
-  { label: '紫', value: '#ad82f7' },
+const HIGHLIGHT_BORDER_COLORS: Array<{ key: string; labelKey: string; value: string }> = [
+  { key: 'none', labelKey: 'colorPicker.borderColors.none', value: 'none' },
+  { key: 'gray', labelKey: 'colorPicker.borderColors.gray', value: '#dee0e3' },
+  { key: 'red', labelKey: 'colorPicker.borderColors.red', value: '#f98e8b' },
+  { key: 'orange', labelKey: 'colorPicker.borderColors.orange', value: '#ffba6b' },
+  { key: 'yellow', labelKey: 'colorPicker.borderColors.yellow', value: '#fff67a' },
+  { key: 'green', labelKey: 'colorPicker.borderColors.green', value: '#8ee085' },
+  { key: 'blue', labelKey: 'colorPicker.borderColors.blue', value: '#82a7fc' },
+  { key: 'purple', labelKey: 'colorPicker.borderColors.purple', value: '#ad82f7' },
 ];
 
-const HIGHLIGHT_BG_COLOR_ROWS: Array<Array<{ label: string; value: string }>> = [
+const HIGHLIGHT_BG_COLOR_ROWS: Array<Array<{ key: string; labelKey: string; value: string }>> = [
   [
-    { label: '无背景', value: '' },
-    { label: '浅灰', value: '#f5f6f7' },
-    { label: '浅红', value: '#fef1f1' },
-    { label: '浅橙', value: '#fff5eb' },
-    { label: '浅黄', value: '#fefff0' },
-    { label: '浅绿', value: '#f0fbef' },
-    { label: '浅蓝', value: '#f0f4ff' },
-    { label: '浅紫', value: '#f6f1fe' },
+    { key: 'none', labelKey: 'colorPicker.bgColors.none', value: '' },
+    { key: 'lightGray', labelKey: 'colorPicker.bgColors.lightGray', value: '#f5f6f7' },
+    { key: 'lightRed', labelKey: 'colorPicker.bgColors.lightRed', value: '#fef1f1' },
+    { key: 'lightOrange', labelKey: 'colorPicker.bgColors.lightOrange', value: '#fff5eb' },
+    { key: 'lightYellow', labelKey: 'colorPicker.bgColors.lightYellow', value: '#fefff0' },
+    { key: 'lightGreen', labelKey: 'colorPicker.bgColors.lightGreen', value: '#f0fbef' },
+    { key: 'lightBlue', labelKey: 'colorPicker.bgColors.lightBlue', value: '#f0f4ff' },
+    { key: 'lightPurple', labelKey: 'colorPicker.bgColors.lightPurple', value: '#f6f1fe' },
   ],
   [
-    { label: '中灰', value: '#f2f3f5' },
-    { label: '深灰', value: '#eff0f1' },
-    { label: '红', value: '#fde2e2' },
-    { label: '橙', value: '#feead2' },
-    { label: '黄', value: '#ffffcc' },
-    { label: '绿', value: '#d9f5d6' },
-    { label: '蓝', value: '#e1eaff' },
-    { label: '紫', value: '#ece2fe' },
+    { key: 'mediumGray', labelKey: 'colorPicker.bgColors.mediumGray', value: '#f2f3f5' },
+    { key: 'darkGray', labelKey: 'colorPicker.bgColors.darkGray', value: '#eff0f1' },
+    { key: 'red', labelKey: 'colorPicker.bgColors.red', value: '#fde2e2' },
+    { key: 'orange', labelKey: 'colorPicker.bgColors.orange', value: '#feead2' },
+    { key: 'yellow', labelKey: 'colorPicker.bgColors.yellow', value: '#ffffcc' },
+    { key: 'green', labelKey: 'colorPicker.bgColors.green', value: '#d9f5d6' },
+    { key: 'blue', labelKey: 'colorPicker.bgColors.blue', value: '#e1eaff' },
+    { key: 'purple', labelKey: 'colorPicker.bgColors.purple', value: '#ece2fe' },
   ],
 ];
 
@@ -342,6 +412,7 @@ const HIGHLIGHT_RANDOM_SCHEMES: Array<{
 ];
 
 function HighlightBlockNodeView({ node, updateAttributes, editor }: NodeViewProps) {
+  const { t } = useTranslation('document');
   const colorScheme = useContext(RichDocColorSchemeContext);
   const rawColor = String(node.attrs.color ?? 'amber');
   const colorKey: HighlightColorKey =
@@ -477,7 +548,7 @@ function HighlightBlockNodeView({ node, updateAttributes, editor }: NodeViewProp
             setColorPanelOpen(false);
             setPickerOpen((v) => !v);
           }}
-          title="点击更换图标"
+          title={t('highlightBlock.changeIcon')}
           style={{ border: 'none', boxShadow: 'none' }}
           className="inline-flex h-7 w-7 appearance-none items-center justify-center rounded-md border-none bg-transparent p-0 shadow-none ring-0 outline-none transition-colors hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
         >
@@ -527,8 +598,8 @@ function HighlightBlockNodeView({ node, updateAttributes, editor }: NodeViewProp
             >
               <button
                 type="button"
-                title="高亮块颜色"
-                aria-label="高亮块颜色"
+                title={t('highlightBlock.blockColor')}
+                aria-label={t('highlightBlock.blockColor')}
                 onClick={(e) => {
                   e.stopPropagation();
                   clearHoverCloseTimer();
@@ -559,25 +630,28 @@ function HighlightBlockNodeView({ node, updateAttributes, editor }: NodeViewProp
                   className="absolute left-1/2 top-full z-50 mt-2 w-[264px] -translate-x-1/2 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-3 font-[family-name:var(--font-ui)] text-[var(--fg-primary)] shadow-[var(--shadow-xl)]"
                 >
                   <div className="mb-2 flex items-center justify-between gap-2">
-                    <span className="text-[12px] font-medium text-[var(--fg-secondary)]">字体颜色</span>
+                    <span className="min-w-0 truncate text-[12px] font-medium text-[var(--fg-secondary)]">
+                      {t('colorPicker.textColor')}
+                    </span>
                     <button
                       type="button"
-                      title="随机切换一组配色方案"
+                      title={t('highlightBlock.randomSchemeTitle')}
                       onClick={handleRandomScheme}
-                      className="inline-flex items-center gap-1 rounded px-1 py-0.5 text-[12px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)] cursor-pointer"
+                      className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded px-1 py-0.5 text-[12px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)] cursor-pointer"
                     >
-                      <RefreshCw className="h-3.5 w-3.5" />
-                      <span>随机</span>
+                      <RefreshCw className="h-3.5 w-3.5 shrink-0" />
+                      <span>{t('common.random')}</span>
                     </button>
                   </div>
                   <div className="grid grid-cols-8 gap-1.5">
                     {TEXT_COLORS.map((c) => {
                       const isActive = normText === c.value.toLowerCase();
+                      const colorLabel = t(c.labelKey);
                       return (
                         <button
-                          key={c.label}
+                          key={c.key}
                           type="button"
-                          title={`字体颜色：${c.label}`}
+                          title={t('colorPicker.textColorTitle', { label: colorLabel })}
                           onClick={() => updateAttributes({ textColor: c.value })}
                           className={`flex h-7 w-7 items-center justify-center rounded-md border bg-[var(--bg-surface)] text-[14px] font-medium transition-colors cursor-pointer ${
                             isActive
@@ -592,18 +666,21 @@ function HighlightBlockNodeView({ node, updateAttributes, editor }: NodeViewProp
                     })}
                   </div>
 
-                  <div className="mb-2 mt-3 text-[12px] font-medium text-[var(--fg-secondary)]">边框颜色</div>
+                  <div className="mb-2 mt-3 truncate text-[12px] font-medium text-[var(--fg-secondary)]">
+                    {t('colorPicker.borderColor')}
+                  </div>
                   <div className="grid grid-cols-8 gap-1.5">
                     {HIGHLIGHT_BORDER_COLORS.map((c) => {
                       const isNone = c.value === 'none';
                       const isActive =
                         normBorder === c.value.toLowerCase() ||
                         (!normBorder && palette.border.toLowerCase() === c.value.toLowerCase());
+                      const colorLabel = t(c.labelKey);
                       return (
                         <button
-                          key={c.label}
+                          key={c.key}
                           type="button"
-                          title={`边框颜色：${c.label}`}
+                          title={t('colorPicker.borderColorTitle', { label: colorLabel })}
                           onClick={() => updateAttributes({ borderColor: c.value })}
                           className={`relative flex h-7 w-7 items-center justify-center rounded-md border transition-transform cursor-pointer hover:scale-[1.04] ${
                             isActive
@@ -624,7 +701,9 @@ function HighlightBlockNodeView({ node, updateAttributes, editor }: NodeViewProp
                     })}
                   </div>
 
-                  <div className="mb-2 mt-3 text-[12px] font-medium text-[var(--fg-secondary)]">填充颜色</div>
+                  <div className="mb-2 mt-3 truncate text-[12px] font-medium text-[var(--fg-secondary)]">
+                    {t('colorPicker.fillColor')}
+                  </div>
                   <div className="space-y-1.5">
                     {HIGHLIGHT_BG_COLOR_ROWS.map((row, rowIdx) => (
                       <div key={rowIdx} className="grid grid-cols-8 gap-1.5">
@@ -634,11 +713,12 @@ function HighlightBlockNodeView({ node, updateAttributes, editor }: NodeViewProp
                           const isActive =
                             normBg === targetVal.toLowerCase() ||
                             (!normBg && Boolean(c.value) && palette.bg.toLowerCase() === c.value.toLowerCase());
+                          const colorLabel = t(c.labelKey);
                           return (
                             <button
-                              key={c.label}
+                              key={c.key}
                               type="button"
-                              title={`填充颜色：${c.label}`}
+                              title={t('colorPicker.fillColorTitle', { label: colorLabel })}
                               onClick={() => updateAttributes({ bgColor: targetVal })}
                               className={`relative flex h-7 w-7 items-center justify-center rounded-md border transition-transform cursor-pointer hover:scale-[1.04] ${
                                 isActive
@@ -671,9 +751,9 @@ function HighlightBlockNodeView({ node, updateAttributes, editor }: NodeViewProp
                         bgColor: '',
                       })
                     }
-                    className="mt-3 flex h-8 w-full items-center justify-center rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] text-[12.5px] font-medium text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                    className="mt-3 flex h-8 w-full items-center justify-center rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-2 text-[12.5px] font-medium text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
                   >
-                    恢复默认
+                    <span className="truncate">{t('colorPicker.resetDefault')}</span>
                   </button>
                 </div>
               )}
@@ -794,6 +874,7 @@ export const HighlightBlockNode = Node.create({
    2. Details 折叠列表节点
    ============================================================================ */
 function DetailsNodeView({ node, updateAttributes, editor }: NodeViewProps) {
+  const { t } = useTranslation('document');
   const attrOpen = Boolean(node.attrs.open ?? true);
   const [localReadOnlyOpen, setLocalReadOnlyOpen] = useState(attrOpen);
   const isOpen = editor.isEditable ? attrOpen : localReadOnlyOpen;
@@ -816,7 +897,7 @@ function DetailsNodeView({ node, updateAttributes, editor }: NodeViewProps) {
             }
           }}
           className="sedge-rt-details-toggle"
-          aria-label={isOpen ? '折叠列表' : '展开列表'}
+          aria-label={isOpen ? t('details.collapseList') : t('details.expandList')}
         >
           <svg
             viewBox="0 0 12 12"
@@ -832,7 +913,7 @@ function DetailsNodeView({ node, updateAttributes, editor }: NodeViewProps) {
           value={summary}
           readOnly={!editor.isEditable}
           onChange={(e) => updateAttributes({ summary: e.target.value })}
-          placeholder="输入折叠列表标题…"
+          placeholder={t('details.titlePlaceholder')}
           className="sedge-rt-details-title"
         />
       </div>
@@ -870,13 +951,166 @@ export const DetailsBlockNode = Node.create({
 });
 
 /* ============================================================================
-   3. MathBlock 数学公式块（KaTeX 渲染，轻量悬浮输入）
+   3. MathBlock 数学公式块（KaTeX 按需动态加载 + LRU 缓存 + 100ms 编辑防抖）
    ============================================================================ */
-function MathBlockNodeView({ node, updateAttributes, editor, getPos }: NodeViewProps) {
+type KatexModule = typeof import('katex').default;
+
+interface KatexRenderResult {
+  readonly html: string | null;
+  readonly error: string | null;
+  readonly loading?: boolean;
+}
+
+const KATEX_PURIFY_CONFIG = { USE_PROFILES: { html: true, svg: true, mathMl: true } };
+const KATEX_CACHE_MAX = 256;
+const katexRenderLruCache = new Map<string, KatexRenderResult>();
+
+let loadedKatexModule: KatexModule | null = null;
+let katexLoadPromise: Promise<KatexModule> | null = null;
+
+function ensureKatexLoaded(): Promise<KatexModule> {
+  if (loadedKatexModule) return Promise.resolve(loadedKatexModule);
+  if (!katexLoadPromise) {
+    katexLoadPromise = import('katex')
+      .then((mod) => {
+        const resolved = (mod.default ?? mod) as KatexModule;
+        loadedKatexModule = resolved;
+        return resolved;
+      })
+      .catch((err) => {
+        katexLoadPromise = null;
+        throw err;
+      });
+  }
+  return katexLoadPromise;
+}
+
+function renderKatexCachedSync(
+  expr: string,
+  displayMode: boolean
+): KatexRenderResult | null {
+  const key = `${displayMode ? '1' : '0'}\0${expr}`;
+  const hit = katexRenderLruCache.get(key);
+  if (hit !== undefined) {
+    katexRenderLruCache.delete(key);
+    katexRenderLruCache.set(key, hit);
+    return hit;
+  }
+  if (!loadedKatexModule) return null;
+
+  let result: KatexRenderResult;
+  try {
+    const rawHtml = loadedKatexModule.renderToString(expr, {
+      throwOnError: true,
+      displayMode,
+      trust: false,
+    });
+    result = {
+      html: DOMPurify.sanitize(rawHtml, KATEX_PURIFY_CONFIG),
+      error: null,
+    };
+  } catch (err) {
+    result = {
+      html: null,
+      error: err instanceof Error ? err.message : i18nT('document:math.renderFailed'),
+    };
+  }
+
+  if (katexRenderLruCache.size >= KATEX_CACHE_MAX) {
+    const oldestKey = katexRenderLruCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      katexRenderLruCache.delete(oldestKey);
+    }
+  }
+  katexRenderLruCache.set(key, result);
+  return result;
+}
+
+function useDebouncedKatexRender(
+  latex: string,
+  draft: string,
+  editing: boolean,
+  displayMode: boolean
+): KatexRenderResult {
+  const [debouncedDraft, setDebouncedDraft] = useState(draft);
+  const [katexTick, setKatexTick] = useState(() => (loadedKatexModule ? 1 : 0));
+
+  useEffect(() => {
+    if (!editing) {
+      setDebouncedDraft(latex);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setDebouncedDraft(draft);
+    }, 100);
+    return () => window.clearTimeout(timer);
+  }, [editing, draft, latex]);
+
+  useEffect(() => {
+    if (loadedKatexModule) return;
+    let cancelled = false;
+    void ensureKatexLoaded().then(() => {
+      if (!cancelled) {
+        setKatexTick((v) => v + 1);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const expr = (editing ? debouncedDraft : latex) || 'E = mc^2';
+  return useMemo(() => {
+    void katexTick;
+    const synced = renderKatexCachedSync(expr, displayMode);
+    if (synced) return synced;
+    return { html: null, error: null, loading: true };
+  }, [expr, displayMode, katexTick]);
+}
+
+const MathBlockNodeView = React.memo(function MathBlockNodeView({
+  node,
+  updateAttributes,
+  editor,
+  getPos,
+}: NodeViewProps) {
+  const { t } = useTranslation('document');
   const latex = String(node.attrs.latex ?? '');
   const [editing, setEditing] = useState(!latex);
+  const [draft, setDraft] = useState(latex);
+  const draftRef = useRef(latex);
+  const commitTimerRef = useRef<number | null>(null);
+  const updateAttrsRef = useRef(updateAttributes);
+  updateAttrsRef.current = updateAttributes;
   const rootRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  useEffect(() => {
+    if (!editing && draftRef.current !== latex) {
+      draftRef.current = latex;
+      setDraft(latex);
+    }
+  }, [latex, editing]);
+
+  const flushDraft = () => {
+    if (commitTimerRef.current !== null) {
+      window.clearTimeout(commitTimerRef.current);
+      commitTimerRef.current = null;
+    }
+    if (draftRef.current !== latex) {
+      updateAttrsRef.current({ latex: draftRef.current });
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      if (commitTimerRef.current !== null) {
+        window.clearTimeout(commitTimerRef.current);
+        commitTimerRef.current = null;
+        updateAttrsRef.current({ latex: draftRef.current });
+      }
+    };
+  }, []);
 
   const selectThisNode = () => {
     if (typeof getPos === 'function') {
@@ -919,21 +1153,8 @@ function MathBlockNodeView({ node, updateAttributes, editor, getPos }: NodeViewP
     };
   }, [editing]);
 
-  const rendered = useMemo(() => {
-    try {
-      const html = katex.renderToString(latex || 'E = mc^2', {
-        throwOnError: false,
-        displayMode: false,
-        trust: false,
-      });
-      return { html, error: null as string | null };
-    } catch (err) {
-      return {
-        html: null as string | null,
-        error: err instanceof Error ? err.message : 'LaTeX 渲染失败',
-      };
-    }
-  }, [latex]);
+  const displayLatex = editing ? draft : latex;
+  const rendered = useDebouncedKatexRender(latex, draft, editing, false);
 
   return (
     <NodeViewWrapper
@@ -949,7 +1170,7 @@ function MathBlockNodeView({ node, updateAttributes, editor, getPos }: NodeViewP
         {rendered.html !== null ? (
           <span
             onClick={() => editor.isEditable && setEditing(true)}
-            title={editor.isEditable ? '点击编辑公式' : undefined}
+            title={editor.isEditable ? t('math.clickToEditInline') : undefined}
             className={`inline rounded px-1 align-baseline transition-colors ${
               editing
                 ? 'bg-[#3b82f6]/18 dark:bg-[#60a5fa]/25'
@@ -957,16 +1178,24 @@ function MathBlockNodeView({ node, updateAttributes, editor, getPos }: NodeViewP
                   ? 'cursor-pointer hover:bg-[var(--bg-hover)]'
                   : ''
             }`}
-            dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(rendered.html) }}
+            dangerouslySetInnerHTML={{ __html: rendered.html }}
           />
+        ) : rendered.loading ? (
+          <span
+            onClick={() => editor.isEditable && setEditing(true)}
+            className="inline rounded px-1 align-baseline font-[var(--font-mono)] text-xs text-[var(--fg-muted)]"
+          >
+            {displayLatex || 'E = mc^2'}
+          </span>
         ) : (
           <span
             onClick={() => editor.isEditable && setEditing(true)}
+            title={rendered.error ?? undefined}
             className={`inline rounded px-1 align-baseline font-[var(--font-mono)] text-xs text-[var(--danger)] ${
               editing ? 'bg-[#3b82f6]/18 dark:bg-[#60a5fa]/25' : 'cursor-pointer hover:bg-[var(--bg-hover)]'
             }`}
           >
-            {rendered.error}: {latex}
+            {rendered.error}: {displayLatex}
           </span>
         )}
 
@@ -981,9 +1210,19 @@ function MathBlockNodeView({ node, updateAttributes, editor, getPos }: NodeViewP
             <textarea
               ref={textareaRef}
               autoFocus
-              value={latex}
+              value={draft}
               style={{ caretColor: 'var(--fg-primary)' }}
-              onChange={(e) => updateAttributes({ latex: e.target.value })}
+              onChange={(e) => {
+                const next = e.target.value;
+                draftRef.current = next;
+                setDraft(next);
+                if (commitTimerRef.current !== null) window.clearTimeout(commitTimerRef.current);
+                commitTimerRef.current = window.setTimeout(() => {
+                  commitTimerRef.current = null;
+                  updateAttrsRef.current({ latex: draftRef.current });
+                }, 250);
+              }}
+              onBlur={flushDraft}
               onPointerDown={(e) => e.stopPropagation()}
               onMouseDown={(e) => e.stopPropagation()}
               onClick={(e) => e.stopPropagation()}
@@ -991,23 +1230,29 @@ function MathBlockNodeView({ node, updateAttributes, editor, getPos }: NodeViewP
                 e.stopPropagation();
                 if (e.key === 'Escape') {
                   e.preventDefault();
+                  flushDraft();
                   setEditing(false);
                   editor.commands.focus();
                 }
               }}
               rows={2}
-              placeholder="输入 LaTeX 公式，例如 E = mc^2"
+              placeholder={t('math.inlinePlaceholder')}
               className="w-full resize-none select-text rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 py-2 font-[family-name:var(--font-mono)] text-[13px] leading-relaxed text-[var(--fg-primary)] placeholder:text-[var(--fg-muted)]/70 selection:bg-blue-500/30 selection:text-[var(--fg-primary)] outline-none transition-all focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/15"
             />
+            {rendered.error && (
+              <span className="mt-1 block break-words text-[11px] text-[var(--danger)]">
+                {t('math.syntaxError', { error: rendered.error })}
+              </span>
+            )}
             <span className="mt-1.5 block text-[11.5px] text-[var(--fg-muted)]">
-              按 ESC 完成输入
+              {t('math.escToFinish')}
             </span>
           </span>
         )}
       </span>
     </NodeViewWrapper>
   );
-}
+});
 
 export const MathBlockNode = Node.create({
   name: 'mathBlock',
@@ -1066,11 +1311,49 @@ export const MathBlockNode = Node.create({
 /* ============================================================================
    3b. DisplayMathBlock 块级数学公式节点（独立 block NodeSpec，对应 $$...$$）
    ============================================================================ */
-function DisplayMathBlockNodeView({ node, updateAttributes, editor, getPos }: NodeViewProps) {
+const DisplayMathBlockNodeView = React.memo(function DisplayMathBlockNodeView({
+  node,
+  updateAttributes,
+  editor,
+  getPos,
+}: NodeViewProps) {
+  const { t } = useTranslation('document');
   const latex = String(node.attrs.latex ?? '');
   const [editing, setEditing] = useState(!latex);
+  const [draft, setDraft] = useState(latex);
+  const draftRef = useRef(latex);
+  const commitTimerRef = useRef<number | null>(null);
+  const updateAttrsRef = useRef(updateAttributes);
+  updateAttrsRef.current = updateAttributes;
   const rootRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  useEffect(() => {
+    if (!editing && draftRef.current !== latex) {
+      draftRef.current = latex;
+      setDraft(latex);
+    }
+  }, [latex, editing]);
+
+  const flushDraft = () => {
+    if (commitTimerRef.current !== null) {
+      window.clearTimeout(commitTimerRef.current);
+      commitTimerRef.current = null;
+    }
+    if (draftRef.current !== latex) {
+      updateAttrsRef.current({ latex: draftRef.current });
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      if (commitTimerRef.current !== null) {
+        window.clearTimeout(commitTimerRef.current);
+        commitTimerRef.current = null;
+        updateAttrsRef.current({ latex: draftRef.current });
+      }
+    };
+  }, []);
 
   const selectThisNode = () => {
     if (typeof getPos === 'function') {
@@ -1113,21 +1396,8 @@ function DisplayMathBlockNodeView({ node, updateAttributes, editor, getPos }: No
     };
   }, [editing]);
 
-  const rendered = useMemo(() => {
-    try {
-      const html = katex.renderToString(latex || 'E = mc^2', {
-        throwOnError: false,
-        displayMode: true,
-        trust: false,
-      });
-      return { html, error: null as string | null };
-    } catch (err) {
-      return {
-        html: null as string | null,
-        error: err instanceof Error ? err.message : 'LaTeX 渲染失败',
-      };
-    }
-  }, [latex]);
+  const displayLatex = editing ? draft : latex;
+  const rendered = useDebouncedKatexRender(latex, draft, editing, true);
 
   return (
     <NodeViewWrapper
@@ -1143,7 +1413,7 @@ function DisplayMathBlockNodeView({ node, updateAttributes, editor, getPos }: No
         {rendered.html !== null ? (
           <div
             onClick={() => editor.isEditable && setEditing(true)}
-            title={editor.isEditable ? '点击编辑块级公式' : undefined}
+            title={editor.isEditable ? t('math.clickToEditBlock') : undefined}
             className={`overflow-x-auto rounded-lg px-3 py-2 text-center transition-colors ${
               editing
                 ? 'bg-[#3b82f6]/12 dark:bg-[#60a5fa]/18'
@@ -1151,16 +1421,24 @@ function DisplayMathBlockNodeView({ node, updateAttributes, editor, getPos }: No
                   ? 'cursor-pointer hover:bg-[var(--bg-hover)]'
                   : ''
             }`}
-            dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(rendered.html) }}
+            dangerouslySetInnerHTML={{ __html: rendered.html }}
           />
+        ) : rendered.loading ? (
+          <div
+            onClick={() => editor.isEditable && setEditing(true)}
+            className="rounded-lg px-3 py-2 text-center font-[var(--font-mono)] text-xs text-[var(--fg-muted)]"
+          >
+            {displayLatex || 'E = mc^2'}
+          </div>
         ) : (
           <div
             onClick={() => editor.isEditable && setEditing(true)}
+            title={rendered.error ?? undefined}
             className={`rounded-lg px-3 py-2 text-center font-[var(--font-mono)] text-xs text-[var(--danger)] ${
               editing ? 'bg-[#3b82f6]/12 dark:bg-[#60a5fa]/18' : 'cursor-pointer hover:bg-[var(--bg-hover)]'
             }`}
           >
-            {rendered.error}: {latex}
+            {rendered.error}: {displayLatex}
           </div>
         )}
 
@@ -1175,9 +1453,19 @@ function DisplayMathBlockNodeView({ node, updateAttributes, editor, getPos }: No
             <textarea
               ref={textareaRef}
               autoFocus
-              value={latex}
+              value={draft}
               style={{ caretColor: 'var(--fg-primary)' }}
-              onChange={(e) => updateAttributes({ latex: e.target.value })}
+              onChange={(e) => {
+                const next = e.target.value;
+                draftRef.current = next;
+                setDraft(next);
+                if (commitTimerRef.current !== null) window.clearTimeout(commitTimerRef.current);
+                commitTimerRef.current = window.setTimeout(() => {
+                  commitTimerRef.current = null;
+                  updateAttrsRef.current({ latex: draftRef.current });
+                }, 250);
+              }}
+              onBlur={flushDraft}
               onPointerDown={(e) => e.stopPropagation()}
               onMouseDown={(e) => e.stopPropagation()}
               onClick={(e) => e.stopPropagation()}
@@ -1185,23 +1473,24 @@ function DisplayMathBlockNodeView({ node, updateAttributes, editor, getPos }: No
                 e.stopPropagation();
                 if (e.key === 'Escape') {
                   e.preventDefault();
+                  flushDraft();
                   setEditing(false);
                   editor.commands.focus();
                 }
               }}
               rows={3}
-              placeholder="输入块级 LaTeX 公式，例如 \int_0^\infty e^{-x^2} dx = \frac{\sqrt{\pi}}{2}"
+              placeholder={t('math.blockPlaceholder')}
               className="w-full resize-y select-text rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 py-2 font-[family-name:var(--font-mono)] text-[13px] leading-relaxed text-[var(--fg-primary)] placeholder:text-[var(--fg-muted)]/70 selection:bg-blue-500/30 selection:text-[var(--fg-primary)] outline-none transition-all focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/15"
             />
             <span className="mt-1.5 block text-[11.5px] text-[var(--fg-muted)]">
-              按 ESC 完成输入
+              {t('math.escToFinish')}
             </span>
           </div>
         )}
       </div>
     </NodeViewWrapper>
   );
-}
+});
 
 export const DisplayMathBlockNode = Node.create({
   name: 'displayMathBlock',
@@ -1241,6 +1530,7 @@ export interface DocRefNodeOptions {
 }
 
 function DocRefNodeView({ node, editor, extension, getPos, deleteNode, selected }: NodeViewProps) {
+  const { t } = useTranslation('document');
   const targetPath = String(node.attrs.targetPath ?? '');
   const label = String(node.attrs.label ?? targetPath);
   const contentKind = resolveEmbedContentKind(node.attrs.contentKind, targetPath);
@@ -1329,7 +1619,7 @@ function DocRefNodeView({ node, editor, extension, getPos, deleteNode, selected 
           e.preventDefault();
           onOpenLink?.(targetPath);
         }}
-        title={`打开：${label}`}
+        title={t('docRef.openTarget', { label })}
         className="inline-flex cursor-pointer items-center gap-2 rounded-md px-1.5 py-0.5 align-middle font-normal text-[var(--doc-accent,var(--accent))] transition-colors hover:bg-[var(--bg-hover)] hover:underline"
         style={{
           fontFamily: 'var(--doc-font-body, var(--font-ui))',
@@ -1363,8 +1653,8 @@ function DocRefNodeView({ node, editor, extension, getPos, deleteNode, selected 
               e.stopPropagation();
               switchToEmbedBlock('preview');
             }}
-            title="预览视图"
-            aria-label="预览视图"
+            title={t('docRef.viewPreview')}
+            aria-label={t('docRef.viewPreview')}
             className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)]"
           >
             <AppWindow className="h-[18px] w-[18px]" strokeWidth={1.75} />
@@ -1376,8 +1666,8 @@ function DocRefNodeView({ node, editor, extension, getPos, deleteNode, selected 
               e.stopPropagation();
               switchToEmbedBlock('card');
             }}
-            title="卡片视图"
-            aria-label="卡片视图"
+            title={t('docRef.viewCard')}
+            aria-label={t('docRef.viewCard')}
             className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)]"
           >
             <CreditCard className="h-[18px] w-[18px]" strokeWidth={1.75} />
@@ -1388,8 +1678,8 @@ function DocRefNodeView({ node, editor, extension, getPos, deleteNode, selected 
               e.preventDefault();
               e.stopPropagation();
             }}
-            title="链接视图"
-            aria-label="链接视图"
+            title={t('docRef.viewLink')}
+            aria-label={t('docRef.viewLink')}
             aria-pressed="true"
             className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg bg-[var(--bg-hover)] text-[var(--fg-primary)] transition-colors"
           >
@@ -1403,8 +1693,8 @@ function DocRefNodeView({ node, editor, extension, getPos, deleteNode, selected 
               e.stopPropagation();
               onOpenLink?.(targetPath);
             }}
-            title="在新标签页打开原文档"
-            aria-label="在新标签页打开原文档"
+            title={t('docRef.openInNewTab')}
+            aria-label={t('docRef.openInNewTab')}
             className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)]"
           >
             <ExternalLink className="h-[18px] w-[18px]" strokeWidth={1.75} />
@@ -1416,8 +1706,8 @@ function DocRefNodeView({ node, editor, extension, getPos, deleteNode, selected 
               e.stopPropagation();
               deleteNode();
             }}
-            title="移除引用"
-            aria-label="移除引用"
+            title={t('docRef.removeRef')}
+            aria-label={t('docRef.removeRef')}
             className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-[var(--fg-primary)] transition-colors hover:bg-red-500/10 hover:text-red-500"
           >
             <Trash2 className="h-[18px] w-[18px]" strokeWidth={1.75} />
@@ -1605,14 +1895,17 @@ function resolveEmbedViewMode(raw: unknown): EmbedViewMode {
 }
 
 function DocumentEmbedNodeView({ node, editor, extension, getPos, deleteNode, updateAttributes, selected }: NodeViewProps) {
+  const { t } = useTranslation('document');
   const targetPath = String(node.attrs.targetPath ?? '');
   const contentKind = resolveEmbedContentKind(node.attrs.contentKind, targetPath);
-  const kindMeta = CONTENT_KIND_META[contentKind];
+  const kindLabel = t(`contentKind.${contentKind}`, {
+    defaultValue: CONTENT_KIND_META[contentKind]?.shortLabel ?? t('contentKind.document'),
+  });
   const viewMode = resolveEmbedViewMode(node.attrs.viewMode);
   const defaultHeight = contentKind === 'board' || contentKind === 'mindmap' ? 420 : 380;
   const savedHeight = Number(node.attrs.height ?? defaultHeight);
   const label = String(
-    node.attrs.label ?? (targetPath.split('/').pop() || kindMeta?.shortLabel || '文档')
+    node.attrs.label ?? (targetPath.split('/').pop() || kindLabel)
   );
   const opts = extension.options as DocumentEmbedNodeOptions;
 
@@ -1680,9 +1973,9 @@ function DocumentEmbedNodeView({ node, editor, extension, getPos, deleteNode, up
     title: string;
     icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
   }> = [
-    { id: 'preview', title: '预览视图', icon: AppWindow },
-    { id: 'card', title: '卡片视图', icon: CreditCard },
-    { id: 'link', title: '链接视图', icon: LinkMenuIcon },
+    { id: 'preview', title: t('docRef.viewPreview'), icon: AppWindow },
+    { id: 'card', title: t('docRef.viewCard'), icon: CreditCard },
+    { id: 'link', title: t('docRef.viewLink'), icon: LinkMenuIcon },
   ];
 
   const actionControls = (
@@ -1727,8 +2020,8 @@ function DocumentEmbedNodeView({ node, editor, extension, getPos, deleteNode, up
           e.stopPropagation();
           handleOpenFull();
         }}
-        title="在新标签页打开原文档"
-        aria-label="在新标签页打开原文档"
+        title={t('docRef.openInNewTab')}
+        aria-label={t('docRef.openInNewTab')}
         className="flex h-6 w-6 items-center justify-center rounded-md text-[var(--sidebar-icon)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
       >
         <ExternalLink className="h-3.5 w-3.5" strokeWidth={1.75} />
@@ -1739,8 +2032,8 @@ function DocumentEmbedNodeView({ node, editor, extension, getPos, deleteNode, up
           e.stopPropagation();
           deleteNode();
         }}
-        title="移除嵌入（不会删除原文档）"
-        aria-label="移除嵌入"
+        title={t('docRef.removeEmbedTitle')}
+        aria-label={t('docRef.removeEmbed')}
         className="flex h-6 w-6 items-center justify-center rounded-md text-[var(--sidebar-icon)] transition-colors hover:bg-red-500/10 hover:text-red-500 cursor-pointer"
       >
         <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />
@@ -1829,7 +2122,7 @@ function DocumentEmbedNodeView({ node, editor, extension, getPos, deleteNode, up
               {label}
             </span>
             <span className="shrink-0 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-app)] px-1.5 py-0.5 text-[10.5px] leading-none text-[var(--fg-muted)]">
-              {kindMeta?.shortLabel ?? '文档'}
+              {kindLabel}
             </span>
           </div>
           {cardSnippet ? (
@@ -1880,7 +2173,7 @@ function DocumentEmbedNodeView({ node, editor, extension, getPos, deleteNode, up
             {label}
           </span>
           <span className="shrink-0 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-app)] px-1.5 py-0.5 text-[10.5px] leading-none text-[var(--fg-muted)]">
-            {kindMeta?.shortLabel ?? '文档'}
+            {kindLabel}
           </span>
         </div>
         {actionControls}
@@ -1906,7 +2199,7 @@ function DocumentEmbedNodeView({ node, editor, extension, getPos, deleteNode, up
               onClick={handleOpenFull}
               className="rounded-md border border-[var(--border-subtle)] px-2.5 py-1 text-[11px] text-[var(--fg-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
             >
-              点击打开{kindMeta?.shortLabel ?? '文档'}
+              {t('docRef.clickToOpenKind', { kind: kindLabel })}
             </button>
           </div>
         )}
@@ -1916,7 +2209,7 @@ function DocumentEmbedNodeView({ node, editor, extension, getPos, deleteNode, up
       <div
         role="separator"
         aria-orientation="horizontal"
-        title="拖拽调整嵌入窗口高度"
+        title={t('docRef.resizeEmbedHeight')}
         onMouseDown={handleResizeMouseDown}
         className="group flex h-2 w-full cursor-ns-resize items-center justify-center border-t border-[var(--border-subtle)] bg-[var(--bg-elevated)] transition-colors hover:bg-[var(--bg-hover)]"
       >
@@ -1990,6 +2283,7 @@ export type ActionButtonColorId =
 
 export interface ActionButtonColorPreset {
   readonly id: ActionButtonColorId;
+  readonly labelKey: string;
   readonly label: string;
   readonly swatch: string;
   readonly swatchBorder: string;
@@ -2001,6 +2295,7 @@ export const ACTION_BUTTON_COLORS: readonly ActionButtonColorPreset[] = [
   // Row 1: 8 浅色柔彩按钮
   {
     id: 'red-soft',
+    labelKey: 'actionButton.colors.red-soft',
     label: '浅红',
     swatch: '#fde4e4',
     swatchBorder: '#f7c5c5',
@@ -2009,6 +2304,7 @@ export const ACTION_BUTTON_COLORS: readonly ActionButtonColorPreset[] = [
   },
   {
     id: 'orange-soft',
+    labelKey: 'actionButton.colors.orange-soft',
     label: '浅橙',
     swatch: '#feebd6',
     swatchBorder: '#f9d3ab',
@@ -2017,6 +2313,7 @@ export const ACTION_BUTTON_COLORS: readonly ActionButtonColorPreset[] = [
   },
   {
     id: 'green-soft',
+    labelKey: 'actionButton.colors.green-soft',
     label: '浅绿',
     swatch: '#d7f7e7',
     swatchBorder: '#aaeac9',
@@ -2025,6 +2322,7 @@ export const ACTION_BUTTON_COLORS: readonly ActionButtonColorPreset[] = [
   },
   {
     id: 'cyan-soft',
+    labelKey: 'actionButton.colors.cyan-soft',
     label: '浅青',
     swatch: '#d6f7fc',
     swatchBorder: '#a8eaf4',
@@ -2033,6 +2331,7 @@ export const ACTION_BUTTON_COLORS: readonly ActionButtonColorPreset[] = [
   },
   {
     id: 'blue-soft',
+    labelKey: 'actionButton.colors.blue-soft',
     label: '浅蓝',
     swatch: '#e3ecfd',
     swatchBorder: '#b8cffb',
@@ -2041,6 +2340,7 @@ export const ACTION_BUTTON_COLORS: readonly ActionButtonColorPreset[] = [
   },
   {
     id: 'pink-soft',
+    labelKey: 'actionButton.colors.pink-soft',
     label: '浅粉',
     swatch: '#fae1ee',
     swatchBorder: '#f2bdd8',
@@ -2049,6 +2349,7 @@ export const ACTION_BUTTON_COLORS: readonly ActionButtonColorPreset[] = [
   },
   {
     id: 'purple-soft',
+    labelKey: 'actionButton.colors.purple-soft',
     label: '浅紫',
     swatch: '#ebe6fd',
     swatchBorder: '#d2c8fb',
@@ -2057,6 +2358,7 @@ export const ACTION_BUTTON_COLORS: readonly ActionButtonColorPreset[] = [
   },
   {
     id: 'gray-soft',
+    labelKey: 'actionButton.colors.gray-soft',
     label: '浅灰',
     swatch: '#efefef',
     swatchBorder: '#d9dce1',
@@ -2070,6 +2372,7 @@ export const ACTION_BUTTON_COLORS: readonly ActionButtonColorPreset[] = [
   // Row 2: 8 深色实心按钮
   {
     id: 'red',
+    labelKey: 'actionButton.colors.red',
     label: '红色',
     swatch: '#f52e31',
     swatchBorder: '#f52e31',
@@ -2078,6 +2381,7 @@ export const ACTION_BUTTON_COLORS: readonly ActionButtonColorPreset[] = [
   },
   {
     id: 'orange',
+    labelKey: 'actionButton.colors.orange',
     label: '橙色',
     swatch: '#fb6404',
     swatchBorder: '#fb6404',
@@ -2086,6 +2390,7 @@ export const ACTION_BUTTON_COLORS: readonly ActionButtonColorPreset[] = [
   },
   {
     id: 'green',
+    labelKey: 'actionButton.colors.green',
     label: '绿色',
     swatch: '#00a968',
     swatchBorder: '#00a968',
@@ -2094,6 +2399,7 @@ export const ACTION_BUTTON_COLORS: readonly ActionButtonColorPreset[] = [
   },
   {
     id: 'cyan',
+    labelKey: 'actionButton.colors.cyan',
     label: '青色',
     swatch: '#00b1d2',
     swatchBorder: '#00b1d2',
@@ -2102,6 +2408,7 @@ export const ACTION_BUTTON_COLORS: readonly ActionButtonColorPreset[] = [
   },
   {
     id: 'blue',
+    labelKey: 'actionButton.colors.blue',
     label: '蓝色',
     swatch: '#327cf6',
     swatchBorder: '#327cf6',
@@ -2110,6 +2417,7 @@ export const ACTION_BUTTON_COLORS: readonly ActionButtonColorPreset[] = [
   },
   {
     id: 'pink',
+    labelKey: 'actionButton.colors.pink',
     label: '粉色',
     swatch: '#f02f8b',
     swatchBorder: '#f02f8b',
@@ -2118,6 +2426,7 @@ export const ACTION_BUTTON_COLORS: readonly ActionButtonColorPreset[] = [
   },
   {
     id: 'purple',
+    labelKey: 'actionButton.colors.purple',
     label: '紫色',
     swatch: '#8b45f9',
     swatchBorder: '#8b45f9',
@@ -2126,6 +2435,7 @@ export const ACTION_BUTTON_COLORS: readonly ActionButtonColorPreset[] = [
   },
   {
     id: 'dark',
+    labelKey: 'actionButton.colors.dark',
     label: '深灰',
     swatch: '#2d3135',
     swatchBorder: '#2d3135',
@@ -2150,9 +2460,12 @@ function normalizeActionUrl(raw: string): string {
 }
 
 function ActionButtonNodeView({ node, updateAttributes, editor, extension, getPos }: NodeViewProps) {
+  const { t } = useTranslation('document');
   const opts = extension.options as ActionButtonNodeOptions;
   const buttonType: ActionButtonKind = node.attrs.buttonType === 'duplicate' ? 'duplicate' : 'link';
-  const defaultLabel = buttonType === 'duplicate' ? '创建副本' : '打开超链接';
+  const openLinkDefault = t('actionButton.openLink');
+  const createCopyDefault = t('actionButton.createCopy');
+  const defaultLabel = buttonType === 'duplicate' ? createCopyDefault : openLinkDefault;
   const label = String(node.attrs.label || defaultLabel);
   const url = String(node.attrs.url ?? '');
   const colorPreset = getActionButtonColorPreset(node.attrs.color);
@@ -2211,13 +2524,13 @@ function ActionButtonNodeView({ node, updateAttributes, editor, extension, getPo
     if (draftType === 'link') {
       const normalized = normalizeLinkHref(draftUrl);
       if (!normalized) {
-        setUrlError(draftUrl.trim() ? LINK_RULE_HINT : '请输入链接地址');
+        setUrlError(draftUrl.trim() ? t('linkToolbar.invalidUrlHint') : t('actionButton.enterLinkUrl'));
         requestAnimationFrame(() => urlInputRef.current?.focus());
         return;
       }
       nextUrl = normalized;
     }
-    const nextLabel = draftLabel.trim() || (draftType === 'duplicate' ? '创建副本' : '打开超链接');
+    const nextLabel = draftLabel.trim() || (draftType === 'duplicate' ? createCopyDefault : openLinkDefault);
     updateAttributes({
       buttonType: draftType,
       label: nextLabel,
@@ -2235,7 +2548,7 @@ function ActionButtonNodeView({ node, updateAttributes, editor, extension, getPo
         if (editor.isEditable) {
           openConfig();
         } else {
-          setHint('未设置链接');
+          setHint(t('actionButton.noUrlSet'));
         }
         return;
       }
@@ -2245,7 +2558,7 @@ function ActionButtonNodeView({ node, updateAttributes, editor, extension, getPo
     if (opts.onDuplicateDocument) {
       opts.onDuplicateDocument();
     } else {
-      setHint('暂未绑定副本操作');
+      setHint(t('actionButton.noDuplicateAction'));
     }
   };
 
@@ -2296,8 +2609,8 @@ function ActionButtonNodeView({ node, updateAttributes, editor, extension, getPo
               <button
                 type="button"
                 onClick={openConfig}
-                title="编辑"
-                aria-label="编辑"
+                title={t('common.edit')}
+                aria-label={t('common.edit')}
                 className="flex h-8 w-8 items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
               >
                 <Pencil className="h-[18px] w-[18px]" />
@@ -2317,7 +2630,9 @@ function ActionButtonNodeView({ node, updateAttributes, editor, extension, getPo
           >
             <div className="space-y-2.5">
               <label className="block space-y-1">
-                <span className="block text-xs font-medium text-[var(--fg-secondary)]">按钮文字</span>
+                <span className="block text-xs font-medium text-[var(--fg-secondary)]">
+                  {t('actionButton.buttonText')}
+                </span>
                 <input
                   type="text"
                   value={draftLabel}
@@ -2325,23 +2640,26 @@ function ActionButtonNodeView({ node, updateAttributes, editor, extension, getPo
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') saveConfig();
                   }}
-                  placeholder={draftType === 'duplicate' ? '创建副本' : '打开超链接'}
+                  placeholder={draftType === 'duplicate' ? createCopyDefault : openLinkDefault}
                   className="h-8 w-full rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 text-[12.5px] text-[var(--fg-primary)] outline-none placeholder:text-[var(--fg-muted)] focus:border-[var(--accent)]"
                 />
               </label>
 
               <div className="space-y-1">
-                <span className="block text-xs font-medium text-[var(--fg-secondary)]">按钮颜色</span>
+                <span className="block text-xs font-medium text-[var(--fg-secondary)]">
+                  {t('actionButton.buttonColor')}
+                </span>
                 <div className="grid grid-cols-8 gap-1.5">
                   {ACTION_BUTTON_COLORS.map((preset) => {
                     const active = draftColor === preset.id;
+                    const colorLabel = t(preset.labelKey);
                     return (
                       <button
                         key={preset.id}
                         type="button"
                         onClick={() => setDraftColor(preset.id)}
-                        title={preset.label}
-                        aria-label={preset.label}
+                        title={colorLabel}
+                        aria-label={colorLabel}
                         style={{
                           backgroundColor: preset.swatch,
                           borderColor: active ? preset.activeRing : preset.swatchBorder,
@@ -2356,7 +2674,9 @@ function ActionButtonNodeView({ node, updateAttributes, editor, extension, getPo
               </div>
 
               <div className="space-y-1">
-                <span className="block text-xs font-medium text-[var(--fg-secondary)]">执行操作</span>
+                <span className="block text-xs font-medium text-[var(--fg-secondary)]">
+                  {t('actionButton.action')}
+                </span>
                 <div className="relative">
                   <button
                     type="button"
@@ -2365,9 +2685,11 @@ function ActionButtonNodeView({ node, updateAttributes, editor, extension, getPo
                       typeMenuOpen ? 'border-[var(--accent)]' : 'border-[var(--border-default)]'
                     }`}
                   >
-                    <span>{draftType === 'duplicate' ? '创建副本' : '打开超链接'}</span>
+                    <span className="truncate">
+                      {draftType === 'duplicate' ? createCopyDefault : openLinkDefault}
+                    </span>
                     <ChevronDown
-                      className={`h-3.5 w-3.5 text-[var(--fg-muted)] transition-transform ${
+                      className={`h-3.5 w-3.5 shrink-0 text-[var(--fg-muted)] transition-transform ${
                         typeMenuOpen ? 'rotate-180' : ''
                       }`}
                     />
@@ -2376,8 +2698,8 @@ function ActionButtonNodeView({ node, updateAttributes, editor, extension, getPo
                     <div className="absolute left-0 right-0 top-full z-50 mt-1 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1 shadow-[var(--shadow-lg)]">
                       {(
                         [
-                          { value: 'link', label: '打开超链接' },
-                          { value: 'duplicate', label: '创建副本' },
+                          { value: 'link', label: openLinkDefault },
+                          { value: 'duplicate', label: createCopyDefault },
                         ] as const
                       ).map((opt) => {
                         const selected = draftType === opt.value;
@@ -2388,7 +2710,13 @@ function ActionButtonNodeView({ node, updateAttributes, editor, extension, getPo
                             onClick={() => {
                               setDraftType(opt.value);
                               setUrlError(null);
-                              if (draftLabel === '打开超链接' || draftLabel === '创建副本' || !draftLabel.trim()) {
+                              if (
+                                draftLabel === openLinkDefault ||
+                                draftLabel === createCopyDefault ||
+                                draftLabel === '打开超链接' ||
+                                draftLabel === '创建副本' ||
+                                !draftLabel.trim()
+                              ) {
                                 setDraftLabel(opt.label);
                               }
                               setTypeMenuOpen(false);
@@ -2399,8 +2727,8 @@ function ActionButtonNodeView({ node, updateAttributes, editor, extension, getPo
                                 : 'text-[var(--fg-primary)] hover:bg-[var(--bg-hover)]'
                             }`}
                           >
-                            <span>{opt.label}</span>
-                            {selected && <Check className="h-3.5 w-3.5 text-[var(--accent)]" />}
+                            <span className="truncate">{opt.label}</span>
+                            {selected && <Check className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />}
                           </button>
                         );
                       })}
@@ -2411,7 +2739,9 @@ function ActionButtonNodeView({ node, updateAttributes, editor, extension, getPo
 
               {draftType === 'link' && (
                 <label className="block space-y-1">
-                  <span className="block text-xs font-medium text-[var(--fg-secondary)]">超链接地址</span>
+                  <span className="block text-xs font-medium text-[var(--fg-secondary)]">
+                    {t('actionButton.linkUrl')}
+                  </span>
                   <input
                     ref={urlInputRef}
                     type="text"
@@ -2423,7 +2753,7 @@ function ActionButtonNodeView({ node, updateAttributes, editor, extension, getPo
                     onKeyDown={(e) => {
                       if (e.key === 'Enter') saveConfig();
                     }}
-                    placeholder="请输入链接地址"
+                    placeholder={t('actionButton.linkUrlPlaceholder')}
                     className={`h-8 w-full rounded-lg border bg-[var(--bg-surface)] px-2.5 text-[12.5px] text-[var(--fg-primary)] outline-none placeholder:text-[var(--fg-muted)] ${
                       urlError
                         ? 'border-[var(--danger)] focus:border-[var(--danger)]'
@@ -2443,20 +2773,20 @@ function ActionButtonNodeView({ node, updateAttributes, editor, extension, getPo
               <button
                 type="button"
                 onClick={() => setConfigOpen(false)}
-                className="h-7 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-3 text-xs font-medium text-[var(--fg-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                className="h-7 whitespace-nowrap rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-3 text-xs font-medium text-[var(--fg-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
               >
-                取消
+                {t('common.cancel')}
               </button>
               <button
                 type="button"
                 onClick={saveConfig}
-                className={`h-7 rounded-lg bg-[var(--accent)] px-3 text-xs font-medium text-[var(--accent-fg)] transition-opacity cursor-pointer ${
+                className={`h-7 whitespace-nowrap rounded-lg bg-[var(--accent)] px-3 text-xs font-medium text-[var(--accent-fg)] transition-opacity cursor-pointer ${
                   draftType === 'link' && !normalizeLinkHref(draftUrl)
                     ? 'opacity-45 hover:opacity-60'
                     : 'hover:opacity-90'
                 }`}
               >
-                确定
+                {t('common.confirm')}
               </button>
             </div>
           </div>

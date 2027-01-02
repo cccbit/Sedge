@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@sedge/core": "workspace:*",
+    "@sedge/i18n": "workspace:*",
     "@sedge/shared-types": "workspace:*",
     "@sedge/ui": "workspace:*",
     "@xyflow/react": "^12.6.0",

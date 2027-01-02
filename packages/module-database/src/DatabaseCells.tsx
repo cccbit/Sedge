@@ -29,6 +29,7 @@ import {
   hasNativeClipboardAdapter,
   readClipboardRich,
 } from '@sedge/core';
+import { formatDate, useTranslation } from '@sedge/i18n';
 import { WorkspaceDocPickerPanel } from '@sedge/ui';
 import { PILL_COLORS } from './DatabaseCards';
 import { AnchoredPopover } from './DatabasePopover';
@@ -109,6 +110,7 @@ const OptionPickerCell: React.FC<{
   meta: DatabaseTableMeta;
   multiple: boolean;
 }> = ({ record, col, meta, multiple }) => {
+  const { t } = useTranslation('database');
   const triggerRef = useRef<HTMLDivElement | null>(null);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -281,7 +283,7 @@ const OptionPickerCell: React.FC<{
                   {multiple && !meta.disabled && meta.wrapCells && (
                     <button
                       type="button"
-                      aria-label="移除选项"
+                      aria-label={t('cells.removeOptionAria')}
                       onClick={(e) => {
                         e.stopPropagation();
                         meta.onCellChange(
@@ -340,7 +342,7 @@ const OptionPickerCell: React.FC<{
                 }
               }
             }}
-            placeholder="搜索或新建选项…"
+            placeholder={t('cells.searchOrCreateOption')}
             className="selectable-text min-w-0 flex-1 bg-transparent text-sm text-[var(--fg-primary)] outline-none placeholder:text-[var(--fg-muted)]"
           />
           {query && (
@@ -398,7 +400,7 @@ const OptionPickerCell: React.FC<{
                         }}
                         className="h-7 shrink-0 rounded-lg bg-[var(--accent)] px-2.5 text-xs font-medium text-[var(--accent-fg)] transition-opacity hover:opacity-90"
                       >
-                        保存
+                        {t('actions.save')}
                       </button>
                     </div>
                     <div className="flex items-start justify-between gap-1.5">
@@ -419,7 +421,7 @@ const OptionPickerCell: React.FC<{
                       </div>
                       <button
                         type="button"
-                        title="删除选项"
+                        title={t('cells.deleteOption')}
                         onClick={() => {
                           meta.onDeleteOption(col.id, opt.id);
                           setEditingOptId(null);
@@ -438,6 +440,7 @@ const OptionPickerCell: React.FC<{
                       className="flex min-w-0 flex-1 items-center justify-between gap-2 text-left cursor-pointer"
                     >
                       <span
+                        title={opt.label}
                         className={`inline-flex max-w-full truncate rounded-full border px-2 py-0.5 text-[0.85em] leading-snug ${PILL_COLOR_CLASSES[opt.color]}`}
                       >
                         {opt.label}
@@ -448,7 +451,7 @@ const OptionPickerCell: React.FC<{
                     </button>
                     <button
                       type="button"
-                      title="编辑名称与颜色"
+                      title={t('cells.editOption')}
                       onClick={(e) => {
                         e.stopPropagation();
                         setEditingOptId(opt.id);
@@ -471,13 +474,13 @@ const OptionPickerCell: React.FC<{
               className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm text-[var(--accent)] transition-colors hover:bg-[var(--bg-hover)]"
             >
               <Plus className="h-3.5 w-3.5 shrink-0" />
-              <span className="truncate">创建「{trimmedQuery}」</span>
+              <span className="truncate">{t('cells.createOption', { name: trimmedQuery })}</span>
             </button>
           )}
 
           {filteredOptions.length === 0 && !trimmedQuery && (
             <div className="px-2 py-4 text-center text-xs text-[var(--fg-muted)]">
-              暂无选项，输入名称回车新建
+              {t('cells.emptyOptionsHint')}
             </div>
           )}
         </div>
@@ -492,7 +495,7 @@ const OptionPickerCell: React.FC<{
               }}
               className="flex w-full items-center justify-center rounded-lg px-2 py-1.5 text-xs text-[var(--fg-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]"
             >
-              清除选择
+              {t('cells.clearSelection')}
             </button>
           </div>
         )}
@@ -569,13 +572,14 @@ function formatTimestampDisplay(
   return formatDateDisplay(localStr, dateFormat, includeTime);
 }
 
-const WEEKDAYS = ['一', '二', '三', '四', '五', '六', '日'];
+const DATE_PICKER_WEEKDAY_KEYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as const;
 
 const DatePickerCell: React.FC<{
   record: DatabaseRecord;
   col: DatabaseColumn;
   meta: DatabaseTableMeta;
 }> = ({ record, col, meta }) => {
+  const { t } = useTranslation('database');
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const [open, setOpen] = useState(false);
   const rawStr = typeof record.values[col.id] === 'string' ? (record.values[col.id] as string) : '';
@@ -676,27 +680,27 @@ const DatePickerCell: React.FC<{
             type="button"
             onClick={() => shiftMonth(-1)}
             className="rounded-md p-1 text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)]"
-            aria-label="上个月"
+            aria-label={t('calendar.prevMonth')}
           >
             <ChevronLeft className="h-3.5 w-3.5" />
           </button>
-          <span className="text-xs font-semibold tabular-nums text-[var(--fg-primary)]">
-            {viewYear} 年 {viewMonth + 1} 月
+          <span className="truncate px-1 text-xs font-semibold tabular-nums text-[var(--fg-primary)]">
+            {formatDate(new Date(viewYear, viewMonth, 1), { year: 'numeric', month: 'long' })}
           </span>
           <button
             type="button"
             onClick={() => shiftMonth(1)}
             className="rounded-md p-1 text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)]"
-            aria-label="下个月"
+            aria-label={t('calendar.nextMonth')}
           >
             <ChevronRight className="h-3.5 w-3.5" />
           </button>
         </div>
 
         <div className="mb-1 grid grid-cols-7 text-center text-[10.5px] text-[var(--fg-muted)]">
-          {WEEKDAYS.map((w) => (
-            <span key={w} className="py-0.5">
-              {w}
+          {DATE_PICKER_WEEKDAY_KEYS.map((key) => (
+            <span key={key} className="py-0.5">
+              {t(`datePicker.weekdays.${key}`)}
             </span>
           ))}
         </div>
@@ -732,7 +736,7 @@ const DatePickerCell: React.FC<{
 
         {col.includeTime && (
           <div className="mt-2 flex items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-2 text-xs">
-            <span className="text-[var(--fg-muted)]">时间</span>
+            <span className="text-[var(--fg-muted)]">{t('datePicker.time')}</span>
             <input
               type="time"
               value={timeDraft}
@@ -762,7 +766,7 @@ const DatePickerCell: React.FC<{
             }}
             className="rounded px-2 py-0.5 text-[var(--accent)] hover:bg-[var(--accent)]/10"
           >
-            {col.includeTime ? '此刻' : '今天'}
+            {col.includeTime ? t('datePicker.now') : t('calendar.today')}
           </button>
           {rawStr && (
             <button
@@ -773,7 +777,7 @@ const DatePickerCell: React.FC<{
               }}
               className="rounded px-2 py-0.5 text-[var(--fg-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]"
             >
-              清除
+              {t('actions.clear')}
             </button>
           )}
         </div>
@@ -788,6 +792,7 @@ const RelationPickerCell: React.FC<{
   col: DatabaseColumn;
   meta: DatabaseTableMeta;
 }> = ({ record, col, meta }) => {
+  const { t } = useTranslation('database');
   const triggerRef = useRef<HTMLDivElement | null>(null);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -838,11 +843,11 @@ const RelationPickerCell: React.FC<{
             ) : (
               <span
                 key={targetPath}
-                title={`目标文档已不存在：${targetPath}`}
-                className="inline-flex items-center gap-1 rounded-md border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[1em] text-amber-600 dark:text-amber-400"
+                title={t('cells.brokenRelationTooltip', { path: targetPath })}
+                className="inline-flex max-w-full items-center gap-1 rounded-md border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[1em] text-amber-600 dark:text-amber-400"
               >
                 <AlertCircle className="h-2.5 w-2.5 shrink-0" />
-                已失效引用
+                <span className="truncate">{t('cells.brokenRelation')}</span>
               </span>
             );
           })
@@ -866,7 +871,7 @@ const RelationPickerCell: React.FC<{
           query={query}
           onQueryChange={setQuery}
           autoFocus
-          emptyText="当前知识库暂无可关联的其他文档"
+          emptyText={t('cells.noRelationDocs')}
           onSelect={(item) => toggleDoc(item.relativePath)}
           onEscape={() => {
             setOpen(false);
@@ -919,6 +924,7 @@ const AttachmentPickerCell: React.FC<{
   col: DatabaseColumn;
   meta: DatabaseTableMeta;
 }> = ({ record, col, meta }) => {
+  const { t } = useTranslation('database');
   const triggerRef = useRef<HTMLDivElement | null>(null);
   const dropZoneRef = useRef<HTMLDivElement | null>(null);
   const [open, setOpen] = useState(false);
@@ -1150,9 +1156,11 @@ const AttachmentPickerCell: React.FC<{
         className="w-80 p-4 text-sm"
       >
         <div className="mb-3 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5">
-            <span className="text-sm font-medium text-[var(--fg-primary)]">附件</span>
-            <span className="rounded-full bg-[var(--bg-muted)] px-1.5 py-0.5 text-[11px] tabular-nums text-[var(--fg-muted)]">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <span className="truncate text-sm font-medium text-[var(--fg-primary)]">
+              {t('columnTypes.attachment')}
+            </span>
+            <span className="shrink-0 rounded-full bg-[var(--bg-muted)] px-1.5 py-0.5 text-[11px] tabular-nums text-[var(--fg-muted)]">
               {items.length}
             </span>
           </div>
@@ -1160,10 +1168,10 @@ const AttachmentPickerCell: React.FC<{
             <button
               type="button"
               onClick={triggerAssetPicker}
-              className="inline-flex items-center gap-1 rounded-xl bg-[var(--fg-primary)] px-3 py-1.5 text-xs font-medium text-[var(--bg-surface)] transition-opacity hover:opacity-90"
+              className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-[var(--fg-primary)] px-3 py-1.5 text-xs font-medium text-[var(--bg-surface)] transition-opacity hover:opacity-90"
             >
               <Plus className="h-3.5 w-3.5" />
-              <span>添加附件</span>
+              <span>{t('cells.addAttachment')}</span>
             </button>
           )}
         </div>
@@ -1180,7 +1188,7 @@ const AttachmentPickerCell: React.FC<{
           {isDragOver && (
             <div className="pointer-events-none absolute inset-1.5 z-10 flex flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-[var(--accent)] bg-[var(--bg-surface)]/90 text-[var(--accent)] backdrop-blur-[1px]">
               <Paperclip className="h-4 w-4" />
-              <span className="text-xs font-medium">松开即可添加附件</span>
+              <span className="text-xs font-medium">{t('cells.dropToAttach')}</span>
             </div>
           )}
           {items.length === 0 ? (
@@ -1193,9 +1201,11 @@ const AttachmentPickerCell: React.FC<{
               <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[var(--bg-muted)] text-[var(--fg-secondary)]">
                 <Paperclip className="h-4 w-4" />
               </span>
-              <span className="text-sm font-medium text-[var(--fg-primary)]">暂无附件</span>
+              <span className="text-sm font-medium text-[var(--fg-primary)]">
+                {t('cells.noAttachments')}
+              </span>
               {!meta.disabled && meta.onOpenAssetPicker && (
-                <span className="text-xs text-[var(--fg-muted)]">点击选择、拖入或 Ctrl+V 粘贴添加</span>
+                <span className="text-xs text-[var(--fg-muted)]">{t('cells.attachmentHint')}</span>
               )}
             </button>
           ) : (
@@ -1245,7 +1255,7 @@ const AttachmentPickerCell: React.FC<{
                       {!meta.disabled && (
                         <button
                           type="button"
-                          title="移除附件"
+                          title={t('cells.removeAttachment')}
                           onClick={() =>
                             meta.onCellChange(
                               record.id,
@@ -1386,6 +1396,7 @@ const BarcodeCell: React.FC<{
   col: DatabaseColumn;
   meta: DatabaseTableMeta;
 }> = ({ record, col, meta }) => {
+  const { t } = useTranslation('database');
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const [open, setOpen] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -1430,7 +1441,7 @@ const BarcodeCell: React.FC<{
           type="button"
           onClick={() => setOpen((v) => !v)}
           className="shrink-0 rounded p-1 text-[var(--sidebar-icon)] hover:bg-[var(--bg-hover)]"
-          title="查看条码"
+          title={t('cells.viewBarcode')}
         >
           <QrCode className="h-3 w-3" />
         </button>
@@ -1442,8 +1453,10 @@ const BarcodeCell: React.FC<{
         minWidth={240}
         className="w-64 p-3.5 text-sm"
       >
-        <div className="mb-2 flex items-center justify-between">
-          <span className="text-sm font-medium text-[var(--fg-primary)]">条码预览</span>
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <span className="truncate text-sm font-medium text-[var(--fg-primary)]">
+            {t('cells.barcodePreview')}
+          </span>
           <button
             type="button"
             onClick={() => {
@@ -1451,10 +1464,10 @@ const BarcodeCell: React.FC<{
               setCopied(true);
               setTimeout(() => setCopied(false), 1500);
             }}
-            className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]"
+            className="inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-xs text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]"
           >
             {copied ? <Check className="h-3 w-3 text-emerald-500" /> : <Copy className="h-3 w-3" />}
-            <span>{copied ? '已复制' : '复制'}</span>
+            <span>{copied ? t('actions.copied') : t('actions.copy')}</span>
           </button>
         </div>
         <div className="flex flex-col items-center rounded-xl border border-[var(--border-default)] bg-white px-3 py-3 text-slate-900">
@@ -1516,13 +1529,168 @@ const NumberCell: React.FC<{
   );
 };
 
-/* ———— 顶层稳定单元格组件 ———— */
-export const DatabaseCell: React.FC<DatabaseCellProps> = ({
+/* ———— 本地缓冲文本输入组件：避免单元格每敲一字直接触发全表筛选排序与历史压栈 ———— */
+const BufferedCellInput: React.FC<{
+  type?: string;
+  disabled?: boolean;
+  value: string;
+  onCommit: (next: string) => void;
+  className?: string;
+  dataRole?: string;
+}> = ({ type = 'text', disabled, value, onCommit, className, dataRole }) => {
+  const [draft, setDraft] = useState(value);
+  const draftRef = useRef(value);
+  const dirtyRef = useRef(false);
+  const composingRef = useRef(false);
+  const timerRef = useRef<number | null>(null);
+  const onCommitRef = useRef(onCommit);
+  onCommitRef.current = onCommit;
+
+  useEffect(() => {
+    if (!dirtyRef.current && draftRef.current !== value) {
+      draftRef.current = value;
+      setDraft(value);
+    }
+  }, [value]);
+
+  const flush = () => {
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    if (!dirtyRef.current) return;
+    dirtyRef.current = false;
+    onCommitRef.current(draftRef.current);
+  };
+
+  useEffect(() => {
+    return () => {
+      flush();
+    };
+  }, []);
+
+  return (
+    <input
+      type={type}
+      data-role={dataRole}
+      disabled={disabled}
+      value={draft}
+      onCompositionStart={() => {
+        composingRef.current = true;
+      }}
+      onCompositionEnd={(e) => {
+        composingRef.current = false;
+        const next = e.currentTarget.value;
+        draftRef.current = next;
+        setDraft(next);
+        dirtyRef.current = true;
+        if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+        timerRef.current = window.setTimeout(flush, 280);
+      }}
+      onChange={(e) => {
+        const next = e.target.value;
+        draftRef.current = next;
+        setDraft(next);
+        dirtyRef.current = true;
+        if (composingRef.current) return;
+        if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+        timerRef.current = window.setTimeout(flush, 280);
+      }}
+      onBlur={flush}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+          flush();
+        }
+      }}
+      className={className}
+    />
+  );
+};
+
+const BufferedCellTextarea: React.FC<{
+  disabled?: boolean;
+  value: string;
+  onCommit: (next: string) => void;
+  className?: string;
+  dataRole?: string;
+}> = ({ disabled, value, onCommit, className, dataRole }) => {
+  const [draft, setDraft] = useState(value);
+  const draftRef = useRef(value);
+  const dirtyRef = useRef(false);
+  const composingRef = useRef(false);
+  const timerRef = useRef<number | null>(null);
+  const onCommitRef = useRef(onCommit);
+  onCommitRef.current = onCommit;
+
+  useEffect(() => {
+    if (!dirtyRef.current && draftRef.current !== value) {
+      draftRef.current = value;
+      setDraft(value);
+    }
+  }, [value]);
+
+  const flush = () => {
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    if (!dirtyRef.current) return;
+    dirtyRef.current = false;
+    onCommitRef.current(draftRef.current);
+  };
+
+  useEffect(() => {
+    return () => {
+      flush();
+    };
+  }, []);
+
+  const rows = Math.max(
+    1,
+    draft.split('\n').reduce((acc, line) => acc + Math.max(1, Math.ceil(line.length / 18)), 0)
+  );
+
+  return (
+    <textarea
+      data-role={dataRole}
+      rows={rows}
+      disabled={disabled}
+      value={draft}
+      onCompositionStart={() => {
+        composingRef.current = true;
+      }}
+      onCompositionEnd={(e) => {
+        composingRef.current = false;
+        const next = e.currentTarget.value;
+        draftRef.current = next;
+        setDraft(next);
+        dirtyRef.current = true;
+        if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+        timerRef.current = window.setTimeout(flush, 280);
+      }}
+      onChange={(e) => {
+        const next = e.target.value;
+        draftRef.current = next;
+        setDraft(next);
+        dirtyRef.current = true;
+        if (composingRef.current) return;
+        if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+        timerRef.current = window.setTimeout(flush, 280);
+      }}
+      onBlur={flush}
+      className={className}
+    />
+  );
+};
+
+/* ———— 顶层稳定单元格组件（React.memo 隔离无关行重渲染） ———— */
+export const DatabaseCell: React.FC<DatabaseCellProps> = React.memo(({
   record,
   col,
   meta,
   inDrawer = false,
 }) => {
+  const { t } = useTranslation('database');
   const val = record.values[col.id];
   const { disabled, wrapCells, onCellChange, onOpenDetail } = meta;
 
@@ -1547,7 +1715,7 @@ export const DatabaseCell: React.FC<DatabaseCellProps> = ({
             key={star}
             type="button"
             disabled={disabled}
-            aria-label={`评分 ${star} 星`}
+            aria-label={t('cells.ratingAria', { count: star })}
             onClick={() => onCellChange(record.id, col.id, score === star ? null : star)}
             className="rounded p-0.5 transition-transform hover:scale-110 disabled:cursor-default disabled:hover:scale-100"
           >
@@ -1568,18 +1736,18 @@ export const DatabaseCell: React.FC<DatabaseCellProps> = ({
     const str = typeof val === 'string' ? val : '';
     return (
       <div className="flex items-center gap-1">
-        <input
+        <BufferedCellInput
           type="email"
           disabled={disabled}
           value={str}
-          onChange={(e) => onCellChange(record.id, col.id, e.target.value)}
+          onCommit={(next) => onCellChange(record.id, col.id, next)}
           className="selectable-text h-full min-w-0 flex-1 bg-transparent px-1.5 text-[1em] text-[var(--fg-primary)] outline-none"
         />
         {str.includes('@') && (
           <a
             href={`mailto:${str.trim()}`}
             className="shrink-0 rounded p-1 text-[var(--sidebar-icon)] hover:bg-[var(--bg-hover)]"
-            title="发送邮件"
+            title={t('cells.sendEmail')}
           >
             <Mail className="h-3 w-3" />
           </a>
@@ -1592,18 +1760,18 @@ export const DatabaseCell: React.FC<DatabaseCellProps> = ({
     const str = typeof val === 'string' ? val : '';
     return (
       <div className="flex items-center gap-1">
-        <input
+        <BufferedCellInput
           type="tel"
           disabled={disabled}
           value={str}
-          onChange={(e) => onCellChange(record.id, col.id, e.target.value)}
+          onCommit={(next) => onCellChange(record.id, col.id, next)}
           className="selectable-text h-full min-w-0 flex-1 bg-transparent px-1.5 text-[1em] tabular-nums text-[var(--fg-primary)] outline-none"
         />
         {str.trim().length >= 3 && (
           <a
             href={`tel:${str.trim()}`}
             className="shrink-0 rounded p-1 text-[var(--sidebar-icon)] hover:bg-[var(--bg-hover)]"
-            title="拨打电话"
+            title={t('cells.callPhone')}
           >
             <Phone className="h-3 w-3" />
           </a>
@@ -1690,11 +1858,11 @@ export const DatabaseCell: React.FC<DatabaseCellProps> = ({
     const str = typeof val === 'string' ? val : '';
     return (
       <div className="flex items-center gap-1">
-        <input
+        <BufferedCellInput
           type="text"
           disabled={disabled}
           value={str}
-          onChange={(e) => onCellChange(record.id, col.id, e.target.value)}
+          onCommit={(next) => onCellChange(record.id, col.id, next)}
           className="selectable-text h-full min-w-0 flex-1 bg-transparent px-1.5 text-[1em] text-[var(--fg-primary)] outline-none"
         />
         {str.trim().length > 0 && (
@@ -1703,7 +1871,7 @@ export const DatabaseCell: React.FC<DatabaseCellProps> = ({
             target="_blank"
             rel="noopener noreferrer"
             className="shrink-0 rounded p-1 text-[var(--sidebar-icon)] hover:bg-[var(--bg-hover)]"
-            title="在地图中查看"
+            title={t('cells.openInMap')}
           >
             <MapPin className="h-3 w-3" />
           </a>
@@ -1728,11 +1896,11 @@ export const DatabaseCell: React.FC<DatabaseCellProps> = ({
     const str = typeof val === 'string' ? val : '';
     return (
       <div className="flex items-center gap-1">
-        <input
+        <BufferedCellInput
           type="text"
           disabled={disabled}
           value={str}
-          onChange={(e) => onCellChange(record.id, col.id, e.target.value)}
+          onCommit={(next) => onCellChange(record.id, col.id, next)}
           className="selectable-text h-full min-w-0 flex-1 bg-transparent px-1.5 text-[1em] text-[var(--accent)] outline-none"
         />
         {/^https?:\/\//i.test(str.trim()) && (
@@ -1741,7 +1909,7 @@ export const DatabaseCell: React.FC<DatabaseCellProps> = ({
             target="_blank"
             rel="noopener noreferrer"
             className="shrink-0 rounded p-1 text-[var(--sidebar-icon)] hover:bg-[var(--bg-hover)]"
-            title="打开链接"
+            title={t('cells.openUrl')}
           >
             <ExternalLink className="h-3 w-3" />
           </a>
@@ -1755,15 +1923,11 @@ export const DatabaseCell: React.FC<DatabaseCellProps> = ({
   return (
     <div className="relative flex h-full w-full items-center">
       {wrapCells && !inDrawer && (col.type === 'text' || col.type === 'title') ? (
-        <textarea
-          data-role={col.type === 'title' ? 'title-input' : undefined}
-          rows={Math.max(
-            1,
-            textVal.split('\n').reduce((acc, line) => acc + Math.max(1, Math.ceil(line.length / 18)), 0)
-          )}
+        <BufferedCellTextarea
+          dataRole={col.type === 'title' ? 'title-input' : undefined}
           disabled={disabled}
           value={textVal}
-          onChange={(e) => onCellChange(record.id, col.id, e.target.value)}
+          onCommit={(next) => onCellChange(record.id, col.id, next)}
           className={`selectable-text min-h-[28px] w-full resize-none overflow-hidden bg-transparent px-1.5 py-1.5 text-[1em] leading-relaxed outline-none ${
             col.type === 'title'
               ? 'text-[var(--fg-primary)] group-hover/row:pr-12'
@@ -1771,12 +1935,12 @@ export const DatabaseCell: React.FC<DatabaseCellProps> = ({
           }`}
         />
       ) : (
-        <input
+        <BufferedCellInput
           type="text"
-          data-role={col.type === 'title' ? 'title-input' : undefined}
+          dataRole={col.type === 'title' ? 'title-input' : undefined}
           disabled={disabled}
           value={textVal}
-          onChange={(e) => onCellChange(record.id, col.id, e.target.value)}
+          onCommit={(next) => onCellChange(record.id, col.id, next)}
           className={`selectable-text h-full min-w-0 flex-1 bg-transparent px-1.5 text-[1em] outline-none ${
             col.type === 'title'
               ? `text-[var(--fg-primary)] ${!inDrawer ? 'group-hover/row:pr-12' : ''}`
@@ -1790,9 +1954,9 @@ export const DatabaseCell: React.FC<DatabaseCellProps> = ({
           onClick={() => onOpenDetail(record.id)}
           className="pointer-events-none absolute right-1 shrink-0 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-1.5 py-0.5 text-[0.8125em] text-[var(--fg-secondary)] opacity-0 shadow-xs transition-opacity hover:border-[var(--border-default)] hover:text-[var(--fg-primary)] group-hover/row:pointer-events-auto group-hover/row:opacity-100"
         >
-          查看
+          {t('cells.openDetail')}
         </button>
       )}
     </div>
   );
-};
+});

@@ -1,5 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Pipette, Plus, X } from 'lucide-react';
+import { useTranslation } from '@sedge/i18n';
 import {
   applyAlphaToCssColor,
   formatCssColor,
@@ -58,7 +59,7 @@ const DEFAULT_RGB = { r: 76, g: 130, b: 219 }; // #4C82DB
 export const CustomColorSection: React.FC<CustomColorSectionProps> = ({
   customColors,
   activeColor,
-  title = '自定义颜色',
+  title,
   columns = 7,
   swatchSize = 'sm',
   swatchShape = 'circle',
@@ -73,6 +74,8 @@ export const CustomColorSection: React.FC<CustomColorSectionProps> = ({
   onCommitCustomColor,
   onDeleteColor,
 }) => {
+  const { t } = useTranslation('ui');
+  const resolvedTitle = title ?? t('customColor.title');
   const sectionRef = useRef<HTMLDivElement | null>(null);
   const pickerPanelRef = useRef<HTMLDivElement | null>(null);
   const addBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -403,7 +406,12 @@ export const CustomColorSection: React.FC<CustomColorSectionProps> = ({
       {/* 1. 自定义颜色色块区 */}
       <div className={showTopDivider ? 'mt-2.5 border-t border-[var(--border-subtle)] pt-2' : 'mt-2'}>
         <div className="mb-1.5 flex items-center justify-between gap-1.5 px-0.5">
-          <span className="text-[11px] font-medium text-[var(--fg-secondary)]">{title}</span>
+          <span
+            title={resolvedTitle}
+            className="min-w-0 truncate text-[11px] font-medium text-[var(--fg-secondary)]"
+          >
+            {resolvedTitle}
+          </span>
           <button
             type="button"
             disabled={customColors.length === 0}
@@ -416,13 +424,13 @@ export const CustomColorSection: React.FC<CustomColorSectionProps> = ({
               if (customColors.length === 0) return;
               setIsEditingColors((v) => !v);
             }}
-            className={`rounded px-1 py-0.5 text-[11px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer ${
+            className={`shrink-0 rounded px-1 py-0.5 text-[11px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer ${
               isEditingColors
                 ? 'text-[var(--accent)] hover:bg-[var(--accent-soft)]'
                 : 'text-[var(--fg-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
             }`}
           >
-            {isEditingColors ? '完成' : '编辑'}
+            {isEditingColors ? t('customColor.done') : t('customColor.edit')}
           </button>
         </div>
 
@@ -469,8 +477,8 @@ export const CustomColorSection: React.FC<CustomColorSectionProps> = ({
                 {isEditingColors && (
                   <button
                     type="button"
-                    title={`删除 ${hex}`}
-                    aria-label={`删除自定义颜色 ${hex}`}
+                    title={t('customColor.deleteTitle', { hex })}
+                    aria-label={t('customColor.deleteAriaLabel', { hex })}
                     onMouseDown={(e) => {
                       e.preventDefault();
                       e.stopPropagation();
@@ -495,7 +503,7 @@ export const CustomColorSection: React.FC<CustomColorSectionProps> = ({
             !customColors.some((c) => c.toUpperCase() === previewPickedHex.toUpperCase()) && (
               <div className="relative flex items-center justify-center">
                 <div
-                  title={`当前选取：${previewPickedHex}`}
+                  title={t('customColor.currentPicked', { hex: previewPickedHex })}
                   className={
                     swatchVariant === 'text'
                       ? `${sizeCls} ${radiusCls} flex items-center justify-center border border-[var(--accent)] bg-[var(--bg-surface)] text-[14px] font-medium ring-1 ring-[var(--accent)]/40`
@@ -517,8 +525,8 @@ export const CustomColorSection: React.FC<CustomColorSectionProps> = ({
             <button
               ref={addBtnRef}
               type="button"
-              title={isPickerOpen ? '完成取色' : '添加自定义颜色'}
-              aria-label={isPickerOpen ? '完成取色' : '添加自定义颜色'}
+              title={isPickerOpen ? t('customColor.finishPicking') : t('customColor.addColor')}
+              aria-label={isPickerOpen ? t('customColor.finishPicking') : t('customColor.addColor')}
               onMouseDown={(e) => {
                 e.preventDefault();
                 e.stopPropagation();
@@ -547,15 +555,21 @@ export const CustomColorSection: React.FC<CustomColorSectionProps> = ({
       {showOpacity && (
         <div
           className={`mt-2.5 pt-0.5 ${!hasActiveFill ? 'opacity-45' : ''}`}
-          title={hasActiveFill ? '拖动调节填充不透明度' : '请先选择填充颜色'}
+          title={
+            hasActiveFill
+              ? t('customColor.opacityTooltip')
+              : t('customColor.opacityDisabledTooltip')
+          }
           onMouseDown={(e) => {
             e.preventDefault();
             e.stopPropagation();
           }}
         >
-          <div className="mb-1.5 flex items-center justify-between px-0.5">
-            <span className="text-[11px] font-medium text-[var(--fg-secondary)]">不透明度</span>
-            <span className="text-[11px] tabular-nums text-[var(--fg-secondary)]">
+          <div className="mb-1.5 flex items-center justify-between gap-2 px-0.5">
+            <span className="min-w-0 truncate text-[11px] font-medium text-[var(--fg-secondary)]">
+              {t('customColor.opacity')}
+            </span>
+            <span className="shrink-0 text-[11px] tabular-nums text-[var(--fg-secondary)]">
               {opacityPercent}%
             </span>
           </div>
@@ -640,7 +654,8 @@ export const CustomColorSection: React.FC<CustomColorSectionProps> = ({
             {canEyeDrop && (
               <button
                 type="button"
-                title="屏幕吸管取色"
+                title={t('customColor.eyeDropper')}
+                aria-label={t('customColor.eyeDropper')}
                 disabled={pickingEyeDropper}
                 onMouseDown={(e) => {
                   e.preventDefault();

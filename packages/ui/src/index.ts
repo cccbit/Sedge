@@ -1,3 +1,4 @@
+export { useVirtualizer } from '@tanstack/react-virtual';
 export * from './primitives/cn';
 export * from './primitives/Kbd';
 export * from './primitives/Button';

@@ -1,3 +1,4 @@
+import { t } from '@sedge/i18n';
 import type { BoardElement, BoardMermaidStyleMode } from './types';
 
 export interface MermaidTemplateItem {
@@ -10,116 +11,48 @@ export interface MermaidTemplateItem {
 export const MERMAID_TEMPLATES: readonly MermaidTemplateItem[] = [
   {
     id: 'flowchart',
-    label: '流程图',
-    code: `flowchart TD
-  A(入学) --> B(基础课程学习)
-  B --> C{课程考核}
-  C -->|通过| D(专业课程学习)
-  C -->|不通过| E(重修基础课程)
-  D --> F(实践项目)
-  F --> G(毕业)`,
+    get label() { return t('board:mermaid.templates.flowchart.label'); },
+    get code() { return t('board:mermaid.templates.flowchart.code'); },
   },
   {
     id: 'sequence',
-    label: '时序图',
-    code: `sequenceDiagram
-  participant U as 用户
-  participant F as 客户端
-  participant S as 服务端
-  U->>F: 发起登录请求
-  F->>S: 校验账号与凭证
-  S-->>F: 返回访问令牌
-  F-->>U: 进入工作台`,
+    get label() { return t('board:mermaid.templates.sequence.label'); },
+    get code() { return t('board:mermaid.templates.sequence.code'); },
   },
   {
     id: 'mindmap',
-    label: '思维导图',
-    code: `mindmap
-  root((产品规划))
-    核心目标
-      提升效率
-      降低门槛
-    关键模块
-      文档编辑
-      自由白板
-      多维表格
-    发布节奏
-      内测验证
-      正式上线`,
+    get label() { return t('board:mermaid.templates.mindmap.label'); },
+    get code() { return t('board:mermaid.templates.mindmap.code'); },
   },
   {
     id: 'pie',
-    label: '饼图',
-    code: `pie showData
-  title 季度时间分配
-  "核心研发" : 45
-  "产品设计" : 25
-  "用户访谈" : 15
-  "运维与支持" : 15`,
+    get label() { return t('board:mermaid.templates.pie.label'); },
+    get code() { return t('board:mermaid.templates.pie.code'); },
   },
   {
     id: 'timeline',
-    label: '时间线图',
-    code: `timeline
-  title 版本演进路线
-  Q1 : 核心编辑器上线 : 本地离线存储
-  Q2 : 多维表格 : 自由白板
-  Q3 : Mermaid 绘图 : 多端同步`,
+    get label() { return t('board:mermaid.templates.timeline.label'); },
+    get code() { return t('board:mermaid.templates.timeline.code'); },
   },
   {
     id: 'class',
-    label: '类图',
-    code: `classDiagram
-  class Workspace {
-    +String name
-    +openDocument()
-    +saveAll()
-  }
-  class Document {
-    +String title
-    +String path
-    +exportPdf()
-  }
-  Workspace "1" --> "*" Document : 包含`,
+    get label() { return t('board:mermaid.templates.classDiagram.label'); },
+    get code() { return t('board:mermaid.templates.classDiagram.code'); },
   },
   {
     id: 'er',
-    label: 'ER 图',
-    code: `erDiagram
-  USER ||--o{ ORDER : 下单
-  ORDER ||--|{ LINE_ITEM : 包含
-  PRODUCT ||--o{ LINE_ITEM : 关联
-  USER {
-    string id
-    string name
-  }
-  ORDER {
-    string id
-    date createdAt
-  }`,
+    get label() { return t('board:mermaid.templates.erDiagram.label'); },
+    get code() { return t('board:mermaid.templates.erDiagram.code'); },
   },
   {
     id: 'state',
-    label: '状态图',
-    code: `stateDiagram-v2
-  [*] --> 草稿
-  草稿 --> 评审中 : 提交评审
-  评审中 --> 已发布 : 通过
-  评审中 --> 草稿 : 打回修改
-  已发布 --> [*]`,
+    get label() { return t('board:mermaid.templates.stateDiagram.label'); },
+    get code() { return t('board:mermaid.templates.stateDiagram.code'); },
   },
   {
     id: 'gantt',
-    label: '甘特图',
-    code: `gantt
-  title 项目排期计划
-  dateFormat YYYY-MM-DD
-  section 设计阶段
-    需求梳理 :a1, 2026-01-01, 5d
-    原型评审 :after a1, 4d
-  section 研发阶段
-    核心开发 :b1, 2026-01-10, 10d
-    联调测试 :after b1, 5d`,
+    get label() { return t('board:mermaid.templates.gantt.label'); },
+    get code() { return t('board:mermaid.templates.gantt.code'); },
   },
 ];
 
@@ -477,7 +410,7 @@ function loadSvgToImage(svgText: string): Promise<HTMLImageElement> {
     const img = new window.Image();
     img.decoding = 'async';
     img.onload = () => resolve(img);
-    img.onerror = () => reject(new Error('Mermaid SVG 图像解码失败'));
+    img.onerror = () => reject(new Error(t('board:mermaid.svgDecodeFailed')));
     img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgText)}`;
   });
 }
@@ -842,7 +775,7 @@ async function renderMermaidInternal(
 ): Promise<MermaidRenderResult> {
   const trimmed = code.trim();
   if (!trimmed) {
-    throw new Error('请输入 Mermaid 代码');
+    throw new Error(t('board:mermaid.enterCodeError'));
   }
 
   // 画板样式下的思维导图走专用横版树形 SVG 渲染（左→右、深色根节点、淡彩胶囊一级分支、细折线）

@@ -22,6 +22,7 @@ import {
   resolveFolderSortPolicy,
   sortPairedWorkspaceEntries,
 } from '@sedge/core';
+import { t as i18nT, useTranslation } from '@sedge/i18n';
 import {
   CONTENT_KIND_META,
   type ContentKind,
@@ -51,16 +52,24 @@ export type FolderViewMode = 'grid' | 'masonry' | 'list';
 const FOLDER_SORT_PRESETS: ReadonlyArray<{
   readonly mode: TreeSortMode;
   readonly direction: TreeSortDirection;
-  readonly label: string;
+  readonly labelKey:
+    | 'manual'
+    | 'nameAsc'
+    | 'nameDesc'
+    | 'updatedDesc'
+    | 'updatedAsc'
+    | 'createdDesc'
+    | 'createdAsc'
+    | 'kindAsc';
 }> = [
-  { mode: 'manual', direction: 'asc', label: '手动排序' },
-  { mode: 'name', direction: 'asc', label: '名称 (A → Z)' },
-  { mode: 'name', direction: 'desc', label: '名称 (Z → A)' },
-  { mode: 'updated', direction: 'desc', label: '最近修改' },
-  { mode: 'updated', direction: 'asc', label: '最早修改' },
-  { mode: 'created', direction: 'desc', label: '最新创建' },
-  { mode: 'created', direction: 'asc', label: '最早创建' },
-  { mode: 'kind', direction: 'asc', label: '按类型' },
+  { mode: 'manual', direction: 'asc', labelKey: 'manual' },
+  { mode: 'name', direction: 'asc', labelKey: 'nameAsc' },
+  { mode: 'name', direction: 'desc', labelKey: 'nameDesc' },
+  { mode: 'updated', direction: 'desc', labelKey: 'updatedDesc' },
+  { mode: 'updated', direction: 'asc', labelKey: 'updatedAsc' },
+  { mode: 'created', direction: 'desc', labelKey: 'createdDesc' },
+  { mode: 'created', direction: 'asc', labelKey: 'createdAsc' },
+  { mode: 'kind', direction: 'asc', labelKey: 'kindAsc' },
 ];
 
 const VIEW_MODE_STORAGE_KEY = 'sedge_folder_view_mode_v1';
@@ -80,7 +89,19 @@ type DocumentPreviewData =
   | { readonly kind: 'mindmap'; readonly lines: Array<{ depth: number; text: string }> }
   | { readonly kind: 'board'; readonly texts: string[] };
 
+const PREVIEW_CACHE_MAX_ENTRIES = 300;
 const previewCache = new Map<string, DocumentPreviewData>();
+
+function setPreviewCache(key: string, value: DocumentPreviewData): void {
+  if (previewCache.has(key)) {
+    previewCache.delete(key);
+  }
+  previewCache.set(key, value);
+  if (previewCache.size > PREVIEW_CACHE_MAX_ENTRIES) {
+    const oldest = previewCache.keys().next().value;
+    if (oldest !== undefined) previewCache.delete(oldest);
+  }
+}
 
 function loadSavedViewMode(): FolderViewMode {
   if (typeof window === 'undefined') return 'grid';
@@ -107,10 +128,16 @@ function loadSavedShowContent(): boolean {
 function formatRelativeTime(ms: number): string {
   if (!ms) return '—';
   const diff = Date.now() - ms;
-  if (diff < 60_000) return '刚刚';
-  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)} 分钟前`;
-  if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)} 小时前`;
-  if (diff < 7 * 86_400_000) return `${Math.floor(diff / 86_400_000)} 天前`;
+  if (diff < 60_000) return i18nT('shell:folderBrowser.justNow');
+  if (diff < 3_600_000) {
+    return i18nT('shell:folderBrowser.minutesAgo', { count: Math.floor(diff / 60_000) });
+  }
+  if (diff < 86_400_000) {
+    return i18nT('shell:folderBrowser.hoursAgo', { count: Math.floor(diff / 3_600_000) });
+  }
+  if (diff < 7 * 86_400_000) {
+    return i18nT('shell:folderBrowser.daysAgo', { count: Math.floor(diff / 86_400_000) });
+  }
   const d = new Date(ms);
   const y = d.getFullYear();
   const m = String(d.getMonth() + 1).padStart(2, '0');
@@ -199,7 +226,7 @@ function extractDocumentPreview(
   if (kind === 'markdown') {
     const cleaned = raw
       .replace(/^---[\s\S]*?---\s*/m, '')
-      .replace(/```[\s\S]*?```/g, '[代码]')
+      .replace(/```[\s\S]*?```/g, i18nT('shell:folderBrowser.codePlaceholder'))
       .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
       .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
       .replace(/^#+\s+/gm, '')
@@ -238,7 +265,7 @@ function extractDocumentPreview(
       };
       const rawCols = parsed.schema?.columns ?? parsed.schema?.fields ?? [];
       const visibleCols = rawCols.slice(0, 3);
-      const colNames = visibleCols.map((c) => c.name?.trim() || '未命名');
+      const colNames = visibleCols.map((c) => c.name?.trim() || i18nT('shell:app.untitledFallback'));
       const optionMaps = visibleCols.map((c) => {
         const map = new Map<string, string>();
         for (const opt of c.options ?? []) {
@@ -381,6 +408,7 @@ export const FolderBrowserView: React.FC<FolderBrowserViewProps> = ({
   onCreateDocument,
   onCreateFolder,
 }) => {
+  const { t } = useTranslation(['shell', 'common']);
   const resolvedAppColorScheme = useWorkspaceStore((s) => s.resolvedAppColorScheme);
   const [viewMode, setViewMode] = useState<FolderViewMode>(() => loadSavedViewMode());
   const [showContent, setShowContent] = useState<boolean>(() => loadSavedShowContent());
@@ -390,6 +418,11 @@ export const FolderBrowserView: React.FC<FolderBrowserViewProps> = ({
   const [previews, setPreviews] = useState<Record<string, DocumentPreviewData>>({});
   const contentContainerRef = useRef<HTMLDivElement | null>(null);
   const [masonryCols, setMasonryCols] = useState(4);
+  const [scrollMetrics, setScrollMetrics] = useState({
+    scrollTop: 0,
+    viewportHeight: 720,
+    innerWidth: 960,
+  });
 
   useEffect(() => {
     setFilterQuery('');
@@ -410,12 +443,33 @@ export const FolderBrowserView: React.FC<FolderBrowserViewProps> = ({
       const innerWidth = Math.max(0, el.clientWidth - 48);
       const cols = Math.max(1, Math.floor((innerWidth + CARD_GAP) / (CARD_MIN_WIDTH + CARD_GAP)));
       setMasonryCols(cols);
+      setScrollMetrics((prev) =>
+        prev.viewportHeight === el.clientHeight && prev.innerWidth === innerWidth
+          ? prev
+          : { ...prev, viewportHeight: el.clientHeight, innerWidth }
+      );
     };
     updateCols();
-    if (typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(updateCols);
-    ro.observe(el);
-    return () => ro.disconnect();
+    let scrollRafId = 0;
+    const onScroll = () => {
+      if (scrollRafId) return;
+      scrollRafId = window.requestAnimationFrame(() => {
+        scrollRafId = 0;
+        setScrollMetrics((prev) =>
+          Math.abs(prev.scrollTop - el.scrollTop) < 16
+            ? prev
+            : { ...prev, scrollTop: el.scrollTop }
+        );
+      });
+    };
+    el.addEventListener('scroll', onScroll, { passive: true });
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(updateCols) : null;
+    ro?.observe(el);
+    return () => {
+      el.removeEventListener('scroll', onScroll);
+      if (scrollRafId) window.cancelAnimationFrame(scrollRafId);
+      ro?.disconnect();
+    };
   }, []);
 
   const handleSetViewMode = (mode: FolderViewMode) => {
@@ -550,7 +604,22 @@ export const FolderBrowserView: React.FC<FolderBrowserViewProps> = ({
     return active;
   }, [subfolders, visibleSubfolderPaths]);
 
-  // 网格 / 瀑布流视图下并发受控预读当前目录文档 + 可见子文件夹直属预览文档（复用 previewCache，合并批量更新）
+  // 根据当前滚动视口动态计算需要加载摘要的文档区间（突破 36 篇上限，支持千文件目录按需滚动加载）
+  const previewWindowRange = useMemo(() => {
+    if (!showContent || docs.length === 0) return { start: 0, end: 0 };
+    const cardWidth = Math.max(
+      CARD_MIN_WIDTH,
+      (scrollMetrics.innerWidth - CARD_GAP * Math.max(0, masonryCols - 1)) / Math.max(1, masonryCols)
+    );
+    const estRowHeight = Math.max(180, Math.round((cardWidth * 4) / 3) + CARD_GAP);
+    const startRow = Math.max(0, Math.floor(scrollMetrics.scrollTop / estRowHeight) - 2);
+    const visibleRows = Math.max(3, Math.ceil((scrollMetrics.viewportHeight || 720) / estRowHeight) + 4);
+    const start = Math.max(0, startRow * masonryCols);
+    const end = Math.min(docs.length, Math.max(36, (startRow + visibleRows) * masonryCols));
+    return { start, end };
+  }, [showContent, docs.length, scrollMetrics, masonryCols]);
+
+  // 网格 / 瀑布流视图下优先走 SQLite 批量摘要查询，结构化文档或未命中项再按需并发读盘
   useEffect(() => {
     if (viewMode === 'list' || !rootPath) return;
     let cancelled = false;
@@ -559,8 +628,8 @@ export const FolderBrowserView: React.FC<FolderBrowserViewProps> = ({
     const candidateDocs: WorkspaceNode[] = [];
     const seenPaths = new Set<string>();
 
-    if (showContent) {
-      for (const doc of docs.slice(0, 36)) {
+    if (showContent && previewWindowRange.end > previewWindowRange.start) {
+      for (const doc of docs.slice(previewWindowRange.start, previewWindowRange.end)) {
         if (!seenPaths.has(doc.relativePath)) {
           seenPaths.add(doc.relativePath);
           candidateDocs.push(doc);
@@ -604,8 +673,6 @@ export const FolderBrowserView: React.FC<FolderBrowserViewProps> = ({
     }
     if (toFetch.length === 0) return;
 
-    const MAX_CONCURRENCY = 4;
-    let cursor = 0;
     let pendingUpdates: Record<string, DocumentPreviewData> = {};
     let flushRafId = 0;
 
@@ -622,47 +689,99 @@ export const FolderBrowserView: React.FC<FolderBrowserViewProps> = ({
       });
     };
 
-    const runWorker = async () => {
-      while (!cancelled && cursor < toFetch.length) {
-        const doc = toFetch[cursor++]!;
-        const cacheKey = `${rootPath}::${doc.relativePath}::${doc.updatedAtMs}`;
-        if (previewCache.has(cacheKey) || inFlightPreviewKeysRef.current.has(cacheKey)) {
-          continue;
-        }
-        inFlightPreviewKeysRef.current.add(cacheKey);
-        try {
-          const raw = await adapter.readDocumentText(rootPath, doc.relativePath);
-          const preview = extractDocumentPreview(doc.contentKind, raw, doc.name);
-          previewCache.set(cacheKey, preview);
-          if (!cancelled) {
-            pendingUpdates[doc.relativePath] = preview;
-            scheduleFlush();
+    const runFetchPipeline = async () => {
+      let remaining: WorkspaceNode[] = toFetch;
+      if (adapter.getDocumentPreviews) {
+        const textDocs = toFetch.filter(
+          (d) => d.contentKind === 'document' || d.contentKind === 'markdown'
+        );
+        if (textDocs.length > 0) {
+          try {
+            const dbPreviews = await adapter.getDocumentPreviews(
+              rootPath,
+              textDocs.map((d) => d.relativePath)
+            );
+            if (!cancelled && dbPreviews) {
+              const handledPaths = new Set<string>();
+              for (const doc of textDocs) {
+                const rawText = dbPreviews[doc.relativePath];
+                if (typeof rawText === 'string' && rawText.trim().length > 0) {
+                  const cleaned = rawText.replace(/\s+/g, ' ').trim().slice(0, 260);
+                  const preview: DocumentPreviewData = { kind: 'text', text: cleaned };
+                  const cacheKey = `${rootPath}::${doc.relativePath}::${doc.updatedAtMs}`;
+                  setPreviewCache(cacheKey, preview);
+                  pendingUpdates[doc.relativePath] = preview;
+                  handledPaths.add(doc.relativePath);
+                }
+              }
+              if (handledPaths.size > 0) {
+                scheduleFlush();
+                remaining = toFetch.filter((d) => !handledPaths.has(d.relativePath));
+              }
+            }
+          } catch {
+            // SQLite 批量预览失败时回退到单篇读取
           }
-        } catch {
-          // 单篇读取失败时忽略
-        } finally {
-          inFlightPreviewKeysRef.current.delete(cacheKey);
         }
       }
+
+      if (cancelled || remaining.length === 0) return;
+
+      const MAX_CONCURRENCY = 4;
+      let cursor = 0;
+      const runWorker = async () => {
+        while (!cancelled && cursor < remaining.length) {
+          const doc = remaining[cursor++]!;
+          const cacheKey = `${rootPath}::${doc.relativePath}::${doc.updatedAtMs}`;
+          if (previewCache.has(cacheKey) || inFlightPreviewKeysRef.current.has(cacheKey)) {
+            continue;
+          }
+          inFlightPreviewKeysRef.current.add(cacheKey);
+          try {
+            const raw = await adapter.readDocumentText(rootPath, doc.relativePath);
+            const preview = extractDocumentPreview(doc.contentKind, raw, doc.name);
+            setPreviewCache(cacheKey, preview);
+            if (!cancelled) {
+              pendingUpdates[doc.relativePath] = preview;
+              scheduleFlush();
+            }
+          } catch {
+            // 单篇读取失败时忽略
+          } finally {
+            inFlightPreviewKeysRef.current.delete(cacheKey);
+          }
+        }
+      };
+
+      const workerCount = Math.min(MAX_CONCURRENCY, remaining.length);
+      await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
     };
 
-    const workerCount = Math.min(MAX_CONCURRENCY, toFetch.length);
-    void Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+    void runFetchPipeline();
 
     return () => {
       cancelled = true;
       if (flushRafId) window.cancelAnimationFrame(flushRafId);
     };
-  }, [docs, rootPath, viewMode, showContent, activePreviewSubfolderSet, subfolderPreviewDocsMap]);
+  }, [
+    docs,
+    rootPath,
+    viewMode,
+    showContent,
+    previewWindowRange.start,
+    previewWindowRange.end,
+    activePreviewSubfolderSet,
+    subfolderPreviewDocsMap,
+  ]);
 
   const renderDocumentPreviewBody = useCallback((rawPreview: unknown) => {
     const preview = rawPreview as DocumentPreviewData | undefined;
     if (!preview) {
-      return <p className="text-[11.5px] text-[var(--fg-muted)]/70">暂无正文内容…</p>;
+      return <p className="text-[11.5px] text-[var(--fg-muted)]/70">{t('shell:folderBrowser.noBodyContent')}</p>;
     }
     if (preview.kind === 'table') {
       if (preview.columns.length === 0 && preview.rows.length === 0) {
-        return <p className="text-[11.5px] text-[var(--fg-muted)]/70">暂无表格内容…</p>;
+        return <p className="text-[11.5px] text-[var(--fg-muted)]/70">{t('shell:folderBrowser.noTableContent')}</p>;
       }
       return (
         <div className="overflow-hidden rounded-md border border-[var(--border-subtle)] text-[10.5px]">
@@ -703,14 +822,14 @@ export const FolderBrowserView: React.FC<FolderBrowserViewProps> = ({
               ))}
             </div>
           ) : (
-            <div className="px-2 py-2 text-[var(--fg-muted)]/70">暂无数据行</div>
+            <div className="px-2 py-2 text-[var(--fg-muted)]/70">{t('shell:folderBrowser.noTableRows')}</div>
           )}
         </div>
       );
     }
     if (preview.kind === 'mindmap') {
       if (preview.lines.length === 0) {
-        return <p className="text-[11.5px] text-[var(--fg-muted)]/70">暂无导图节点…</p>;
+        return <p className="text-[11.5px] text-[var(--fg-muted)]/70">{t('shell:folderBrowser.noMindmapNodes')}</p>;
       }
       return (
         <div className="space-y-1">
@@ -729,7 +848,7 @@ export const FolderBrowserView: React.FC<FolderBrowserViewProps> = ({
     }
     if (preview.kind === 'board') {
       if (preview.texts.length === 0) {
-        return <p className="text-[11.5px] text-[var(--fg-muted)]/70">暂无画板文本…</p>;
+        return <p className="text-[11.5px] text-[var(--fg-muted)]/70">{t('shell:folderBrowser.noBoardText')}</p>;
       }
       return (
         <div className="flex flex-wrap gap-1.5">
@@ -749,9 +868,9 @@ export const FolderBrowserView: React.FC<FolderBrowserViewProps> = ({
         {preview.text}
       </p>
     ) : (
-      <p className="text-[11.5px] text-[var(--fg-muted)]/70">暂无正文内容…</p>
+      <p className="text-[11.5px] text-[var(--fg-muted)]/70">{t('shell:folderBrowser.noBodyContent')}</p>
     );
-  }, []);
+  }, [t]);
 
   const renderNodeIcon = useCallback((node: WorkspaceNode, sizeClass = 'h-4 w-4') => {
     if (node.nodeType === 'folder') {
@@ -836,8 +955,8 @@ export const FolderBrowserView: React.FC<FolderBrowserViewProps> = ({
                         <DropdownMenuTrigger asChild>
                           <button
                             type="button"
-                            title={`展开 ${hiddenCrumbs.length} 级中间目录`}
-                            aria-label="展开中间目录"
+                            title={t('shell:stage.expandMiddleFoldersTooltip', { count: hiddenCrumbs.length })}
+                            aria-label={t('shell:stage.expandMiddleFoldersAria')}
                             className="flex h-6 shrink-0 items-center justify-center rounded-md px-1.5 text-[var(--fg-muted)] outline-none transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] data-[state=open]:bg-[var(--bg-hover)] data-[state=open]:text-[var(--fg-primary)] cursor-pointer"
                           >
                             <MoreHorizontal className="h-3.5 w-3.5" strokeWidth={1.75} />
@@ -912,12 +1031,12 @@ export const FolderBrowserView: React.FC<FolderBrowserViewProps> = ({
                       setFilterOpen(false);
                     }
                   }}
-                  placeholder="筛选当前目录…"
+                  placeholder={t('shell:folderBrowser.filterPlaceholder')}
                   className="min-w-0 flex-1 bg-transparent text-xs text-[var(--fg-primary)] outline-none placeholder:text-[var(--fg-muted)]"
                 />
                 <button
                   type="button"
-                  aria-label="清空并关闭筛选"
+                  aria-label={t('shell:folderBrowser.clearFilterAria')}
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={() => {
                     setFilterQuery('');
@@ -931,8 +1050,8 @@ export const FolderBrowserView: React.FC<FolderBrowserViewProps> = ({
             ) : (
               <button
                 type="button"
-                title="筛选当前目录"
-                aria-label="筛选当前目录"
+                title={t('shell:folderBrowser.filterFolder')}
+                aria-label={t('shell:folderBrowser.filterFolder')}
                 onClick={() => setFilterOpen(true)}
                 className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--sidebar-icon)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
               >
@@ -945,14 +1064,14 @@ export const FolderBrowserView: React.FC<FolderBrowserViewProps> = ({
             {/* 视图切换：网格 / 瀑布流 / 列表 */}
             <div
               role="group"
-              aria-label="切换文件夹视图"
+              aria-label={t('shell:folderBrowser.switchViewGroupAria')}
               className="flex items-center gap-0.5"
             >
               {(
                 [
-                  { mode: 'grid', label: '网格视图', icon: LayoutGrid },
-                  { mode: 'masonry', label: '瀑布流视图', icon: PanelsTopLeft },
-                  { mode: 'list', label: '列表视图', icon: List },
+                  { mode: 'grid', label: t('shell:folderBrowser.viewGrid'), icon: LayoutGrid },
+                  { mode: 'masonry', label: t('shell:folderBrowser.viewMasonry'), icon: PanelsTopLeft },
+                  { mode: 'list', label: t('shell:folderBrowser.viewList'), icon: List },
                 ] as const
               ).map(({ mode, label, icon: Icon }) => {
                 const active = viewMode === mode;
@@ -984,8 +1103,16 @@ export const FolderBrowserView: React.FC<FolderBrowserViewProps> = ({
                 <DropdownMenuTrigger asChild>
                   <button
                     type="button"
-                    title={`排序方式：${formatSortPolicyLabel(activeSortPolicy)}${isSortOverridden ? '（此目录独立设置）' : ''}`}
-                    aria-label="排序方式"
+                    title={
+                      isSortOverridden
+                        ? t('shell:sort.sortTooltipOverridden', {
+                            label: formatSortPolicyLabel(activeSortPolicy),
+                          })
+                        : t('shell:sort.sortTooltip', {
+                            label: formatSortPolicyLabel(activeSortPolicy),
+                          })
+                    }
+                    aria-label={t('shell:sort.sortMethod')}
                     className="relative flex h-7 w-7 items-center justify-center rounded-md text-[var(--sidebar-icon)] outline-none transition-colors hover:bg-[var(--bg-hover)] data-[state=open]:bg-[var(--bg-hover)] focus-visible:ring-1 focus-visible:ring-[var(--accent)] cursor-pointer"
                   >
                     <ArrowUpDown className="h-4 w-4" strokeWidth={1.75} />
@@ -1014,7 +1141,7 @@ export const FolderBrowserView: React.FC<FolderBrowserViewProps> = ({
                               !isSortOverridden ? 'opacity-100 text-[var(--accent)]' : 'opacity-0'
                             }`}
                           />
-                          <span>跟随全局</span>
+                          <span>{t('shell:sort.followGlobal')}</span>
                         </span>
                         <span className="ml-auto shrink-0 text-[11px] text-[var(--fg-muted)]">
                           {formatSortPolicyShortLabel(globalSortPolicy)}
@@ -1048,7 +1175,7 @@ export const FolderBrowserView: React.FC<FolderBrowserViewProps> = ({
                             isActive ? 'opacity-100 text-[var(--accent)]' : 'opacity-0'
                           }`}
                         />
-                        <span>{preset.label}</span>
+                        <span>{t(`shell:sort.${preset.labelKey}`)}</span>
                       </DropdownMenuItem>
                     );
                   })}
@@ -1070,7 +1197,7 @@ export const FolderBrowserView: React.FC<FolderBrowserViewProps> = ({
                               : 'opacity-0'
                           }`}
                         />
-                        <span>文件夹置顶</span>
+                        <span>{t('shell:sort.foldersFirst')}</span>
                       </DropdownMenuItem>
                     </>
                   )}
@@ -1083,8 +1210,8 @@ export const FolderBrowserView: React.FC<FolderBrowserViewProps> = ({
               <DropdownMenuTrigger asChild>
                 <button
                   type="button"
-                  title="在此目录新建内容"
-                  aria-label="在此目录新建内容"
+                  title={t('shell:folderBrowser.createInFolder')}
+                  aria-label={t('shell:folderBrowser.createInFolder')}
                   className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--sidebar-icon)] outline-none transition-colors hover:bg-[var(--bg-hover)] data-[state=open]:bg-[var(--bg-hover)] focus-visible:ring-1 focus-visible:ring-[var(--accent)] cursor-pointer"
                 >
                   <Plus className="h-4 w-4" strokeWidth={1.75} />
@@ -1097,12 +1224,12 @@ export const FolderBrowserView: React.FC<FolderBrowserViewProps> = ({
                     onSelect={() => onCreateDocument(folderPath, kind)}
                   >
                     <ContentKindIcon kind={kind} className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
-                    <span>{CONTENT_KIND_META[kind].label}</span>
+                    <span>{t(`common:contentKinds.${kind}`, { defaultValue: CONTENT_KIND_META[kind].label })}</span>
                   </DropdownMenuItem>
                 ))}
                 <DropdownMenuItem onSelect={() => onCreateFolder(folderPath)}>
                   <FolderPlus className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
-                  <span>子文件夹</span>
+                  <span>{t('shell:folderBrowser.subfolder')}</span>
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
@@ -1112,8 +1239,8 @@ export const FolderBrowserView: React.FC<FolderBrowserViewProps> = ({
               <DropdownMenuTrigger asChild>
                 <button
                   type="button"
-                  title="更多操作"
-                  aria-label="更多操作"
+                  title={t('shell:app.moreActions')}
+                  aria-label={t('shell:app.moreActions')}
                   className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--sidebar-icon)] outline-none transition-colors hover:bg-[var(--bg-hover)] data-[state=open]:bg-[var(--bg-hover)] focus-visible:ring-1 focus-visible:ring-[var(--accent)] cursor-pointer"
                 >
                   <MoreHorizontal className="h-4 w-4" strokeWidth={1.75} />
@@ -1131,7 +1258,7 @@ export const FolderBrowserView: React.FC<FolderBrowserViewProps> = ({
                   }}
                   className="justify-between gap-3"
                 >
-                  <span>显示子文件夹内容</span>
+                  <span>{t('shell:folderBrowser.showSubfolderContent')}</span>
                   <span
                     aria-hidden="true"
                     className={`relative inline-flex h-[18px] w-8 shrink-0 items-center rounded-full transition-colors ${
@@ -1160,12 +1287,14 @@ export const FolderBrowserView: React.FC<FolderBrowserViewProps> = ({
           <div className="flex h-full min-h-[260px] flex-col items-center justify-center text-center select-none">
             <img
               src={resolvedAppColorScheme === 'dark' ? emptyFolderDarkImg : emptyFolderLightImg}
-              alt="空文件夹"
+              alt={t('shell:folderBrowser.emptyFolderAlt')}
               draggable={false}
               className="pointer-events-none mb-4 h-auto w-36 object-contain"
             />
             <p className="text-sm text-[var(--fg-muted)]">
-              {filterQuery.trim() ? '未找到匹配的项目' : '此文件夹暂无内容'}
+              {filterQuery.trim()
+                ? t('shell:folderBrowser.noMatchingItems')
+                : t('shell:folderBrowser.emptyFolderText')}
             </p>
           </div>
         ) : (
@@ -1179,65 +1308,99 @@ export const FolderBrowserView: React.FC<FolderBrowserViewProps> = ({
                 </div>
               );
 
-              const renderGridSection = (list: WorkspaceNode[]) => (
-                <div className="grid grid-cols-[repeat(auto-fill,minmax(196px,1fr))] items-start gap-5">
-                  {list.map((item) => {
-                    const isFolder = item.nodeType === 'folder';
-                    const displayName = formatAutoUntitledDisplayName(item.name, item.relativePath);
-                    const preview = previews[item.relativePath];
-                    const childList = item.children ?? [];
+              const renderGridSection = (list: WorkspaceNode[]) => {
+                const shouldVirtualize = list.length > 80;
+                const cols = Math.max(1, masonryCols);
+                const cardWidth = Math.max(
+                  CARD_MIN_WIDTH,
+                  (scrollMetrics.innerWidth - CARD_GAP * Math.max(0, cols - 1)) / cols
+                );
+                const rowHeight = Math.max(200, Math.round((cardWidth * 4) / 3) + CARD_GAP);
+                const totalRows = Math.ceil(list.length / cols);
+                let startRow = 0;
+                let endRow = totalRows;
+                let topPad = 0;
+                let bottomPad = 0;
+                if (shouldVirtualize) {
+                  startRow = Math.max(0, Math.floor(scrollMetrics.scrollTop / rowHeight) - 3);
+                  const visibleRows = Math.max(
+                    4,
+                    Math.ceil((scrollMetrics.viewportHeight || 720) / rowHeight) + 6
+                  );
+                  endRow = Math.min(totalRows, startRow + visibleRows);
+                  topPad = startRow * rowHeight;
+                  bottomPad = Math.max(0, (totalRows - endRow) * rowHeight);
+                }
+                const visibleSlice = shouldVirtualize
+                  ? list.slice(startRow * cols, endRow * cols)
+                  : list;
 
-                    if (isFolder) {
-                      const folderPreviewDocs =
-                        subfolderPreviewDocsMap.get(item.relativePath) ?? [];
-                      const folderDocPreviews = folderPreviewDocs.map(
-                        (doc) => previews[doc.relativePath]
-                      );
-                      return (
-                        <SubfolderGlassCard
-                          key={item.relativePath}
-                          folder={item}
-                          displayName={displayName}
-                          itemCount={childList.length}
-                          previewDocs={folderPreviewDocs}
-                          docPreviews={folderDocPreviews}
-                          isDark={resolvedAppColorScheme === 'dark'}
-                          shouldRenderPreviews={activePreviewSubfolderSet.has(item.relativePath)}
-                          onVisibilityChange={handleSubfolderVisibilityChange}
-                          scrollRootRef={contentContainerRef}
-                          renderNodeIcon={renderNodeIcon}
-                          renderPreviewBody={renderDocumentPreviewBody}
-                          onSelect={onSelectFolder}
-                        />
-                      );
+                return (
+                  <div
+                    style={
+                      shouldVirtualize ? { paddingTop: topPad, paddingBottom: bottomPad } : undefined
                     }
+                  >
+                    <div className="grid grid-cols-[repeat(auto-fill,minmax(196px,1fr))] items-start gap-5">
+                      {visibleSlice.map((item) => {
+                        const isFolder = item.nodeType === 'folder';
+                        const displayName = formatAutoUntitledDisplayName(item.name, item.relativePath);
+                        const preview = previews[item.relativePath];
+                        const childList = item.children ?? [];
 
-                    return (
-                      <button
-                        key={item.relativePath}
-                        type="button"
-                        onClick={() => onOpenDocument(item)}
-                        className="group relative flex aspect-[3/4] w-full flex-col overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-left shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition-all hover:-translate-y-0.5 hover:border-[var(--border-strong,var(--border-default))] hover:shadow-md outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)] cursor-pointer"
-                      >
-                        <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden px-4 pt-4 pb-5">
-                          <h3 className="truncate text-[15px] font-semibold leading-snug tracking-tight text-[var(--fg-primary)]">
-                            {displayName}
-                          </h3>
+                        if (isFolder) {
+                          const folderPreviewDocs =
+                            subfolderPreviewDocsMap.get(item.relativePath) ?? [];
+                          const folderDocPreviews = folderPreviewDocs.map(
+                            (doc) => previews[doc.relativePath]
+                          );
+                          return (
+                            <SubfolderGlassCard
+                              key={item.relativePath}
+                              folder={item}
+                              displayName={displayName}
+                              itemCount={childList.length}
+                              previewDocs={folderPreviewDocs}
+                              docPreviews={folderDocPreviews}
+                              isDark={resolvedAppColorScheme === 'dark'}
+                              shouldRenderPreviews={activePreviewSubfolderSet.has(item.relativePath)}
+                              onVisibilityChange={handleSubfolderVisibilityChange}
+                              scrollRootRef={contentContainerRef}
+                              renderNodeIcon={renderNodeIcon}
+                              renderPreviewBody={renderDocumentPreviewBody}
+                              onSelect={onSelectFolder}
+                            />
+                          );
+                        }
 
-                          <div className="mt-2.5 min-h-0 flex-1 overflow-hidden">
-                            {renderDocumentPreviewBody(preview)}
-                          </div>
+                        return (
+                          <button
+                            key={item.relativePath}
+                            type="button"
+                            onClick={() => onOpenDocument(item)}
+                            className="group relative flex aspect-[3/4] w-full flex-col overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-left shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition-[transform,border-color,box-shadow] hover:-translate-y-0.5 hover:border-[var(--border-strong,var(--border-default))] hover:shadow-md outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)] cursor-pointer"
+                          >
+                            <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden px-4 pt-4 pb-5">
+                              <h3 className="truncate text-[15px] font-semibold leading-snug tracking-tight text-[var(--fg-primary)]">
+                                {displayName}
+                              </h3>
 
-                          <div
-                            aria-hidden="true"
-                            className="pointer-events-none absolute inset-x-0 bottom-0 h-12 bg-gradient-to-t from-[var(--bg-elevated)] via-[var(--bg-elevated)]/85 to-transparent"
-                          />
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              );
+                              <div className="mt-2.5 min-h-0 flex-1 overflow-hidden">
+                                {renderDocumentPreviewBody(preview)}
+                              </div>
+
+                              <div
+                                aria-hidden="true"
+                                className="pointer-events-none absolute inset-x-0 bottom-0 h-12 bg-gradient-to-t from-[var(--bg-elevated)] via-[var(--bg-elevated)]/85 to-transparent"
+                              />
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              };
 
               const renderMasonrySection = (list: WorkspaceNode[]) => {
                 const cols: Array<Array<{ item: WorkspaceNode; height: number }>> = Array.from(
@@ -1305,9 +1468,13 @@ export const FolderBrowserView: React.FC<FolderBrowserViewProps> = ({
                             <button
                               key={item.relativePath}
                               type="button"
-                              style={{ height: `${height}px` }}
+                              style={{
+                                height: `${height}px`,
+                                contentVisibility: 'auto',
+                                containIntrinsicSize: `200px ${height}px`,
+                              }}
                               onClick={() => onOpenDocument(item)}
-                              className="group relative flex w-full flex-col overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-left shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition-all hover:-translate-y-0.5 hover:border-[var(--border-strong,var(--border-default))] hover:shadow-md outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)] cursor-pointer"
+                              className="group relative flex w-full flex-col overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-left shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition-[transform,border-color,box-shadow] hover:-translate-y-0.5 hover:border-[var(--border-strong,var(--border-default))] hover:shadow-md outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)] cursor-pointer"
                             >
                               <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden px-4 pt-4 pb-5">
                                 <h3 className="truncate text-[15px] font-semibold leading-snug tracking-tight text-[var(--fg-primary)]">
@@ -1353,52 +1520,80 @@ export const FolderBrowserView: React.FC<FolderBrowserViewProps> = ({
                 );
               };
 
-              const renderListSection = (list: WorkspaceNode[]) => (
-                <div className="overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]">
-                  <div className="grid grid-cols-[minmax(0,1fr)_96px_116px_116px] items-center gap-3 border-b border-[var(--border-subtle)] px-4 py-2 text-[11px] font-medium text-[var(--fg-muted)]">
-                    {renderSortColumnHeader('名称', 'name', 'left')}
-                    {renderSortColumnHeader('类型', 'kind', 'left')}
-                    {renderSortColumnHeader('创建时间', 'created', 'right')}
-                    {renderSortColumnHeader('最近修改', 'updated', 'right')}
-                  </div>
-                  <div className="divide-y divide-[var(--border-subtle)]/70">
-                    {list.map((item) => {
-                      const isFolder = item.nodeType === 'folder';
-                      const displayName = formatAutoUntitledDisplayName(item.name, item.relativePath);
-                      const kindLabel = isFolder
-                        ? '文件夹'
-                        : item.contentKind
-                          ? CONTENT_KIND_META[item.contentKind].shortLabel
-                          : '文档';
+              const renderListSection = (list: WorkspaceNode[]) => {
+                const LIST_ROW_HEIGHT = 40;
+                const shouldVirtualize = list.length > 80;
+                let startIdx = 0;
+                let endIdx = list.length;
+                let topPad = 0;
+                let bottomPad = 0;
+                if (shouldVirtualize) {
+                  startIdx = Math.max(0, Math.floor(scrollMetrics.scrollTop / LIST_ROW_HEIGHT) - 10);
+                  const visibleCount = Math.max(
+                    20,
+                    Math.ceil((scrollMetrics.viewportHeight || 720) / LIST_ROW_HEIGHT) + 20
+                  );
+                  endIdx = Math.min(list.length, startIdx + visibleCount);
+                  topPad = startIdx * LIST_ROW_HEIGHT;
+                  bottomPad = Math.max(0, (list.length - endIdx) * LIST_ROW_HEIGHT);
+                }
+                const visibleList = shouldVirtualize ? list.slice(startIdx, endIdx) : list;
+                return (
+                  <div className="overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]">
+                    <div className="grid grid-cols-[minmax(0,1fr)_96px_116px_116px] items-center gap-3 border-b border-[var(--border-subtle)] px-4 py-2 text-[11px] font-medium text-[var(--fg-muted)]">
+                      {renderSortColumnHeader(t('shell:folderBrowser.colName'), 'name', 'left')}
+                      {renderSortColumnHeader(t('shell:folderBrowser.colType'), 'kind', 'left')}
+                      {renderSortColumnHeader(t('shell:folderBrowser.colCreated'), 'created', 'right')}
+                      {renderSortColumnHeader(t('shell:folderBrowser.colUpdated'), 'updated', 'right')}
+                    </div>
+                    <div
+                      className="divide-y divide-[var(--border-subtle)]/70"
+                      style={
+                        shouldVirtualize
+                          ? { paddingTop: topPad, paddingBottom: bottomPad }
+                          : undefined
+                      }
+                    >
+                      {visibleList.map((item) => {
+                        const isFolder = item.nodeType === 'folder';
+                        const displayName = formatAutoUntitledDisplayName(item.name, item.relativePath);
+                        const kindLabel = isFolder
+                          ? t('common:contentKinds.folder')
+                          : item.contentKind
+                            ? t(`common:contentKinds.${item.contentKind}`, {
+                                defaultValue: CONTENT_KIND_META[item.contentKind].shortLabel,
+                              })
+                            : t('common:contentKinds.document');
 
-                      return (
-                        <button
-                          key={item.relativePath}
-                          type="button"
-                          onClick={() =>
-                            isFolder ? onSelectFolder(item.relativePath) : onOpenDocument(item)
-                          }
-                          className="grid w-full grid-cols-[minmax(0,1fr)_96px_116px_116px] items-center gap-3 px-4 py-2.5 text-left text-sm transition-colors hover:bg-[var(--bg-hover)] outline-none focus-visible:bg-[var(--bg-hover)] cursor-pointer"
-                        >
-                          <span className="flex min-w-0 items-center gap-2.5">
-                            {renderNodeIcon(item)}
-                            <span className="truncate font-medium text-[var(--fg-primary)]">
-                              {displayName}
+                        return (
+                          <button
+                            key={item.relativePath}
+                            type="button"
+                            onClick={() =>
+                              isFolder ? onSelectFolder(item.relativePath) : onOpenDocument(item)
+                            }
+                            className="grid w-full grid-cols-[minmax(0,1fr)_96px_116px_116px] items-center gap-3 px-4 py-2.5 text-left text-sm transition-colors hover:bg-[var(--bg-hover)] outline-none focus-visible:bg-[var(--bg-hover)] cursor-pointer"
+                          >
+                            <span className="flex min-w-0 items-center gap-2.5">
+                              {renderNodeIcon(item)}
+                              <span className="truncate font-medium text-[var(--fg-primary)]">
+                                {displayName}
+                              </span>
                             </span>
-                          </span>
-                          <span className="truncate text-xs text-[var(--fg-muted)]">{kindLabel}</span>
-                          <span className="truncate text-right text-xs tabular-nums text-[var(--fg-muted)]">
-                            {formatRelativeTime(item.createdAtMs)}
-                          </span>
-                          <span className="truncate text-right text-xs tabular-nums text-[var(--fg-muted)]">
-                            {formatRelativeTime(item.updatedAtMs)}
-                          </span>
-                        </button>
-                      );
-                    })}
+                            <span className="truncate text-xs text-[var(--fg-muted)]">{kindLabel}</span>
+                            <span className="truncate text-right text-xs tabular-nums text-[var(--fg-muted)]">
+                              {formatRelativeTime(item.createdAtMs)}
+                            </span>
+                            <span className="truncate text-right text-xs tabular-nums text-[var(--fg-muted)]">
+                              {formatRelativeTime(item.updatedAtMs)}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
-                </div>
-              );
+                );
+              };
 
               const renderSectionBody = (list: WorkspaceNode[]) => {
                 if (viewMode === 'grid') return renderGridSection(list);
@@ -1418,13 +1613,13 @@ export const FolderBrowserView: React.FC<FolderBrowserViewProps> = ({
                 <>
                   {subfolders.length > 0 && (
                     <section>
-                      {renderGroupHeader('子文件夹', subfolders.length)}
+                      {renderGroupHeader(t('shell:folderBrowser.groupSubfolders'), subfolders.length)}
                       {renderSectionBody(subfolders)}
                     </section>
                   )}
                   {docs.length > 0 && (
                     <section>
-                      {renderGroupHeader('内容', docs.length)}
+                      {renderGroupHeader(t('shell:folderBrowser.groupContent'), docs.length)}
                       {renderSectionBody(docs)}
                     </section>
                   )}

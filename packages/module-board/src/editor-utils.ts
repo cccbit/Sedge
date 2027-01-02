@@ -1,3 +1,4 @@
+import { t } from '@sedge/i18n';
 import type { BoardImageExportPrefs, BoardPdfExportPrefs } from './BoardExportDialog';
 import { HIGHLIGHTER_COLOR_PRESETS, PEN_COLOR_PRESETS } from './model';
 import { VALID_SHAPE_VARIANT_SET } from './shapes';
@@ -248,10 +249,10 @@ function isValidHostname(hostname: string): boolean {
 export function validateBoardLinkUrl(raw: string): BoardLinkValidationResult {
   const trimmed = raw.trim();
   if (!trimmed) {
-    return { valid: false, error: '请输入链接地址' };
+    return { valid: false, error: t('board:validation.enterUrl') };
   }
   if (/\s/.test(trimmed)) {
-    return { valid: false, error: '链接地址不能包含空格' };
+    return { valid: false, error: t('board:validation.noSpaces') };
   }
 
   const schemeMatch = trimmed.match(/^([a-zA-Z][a-zA-Z0-9+.-]*):/);
@@ -262,44 +263,44 @@ export function validateBoardLinkUrl(raw: string): BoardLinkValidationResult {
       if (/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(addr)) {
         return { valid: true, normalizedUrl: trimmed };
       }
-      return { valid: false, error: '请输入有效的邮箱链接（如 mailto:name@example.com）' };
+      return { valid: false, error: t('board:validation.invalidMailto') };
     }
     if (scheme === 'tel') {
       const num = trimmed.slice('tel:'.length);
       if (/^[+\d()\-]{3,}$/.test(num)) {
         return { valid: true, normalizedUrl: trimmed };
       }
-      return { valid: false, error: '请输入有效的电话链接（如 tel:+8613800138000）' };
+      return { valid: false, error: t('board:validation.invalidTel') };
     }
     if (scheme !== 'http' && scheme !== 'https') {
-      return { valid: false, error: '仅支持 http://、https://、mailto: 或 tel: 链接' };
+      return { valid: false, error: t('board:validation.unsupportedProtocol') };
     }
     if (!/^https?:\/\//i.test(trimmed)) {
-      return { valid: false, error: '请输入有效的链接地址（如 https://example.com）' };
+      return { valid: false, error: t('board:validation.invalidUrl') };
     }
     try {
       const parsed = new URL(trimmed);
       if (!isValidHostname(parsed.hostname)) {
-        return { valid: false, error: '请输入有效的域名或 IP 地址' };
+        return { valid: false, error: t('board:validation.invalidDomainOrIp') };
       }
       return { valid: true, normalizedUrl: trimmed };
     } catch {
-      return { valid: false, error: '链接格式不正确，请检查后重试' };
+      return { valid: false, error: t('board:validation.invalidFormat') };
     }
   }
 
   // 无协议时按 https:// 校验合法域名/主机
   if (trimmed.startsWith('//') || trimmed.includes('://')) {
-    return { valid: false, error: '链接格式不正确，请检查后重试' };
+    return { valid: false, error: t('board:validation.invalidFormat') };
   }
   try {
     const parsed = new URL(`https://${trimmed}`);
     if (!isValidHostname(parsed.hostname)) {
-      return { valid: false, error: '请输入有效的链接地址（如 https://example.com）' };
+      return { valid: false, error: t('board:validation.invalidUrl') };
     }
     return { valid: true, normalizedUrl: trimmed };
   } catch {
-    return { valid: false, error: '链接格式不正确，请检查后重试' };
+    return { valid: false, error: t('board:validation.invalidFormat') };
   }
 }
 

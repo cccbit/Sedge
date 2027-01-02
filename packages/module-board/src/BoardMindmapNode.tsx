@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Circle, Group, Path, Rect, Shape as KonvaShape, Text as KonvaText } from 'react-konva';
+import { useTranslation } from '@sedge/i18n';
 import { openBoardLinkUrl } from './editor-utils';
 import {
   computeMindmapLayout,
@@ -58,6 +59,7 @@ export const BoardMindmapNode: React.FC<BoardMindmapNodeProps> = React.memo(({
   onAddChild,
   onToggleCollapse,
 }) => {
+  const { t } = useTranslation('board');
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
 
   const palette = useMemo(() => getMindmapPalette(isDark), [isDark]);
@@ -245,7 +247,7 @@ export const BoardMindmapNode: React.FC<BoardMindmapNodeProps> = React.memo(({
                     listening={false}
                     sceneFunc={(ctx) => {
                       drawRichTextOnCanvas(ctx._context, {
-                        text: node.text || '主题',
+                        text: node.text || t('placeholders.topic'),
                         x: tx,
                         y: node.py,
                         width: tw,
@@ -275,7 +277,7 @@ export const BoardMindmapNode: React.FC<BoardMindmapNodeProps> = React.memo(({
                   y={0}
                   width={node.w}
                   height={node.h}
-                  text={node.text || '主题'}
+                  text={node.text || t('placeholders.topic')}
                   fontSize={node.fontSize}
                   fontStyle={isBoldWeight ? 'bold' : 'normal'}
                   fontFamily={fontFamily}

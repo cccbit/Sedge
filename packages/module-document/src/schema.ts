@@ -1,5 +1,6 @@
 import type { JSONContent } from '@tiptap/core';
 import { runSchemaMigration } from '@sedge/core';
+import { t } from '@sedge/i18n';
 import type { MigrationStep, VersionedPayload } from '@sedge/shared-types';
 
 export const RICH_DOCUMENT_LATEST_VERSION = 1;
@@ -337,7 +338,7 @@ export function parseAndMigrateRichDocument(
   } catch (err) {
     return {
       status: 'corrupted',
-      errorMessage: err instanceof Error ? err.message : 'JSON 解析失败',
+      errorMessage: err instanceof Error ? err.message : t('document:schema.jsonParseFailed'),
       payload: {
         format: 'sedge-richtext',
         schemaVersion: 1,

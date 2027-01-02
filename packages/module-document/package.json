@@ -13,6 +13,7 @@
   "dependencies": {
     "@sedge/core": "workspace:*",
     "@sedge/editor-shared": "workspace:*",
+    "@sedge/i18n": "workspace:*",
     "@sedge/shared-types": "workspace:*",
     "@sedge/ui": "workspace:*",
     "@tiptap/core": "^2.11.7",

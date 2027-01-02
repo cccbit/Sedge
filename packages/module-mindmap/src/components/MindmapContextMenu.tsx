@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   Braces,
   CheckSquare,
@@ -12,6 +12,7 @@ import {
   SquareDashed,
   Trash2,
 } from 'lucide-react';
+import { useTranslation } from '@sedge/i18n';
 
 export interface MindmapContextMenuProps {
   readonly x: number;
@@ -66,6 +67,7 @@ export const MindmapContextMenu: React.FC<MindmapContextMenuProps> = ({
   onDeleteSingle,
   onDeleteSubtree,
 }) => {
+  const { t } = useTranslation('mindmap');
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
@@ -74,9 +76,25 @@ export const MindmapContextMenu: React.FC<MindmapContextMenuProps> = ({
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
 
-  // 防止菜单超出视口边界
-  const safeX = typeof window !== 'undefined' ? Math.min(x, window.innerWidth - 220) : x;
-  const safeY = typeof window !== 'undefined' ? Math.min(y, window.innerHeight - 360) : y;
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const [pos, setPos] = useState<{ left: number; top: number }>(() => ({
+    left: typeof window !== 'undefined' ? Math.max(8, Math.min(x, window.innerWidth - 220)) : x,
+    top: typeof window !== 'undefined' ? Math.max(8, Math.min(y, window.innerHeight - 360)) : y,
+  }));
+
+  // 挂载后测量真实菜单宽高进行边界防越界修正，避免窗口下半部触发时底部删除按钮被截断
+  useLayoutEffect(() => {
+    const el = menuRef.current;
+    if (!el || typeof window === 'undefined') return;
+    const rect = el.getBoundingClientRect();
+    const clampedX = Math.max(8, Math.min(x, window.innerWidth - rect.width - 8));
+    const clampedY = Math.max(8, Math.min(y, window.innerHeight - rect.height - 8));
+    setPos((prev) =>
+      prev.left === clampedX && prev.top === clampedY
+        ? prev
+        : { left: clampedX, top: clampedY }
+    );
+  }, [x, y]);
 
   const item = (
     label: string,
@@ -98,11 +116,11 @@ export const MindmapContextMenu: React.FC<MindmapContextMenuProps> = ({
           : 'text-[var(--fg-primary)] hover:bg-[var(--bg-muted)]'
       }`}
     >
-      <span className="inline-flex items-center gap-2">
-        {icon}
-        <span>{label}</span>
+      <span className="inline-flex min-w-0 items-center gap-2">
+        <span className="shrink-0">{icon}</span>
+        <span className="truncate">{label}</span>
       </span>
-      {shortcut && <span className="text-[10px] text-[var(--fg-muted)]">{shortcut}</span>}
+      {shortcut && <span className="shrink-0 whitespace-nowrap text-[10px] text-[var(--fg-muted)]">{shortcut}</span>}
     </button>
   );
 
@@ -117,25 +135,26 @@ export const MindmapContextMenu: React.FC<MindmapContextMenuProps> = ({
         }}
       />
       <div
-        style={{ left: `${Math.max(8, safeX)}px`, top: `${Math.max(8, safeY)}px` }}
-        className="fixed z-50 w-52 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-1.5 shadow-[var(--shadow-lg)]"
+        ref={menuRef}
+        style={{ left: `${pos.left}px`, top: `${pos.top}px` }}
+        className="fixed z-50 min-w-52 max-w-[280px] rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-1.5 shadow-[var(--shadow-lg)]"
       >
         {!readOnly && (
           <>
-            {item('插入子节点', 'Tab', <Plus className="h-3.5 w-3.5" />, onAddChild)}
-            {!isRoot && item('插入同级节点', 'Enter', <CornerDownRight className="h-3.5 w-3.5" />, onAddSibling)}
+            {item(t('contextMenu.insertChild'), 'Tab', <Plus className="h-3.5 w-3.5" />, onAddChild)}
+            {!isRoot && item(t('contextMenu.insertSibling'), 'Enter', <CornerDownRight className="h-3.5 w-3.5" />, onAddSibling)}
             {!isRoot &&
-              item('插入父节点', '⇧Tab', <GitPullRequestDraft className="h-3.5 w-3.5" />, onInsertParent)}
+              item(t('contextMenu.insertParent'), '⇧Tab', <GitPullRequestDraft className="h-3.5 w-3.5" />, onInsertParent)}
             <div className="my-1 h-px bg-[var(--border-subtle)]" />
-            {item('复制子树', 'Ctrl+C', <Copy className="h-3.5 w-3.5" />, onCopy)}
-            {!isRoot && item('剪切子树', 'Ctrl+X', <Scissors className="h-3.5 w-3.5" />, onCut)}
-            {item('粘贴为子节点', 'Ctrl+V', <ClipboardPaste className="h-3.5 w-3.5" />, onPaste, {
+            {item(t('contextMenu.copySubtree'), 'Ctrl+C', <Copy className="h-3.5 w-3.5" />, onCopy)}
+            {!isRoot && item(t('contextMenu.cutSubtree'), 'Ctrl+X', <Scissors className="h-3.5 w-3.5" />, onCut)}
+            {item(t('contextMenu.pasteAsChild'), 'Ctrl+V', <ClipboardPaste className="h-3.5 w-3.5" />, onPaste, {
               disabled: !hasClipboard,
             })}
-            {!isRoot && item('创建副本', 'Ctrl+D', <Copy className="h-3.5 w-3.5" />, onDuplicate)}
+            {!isRoot && item(t('contextMenu.duplicate'), 'Ctrl+D', <Copy className="h-3.5 w-3.5" />, onDuplicate)}
             <div className="my-1 h-px bg-[var(--border-subtle)]" />
             {item(
-              '连接',
+              t('contextMenu.relation'),
               undefined,
               <svg
                 width="14"
@@ -153,10 +172,10 @@ export const MindmapContextMenu: React.FC<MindmapContextMenuProps> = ({
               </svg>,
               onStartRelation
             )}
-            {!isRoot && item('添加概要', undefined, <Braces className="h-3.5 w-3.5" />, onAddSummary)}
-            {item('切换外框', undefined, <SquareDashed className="h-3.5 w-3.5" />, onToggleBoundary)}
+            {!isRoot && item(t('contextMenu.addSummary'), undefined, <Braces className="h-3.5 w-3.5" />, onAddSummary)}
+            {item(t('contextMenu.toggleBoundary'), undefined, <SquareDashed className="h-3.5 w-3.5" />, onToggleBoundary)}
             {item(
-              hasTask ? '删除待办' : '添加待办',
+              hasTask ? t('contextMenu.removeTask') : t('contextMenu.addTask'),
               undefined,
               <CheckSquare className="h-3.5 w-3.5" />,
               onToggleTask
@@ -166,18 +185,18 @@ export const MindmapContextMenu: React.FC<MindmapContextMenuProps> = ({
         )}
         {hasChildren &&
           item(
-            isCollapsed ? '展开子节点' : '折叠子节点',
+            isCollapsed ? t('contextMenu.expandChildren') : t('contextMenu.collapseChildren'),
             'Ctrl+/',
             <CornerDownRight className="h-3.5 w-3.5" />,
             onToggleCollapse
           )}
-        {!isRoot && item('聚焦此分支', undefined, <Focus className="h-3.5 w-3.5" />, onFocusBranch)}
+        {!isRoot && item(t('contextMenu.focusBranch'), undefined, <Focus className="h-3.5 w-3.5" />, onFocusBranch)}
         {!readOnly && !isRoot && (
           <>
             <div className="my-1 h-px bg-[var(--border-subtle)]" />
             {hasChildren &&
-              item('仅删当前节点', '⌫', <Trash2 className="h-3.5 w-3.5" />, onDeleteSingle)}
-            {item('删除整棵子树', 'Del', <Trash2 className="h-3.5 w-3.5" />, onDeleteSubtree, {
+              item(t('contextMenu.deleteSingle'), '⌫', <Trash2 className="h-3.5 w-3.5" />, onDeleteSingle)}
+            {item(t('contextMenu.deleteSubtree'), 'Del', <Trash2 className="h-3.5 w-3.5" />, onDeleteSubtree, {
               danger: true,
             })}
           </>

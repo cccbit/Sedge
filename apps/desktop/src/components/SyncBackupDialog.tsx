@@ -11,6 +11,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { formatDate, useTranslation } from '@sedge/i18n';
 import {
   IncrementalSyncEngine,
   createSyncRemoteProvider,
@@ -96,6 +97,7 @@ export const SyncBackupPanel: React.FC<SyncBackupPanelProps> = ({
   defaultTab = 'sync',
   compact = false,
 }) => {
+  const { t } = useTranslation(['shell', 'common']);
   const adapter = useMemo(() => getPlatformAdapter(), []);
   const rootPath = useWorkspaceStore((s) => s.rootPath);
   const tree = useWorkspaceStore((s) => s.tree);
@@ -190,17 +192,19 @@ export const SyncBackupPanel: React.FC<SyncBackupPanelProps> = ({
 
   const handleCreateSnapshot = async () => {
     if (!rootPath || !adapter.createSnapshot) {
-      toast.error('当前运行环境暂不支持本地快照');
+      toast.error(t('shell:syncBackup.snapshotUnsupported'));
       return;
     }
     setBusy(true);
     try {
       await flushAllDirtyDocuments();
-      const snap = await adapter.createSnapshot(rootPath, '用户手动快照');
-      toast.success(`已创建快照 ${snap.id}（包含 ${snap.fileCount} 个文件）`);
+      const snap = await adapter.createSnapshot(rootPath, t('shell:syncBackup.manualSnapshotReason'));
+      toast.success(
+        t('shell:syncBackup.snapshotCreated', { id: snap.id, count: snap.fileCount })
+      );
       await loadSnapshots();
     } catch (err) {
-      toast.error(`创建快照失败：${String(err)}`);
+      toast.error(t('shell:syncBackup.snapshotCreateFailed', { error: String(err) }));
     } finally {
       setBusy(false);
     }
@@ -213,9 +217,9 @@ export const SyncBackupPanel: React.FC<SyncBackupPanelProps> = ({
       const res = await adapter.restoreSnapshot(rootPath, snapshotId);
       await refreshTree();
       await reloadAllOpenTabs();
-      toast.success(`已从快照还原 ${res.restoredFiles} 个文件并重建索引`);
+      toast.success(t('shell:syncBackup.snapshotRestored', { count: res.restoredFiles }));
     } catch (err) {
-      toast.error(`还原快照失败：${String(err)}`);
+      toast.error(t('shell:syncBackup.snapshotRestoreFailed', { error: String(err) }));
     } finally {
       setBusy(false);
     }
@@ -227,9 +231,9 @@ export const SyncBackupPanel: React.FC<SyncBackupPanelProps> = ({
     try {
       await adapter.deleteSnapshot(rootPath, snapshotId);
       await loadSnapshots();
-      toast.success('已删除快照');
+      toast.success(t('shell:syncBackup.snapshotDeleted'));
     } catch (err) {
-      toast.error(`删除快照失败：${String(err)}`);
+      toast.error(t('shell:syncBackup.snapshotDeleteFailed', { error: String(err) }));
     } finally {
       setBusy(false);
     }
@@ -237,7 +241,7 @@ export const SyncBackupPanel: React.FC<SyncBackupPanelProps> = ({
 
   const handleExportZip = async () => {
     if (!rootPath || !adapter.exportVaultZip) {
-      toast.error('当前环境不支持 ZIP 整库导出');
+      toast.error(t('shell:syncBackup.zipExportUnsupported'));
       return;
     }
     setBusy(true);
@@ -263,7 +267,7 @@ export const SyncBackupPanel: React.FC<SyncBackupPanelProps> = ({
           void handleExportZip();
         });
       } else {
-        toast.error(`导出 ZIP 失败：${String(err)}`);
+        toast.error(t('shell:syncBackup.zipExportFailed', { error: String(err) }));
       }
     } finally {
       setBusy(false);
@@ -272,7 +276,7 @@ export const SyncBackupPanel: React.FC<SyncBackupPanelProps> = ({
 
   const handleValidateZip = async (dryRun: boolean) => {
     if (!rootPath || !adapter.validateAndRestoreVaultZip || !zipInputPath.trim()) {
-      toast.error('请输入要校验或恢复的 ZIP 归档路径');
+      toast.error(t('shell:syncBackup.zipPathRequired'));
       return;
     }
     setBusy(true);
@@ -285,17 +289,24 @@ export const SyncBackupPanel: React.FC<SyncBackupPanelProps> = ({
       setZipValidation(result);
       if (dryRun) {
         if (result.valid) {
-          toast.success(`校验通过：含 ${result.noteFileCount} 篇笔记、${result.assetFileCount} 个附件`);
+          toast.success(
+            t('shell:syncBackup.zipValidSuccess', {
+              notes: result.noteFileCount,
+              assets: result.assetFileCount,
+            })
+          );
         } else {
-          toast.error(`校验未通过：${result.errors.join('；')}`);
+          toast.error(
+            t('shell:syncBackup.zipValidFailed', { errors: result.errors.join('；') })
+          );
         }
       } else if (result.valid) {
         await refreshTree();
         await reloadAllOpenTabs();
-        toast.success(`已安全恢复 ${result.restoredFiles ?? 0} 个文件并重建索引`);
+        toast.success(t('shell:syncBackup.zipRestored', { count: result.restoredFiles ?? 0 }));
       }
     } catch (err) {
-      toast.error(`ZIP 校验/恢复失败：${String(err)}`);
+      toast.error(t('shell:syncBackup.zipValidateRestoreFailed', { error: String(err) }));
     } finally {
       setBusy(false);
     }
@@ -304,7 +315,7 @@ export const SyncBackupPanel: React.FC<SyncBackupPanelProps> = ({
   const handleTestRemote = async () => {
     const cfg = buildRemoteConfig();
     if (!cfg.endpointUrl) {
-      toast.error('请填写远端服务地址');
+      toast.error(t('shell:syncBackup.remoteEndpointRequired'));
       return;
     }
     localStorage.setItem(SYNC_CONFIG_KEY, JSON.stringify(stripSensitiveSyncConfig(cfg)));
@@ -323,7 +334,7 @@ export const SyncBackupPanel: React.FC<SyncBackupPanelProps> = ({
     if (!rootPath) return;
     const cfg = buildRemoteConfig();
     if (!cfg.endpointUrl) {
-      toast.error('请先配置 WebDAV 或 S3 远端地址');
+      toast.error(t('shell:syncBackup.remoteConfigRequired'));
       return;
     }
     localStorage.setItem(SYNC_CONFIG_KEY, JSON.stringify(stripSensitiveSyncConfig(cfg)));
@@ -336,6 +347,11 @@ export const SyncBackupPanel: React.FC<SyncBackupPanelProps> = ({
         deviceId,
         deviceName,
         listSyncablePaths: async () => collectAllDocPaths(await adapter.listWorkspaceTree(rootPath)),
+        ...(adapter.listWorkspaceFileHashes
+          ? {
+              listLocalHashes: () => adapter.listWorkspaceFileHashes!(rootPath),
+            }
+          : {}),
         readFile: async (relPath) => {
           try {
             return await adapter.readDocumentText(rootPath, relPath);
@@ -384,17 +400,21 @@ export const SyncBackupPanel: React.FC<SyncBackupPanelProps> = ({
       await reloadAllOpenTabs();
 
       if (report.conflicts.length > 0) {
-        toast.warning(`同步完成，检测到 ${report.conflicts.length} 处冲突，已完整保留双方副本`);
+        toast.warning(t('shell:syncBackup.syncDoneConflicts', { count: report.conflicts.length }));
         setActiveTab('conflicts');
       } else if (report.errors.length > 0) {
-        toast.error(`同步完成，但有 ${report.errors.length} 个文件失败`);
+        toast.error(t('shell:syncBackup.syncDoneErrors', { count: report.errors.length }));
       } else {
         toast.success(
-          `同步成功：上传 ${report.uploaded.length}，下载 ${report.downloaded.length}，无损合并 ${report.mergedCleanly.length}`
+          t('shell:syncBackup.syncSuccess', {
+            uploaded: report.uploaded.length,
+            downloaded: report.downloaded.length,
+            merged: report.mergedCleanly.length,
+          })
         );
       }
     } catch (err) {
-      toast.error(`同步执行失败：${String(err)}`);
+      toast.error(t('shell:syncBackup.syncFailed', { error: String(err) }));
     } finally {
       setBusy(false);
     }
@@ -407,8 +427,12 @@ export const SyncBackupPanel: React.FC<SyncBackupPanelProps> = ({
     const primaryPath = deriveOriginalPathFromConflict(conflictPath);
     try {
       const [primary, conflict] = await Promise.all([
-        adapter.readDocumentText(rootPath, primaryPath).catch(() => '(主文件不存在)'),
-        adapter.readDocumentText(rootPath, conflictPath).catch(() => '(无法读取冲突副本)'),
+        adapter
+          .readDocumentText(rootPath, primaryPath)
+          .catch(() => t('shell:syncBackup.primaryMissing')),
+        adapter
+          .readDocumentText(rootPath, conflictPath)
+          .catch(() => t('shell:syncBackup.conflictUnreadable')),
       ]);
       if (seq !== conflictLoadSeqRef.current) return;
       setDiffPrimaryText(primary);
@@ -434,11 +458,11 @@ export const SyncBackupPanel: React.FC<SyncBackupPanelProps> = ({
       await reloadAllOpenTabs();
       toast.success(
         mode === 'adopt-conflict'
-          ? '已采纳冲突副本覆盖主文件，并删除冲突副本'
-          : '已保留本地主文件，并删除冲突副本'
+          ? t('shell:syncBackup.conflictAdopted')
+          : t('shell:syncBackup.conflictKeptLocal')
       );
     } catch (err) {
-      toast.error(`处理冲突失败：${String(err)}`);
+      toast.error(t('shell:syncBackup.conflictResolveFailed', { error: String(err) }));
     } finally {
       setBusy(false);
     }
@@ -449,17 +473,19 @@ export const SyncBackupPanel: React.FC<SyncBackupPanelProps> = ({
       <div
         className={
           compact
-            ? 'flex items-center justify-between border-b border-[var(--border-subtle)] px-5 py-3.5'
-            : 'mb-5 flex items-center justify-between'
+            ? 'flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-5 py-3.5'
+            : 'mb-5 flex flex-wrap items-center justify-between gap-2'
         }
       >
         {compact && (
-          <div className="flex items-center gap-2 text-sm font-semibold text-[var(--fg-primary)]">
-            <Cloud className="h-4 w-4 text-[var(--accent)]" />
-            多端增量同步与备份恢复
+          <div className="flex min-w-0 items-center gap-2 text-sm font-semibold text-[var(--fg-primary)]">
+            <Cloud className="h-4 w-4 shrink-0 text-[var(--accent)]" />
+            <span className="truncate" title={t('shell:syncBackup.title')}>
+              {t('shell:syncBackup.title')}
+            </span>
           </div>
         )}
-        <div className="inline-flex items-center gap-0.5 rounded-lg bg-[var(--bg-muted)] p-0.5 text-[0.8125rem]">
+        <div className="inline-flex flex-wrap items-center gap-0.5 rounded-lg bg-[var(--bg-muted)] p-0.5 text-[0.8125rem]">
           <button
             type="button"
             onClick={() => setActiveTab('sync')}
@@ -469,7 +495,7 @@ export const SyncBackupPanel: React.FC<SyncBackupPanelProps> = ({
                 : 'text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]'
             }`}
           >
-            远端同步
+            {t('shell:syncBackup.tabSync')}
           </button>
           <button
             type="button"
@@ -480,7 +506,7 @@ export const SyncBackupPanel: React.FC<SyncBackupPanelProps> = ({
                 : 'text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]'
             }`}
           >
-            冲突合并 ({conflictPaths.length})
+            {t('shell:syncBackup.tabConflicts', { count: conflictPaths.length })}
           </button>
           <button
             type="button"
@@ -491,7 +517,7 @@ export const SyncBackupPanel: React.FC<SyncBackupPanelProps> = ({
                 : 'text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]'
             }`}
           >
-            快照与备份
+            {t('shell:syncBackup.tabBackup')}
           </button>
         </div>
       </div>
@@ -500,14 +526,14 @@ export const SyncBackupPanel: React.FC<SyncBackupPanelProps> = ({
           {activeTab === 'backup' && (
             <div className="space-y-4">
               <div className="divide-y divide-[var(--border-subtle)] rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
-                <div className="flex items-center justify-between gap-4 px-5 py-4">
-                  <div className="min-w-0">
+                <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
+                  <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2 text-[0.875rem] font-medium text-[var(--fg-primary)]">
-                      <Archive className="h-4 w-4 text-[var(--accent)]" />
-                      整库 ZIP 导出与恢复
+                      <Archive className="h-4 w-4 shrink-0 text-[var(--accent)]" />
+                      <span className="truncate">{t('shell:syncBackup.zipSectionTitle')}</span>
                     </div>
                     <p className="mt-0.5 text-[0.75rem] text-[var(--fg-muted)]">
-                      包含全部文档、.assets/ 与 .sedge/config/，自动跳过缓存目录。
+                      {t('shell:syncBackup.zipSectionDesc')}
                     </p>
                   </div>
                   <Button
@@ -515,18 +541,19 @@ export const SyncBackupPanel: React.FC<SyncBackupPanelProps> = ({
                     variant="secondary"
                     disabled={busy}
                     onClick={() => void handleExportZip()}
+                    className="shrink-0"
                   >
-                    导出 ZIP
+                    {t('shell:syncBackup.exportZipBtn')}
                   </Button>
                 </div>
 
                 <div className="space-y-3 px-5 py-4">
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <Input
                       value={zipInputPath}
                       onChange={(e) => setZipInputPath(e.target.value)}
-                      placeholder="输入待恢复的本地 .zip 归档绝对路径…"
-                      className="h-9 rounded-lg text-[0.8125rem]"
+                      placeholder={t('shell:syncBackup.zipInputPlaceholder')}
+                      className="h-9 min-w-[200px] flex-1 rounded-lg text-[0.8125rem]"
                     />
                     <Button
                       size="sm"
@@ -535,7 +562,7 @@ export const SyncBackupPanel: React.FC<SyncBackupPanelProps> = ({
                       onClick={() => void handleValidateZip(true)}
                       className="shrink-0"
                     >
-                      校验归档
+                      {t('shell:syncBackup.validateArchive')}
                     </Button>
                     <Button
                       size="sm"
@@ -543,7 +570,7 @@ export const SyncBackupPanel: React.FC<SyncBackupPanelProps> = ({
                       onClick={() => void handleValidateZip(false)}
                       className="shrink-0"
                     >
-                      安全恢复
+                      {t('shell:syncBackup.safeRestore')}
                     </Button>
                   </div>
                   {zipValidation && (
@@ -554,11 +581,16 @@ export const SyncBackupPanel: React.FC<SyncBackupPanelProps> = ({
                         ) : (
                           <ShieldAlert className="h-3.5 w-3.5 text-amber-500" />
                         )}
-                        {zipValidation.valid ? '归档结构校验通过' : '归档校验失败'}
+                        {zipValidation.valid
+                          ? t('shell:syncBackup.archiveValid')
+                          : t('shell:syncBackup.archiveInvalid')}
                       </div>
                       <div className="mt-1 text-[var(--fg-muted)]">
-                        笔记：{zipValidation.noteFileCount} · 附件：{zipValidation.assetFileCount} · 配置：
-                        {zipValidation.configFileCount}
+                        {t('shell:syncBackup.archiveStats', {
+                          notes: zipValidation.noteFileCount,
+                          assets: zipValidation.assetFileCount,
+                          configs: zipValidation.configFileCount,
+                        })}
                       </div>
                       {zipValidation.errors.length > 0 && (
                         <div className="mt-1 text-[var(--danger)]">{zipValidation.errors.join('；')}</div>
@@ -569,14 +601,14 @@ export const SyncBackupPanel: React.FC<SyncBackupPanelProps> = ({
               </div>
 
               <div className="divide-y divide-[var(--border-subtle)] rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
-                <div className="flex items-center justify-between gap-4 px-5 py-4">
-                  <div className="min-w-0">
+                <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
+                  <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2 text-[0.875rem] font-medium text-[var(--fg-primary)]">
-                      <History className="h-4 w-4 text-[var(--accent)]" />
-                      本地历史快照
+                      <History className="h-4 w-4 shrink-0 text-[var(--accent)]" />
+                      <span className="truncate">{t('shell:syncBackup.snapshotsSectionTitle')}</span>
                     </div>
                     <p className="mt-0.5 text-[0.75rem] text-[var(--fg-muted)]">
-                      保存在工作区 .sedge/sync/snapshots 目录中，支持随时一键回滚。
+                      {t('shell:syncBackup.snapshotsSectionDesc')}
                     </p>
                   </div>
                   <Button
@@ -584,14 +616,15 @@ export const SyncBackupPanel: React.FC<SyncBackupPanelProps> = ({
                     variant="secondary"
                     disabled={busy}
                     onClick={() => void handleCreateSnapshot()}
+                    className="shrink-0"
                   >
-                    创建快照
+                    {t('shell:syncBackup.createSnapshot')}
                   </Button>
                 </div>
 
                 {snapshots.length === 0 ? (
                   <div className="px-5 py-8 text-center text-[0.8125rem] text-[var(--fg-muted)]">
-                    暂无本地快照记录
+                    {t('shell:syncBackup.noSnapshots')}
                   </div>
                 ) : (
                   snapshots.map((snap) => (
@@ -604,8 +637,14 @@ export const SyncBackupPanel: React.FC<SyncBackupPanelProps> = ({
                           {snap.reason}
                         </div>
                         <div className="mt-0.5 text-[0.75rem] text-[var(--fg-muted)]">
-                          {new Date(snap.createdAtMs).toLocaleString()} · {snap.fileCount} 文件 ·{' '}
-                          {(snap.totalBytes / 1024).toFixed(1)} KB
+                          {t('shell:syncBackup.snapshotMeta', {
+                            time: formatDate(snap.createdAtMs, {
+                              dateStyle: 'medium',
+                              timeStyle: 'short',
+                            }),
+                            count: snap.fileCount,
+                            sizeKb: (snap.totalBytes / 1024).toFixed(1),
+                          })}
                         </div>
                       </div>
                       <div className="flex shrink-0 items-center gap-1.5">
@@ -616,7 +655,7 @@ export const SyncBackupPanel: React.FC<SyncBackupPanelProps> = ({
                           onClick={() => void handleRestoreSnapshot(snap.id)}
                         >
                           <RotateCcw className="h-3 w-3" />
-                          还原
+                          {t('shell:syncBackup.restore')}
                         </Button>
                         <Button
                           size="xs"
@@ -637,13 +676,13 @@ export const SyncBackupPanel: React.FC<SyncBackupPanelProps> = ({
           {activeTab === 'sync' && (
             <div className="space-y-4">
               <div className="divide-y divide-[var(--border-subtle)] rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
-                <div className="flex items-center justify-between gap-4 px-5 py-4">
-                  <div className="min-w-0">
+                <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
+                  <div className="min-w-0 flex-1">
                     <div className="text-[0.875rem] font-medium text-[var(--fg-primary)]">
-                      同步协议
+                      {t('shell:syncBackup.protocolTitle')}
                     </div>
                     <p className="mt-0.5 text-[0.75rem] text-[var(--fg-muted)]">
-                      支持 NAS / 坚果云 WebDAV，以及 R2 / MinIO / AWS S3 / OSS 对象存储。
+                      {t('shell:syncBackup.protocolDesc')}
                     </p>
                   </div>
                   <div className="inline-flex shrink-0 items-center gap-0.5 rounded-lg bg-[var(--bg-muted)] p-0.5 text-[0.8125rem]">
@@ -667,14 +706,14 @@ export const SyncBackupPanel: React.FC<SyncBackupPanelProps> = ({
                           : 'text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]'
                       }`}
                     >
-                      S3 兼容
+                      {t('shell:syncBackup.s3Compatible')}
                     </button>
                   </div>
                 </div>
 
                 <div className="flex items-center justify-between gap-6 px-5 py-3.5">
-                  <label className="w-32 shrink-0 text-[0.875rem] text-[var(--fg-primary)]">
-                    服务地址
+                  <label className="w-32 shrink-0 truncate text-[0.875rem] text-[var(--fg-primary)]">
+                    {t('shell:syncBackup.endpointLabel')}
                   </label>
                   <Input
                     value={endpointUrl}
@@ -691,31 +730,31 @@ export const SyncBackupPanel: React.FC<SyncBackupPanelProps> = ({
                 {providerType === 'webdav' ? (
                   <>
                     <div className="flex items-center justify-between gap-6 px-5 py-3.5">
-                      <label className="w-32 shrink-0 text-[0.875rem] text-[var(--fg-primary)]">
-                        用户名
+                      <label className="w-32 shrink-0 truncate text-[0.875rem] text-[var(--fg-primary)]">
+                        {t('shell:syncBackup.usernameLabel')}
                       </label>
                       <Input
                         value={username}
                         onChange={(e) => setUsername(e.target.value)}
-                        placeholder="输入 WebDAV 账户名"
+                        placeholder={t('shell:syncBackup.usernamePlaceholder')}
                         className="h-9 flex-1 rounded-lg text-[0.8125rem]"
                       />
                     </div>
                     <div className="flex items-center justify-between gap-6 px-5 py-3.5">
-                      <label className="w-32 shrink-0 text-[0.875rem] text-[var(--fg-primary)]">
-                        应用密码
+                      <label className="w-32 shrink-0 truncate text-[0.875rem] text-[var(--fg-primary)]">
+                        {t('shell:syncBackup.passwordLabel')}
                       </label>
                       <Input
                         type="password"
                         value={password}
                         onChange={(e) => setPassword(e.target.value)}
-                        placeholder="输入应用专用密码"
+                        placeholder={t('shell:syncBackup.passwordPlaceholder')}
                         className="h-9 flex-1 rounded-lg text-[0.8125rem]"
                       />
                     </div>
                     <div className="flex items-center justify-between gap-6 px-5 py-3.5">
-                      <label className="w-32 shrink-0 text-[0.875rem] text-[var(--fg-primary)]">
-                        远端目录
+                      <label className="w-32 shrink-0 truncate text-[0.875rem] text-[var(--fg-primary)]">
+                        {t('shell:syncBackup.remotePathLabel')}
                       </label>
                       <Input
                         value={remoteBasePath}
@@ -734,7 +773,7 @@ export const SyncBackupPanel: React.FC<SyncBackupPanelProps> = ({
                       <Input
                         value={s3Bucket}
                         onChange={(e) => setS3Bucket(e.target.value)}
-                        placeholder="存储桶名称"
+                        placeholder={t('shell:syncBackup.bucketPlaceholder')}
                         className="h-9 flex-1 rounded-lg text-[0.8125rem]"
                       />
                     </div>
@@ -774,15 +813,15 @@ export const SyncBackupPanel: React.FC<SyncBackupPanelProps> = ({
                 )}
 
                 <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
-                  <div className="text-[0.75rem] text-[var(--fg-muted)]">
-                    {syncReport ? (
-                      <>
-                        最近同步：上传 {syncReport.uploaded.length} · 下载 {syncReport.downloaded.length} ·
-                        无损合并 {syncReport.mergedCleanly.length} · 冲突保留 {syncReport.conflicts.length}
-                      </>
-                    ) : (
-                      '配置完成后可先测试连接，再执行三路增量同步。'
-                    )}
+                  <div className="min-w-0 flex-1 text-[0.75rem] text-[var(--fg-muted)]">
+                    {syncReport
+                      ? t('shell:syncBackup.lastSyncSummary', {
+                          uploaded: syncReport.uploaded.length,
+                          downloaded: syncReport.downloaded.length,
+                          merged: syncReport.mergedCleanly.length,
+                          conflicts: syncReport.conflicts.length,
+                        })
+                      : t('shell:syncBackup.syncConfigHint')}
                   </div>
                   <div className="flex shrink-0 items-center gap-2">
                     <Button
@@ -791,11 +830,11 @@ export const SyncBackupPanel: React.FC<SyncBackupPanelProps> = ({
                       disabled={busy}
                       onClick={() => void handleTestRemote()}
                     >
-                      测试连接
+                      {t('shell:syncBackup.testConnection')}
                     </Button>
                     <Button size="sm" disabled={busy} onClick={() => void handleRunSync()}>
                       <RefreshCw className="h-3.5 w-3.5" />
-                      立即同步
+                      {t('shell:syncBackup.syncNow')}
                     </Button>
                   </div>
                 </div>
@@ -807,18 +846,19 @@ export const SyncBackupPanel: React.FC<SyncBackupPanelProps> = ({
             <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
               {conflictPaths.length === 0 ? (
                 <div className="px-5 py-12 text-center text-[0.8125rem] text-[var(--fg-muted)]">
-                  当前工作空间无待处理冲突副本
+                  {t('shell:syncBackup.noConflicts')}
                 </div>
               ) : (
                 <div className="grid grid-cols-3 divide-x divide-[var(--border-subtle)]">
                   <div className="space-y-1 p-3">
                     <div className="px-2 pb-1 text-[0.75rem] font-medium text-[var(--fg-muted)]">
-                      待处理冲突副本
+                      {t('shell:syncBackup.pendingConflicts')}
                     </div>
                     {conflictPaths.map((p) => (
                       <button
                         key={p}
                         type="button"
+                        title={p}
                         onClick={() => void handleSelectConflict(p)}
                         className={`block w-full truncate rounded-lg px-2.5 py-1.5 text-left text-[0.8125rem] cursor-pointer ${
                           selectedConflictPath === p
@@ -835,32 +875,39 @@ export const SyncBackupPanel: React.FC<SyncBackupPanelProps> = ({
                     {selectedConflictPath ? (
                       <>
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex items-center gap-1.5 text-[0.8125rem] font-medium text-[var(--fg-primary)]">
-                            <GitCompare className="h-4 w-4 text-[var(--accent)]" />
-                            双栏对比：{deriveOriginalPathFromConflict(selectedConflictPath)}
+                          <div
+                            className="flex min-w-0 items-center gap-1.5 text-[0.8125rem] font-medium text-[var(--fg-primary)]"
+                            title={deriveOriginalPathFromConflict(selectedConflictPath)}
+                          >
+                            <GitCompare className="h-4 w-4 shrink-0 text-[var(--accent)]" />
+                            <span className="truncate">
+                              {t('shell:syncBackup.compareTitle', {
+                                path: deriveOriginalPathFromConflict(selectedConflictPath),
+                              })}
+                            </span>
                           </div>
-                          <div className="flex items-center gap-2">
+                          <div className="flex shrink-0 items-center gap-2">
                             <Button
                               size="sm"
                               variant="secondary"
                               disabled={busy}
                               onClick={() => void handleResolveConflict('keep-local')}
                             >
-                              保留本地
+                              {t('shell:syncBackup.keepLocalBtn')}
                             </Button>
                             <Button
                               size="sm"
                               disabled={busy}
                               onClick={() => void handleResolveConflict('adopt-conflict')}
                             >
-                              采纳副本
+                              {t('shell:syncBackup.adoptConflictBtn')}
                             </Button>
                           </div>
                         </div>
                         <div className="grid grid-cols-2 gap-3">
                           <div>
                             <div className="mb-1.5 text-[0.75rem] font-medium text-[var(--fg-muted)]">
-                              本地主文件
+                              {t('shell:syncBackup.localPrimaryFile')}
                             </div>
                             <pre className="h-64 overflow-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)]/30 p-3 text-[0.75rem] whitespace-pre-wrap">
                               {diffPrimaryText}
@@ -868,7 +915,7 @@ export const SyncBackupPanel: React.FC<SyncBackupPanelProps> = ({
                           </div>
                           <div>
                             <div className="mb-1.5 text-[0.75rem] font-medium text-[var(--warning)]">
-                              远端冲突副本
+                              {t('shell:syncBackup.remoteConflictCopy')}
                             </div>
                             <pre className="h-64 overflow-auto rounded-xl border border-amber-500/30 bg-amber-500/5 p-3 text-[0.75rem] whitespace-pre-wrap">
                               {diffConflictText}
@@ -878,7 +925,7 @@ export const SyncBackupPanel: React.FC<SyncBackupPanelProps> = ({
                       </>
                     ) : (
                       <div className="flex h-64 items-center justify-center rounded-xl border border-dashed border-[var(--border-subtle)] text-[0.8125rem] text-[var(--fg-muted)]">
-                        请在左侧选择一个冲突副本进行双栏对比
+                        {t('shell:syncBackup.selectConflictPrompt')}
                       </div>
                     )}
                   </div>

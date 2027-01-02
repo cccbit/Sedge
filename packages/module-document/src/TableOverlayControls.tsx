@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useTranslation } from '@sedge/i18n';
 import type { Editor } from '@tiptap/core';
 import type { Node as PMNode } from '@tiptap/pm/model';
 import { TextSelection } from '@tiptap/pm/state';
@@ -42,6 +43,28 @@ interface DragState {
 interface TableOverlayControlsProps {
   readonly editor: Editor;
   readonly containerRef: React.RefObject<HTMLDivElement | null>;
+}
+
+function areNumberArraysEqual(a: readonly number[], b: readonly number[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+function areTableMetricsEqual(a: TableMetrics | null, b: TableMetrics | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return (
+    a.tableEl === b.tableEl &&
+    a.top === b.top &&
+    a.left === b.left &&
+    a.width === b.width &&
+    a.height === b.height &&
+    areNumberArraysEqual(a.colEdges, b.colEdges) &&
+    areNumberArraysEqual(a.rowEdges, b.rowEdges)
+  );
 }
 
 function measureTable(
@@ -232,6 +255,7 @@ export const TableOverlayControls: React.FC<TableOverlayControlsProps> = ({
   editor,
   containerRef,
 }) => {
+  const { t } = useTranslation('document');
   const [metrics, setMetrics] = useState<TableMetrics | null>(null);
   const [hoveredColDivider, setHoveredColDivider] = useState<number | null>(null);
   const [hoveredRowDivider, setHoveredRowDivider] = useState<number | null>(null);
@@ -246,6 +270,19 @@ export const TableOverlayControls: React.FC<TableOverlayControlsProps> = ({
   const menuRef = useRef<HTMLDivElement | null>(null);
   const hideTimerRef = useRef<number | null>(null);
   const dragCleanupRef = useRef<(() => void) | null>(null);
+  const metricsRef = useRef<TableMetrics | null>(null);
+  const axisMenuRef = useRef<AxisMenuState | null>(null);
+  const dragStateRef = useRef<DragState | null>(null);
+  const selectedAxisRef = useRef<AxisRef | null>(null);
+
+  metricsRef.current = metrics;
+  axisMenuRef.current = axisMenu;
+  dragStateRef.current = dragState;
+  selectedAxisRef.current = selectedAxis;
+
+  const setMetricsIfChanged = useCallback((next: TableMetrics | null) => {
+    setMetrics((prev) => (areTableMetricsEqual(prev, next) ? prev : next));
+  }, []);
 
   const clearHideTimer = () => {
     if (hideTimerRef.current !== null) {
@@ -258,12 +295,12 @@ export const TableOverlayControls: React.FC<TableOverlayControlsProps> = ({
     const tableEl = activeTableRef.current;
     const hostEl = containerRef.current;
     if (!tableEl || !hostEl || !tableEl.isConnected) {
-      setMetrics(null);
+      setMetricsIfChanged(null);
       setSelectedAxis(null);
       return;
     }
-    setMetrics(measureTable(tableEl, hostEl));
-  }, [containerRef]);
+    setMetricsIfChanged(measureTable(tableEl, hostEl));
+  }, [containerRef, setMetricsIfChanged]);
 
   useEffect(() => {
     return () => {
@@ -273,7 +310,7 @@ export const TableOverlayControls: React.FC<TableOverlayControlsProps> = ({
 
   useEffect(() => {
     if (!editor.isEditable) {
-      setMetrics(null);
+      setMetricsIfChanged(null);
       setSelectedAxis(null);
       setDragState(null);
       return;
@@ -282,8 +319,11 @@ export const TableOverlayControls: React.FC<TableOverlayControlsProps> = ({
     const hostEl = containerRef.current;
     if (!hostEl) return;
 
-    const findTableAtPoint = (clientX: number, clientY: number): HTMLTableElement | null => {
-      const target = document.elementFromPoint(clientX, clientY) as HTMLElement | null;
+    let moveRafId = 0;
+    let pendingTarget: HTMLElement | null = null;
+    let txRafId = 0;
+
+    const resolveTableFromTarget = (target: HTMLElement | null): HTMLTableElement | null => {
       if (!target) return null;
       const inTable = target.closest('table');
       if (inTable && hostEl.contains(inTable)) {
@@ -295,12 +335,14 @@ export const TableOverlayControls: React.FC<TableOverlayControlsProps> = ({
       return null;
     };
 
-    const onMouseMove = (e: MouseEvent) => {
-      if (axisMenu || dragState) return;
-      const found = findTableAtPoint(e.clientX, e.clientY);
+    const flushMouseMove = () => {
+      moveRafId = 0;
+      if (axisMenuRef.current || dragStateRef.current) return;
+      const found = resolveTableFromTarget(pendingTarget);
       if (found) {
         clearHideTimer();
-        if (activeTableRef.current !== found) {
+        const switchedTable = activeTableRef.current !== found;
+        if (switchedTable) {
           activeTableRef.current = found;
           setHoveredColDivider(null);
           setHoveredRowDivider(null);
@@ -308,14 +350,35 @@ export const TableOverlayControls: React.FC<TableOverlayControlsProps> = ({
           setHoveredRowIdx(null);
           setSelectedAxis(null);
         }
+        // 同一表格尺寸及行列数未变时跳过全表单元格重测
+        const prev = metricsRef.current;
+        if (!switchedTable && prev && prev.tableEl === found) {
+          const hostRect = hostEl.getBoundingClientRect();
+          const tableRect = found.getBoundingClientRect();
+          const nextTop = Math.round(tableRect.top - hostRect.top);
+          const nextLeft = Math.round(tableRect.left - hostRect.left);
+          const nextWidth = Math.round(tableRect.width);
+          const nextHeight = Math.round(tableRect.height);
+          const firstRowCells = found.rows[0]?.cells.length ?? 0;
+          if (
+            prev.top === nextTop &&
+            prev.left === nextLeft &&
+            prev.width === nextWidth &&
+            prev.height === nextHeight &&
+            prev.rowCells.length === found.rows.length &&
+            prev.colCells.length === firstRowCells
+          ) {
+            return;
+          }
+        }
         const next = measureTable(found, hostEl);
-        if (next) setMetrics(next);
+        if (next) setMetricsIfChanged(next);
       } else if (activeTableRef.current) {
-        if (editor.isActive('table') || selectedAxis) return;
+        if (editor.isActive('table') || selectedAxisRef.current) return;
         if (hideTimerRef.current === null) {
           hideTimerRef.current = window.setTimeout(() => {
             activeTableRef.current = null;
-            setMetrics(null);
+            setMetricsIfChanged(null);
             setHoveredColDivider(null);
             setHoveredRowDivider(null);
             setHoveredColIdx(null);
@@ -324,6 +387,14 @@ export const TableOverlayControls: React.FC<TableOverlayControlsProps> = ({
             hideTimerRef.current = null;
           }, 260);
         }
+      }
+    };
+
+    const onMouseMove = (e: MouseEvent) => {
+      if (axisMenuRef.current || dragStateRef.current) return;
+      pendingTarget = e.target instanceof HTMLElement ? e.target : null;
+      if (moveRafId === 0) {
+        moveRafId = window.requestAnimationFrame(flushMouseMove);
       }
     };
 
@@ -336,7 +407,7 @@ export const TableOverlayControls: React.FC<TableOverlayControlsProps> = ({
         const tableEl = el?.closest('table') as HTMLTableElement | null;
         if (tableEl && hostEl.contains(tableEl)) {
           activeTableRef.current = tableEl;
-          setMetrics(measureTable(tableEl, hostEl));
+          setMetricsIfChanged(measureTable(tableEl, hostEl));
         }
       } catch {
         // ignore
@@ -359,29 +430,44 @@ export const TableOverlayControls: React.FC<TableOverlayControlsProps> = ({
       }
     };
 
-    const onResizeOrScroll = () => remeasure();
+    const scheduleRemeasure = () => {
+      if (!activeTableRef.current) return;
+      if (txRafId !== 0) return;
+      txRafId = window.requestAnimationFrame(() => {
+        txRafId = 0;
+        remeasure();
+      });
+    };
 
-    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(remeasure) : null;
+    const onTransaction = ({ transaction }: { transaction: { docChanged: boolean } }) => {
+      if (!activeTableRef.current || !transaction.docChanged) return;
+      scheduleRemeasure();
+    };
+
+    const ro =
+      typeof ResizeObserver !== 'undefined' ? new ResizeObserver(scheduleRemeasure) : null;
     ro?.observe(hostEl);
 
     hostEl.addEventListener('mousemove', onMouseMove);
-    editor.on('transaction', onResizeOrScroll);
+    editor.on('transaction', onTransaction);
     editor.on('selectionUpdate', onSelectionUpdate);
-    window.addEventListener('resize', onResizeOrScroll);
+    window.addEventListener('resize', scheduleRemeasure);
     window.addEventListener('mousedown', onPointerDownOutside);
     window.addEventListener('keydown', onKeyDown);
 
     return () => {
       clearHideTimer();
+      if (moveRafId !== 0) window.cancelAnimationFrame(moveRafId);
+      if (txRafId !== 0) window.cancelAnimationFrame(txRafId);
       ro?.disconnect();
       hostEl.removeEventListener('mousemove', onMouseMove);
-      editor.off('transaction', onResizeOrScroll);
+      editor.off('transaction', onTransaction);
       editor.off('selectionUpdate', onSelectionUpdate);
-      window.removeEventListener('resize', onResizeOrScroll);
+      window.removeEventListener('resize', scheduleRemeasure);
       window.removeEventListener('mousedown', onPointerDownOutside);
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [editor, containerRef, axisMenu, dragState, selectedAxis, remeasure]);
+  }, [editor, containerRef, remeasure, setMetricsIfChanged]);
 
   if (!metrics || !editor.isEditable) return null;
 
@@ -574,7 +660,7 @@ export const TableOverlayControls: React.FC<TableOverlayControlsProps> = ({
             <button
               key={`col-seg-${idx}`}
               type="button"
-              title="点击选中整列，拖动可排序（右键管理）"
+              title={t('table.colHandleTitle')}
               onMouseEnter={() => setHoveredColIdx(idx)}
               onMouseDown={(e) => startAxisDrag(e, 'col', idx)}
               onContextMenu={(e) => openAxisMenu(e, 'col', idx)}
@@ -613,8 +699,8 @@ export const TableOverlayControls: React.FC<TableOverlayControlsProps> = ({
               >
                 <button
                   type="button"
-                  aria-label="在此处插入列"
-                  title="点击插入一列"
+                  aria-label={t('table.insertColHere')}
+                  title={t('table.insertColTitle')}
                   onMouseDown={(e) => e.stopPropagation()}
                   onClick={(e) => {
                     e.stopPropagation();
@@ -666,7 +752,7 @@ export const TableOverlayControls: React.FC<TableOverlayControlsProps> = ({
             <button
               key={`row-seg-${idx}`}
               type="button"
-              title="点击选中整行，拖动可排序（右键管理）"
+              title={t('table.rowHandleTitle')}
               onMouseEnter={() => setHoveredRowIdx(idx)}
               onMouseDown={(e) => startAxisDrag(e, 'row', idx)}
               onContextMenu={(e) => openAxisMenu(e, 'row', idx)}
@@ -705,8 +791,8 @@ export const TableOverlayControls: React.FC<TableOverlayControlsProps> = ({
               >
                 <button
                   type="button"
-                  aria-label="在此处插入行"
-                  title="点击插入一行"
+                  aria-label={t('table.insertRowHere')}
+                  title={t('table.insertRowTitle')}
                   onMouseDown={(e) => e.stopPropagation()}
                   onClick={(e) => {
                     e.stopPropagation();
@@ -758,8 +844,8 @@ export const TableOverlayControls: React.FC<TableOverlayControlsProps> = ({
             }}
           >
             <div className="h-[11px] w-full shrink-0 bg-[var(--doc-accent,var(--accent))]" />
-            <div className="flex flex-1 items-center justify-center text-[13px] font-medium text-[var(--fg-secondary)]">
-              共 1 列
+            <div className="flex flex-1 items-center justify-center px-1 text-[13px] font-medium text-[var(--fg-secondary)]">
+              <span className="truncate">{t('table.dragColBadge')}</span>
             </div>
           </div>
         </>
@@ -784,8 +870,8 @@ export const TableOverlayControls: React.FC<TableOverlayControlsProps> = ({
             }}
           >
             <div className="h-full w-[11px] shrink-0 bg-[var(--doc-accent,var(--accent))]" />
-            <div className="flex flex-1 items-center justify-center text-[13px] font-medium text-[var(--fg-secondary)]">
-              共 1 行
+            <div className="flex flex-1 items-center justify-center px-1 text-[13px] font-medium text-[var(--fg-secondary)]">
+              <span className="truncate">{t('table.dragRowBadge')}</span>
             </div>
           </div>
         </>
@@ -795,7 +881,7 @@ export const TableOverlayControls: React.FC<TableOverlayControlsProps> = ({
       {axisMenu && (
         <div
           ref={menuRef}
-          className="pointer-events-auto absolute z-50 w-36 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1 font-[family-name:var(--font-ui)] text-[13px] text-[var(--fg-primary)] shadow-xl"
+          className="pointer-events-auto absolute z-50 min-w-[144px] max-w-[220px] rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1 font-[family-name:var(--font-ui)] text-[13px] text-[var(--fg-primary)] shadow-xl"
           style={{
             left: axisMenu.x,
             top: axisMenu.y,
@@ -807,18 +893,18 @@ export const TableOverlayControls: React.FC<TableOverlayControlsProps> = ({
               <button
                 type="button"
                 onClick={() => handleInsertColAt(axisMenu.index)}
-                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                className="flex w-full min-w-0 items-center gap-2 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
               >
-                <Columns className="h-4 w-4 text-[var(--sidebar-icon)]" />
-                <span>在左侧插入列</span>
+                <Columns className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
+                <span className="min-w-0 truncate">{t('table.insertColLeft')}</span>
               </button>
               <button
                 type="button"
                 onClick={() => handleInsertColAt(axisMenu.index + 1)}
-                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                className="flex w-full min-w-0 items-center gap-2 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
               >
-                <Columns className="h-4 w-4 text-[var(--sidebar-icon)]" />
-                <span>在右侧插入列</span>
+                <Columns className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
+                <span className="min-w-0 truncate">{t('table.insertColRight')}</span>
               </button>
               <div className="my-1 h-px bg-[var(--border-subtle)]" />
               <button
@@ -831,10 +917,10 @@ export const TableOverlayControls: React.FC<TableOverlayControlsProps> = ({
                   setSelectedAxis(null);
                   requestAnimationFrame(remeasure);
                 }}
-                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-red-500 hover:bg-red-500/10 cursor-pointer"
+                className="flex w-full min-w-0 items-center gap-2 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-left text-red-500 hover:bg-red-500/10 cursor-pointer"
               >
-                <Trash2 className="h-4 w-4" />
-                <span>删除当前列</span>
+                <Trash2 className="h-4 w-4 shrink-0" />
+                <span className="min-w-0 truncate">{t('table.deleteCol')}</span>
               </button>
             </>
           ) : (
@@ -842,18 +928,18 @@ export const TableOverlayControls: React.FC<TableOverlayControlsProps> = ({
               <button
                 type="button"
                 onClick={() => handleInsertRowAt(axisMenu.index)}
-                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                className="flex w-full min-w-0 items-center gap-2 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
               >
-                <Rows className="h-4 w-4 text-[var(--sidebar-icon)]" />
-                <span>在上方插入行</span>
+                <Rows className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
+                <span className="min-w-0 truncate">{t('table.insertRowAbove')}</span>
               </button>
               <button
                 type="button"
                 onClick={() => handleInsertRowAt(axisMenu.index + 1)}
-                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                className="flex w-full min-w-0 items-center gap-2 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
               >
-                <Rows className="h-4 w-4 text-[var(--sidebar-icon)]" />
-                <span>在下方插入行</span>
+                <Rows className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
+                <span className="min-w-0 truncate">{t('table.insertRowBelow')}</span>
               </button>
               <button
                 type="button"
@@ -864,10 +950,10 @@ export const TableOverlayControls: React.FC<TableOverlayControlsProps> = ({
                   setAxisMenu(null);
                   requestAnimationFrame(remeasure);
                 }}
-                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                className="flex w-full min-w-0 items-center gap-2 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
               >
-                <TableIcon className="h-4 w-4 text-[var(--sidebar-icon)]" />
-                <span>切换表头行</span>
+                <TableIcon className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
+                <span className="min-w-0 truncate">{t('table.toggleHeaderRow')}</span>
               </button>
               <div className="my-1 h-px bg-[var(--border-subtle)]" />
               <button
@@ -880,10 +966,10 @@ export const TableOverlayControls: React.FC<TableOverlayControlsProps> = ({
                   setSelectedAxis(null);
                   requestAnimationFrame(remeasure);
                 }}
-                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-red-500 hover:bg-red-500/10 cursor-pointer"
+                className="flex w-full min-w-0 items-center gap-2 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-left text-red-500 hover:bg-red-500/10 cursor-pointer"
               >
-                <Trash2 className="h-4 w-4" />
-                <span>删除当前行</span>
+                <Trash2 className="h-4 w-4 shrink-0" />
+                <span className="min-w-0 truncate">{t('table.deleteRow')}</span>
               </button>
             </>
           )}

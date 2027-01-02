@@ -1,3 +1,4 @@
+import { t } from '@sedge/i18n';
 import {
   CURRENT_BOARD_SCHEMA_VERSION,
   type BoardConnectorElement,
@@ -47,87 +48,87 @@ export function createBoardId(prefix = 'el'): string {
 }
 
 export const STICKY_PRESETS = [
-  { name: '暖阳黄', fill: '#FEF3C7', color: '#78350F' },
-  { name: '薄荷绿', fill: '#DCFCE7', color: '#14532D' },
-  { name: '晴空蓝', fill: '#DBEAFE', color: '#1E3A8A' },
-  { name: '丁香紫', fill: '#EDE9FE', color: '#4C1D95' },
-  { name: '珊瑚粉', fill: '#FCE7F3', color: '#831843' },
-  { name: '云灰白', fill: '#F3F4F6', color: '#1F2937' },
+  { get name() { return t('board:presets.warmYellow'); }, fill: '#FEF3C7', color: '#78350F' },
+  { get name() { return t('board:presets.mintGreen'); }, fill: '#DCFCE7', color: '#14532D' },
+  { get name() { return t('board:presets.skyBlue'); }, fill: '#DBEAFE', color: '#1E3A8A' },
+  { get name() { return t('board:presets.lilacPurple'); }, fill: '#EDE9FE', color: '#4C1D95' },
+  { get name() { return t('board:presets.coralPink'); }, fill: '#FCE7F3', color: '#831843' },
+  { get name() { return t('board:presets.cloudGrayWhite'); }, fill: '#F3F4F6', color: '#1F2937' },
 ] as const;
 
 export const SHAPE_PRESETS = [
-  { name: '浅蓝', fill: '#EFF6FF', stroke: '#3B82F6' },
-  { name: '浅绿', fill: '#F0FDF4', stroke: '#10B981' },
-  { name: '浅紫', fill: '#F5F3FF', stroke: '#8B5CF6' },
-  { name: '浅橙', fill: '#FFF7ED', stroke: '#F97316' },
-  { name: '浅灰', fill: '#F8FAFC', stroke: '#64748B' },
-  { name: '纯白', fill: '#FFFFFF', stroke: '#94A3B8' },
-  { name: '透明', fill: 'transparent', stroke: '#64748B' },
+  { get name() { return t('board:presets.lightBlue'); }, fill: '#EFF6FF', stroke: '#3B82F6' },
+  { get name() { return t('board:presets.lightGreen'); }, fill: '#F0FDF4', stroke: '#10B981' },
+  { get name() { return t('board:presets.lightPurple'); }, fill: '#F5F3FF', stroke: '#8B5CF6' },
+  { get name() { return t('board:presets.lightOrange'); }, fill: '#FFF7ED', stroke: '#F97316' },
+  { get name() { return t('board:presets.lightGray'); }, fill: '#F8FAFC', stroke: '#64748B' },
+  { get name() { return t('board:presets.pureWhite'); }, fill: '#FFFFFF', stroke: '#94A3B8' },
+  { get name() { return t('board:presets.transparent'); }, fill: 'transparent', stroke: '#64748B' },
 ] as const;
 
 export const SECTION_PRESETS = [
-  { name: '默认灰', fill: 'rgba(241, 245, 249, 0.55)', stroke: '#CBD5E1' },
-  { name: '淡蓝', fill: 'rgba(219, 234, 254, 0.45)', stroke: '#93C5FD' },
-  { name: '淡绿', fill: 'rgba(220, 252, 231, 0.45)', stroke: '#86EFAC' },
-  { name: '淡黄', fill: 'rgba(254, 243, 199, 0.45)', stroke: '#FCD34D' },
-  { name: '淡紫', fill: 'rgba(237, 233, 254, 0.45)', stroke: '#C4B5FD' },
-  { name: '淡粉', fill: 'rgba(252, 231, 243, 0.45)', stroke: '#F9A8D4' },
+  { get name() { return t('board:presets.defaultGray'); }, fill: 'rgba(241, 245, 249, 0.55)', stroke: '#CBD5E1' },
+  { get name() { return t('board:presets.paleBlue'); }, fill: 'rgba(219, 234, 254, 0.45)', stroke: '#93C5FD' },
+  { get name() { return t('board:presets.paleGreen'); }, fill: 'rgba(220, 252, 231, 0.45)', stroke: '#86EFAC' },
+  { get name() { return t('board:presets.paleYellow'); }, fill: 'rgba(254, 243, 199, 0.45)', stroke: '#FCD34D' },
+  { get name() { return t('board:presets.palePurple'); }, fill: 'rgba(237, 233, 254, 0.45)', stroke: '#C4B5FD' },
+  { get name() { return t('board:presets.palePink'); }, fill: 'rgba(252, 231, 243, 0.45)', stroke: '#F9A8D4' },
 ] as const;
 
 export const TEXT_COLOR_PRESETS = [
-  { name: '黑', color: '#1E293B' },
-  { name: '灰', color: '#64748B' },
-  { name: '白', color: '#FFFFFF' },
-  { name: '紫', color: '#9333EA' },
-  { name: '蓝', color: '#2563EB' },
-  { name: '绿', color: '#16A34A' },
-  { name: '黄', color: '#EAB308' },
-  { name: '橙', color: '#EA580C' },
-  { name: '红', color: '#DC2626' },
+  { get name() { return t('board:presets.black'); }, color: '#1E293B' },
+  { get name() { return t('board:presets.gray'); }, color: '#64748B' },
+  { get name() { return t('board:presets.white'); }, color: '#FFFFFF' },
+  { get name() { return t('board:presets.purple'); }, color: '#9333EA' },
+  { get name() { return t('board:presets.blue'); }, color: '#2563EB' },
+  { get name() { return t('board:presets.green'); }, color: '#16A34A' },
+  { get name() { return t('board:presets.yellow'); }, color: '#EAB308' },
+  { get name() { return t('board:presets.orange'); }, color: '#EA580C' },
+  { get name() { return t('board:presets.red'); }, color: '#DC2626' },
 ] as const;
 
 export const TEXT_BG_LIGHT_PRESETS = [
-  { name: '无背景', color: 'transparent' },
-  { name: '纯白', color: '#FFFFFF' },
-  { name: '浅灰', color: '#F1F5F9' },
-  { name: '浅紫', color: '#F3E8FF' },
-  { name: '浅蓝', color: '#DBEAFE' },
-  { name: '浅绿', color: '#BBF7D0' },
-  { name: '浅黄', color: '#FEF08A' },
-  { name: '浅橙', color: '#FED7AA' },
-  { name: '浅红', color: '#FEE2E2' },
+  { get name() { return t('board:presets.noBg'); }, color: 'transparent' },
+  { get name() { return t('board:presets.pureWhite'); }, color: '#FFFFFF' },
+  { get name() { return t('board:presets.lightGray'); }, color: '#F1F5F9' },
+  { get name() { return t('board:presets.lightPurple'); }, color: '#F3E8FF' },
+  { get name() { return t('board:presets.lightBlue'); }, color: '#DBEAFE' },
+  { get name() { return t('board:presets.lightGreen'); }, color: '#BBF7D0' },
+  { get name() { return t('board:presets.lightYellow'); }, color: '#FEF08A' },
+  { get name() { return t('board:presets.lightOrange'); }, color: '#FED7AA' },
+  { get name() { return t('board:presets.lightRed'); }, color: '#FEE2E2' },
 ] as const;
 
 export const TEXT_BG_DARK_PRESETS = [
-  { name: '黑', color: '#0F172A' },
-  { name: '灰', color: '#94A3B8' },
-  { name: '云灰', color: '#CBD5E1' },
-  { name: '紫', color: '#9333EA' },
-  { name: '蓝', color: '#2563EB' },
-  { name: '绿', color: '#15803D' },
-  { name: '黄', color: '#FACC15' },
-  { name: '橙', color: '#C2410C' },
-  { name: '红', color: '#DC2626' },
+  { get name() { return t('board:presets.black'); }, color: '#0F172A' },
+  { get name() { return t('board:presets.gray'); }, color: '#94A3B8' },
+  { get name() { return t('board:presets.cloudGray'); }, color: '#CBD5E1' },
+  { get name() { return t('board:presets.purple'); }, color: '#9333EA' },
+  { get name() { return t('board:presets.blue'); }, color: '#2563EB' },
+  { get name() { return t('board:presets.green'); }, color: '#15803D' },
+  { get name() { return t('board:presets.yellow'); }, color: '#FACC15' },
+  { get name() { return t('board:presets.orange'); }, color: '#C2410C' },
+  { get name() { return t('board:presets.red'); }, color: '#DC2626' },
 ] as const;
 
 export const CONNECTOR_STROKE_PRESETS = [
-  { name: '石板灰', stroke: '#64748B' },
-  { name: '深蓝', stroke: '#2563EB' },
-  { name: '翠绿', stroke: '#10B981' },
-  { name: '琥珀橙', stroke: '#F59E0B' },
-  { name: '朱红', stroke: '#EF4444' },
-  { name: '紫罗兰', stroke: '#8B5CF6' },
+  { get name() { return t('board:presets.slateGray'); }, stroke: '#64748B' },
+  { get name() { return t('board:presets.deepBlue'); }, stroke: '#2563EB' },
+  { get name() { return t('board:presets.emeraldGreen'); }, stroke: '#10B981' },
+  { get name() { return t('board:presets.amberOrange'); }, stroke: '#F59E0B' },
+  { get name() { return t('board:presets.vermilionRed'); }, stroke: '#EF4444' },
+  { get name() { return t('board:presets.violet'); }, stroke: '#8B5CF6' },
 ] as const;
 
 export const FONT_SIZE_PRESETS = [12, 14, 18, 24, 36, 48, 72, 96] as const;
 
 export const PEN_COLOR_PRESETS = [
-  { name: '墨黑', stroke: '#1E293B' },
-  { name: '深蓝', stroke: '#2563EB' },
-  { name: '翠绿', stroke: '#059669' },
-  { name: '琥珀橙', stroke: '#D97706' },
-  { name: '朱红', stroke: '#DC2626' },
-  { name: '紫罗兰', stroke: '#7C3AED' },
+  { get name() { return t('board:presets.inkBlack'); }, stroke: '#1E293B' },
+  { get name() { return t('board:presets.deepBlue'); }, stroke: '#2563EB' },
+  { get name() { return t('board:presets.emeraldGreen'); }, stroke: '#059669' },
+  { get name() { return t('board:presets.amberOrange'); }, stroke: '#D97706' },
+  { get name() { return t('board:presets.vermilionRed'); }, stroke: '#DC2626' },
+  { get name() { return t('board:presets.violet'); }, stroke: '#7C3AED' },
 ] as const;
 
 /**
@@ -149,16 +150,16 @@ export function resolveAdaptiveBoardColor(color: string, isDark: boolean): strin
 }
 
 export const HIGHLIGHTER_COLOR_PRESETS = [
-  { name: '荧光黄', stroke: '#FACC15' },
-  { name: '荧光绿', stroke: '#4ADE80' },
-  { name: '荧光蓝', stroke: '#38BDF8' },
-  { name: '荧光粉', stroke: '#F472B6' },
-  { name: '荧光橙', stroke: '#FB923C' },
+  { get name() { return t('board:presets.neonYellow'); }, stroke: '#FACC15' },
+  { get name() { return t('board:presets.neonGreen'); }, stroke: '#4ADE80' },
+  { get name() { return t('board:presets.neonBlue'); }, stroke: '#38BDF8' },
+  { get name() { return t('board:presets.neonPink'); }, stroke: '#F472B6' },
+  { get name() { return t('board:presets.neonOrange'); }, stroke: '#FB923C' },
 ] as const;
 
 export const PEN_WIDTH_PRESETS = [2, 3, 5, 8, 16] as const;
 
-export function createEmptyBoardDocument(title = '未命名白板'): BoardDocumentV1 {
+export function createEmptyBoardDocument(title = t('board:common.untitledBoard')): BoardDocumentV1 {
   return {
     format: 'sedge-board',
     schemaVersion: CURRENT_BOARD_SCHEMA_VERSION,
@@ -196,7 +197,7 @@ export function createTextElement(
   x: number,
   y: number,
   zIndex: number,
-  text = '双击编辑文本'
+  text = t('board:placeholders.doubleClickText')
 ): BoardTextElement {
   const fontSize = 15;
   const lines = (text || ' ').split('\n');
@@ -230,7 +231,7 @@ export function createStickyElement(
   x: number,
   y: number,
   zIndex: number,
-  text = '灵感便签…',
+  text = t('board:placeholders.stickyNote'),
   presetIndex = 0
 ): BoardStickyElement {
   const preset = STICKY_PRESETS[presetIndex % STICKY_PRESETS.length]!;
@@ -254,7 +255,7 @@ export function createShapeElement(
   y: number,
   zIndex: number,
   shape: BoardShapeVariant = 'rounded-rect',
-  text = '节点'
+  text = t('board:placeholders.node')
 ): BoardShapeElement {
   const def = getShapeDefinition(shape);
   return {
@@ -279,7 +280,7 @@ export function createSectionElement(
   x: number,
   y: number,
   zIndex: number,
-  title = '分区标题'
+  title = t('board:placeholders.sectionTitle')
 ): BoardSectionElement {
   return {
     id: createBoardId('sec'),
@@ -295,23 +296,84 @@ export function createSectionElement(
   };
 }
 
+export const DEFAULT_IMAGE_WIDTH = 280;
+export const DEFAULT_IMAGE_HEIGHT = 190;
+
+/**
+ * 按图片真实像素宽高计算画板初始等比尺寸：
+ * - 严格保持 naturalWidth / naturalHeight 原始宽高比；
+ * - 小图不放大；超大图等比缩放至长边不超过 maxSide（默认 480px）；
+ * - 极端细长图允许长边适度放宽至 maxLongSide，避免短边过细难以点选。
+ */
+export function fitInitialImageSize(
+  naturalWidth: number,
+  naturalHeight: number,
+  maxSide = 480,
+  minShortSide = 48,
+  maxLongSide = 720
+): { width: number; height: number } {
+  const nw = Math.max(1, naturalWidth);
+  const nh = Math.max(1, naturalHeight);
+  const longest = Math.max(nw, nh);
+  let scale = longest > maxSide ? maxSide / longest : 1;
+  let w = nw * scale;
+  let h = nh * scale;
+
+  const shortest = Math.min(w, h);
+  if (shortest < minShortSide && Math.min(nw, nh) >= minShortSide) {
+    const boost = minShortSide / Math.max(1, shortest);
+    const maxScale = maxLongSide / longest;
+    scale = Math.min(scale * boost, maxScale, 1);
+    w = nw * scale;
+    h = nh * scale;
+  }
+
+  return {
+    width: Math.max(24, Math.round(w)),
+    height: Math.max(24, Math.round(h)),
+  };
+}
+
 export function createImageElement(
   x: number,
   y: number,
   zIndex: number,
   assetPath: string,
-  fileName?: string
+  fileName?: string,
+  size?: {
+    width?: number;
+    height?: number;
+    naturalWidth?: number;
+    naturalHeight?: number;
+  }
 ): BoardImageElement {
+  const hasNatural =
+    typeof size?.naturalWidth === 'number' &&
+    size.naturalWidth > 0 &&
+    typeof size?.naturalHeight === 'number' &&
+    size.naturalHeight > 0;
+  const fitted = hasNatural
+    ? fitInitialImageSize(size!.naturalWidth!, size!.naturalHeight!)
+    : null;
+  const width = size?.width ?? fitted?.width ?? DEFAULT_IMAGE_WIDTH;
+  const height = size?.height ?? fitted?.height ?? DEFAULT_IMAGE_HEIGHT;
+
   return {
     id: createBoardId('img'),
     type: 'image',
     x,
     y,
-    width: 280,
-    height: 190,
+    width,
+    height,
     zIndex,
     assetPath,
     fileName,
+    ...(hasNatural
+      ? {
+          naturalWidth: Math.round(size!.naturalWidth!),
+          naturalHeight: Math.round(size!.naturalHeight!),
+        }
+      : {}),
   };
 }
 
@@ -772,7 +834,7 @@ function normalizeElement(raw: Record<string, unknown>, fallbackZ: number): Boar
         rotation: 0,
         groupId,
         locked,
-        title: typeof raw.title === 'string' ? raw.title : '分区',
+        title: typeof raw.title === 'string' ? raw.title : t('board:common.section'),
         fill: typeof raw.fill === 'string' ? raw.fill : 'rgba(241, 245, 249, 0.55)',
         stroke: typeof raw.stroke === 'string' ? raw.stroke : '#CBD5E1',
         strokeWidth: typeof raw.strokeWidth === 'number' ? raw.strokeWidth : undefined,
@@ -791,7 +853,7 @@ function normalizeElement(raw: Record<string, unknown>, fallbackZ: number): Boar
         groupId,
         locked,
         targetPath: typeof raw.targetPath === 'string' ? raw.targetPath : '',
-        title: typeof raw.title === 'string' ? raw.title : '引用文档',
+        title: typeof raw.title === 'string' ? raw.title : t('board:placeholders.docRef'),
         contentKind: typeof raw.contentKind === 'string' ? raw.contentKind : undefined,
         summary: typeof raw.summary === 'string' ? raw.summary : undefined,
       };
@@ -993,7 +1055,7 @@ function normalizeElement(raw: Record<string, unknown>, fallbackZ: number): Boar
 
 export function parseBoardDocument(
   rawContent: string,
-  fallbackTitle = '未命名白板'
+  fallbackTitle = t('board:common.untitledBoard')
 ): ParsedBoardResult {
   if (!rawContent || !rawContent.trim()) {
     return { document: createEmptyBoardDocument(fallbackTitle), readOnly: false };
@@ -1005,7 +1067,10 @@ export function parseBoardDocument(
       typeof parsed.schemaVersion === 'number' ? parsed.schemaVersion : CURRENT_BOARD_SCHEMA_VERSION;
     const readOnly = schemaVersion > CURRENT_BOARD_SCHEMA_VERSION;
     const readOnlyReason = readOnly
-      ? `该画板文件版本 (v${schemaVersion}) 高于当前客户端支持版本 (v${CURRENT_BOARD_SCHEMA_VERSION})，已自动锁定为只读安全预览模式以防字段丢失。`
+      ? t('board:readOnly.schemaVersionHigher', {
+          version: schemaVersion,
+          currentVersion: CURRENT_BOARD_SCHEMA_VERSION,
+        })
       : undefined;
 
     const rawViewport = (parsed.viewport ?? {}) as Record<string, unknown>;
@@ -1084,7 +1149,7 @@ export function parseBoardDocument(
     return {
       document: createEmptyBoardDocument(fallbackTitle),
       readOnly: true,
-      readOnlyReason: '白板 JSON 格式受损，已锁定为只读保护模式防止自动覆写原文件。',
+      readOnlyReason: t('board:readOnly.corruptedJson'),
     };
   }
 }

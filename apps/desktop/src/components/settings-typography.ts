@@ -64,99 +64,99 @@ const UI_TYPOGRAPHY_STORAGE_KEY = 'sedge_ui_typography_v2';
 
 export const UI_FONT_PRESETS: Array<{
   id: UiFontPresetId;
-  label: string;
-  desc: string;
+  labelKey: string;
+  descKey: string;
   stack: string;
 }> = [
   {
     id: 'system',
-    label: '跟随系统字体',
-    desc: '与操作系统界面一致',
+    labelKey: 'settings:appearance.fonts.uiPresets.system.label',
+    descKey: 'settings:appearance.fonts.uiPresets.system.desc',
     stack:
       'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei UI", "PingFang SC", sans-serif',
   },
   {
     id: 'pingfang',
-    label: '苹方 / 微软雅黑',
-    desc: '经典中文桌面观感',
+    labelKey: 'settings:appearance.fonts.uiPresets.pingfang.label',
+    descKey: 'settings:appearance.fonts.uiPresets.pingfang.desc',
     stack: '"PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif',
   },
   {
     id: 'noto-sans',
-    label: '思源黑体 / 鸿蒙黑体',
-    desc: '柔和易读无衬线',
+    labelKey: 'settings:appearance.fonts.uiPresets.notoSans.label',
+    descKey: 'settings:appearance.fonts.uiPresets.notoSans.desc',
     stack: '"Noto Sans SC", "HarmonyOS Sans SC", "Source Han Sans SC", sans-serif',
   },
   {
     id: 'serif',
-    label: '优雅衬线',
-    desc: '偏纸感阅读气质',
+    labelKey: 'settings:appearance.fonts.uiPresets.serif.label',
+    descKey: 'settings:appearance.fonts.uiPresets.serif.desc',
     stack: '"Source Han Serif SC", "Noto Serif SC", "Songti SC", Georgia, serif',
   },
   {
     id: 'mono',
-    label: '等宽极客',
-    desc: '工整技术风格',
+    labelKey: 'settings:appearance.fonts.uiPresets.mono.label',
+    descKey: 'settings:appearance.fonts.uiPresets.mono.desc',
     stack: '"JetBrains Mono", "Cascadia Code", "SF Mono", Consolas, monospace',
   },
 ];
 
-export const DOC_FONT_PRESETS: Array<{ id: DocFontPresetId; label: string; stack: string }> = [
-  { id: 'theme', label: '跟随主题', stack: '' },
+export const DOC_FONT_PRESETS: Array<{ id: DocFontPresetId; labelKey: string; stack: string }> = [
+  { id: 'theme', labelKey: 'settings:appearance.fonts.docPresets.theme', stack: '' },
   {
     id: 'sans',
-    label: '清晰无衬线',
+    labelKey: 'settings:appearance.fonts.docPresets.sans',
     stack: '"Inter", "PingFang SC", "Microsoft YaHei UI", "Noto Sans SC", sans-serif',
   },
   {
     id: 'serif',
-    label: '人文衬线',
+    labelKey: 'settings:appearance.fonts.docPresets.serif',
     stack: '"Source Han Serif SC", "Noto Serif SC", "Songti SC", Georgia, serif',
   },
   {
     id: 'pingfang',
-    label: '苹方 / 微软雅黑',
+    labelKey: 'settings:appearance.fonts.docPresets.pingfang',
     stack: '"PingFang SC", "Microsoft YaHei UI", sans-serif',
   },
 ];
 
-export const CODE_FONT_PRESETS: Array<{ id: CodeFontPresetId; label: string; stack: string }> = [
-  { id: 'theme', label: '跟随主题', stack: '' },
+export const CODE_FONT_PRESETS: Array<{ id: CodeFontPresetId; labelKey: string; stack: string }> = [
+  { id: 'theme', labelKey: 'settings:appearance.fonts.codePresets.theme', stack: '' },
   {
     id: 'jetbrains',
-    label: 'JetBrains Mono',
+    labelKey: 'settings:appearance.fonts.codePresets.jetbrains',
     stack: '"JetBrains Mono", "Cascadia Code", Consolas, monospace',
   },
   {
     id: 'cascadia',
-    label: 'Cascadia Code',
+    labelKey: 'settings:appearance.fonts.codePresets.cascadia',
     stack: '"Cascadia Code", Consolas, monospace',
   },
   {
     id: 'sfmono',
-    label: 'SF Mono / Consolas',
+    labelKey: 'settings:appearance.fonts.codePresets.sfmono',
     stack: '"SF Mono", Menlo, Consolas, monospace',
   },
 ];
 
-export const UI_SIZE_OPTIONS: Array<{ label: string; value: number }> = [
-  { label: '小', value: 15 },
-  { label: '标准', value: 16 },
-  { label: '大', value: 18 },
+export const UI_SIZE_OPTIONS: Array<{ labelKey: string; value: number }> = [
+  { labelKey: 'settings:appearance.uiSize.small', value: 15 },
+  { labelKey: 'settings:appearance.uiSize.standard', value: 16 },
+  { labelKey: 'settings:appearance.uiSize.large', value: 18 },
 ];
 
 export const UI_ACCENT_COLOR_PRESETS: Array<{
   id: UiAccentColorId;
-  label: string;
+  labelKey: string;
   swatchLight: string;
   swatchDark: string;
 }> = [
-  { id: 'black', label: '黑色', swatchLight: '#181a1f', swatchDark: '#eceef2' },
-  { id: 'blue', label: '蓝色', swatchLight: '#3b66f5', swatchDark: '#6d93ff' },
-  { id: 'purple', label: '紫色', swatchLight: '#7c52c9', swatchDark: '#b18ef0' },
-  { id: 'green', label: '绿色', swatchLight: '#258a66', swatchDark: '#52bd95' },
-  { id: 'orange', label: '橙色', swatchLight: '#c47d20', swatchDark: '#e2a44c' },
-  { id: 'rose', label: '玫红', swatchLight: '#d1476b', swatchDark: '#f07a98' },
+  { id: 'black', labelKey: 'settings:appearance.accentColors.black', swatchLight: '#181a1f', swatchDark: '#eceef2' },
+  { id: 'blue', labelKey: 'settings:appearance.accentColors.blue', swatchLight: '#3b66f5', swatchDark: '#6d93ff' },
+  { id: 'purple', labelKey: 'settings:appearance.accentColors.purple', swatchLight: '#7c52c9', swatchDark: '#b18ef0' },
+  { id: 'green', labelKey: 'settings:appearance.accentColors.green', swatchLight: '#258a66', swatchDark: '#52bd95' },
+  { id: 'orange', labelKey: 'settings:appearance.accentColors.orange', swatchLight: '#c47d20', swatchDark: '#e2a44c' },
+  { id: 'rose', labelKey: 'settings:appearance.accentColors.rose', swatchLight: '#d1476b', swatchDark: '#f07a98' },
 ];
 
 const DEFAULT_UI_TYPOGRAPHY_SETTINGS: UiTypographySettings = {

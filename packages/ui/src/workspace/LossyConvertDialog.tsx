@@ -1,5 +1,6 @@
 import React from 'react';
 import { AlertTriangle, FileOutput, ShieldCheck } from 'lucide-react';
+import { useTranslation } from '@sedge/i18n';
 import { Button } from '../primitives/Button';
 import { Badge, InlineAlert } from '../primitives/Input';
 import { Dialog, DialogContent } from '../primitives/Overlay';
@@ -28,19 +29,20 @@ export function LossyConvertDialog({
   onOpenChange,
   onConfirmSaveAsMarkdown,
 }: LossyConvertDialogProps) {
+  const { t } = useTranslation('ui');
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
-        title="Sedge文档转换为 Markdown（有损降级确认）"
-        description={`将 notes/${sourcePath} 转换为标准 .md 笔记。为确保数据安全，系统将另存为新的 .md 文件并完整保留原 .doc.json 文档。`}
+        title={t('lossyConvert.title')}
+        description={t('lossyConvert.description', { path: sourcePath })}
         className="max-w-2xl"
       >
         <div className="space-y-3">
           {warnings.length > 0 ? (
             <div className="rounded-[var(--radius-md)] border border-[var(--warning-border)] bg-[var(--warning-soft)] p-3 text-[length:var(--text-xs)]">
               <div className="mb-2 flex items-center gap-1.5 font-medium text-[var(--fg-primary)]">
-                <AlertTriangle className="h-4 w-4 text-[var(--warning)]" />
-                <span>以下 Sedge文档专属特性将在转换为 Markdown 时按规则降级：</span>
+                <AlertTriangle className="h-4 w-4 shrink-0 text-[var(--warning)]" />
+                <span>{t('lossyConvert.warningHeading')}</span>
               </div>
               <ul className="space-y-1.5">
                 {warnings.map((w) => (
@@ -48,37 +50,39 @@ export function LossyConvertDialog({
                     key={w.code}
                     className="flex items-start justify-between gap-2 rounded-[var(--radius-xs)] bg-[var(--bg-surface)]/80 px-2.5 py-1.5"
                   >
-                    <div>
+                    <div className="min-w-0 flex-1">
                       <div className="font-medium text-[var(--fg-primary)]">{w.label}</div>
                       <div className="text-[length:var(--text-2xs)] text-[var(--fg-muted)]">{w.detail}</div>
                     </div>
-                    <Badge tone="accent">{w.count} 处</Badge>
+                    <Badge tone="accent" className="shrink-0">
+                      {t('lossyConvert.countBadge', { count: w.count })}
+                    </Badge>
                   </li>
                 ))}
               </ul>
             </div>
           ) : (
             <InlineAlert tone="success" icon={<ShieldCheck className="h-4 w-4" />}>
-              当前文档内容全部为标准通用块与行内格式，本次转换无样式降级。
+              {t('lossyConvert.losslessNotice')}
             </InlineAlert>
           )}
 
           <div>
             <div className="mb-1 text-[11px] font-medium text-[var(--fg-muted)]">
-              目标 Markdown 输出预览
+              {t('lossyConvert.previewLabel')}
             </div>
             <pre className="sedge-scroll max-h-52 overflow-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-app)] p-3 font-[var(--font-mono)] text-[12px] text-[var(--fg-secondary)]">
               <code>{markdownPreview}</code>
             </pre>
           </div>
 
-          <div className="flex justify-end gap-2 pt-1">
+          <div className="flex flex-wrap justify-end gap-2 pt-1">
             <Button variant="ghost" size="sm" onClick={() => onOpenChange(false)}>
-              取消
+              {t('lossyConvert.cancel')}
             </Button>
             <Button variant="primary" size="sm" onClick={onConfirmSaveAsMarkdown}>
               <FileOutput className="h-3.5 w-3.5" />
-              另存为 Markdown（保留原件）
+              {t('lossyConvert.confirmSave')}
             </Button>
           </div>
         </div>

@@ -163,12 +163,40 @@ textarea,
   background-color: transparent;
 }
 
-/* 侧边栏毛玻璃材质：浅色柔和通透，深色压暗去雾避免透出浅色桌面发灰 */
+/* 侧边栏毛玻璃材质：桌面端依托系统原生模糊 + 轻薄前端润色；Web 端通过 backdrop-filter 模糊底层环境光 */
 .sedge-sidebar-glass {
   background-color: var(--bg-sidebar-glass);
-  backdrop-filter: var(--sidebar-backdrop, blur(32px) saturate(140%));
-  -webkit-backdrop-filter: var(--sidebar-backdrop, blur(32px) saturate(140%));
+  backdrop-filter: var(--sidebar-backdrop, none);
+  -webkit-backdrop-filter: var(--sidebar-backdrop, none);
   box-shadow: inset 0 1px 0 var(--sidebar-glass-highlight);
+}
+
+/* 侧栏交互态作用域：在毛玻璃背景下自动微调悬停与选中态对比度，保证复杂背景透出时依然清晰锐利 */
+.sedge-sidebar-surface {
+  --bg-hover: var(--sidebar-item-hover);
+  --bg-active: var(--sidebar-item-active);
+}
+
+/* Web 浏览器端底层柔和环境光画布：极克制低饱和云母/石墨光晕，为侧栏 backdrop-filter 提供真实可透出景深 */
+:root[data-platform="web"] body {
+  background-color: var(--bg-app);
+  background-image:
+    radial-gradient(ellipse 68% 58% at 10% 14%, rgba(210, 224, 248, 0.55) 0%, transparent 68%),
+    radial-gradient(ellipse 56% 52% at 22% 86%, rgba(235, 224, 214, 0.52) 0%, transparent 70%),
+    radial-gradient(ellipse 48% 44% at 4% 52%, rgba(220, 232, 244, 0.42) 0%, transparent 66%);
+}
+
+:root[data-platform="web"][data-app-theme="dark"] body {
+  background-color: var(--bg-app);
+  background-image:
+    radial-gradient(ellipse 66% 56% at 10% 16%, rgba(56, 78, 118, 0.34) 0%, transparent 68%),
+    radial-gradient(ellipse 56% 52% at 20% 84%, rgba(72, 62, 92, 0.28) 0%, transparent 70%),
+    radial-gradient(ellipse 46% 42% at 6% 50%, rgba(44, 62, 86, 0.24) 0%, transparent 66%);
+}
+
+/* 主区域外框底色：与侧栏底色一致，但不叠加全屏 backdrop-filter */
+.sedge-main-chrome {
+  background-color: var(--bg-sidebar-glass);
 }
 
 /* 文档列表滚动容器底部透明渐隐：不加额外模糊层或底色，文字靠近底部「设置」时平滑淡出 */
@@ -189,15 +217,16 @@ textarea,
   );
 }
 
-/* 主画布左上角内嵌圆角容器：外层连续 1px 边框 + 内侧顶层 1px 表面色抗锯齿护边，彻底阻断深色滚动内容在圆角弧线处渗色露缝 */
+/* 主画布左上角内嵌圆角容器：以极轻发丝边界与柔和阴影替代生硬分割线，内侧 1px 护边阻断深色内容渗色 */
 .sedge-stage-canvas {
   isolation: isolate;
 }
 
 .sedge-stage-canvas-rounded {
   border-top-left-radius: 16px;
-  border-top: 1px solid var(--border-default);
-  border-left: 1px solid var(--border-default);
+  border-top: 1px solid var(--sidebar-glass-border, var(--border-subtle));
+  border-left: 1px solid var(--sidebar-glass-border, var(--border-subtle));
+  box-shadow: var(--sidebar-stage-shadow, none);
   background-clip: padding-box;
 }
 
@@ -243,8 +272,10 @@ textarea,
 :root[data-platform="linux"] #root,
 :root[data-platform="linux"] .sedge-app-shell {
   background-color: var(--bg-app);
+  background-image: none;
 }
-:root[data-platform="linux"] .sedge-sidebar-glass {
+:root[data-platform="linux"] .sedge-sidebar-glass,
+:root[data-platform="linux"] .sedge-main-chrome {
   background-color: var(--bg-sidebar);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
@@ -257,13 +288,46 @@ textarea,
 :root[data-opaque-window="true"] #root,
 :root[data-opaque-window="true"] .sedge-app-shell {
   background-color: var(--bg-app);
+  background-image: none;
 }
 
-:root[data-opaque-window="true"] .sedge-sidebar-glass {
+:root[data-opaque-window="true"] .sedge-sidebar-glass,
+:root[data-opaque-window="true"] .sedge-main-chrome {
   background-color: var(--bg-sidebar);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
   box-shadow: none;
+}
+
+:root[data-opaque-window="true"] .sedge-sidebar-surface,
+:root[data-platform="linux"] .sedge-sidebar-surface {
+  --bg-hover: rgba(15, 23, 42, 0.045);
+  --bg-active: rgba(15, 23, 42, 0.08);
+}
+
+:root[data-opaque-window="true"][data-app-theme="dark"] .sedge-sidebar-surface,
+:root[data-platform="linux"][data-app-theme="dark"] .sedge-sidebar-surface {
+  --bg-hover: rgba(255, 255, 255, 0.055);
+  --bg-active: rgba(255, 255, 255, 0.095);
+}
+
+/* 尊重操作系统「降低透明度」无障碍偏好，自动降级为干净纯色外壳 */
+@media (prefers-reduced-transparency: reduce) {
+  html,
+  body,
+  #root,
+  .sedge-app-shell {
+    background-color: var(--bg-app) !important;
+    background-image: none !important;
+  }
+
+  .sedge-sidebar-glass,
+  .sedge-main-chrome {
+    background-color: var(--bg-sidebar) !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    box-shadow: none !important;
+  }
 }
 
 :root[data-doc-font-override="true"] .doc-theme-article,
@@ -700,6 +764,18 @@ html:not([data-table-sticky-header="false"]) .doc-theme-article table thead > tr
   border: none;
   border-top: 1px solid var(--doc-divider);
   margin: 1.2em 0;
+}
+
+/* 西文与伪翻译语言下的长词断行与防溢出兜底 */
+:root[lang="en-US"],
+:root[lang="en-XA"] {
+  overflow-wrap: break-word;
+}
+
+:root[lang="en-US"] [role="dialog"] p,
+:root[lang="en-XA"] [role="dialog"] p {
+  overflow-wrap: anywhere;
+  hyphens: auto;
 }
 
 /* 尊重操作系统「减弱动态效果」无障碍偏好 */

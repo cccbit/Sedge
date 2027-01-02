@@ -31,11 +31,18 @@ function normalizeForHash(value: unknown, isTopLevelNode = false): unknown {
   return out;
 }
 
+const blockSemanticHashCache = new WeakMap<object, string>();
+
 /**
  * 计算单个 ProseMirror 块节点的确定性语义指纹（双 32 位 FNV-1a），
  * 忽略 blockId 与空属性差异，仅在语义内容真正变更时变化。
+ * 基于对象引用做 WeakMap 缓存，重复计算同一不可变块对象时 O(1) 返回。
  */
 export function computeBlockSemanticHash(node: JSONContent): string {
+  const cached = blockSemanticHashCache.get(node);
+  if (cached !== undefined) {
+    return cached;
+  }
   const canonical = JSON.stringify(normalizeForHash(node, true));
   let h1 = 0x811c9dc5;
   let h2 = 0x9e3779b9;
@@ -46,5 +53,7 @@ export function computeBlockSemanticHash(node: JSONContent): string {
     h2 ^= ch + (i & 0xff);
     h2 = Math.imul(h2, 0x85ebca6b);
   }
-  return `${(h1 >>> 0).toString(36)}_${(h2 >>> 0).toString(36)}`;
+  const hash = `${(h1 >>> 0).toString(36)}_${(h2 >>> 0).toString(36)}`;
+  blockSemanticHashCache.set(node, hash);
+  return hash;
 }

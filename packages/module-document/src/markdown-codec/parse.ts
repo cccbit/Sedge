@@ -63,21 +63,91 @@ function getRawSlice(source: string, node: MdastNode): string | null {
   return null;
 }
 
+const SNIFF_MAX_BYTES = 16 * 1024;
+const SNIFF_MAX_LINES = 400;
+const SNIFF_BULLET_RE = /^[ \t]*([-*+])[ \t]+\S/;
+const SNIFF_TILDE_FENCE_RE = /^[ \t]*~{3,}/;
+const SNIFF_TICK_FENCE_RE = /^[ \t]*`{3,}/;
+const SNIFF_HR_RE = /^[ \t]*(-{3,}|\*{3,}|_{3,})[ \t]*$/;
+const SNIFF_UNDERSCORE_STRONG_RE = /__[^_\n]+__/g;
+const SNIFF_STAR_STRONG_RE = /\*\*[^*\n]+\*\*/g;
+const SNIFF_UNDERSCORE_EM_RE = /(?<!_)_[^_\n]+_(?!_)/g;
+const SNIFF_STAR_EM_RE = /(?<!\*)\*[^*\n]+\*(?!\*)/g;
+
+function countRegexMatches(text: string, re: RegExp): number {
+  re.lastIndex = 0;
+  let count = 0;
+  while (re.exec(text) !== null) {
+    count += 1;
+  }
+  return count;
+}
+
 export function sniffMarkdownStyle(rawMarkdown: string): MarkdownStyleProfile {
   const hasBom = rawMarkdown.startsWith('\uFEFF');
-  const content = hasBom ? rawMarkdown.slice(1) : rawMarkdown;
-  const crlfCount = (content.match(/\r\n/g) ?? []).length;
-  const lfCount = (content.match(/(?<!\r)\n/g) ?? []).length;
-  const lineEnding: '\n' | '\r\n' = crlfCount > lfCount ? '\r\n' : '\n';
-  const trailingNewline = content.endsWith('\n');
+  const contentStart = hasBom ? 1 : 0;
+  const trailingNewline = rawMarkdown.length > contentStart && rawMarkdown.endsWith('\n');
 
-  const normalized = content.replace(/\r\n/g, '\n');
-
+  const sampleEnd = Math.min(rawMarkdown.length, contentStart + SNIFF_MAX_BYTES);
+  let crlfCount = 0;
+  let lfCount = 0;
   const bulletCounts = { '-': 0, '*': 0, '+': 0 };
-  for (const m of normalized.matchAll(/^[ \t]*([-*+])[ \t]+\S/gm)) {
-    const ch = m[1] as '-' | '*' | '+';
-    bulletCounts[ch] += 1;
+  let tildeFences = 0;
+  let tickFences = 0;
+  let underscoreStrong = 0;
+  let starStrong = 0;
+  let underscoreEm = 0;
+  let starEm = 0;
+  let hrMarker: string | null = null;
+
+  let lineStart = contentStart;
+  let lineCount = 0;
+  while (lineStart < sampleEnd && lineCount < SNIFF_MAX_LINES) {
+    const nlIdx = rawMarkdown.indexOf('\n', lineStart);
+    const hasNewline = nlIdx !== -1 && nlIdx < sampleEnd;
+    let lineEnd = hasNewline ? nlIdx : sampleEnd;
+    if (hasNewline) {
+      if (nlIdx > lineStart && rawMarkdown.charCodeAt(nlIdx - 1) === 13) {
+        crlfCount += 1;
+        lineEnd = nlIdx - 1;
+      } else {
+        lfCount += 1;
+      }
+    }
+
+    const line = rawMarkdown.slice(lineStart, lineEnd);
+    if (line.length > 0) {
+      const bm = SNIFF_BULLET_RE.exec(line);
+      if (bm) {
+        bulletCounts[bm[1] as '-' | '*' | '+'] += 1;
+      } else if (SNIFF_TILDE_FENCE_RE.test(line)) {
+        tildeFences += 1;
+      } else if (SNIFF_TICK_FENCE_RE.test(line)) {
+        tickFences += 1;
+      } else if (hrMarker === null) {
+        const hm = SNIFF_HR_RE.exec(line);
+        if (hm) {
+          hrMarker = hm[1]!;
+        }
+      }
+
+      if (line.includes('_')) {
+        underscoreStrong += countRegexMatches(line, SNIFF_UNDERSCORE_STRONG_RE);
+        underscoreEm += countRegexMatches(line, SNIFF_UNDERSCORE_EM_RE);
+      }
+      if (line.includes('*')) {
+        starStrong += countRegexMatches(line, SNIFF_STAR_STRONG_RE);
+        starEm += countRegexMatches(line, SNIFF_STAR_EM_RE);
+      }
+    }
+
+    lineCount += 1;
+    if (!hasNewline) break;
+    lineStart = nlIdx + 1;
   }
+
+  const lineEnding: '\n' | '\r\n' = crlfCount > lfCount ? '\r\n' : '\n';
+
   let bulletMarker: '-' | '*' | '+' = '-';
   if (bulletCounts['*'] > bulletCounts['-'] && bulletCounts['*'] >= bulletCounts['+']) {
     bulletMarker = '*';
@@ -85,20 +155,9 @@ export function sniffMarkdownStyle(rawMarkdown: string): MarkdownStyleProfile {
     bulletMarker = '+';
   }
 
-  const tildeFences = (normalized.match(/^[ \t]*~{3,}/gm) ?? []).length;
-  const tickFences = (normalized.match(/^[ \t]*`{3,}/gm) ?? []).length;
   const fenceChar: '`' | '~' = tildeFences > tickFences ? '~' : '`';
-
-  const underscoreStrong = (normalized.match(/__[^_\n]+__/g) ?? []).length;
-  const starStrong = (normalized.match(/\*\*[^*\n]+\*\*/g) ?? []).length;
   const strongMarker: '**' | '__' = underscoreStrong > starStrong ? '__' : '**';
-
-  const underscoreEm = (normalized.match(/(?<!_)_[^_\n]+_(?!_)/g) ?? []).length;
-  const starEm = (normalized.match(/(?<!\*)\*[^*\n]+\*(?!\*)/g) ?? []).length;
   const emphasisMarker: '*' | '_' = underscoreEm > starEm ? '_' : '*';
-
-  const hrMatch = /^[ \t]*(-{3,}|\*{3,}|_{3,})[ \t]*$/m.exec(normalized);
-  const hrMarker = hrMatch?.[1] ?? '---';
 
   return {
     lineEnding,
@@ -108,7 +167,7 @@ export function sniffMarkdownStyle(rawMarkdown: string): MarkdownStyleProfile {
     emphasisMarker,
     strongMarker,
     fenceChar,
-    hrMarker,
+    hrMarker: hrMarker ?? '---',
   };
 }
 
@@ -762,6 +821,8 @@ export function parseMarkdownToUnifiedDoc(rawMarkdown: string): ParsedMarkdownDo
       rawSlice: normalized.slice(span.start, span.end),
       originalIndex: idx,
       gapAfter,
+      startOffset: span.start,
+      endOffset: span.end,
     };
   });
 

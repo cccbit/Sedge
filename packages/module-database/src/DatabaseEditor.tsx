@@ -62,6 +62,7 @@ import {
   isAutoUntitledPath,
   readClipboardText,
 } from '@sedge/core';
+import { getIntlLocale, useTranslation } from '@sedge/i18n';
 import {
   importCsvIntoDatabase,
   inferColumnsFromCsv,
@@ -98,14 +99,15 @@ import {
   formatCurrencyDisplay,
   formatFormulaDisplay,
   formatProgressPercent,
+  getCurrencyOptionLabel,
 } from './formula';
 import {
-  COLUMN_TYPE_LABELS,
-  DEFAULT_STATUS_OPTIONS,
   JsonlDatabaseRepository,
   PILL_COLOR_CLASSES,
   PILL_PALETTE_44,
   formatCellToString,
+  getColumnTypeLabel,
+  getDefaultStatusOptions,
   getPillSwatchStyle,
   matchesFilter,
   parseDatabaseBundle,
@@ -184,50 +186,51 @@ const DB_EMOJI_PRESETS = [
 
 const ROW_HEIGHT_OPTIONS: ReadonlyArray<{
   value: RowHeightType;
-  label: string;
+  labelKey: 'compact' | 'normal' | 'medium' | 'tall' | 'auto';
   px: number;
-  hint?: string;
+  hintKey?: 'hintDefault' | 'hintAuto';
+  hintFixed?: string;
 }> = [
-  { value: 'compact', label: '低', px: 32, hint: '32px' },
-  { value: 'normal', label: '中等', px: 40, hint: '默认' },
-  { value: 'medium', label: '高', px: 56, hint: '56px' },
-  { value: 'tall', label: '超高', px: 76, hint: '76px' },
-  { value: 'auto', label: '适应内容', px: 40, hint: '自动' },
+  { value: 'compact', labelKey: 'compact', px: 32, hintFixed: '32px' },
+  { value: 'normal', labelKey: 'normal', px: 40, hintKey: 'hintDefault' },
+  { value: 'medium', labelKey: 'medium', px: 56, hintFixed: '56px' },
+  { value: 'tall', labelKey: 'tall', px: 76, hintFixed: '76px' },
+  { value: 'auto', labelKey: 'auto', px: 40, hintKey: 'hintAuto' },
 ];
 
-const CELL_FILL_SWATCHES: ReadonlyArray<{ value: string; label: string }> = [
-  { value: '#fef2f2', label: '淡红' },
-  { value: '#fff7ed', label: '淡橙' },
-  { value: '#fefce8', label: '淡黄' },
-  { value: '#f0fdf4', label: '淡绿' },
-  { value: '#ecfeff', label: '淡青' },
-  { value: '#eff6ff', label: '淡蓝' },
-  { value: '#f5f3ff', label: '淡紫' },
-  { value: '#fdf2f8', label: '淡粉' },
-  { value: '#fee2e2', label: '浅红' },
-  { value: '#ffedd5', label: '浅橙' },
-  { value: '#fef9c3', label: '浅黄' },
-  { value: '#dcfce7', label: '浅绿' },
-  { value: '#cffafe', label: '浅青' },
-  { value: '#dbeafe', label: '浅蓝' },
-  { value: '#ede9fe', label: '浅紫' },
-  { value: '#fce7f3', label: '浅粉' },
+const CELL_FILL_SWATCHES: ReadonlyArray<{ value: string; labelKey: string }> = [
+  { value: '#fef2f2', labelKey: 'paleRed' },
+  { value: '#fff7ed', labelKey: 'paleOrange' },
+  { value: '#fefce8', labelKey: 'paleYellow' },
+  { value: '#f0fdf4', labelKey: 'paleGreen' },
+  { value: '#ecfeff', labelKey: 'paleCyan' },
+  { value: '#eff6ff', labelKey: 'paleBlue' },
+  { value: '#f5f3ff', labelKey: 'palePurple' },
+  { value: '#fdf2f8', labelKey: 'palePink' },
+  { value: '#fee2e2', labelKey: 'lightRed' },
+  { value: '#ffedd5', labelKey: 'lightOrange' },
+  { value: '#fef9c3', labelKey: 'lightYellow' },
+  { value: '#dcfce7', labelKey: 'lightGreen' },
+  { value: '#cffafe', labelKey: 'lightCyan' },
+  { value: '#dbeafe', labelKey: 'lightBlue' },
+  { value: '#ede9fe', labelKey: 'lightPurple' },
+  { value: '#fce7f3', labelKey: 'lightPink' },
 ];
 
 const COLUMN_TYPE_GROUPS: ReadonlyArray<{
-  group: string;
+  groupKey: 'basic' | 'business' | 'advanced';
   types: readonly DatabaseColumnType[];
 }> = [
   {
-    group: '常规',
+    groupKey: 'basic',
     types: ['text', 'number', 'select', 'multi_select', 'date', 'checkbox', 'url', 'attachment', 'formula'],
   },
   {
-    group: '业务',
+    groupKey: 'business',
     types: ['email', 'phone', 'rating', 'auto_number', 'location', 'barcode', 'progress', 'currency'],
   },
   {
-    group: '高级',
+    groupKey: 'advanced',
     types: ['relation', 'created_time', 'updated_time'],
   },
 ];
@@ -245,62 +248,78 @@ const PRIMARY_KEY_ALLOWED_TYPES = new Set<DatabaseColumnType>([
   'formula',
 ]);
 
-const AGG_OPTIONS_COMMON: Array<{ value: AggregationType; label: string }> = [
-  { value: 'none', label: '关闭' },
-  { value: 'count_all', label: '总行数' },
-  { value: 'count', label: '填写数' },
-  { value: 'count_empty', label: '未填数' },
-  { value: 'percent_filled', label: '填写率' },
+const AGG_KEYS_COMMON: readonly AggregationType[] = [
+  'none',
+  'count_all',
+  'count',
+  'count_empty',
+  'percent_filled',
 ];
 
-const AGG_OPTIONS_NUMBER: Array<{ value: AggregationType; label: string }> = [
-  { value: 'sum', label: '求和' },
-  { value: 'avg', label: '均值' },
-  { value: 'min', label: '最小' },
-  { value: 'max', label: '最大' },
-  ...AGG_OPTIONS_COMMON,
+const AGG_KEYS_NUMBER: readonly AggregationType[] = [
+  'sum',
+  'avg',
+  'min',
+  'max',
+  ...AGG_KEYS_COMMON,
 ];
 
-const AGG_OPTIONS_CHECKBOX: Array<{ value: AggregationType; label: string }> = [
-  { value: 'checked_count', label: '已勾选' },
-  { value: 'checked_percent', label: '完成率' },
-  ...AGG_OPTIONS_COMMON,
+const AGG_KEYS_CHECKBOX: readonly AggregationType[] = [
+  'checked_count',
+  'checked_percent',
+  ...AGG_KEYS_COMMON,
 ];
 
-function getAggregationOptions(colType: DatabaseColumnType) {
-  if (colType === 'number') return AGG_OPTIONS_NUMBER;
-  if (colType === 'checkbox') return AGG_OPTIONS_CHECKBOX;
-  return AGG_OPTIONS_COMMON;
+function getAggregationOptions(
+  colType: DatabaseColumnType,
+  t: (key: string) => string
+): Array<{ value: AggregationType; label: string }> {
+  const keys =
+    colType === 'number'
+      ? AGG_KEYS_NUMBER
+      : colType === 'checkbox'
+        ? AGG_KEYS_CHECKBOX
+        : AGG_KEYS_COMMON;
+  return keys.map((value) => ({ value, label: t(`aggregation.${value}`) }));
 }
 
-function getFilterOperatorsForType(colType: DatabaseColumnType): Array<{ value: FilterOperator; label: string }> {
+function getFilterOperatorsForType(
+  colType: DatabaseColumnType,
+  t: (key: string) => string
+): Array<{ value: FilterOperator; label: string }> {
   if (colType === 'checkbox') {
-    return [{ value: 'equals', label: '状态为' }];
+    return [{ value: 'equals', label: t('filterOperators.checkboxEquals') }];
   }
   if (colType === 'select' || colType === 'status') {
     return [
-      { value: 'equals', label: '是' },
-      { value: 'not_equals', label: '不是' },
-      { value: 'is_empty', label: '为空' },
-      { value: 'is_not_empty', label: '非空' },
+      { value: 'equals', label: t('filterOperators.is') },
+      { value: 'not_equals', label: t('filterOperators.isNot') },
+      { value: 'is_empty', label: t('filterOperators.isEmpty') },
+      { value: 'is_not_empty', label: t('filterOperators.isNotEmpty') },
     ];
   }
   if (colType === 'number' || colType === 'date') {
     return [
-      { value: 'equals', label: '等于' },
-      { value: 'not_equals', label: '不等于' },
-      { value: 'gt', label: colType === 'date' ? '晚于' : '大于' },
-      { value: 'lt', label: colType === 'date' ? '早于' : '小于' },
-      { value: 'is_empty', label: '为空' },
-      { value: 'is_not_empty', label: '非空' },
+      { value: 'equals', label: t('filterOperators.equals') },
+      { value: 'not_equals', label: t('filterOperators.notEquals') },
+      {
+        value: 'gt',
+        label: colType === 'date' ? t('filterOperators.after') : t('filterOperators.gt'),
+      },
+      {
+        value: 'lt',
+        label: colType === 'date' ? t('filterOperators.before') : t('filterOperators.lt'),
+      },
+      { value: 'is_empty', label: t('filterOperators.isEmpty') },
+      { value: 'is_not_empty', label: t('filterOperators.isNotEmpty') },
     ];
   }
   return [
-    { value: 'contains', label: '包含' },
-    { value: 'equals', label: '等于' },
-    { value: 'not_equals', label: '不等于' },
-    { value: 'is_empty', label: '为空' },
-    { value: 'is_not_empty', label: '非空' },
+    { value: 'contains', label: t('filterOperators.contains') },
+    { value: 'equals', label: t('filterOperators.equals') },
+    { value: 'not_equals', label: t('filterOperators.notEquals') },
+    { value: 'is_empty', label: t('filterOperators.isEmpty') },
+    { value: 'is_not_empty', label: t('filterOperators.isNotEmpty') },
   ];
 }
 
@@ -334,6 +353,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
   onExportCsv,
   onOpenAssetPicker,
 }) => {
+  const { t, i18n } = useTranslation('database');
   const lastEmittedRef = useRef<string>('');
   const lastPathRef = useRef<string>(relativePath);
   const emitTimerRef = useRef<number | null>(null);
@@ -516,6 +536,13 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
     startWidth: number;
     liveWidth: number;
   } | null>(null);
+  const resizingColRef = useRef<{
+    colId: string;
+    startX: number;
+    startWidth: number;
+    liveWidth: number;
+  } | null>(null);
+  const isResizingCol = resizingCol !== null;
   const draggingColIdRef = useRef<string | null>(null);
   const [draggingColId, setDraggingColId] = useState<string | null>(null);
   const [selectedColumnId, setSelectedColumnId] = useState<string | null>(null);
@@ -712,8 +739,8 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
   const activeView: DatabaseView = useMemo(
     () =>
       bundle.schema.views.find((v) => v.id === activeViewId) ??
-      bundle.schema.views[0] ?? { id: 'v_table', name: '表格', type: 'table' },
-    [bundle.schema.views, activeViewId]
+      bundle.schema.views[0] ?? { id: 'v_table', name: t('viewTypes.table'), type: 'table' },
+    [bundle.schema.views, activeViewId, t]
   );
 
   const visibleColumns = useMemo(() => {
@@ -744,8 +771,12 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
   const titleColumn = useMemo(
     () =>
       bundle.schema.columns.find((c) => c.type === 'title') ??
-      bundle.schema.columns[0] ?? { id: 'col_title', name: '文本', type: 'title' as const },
-    [bundle.schema.columns]
+      bundle.schema.columns[0] ?? {
+        id: 'col_title',
+        name: t('columnTypes.text'),
+        type: 'title' as const,
+      },
+    [bundle.schema.columns, t]
   );
 
   const primaryStatusCol = useMemo(
@@ -770,24 +801,40 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
       map.set(col.id, repo.computeColumnAggregation(col.id, queryResult.records));
     }
     return map;
-  }, [repo, visibleColumns, queryResult.records]);
+  }, [repo, visibleColumns, queryResult.records, i18n.language]);
 
   const validDocPathSet = useMemo(
     () => new Set(linkSuggestions.map((s) => s.relativePath)),
     [linkSuggestions]
   );
 
+  const lastUndoCoalesceRef = useRef<{ key: string; at: number } | null>(null);
+
   const mutateBundle = useCallback(
-    (updater: (currentRepo: JsonlDatabaseRepository) => DatabaseBundle) => {
+    (
+      updater: (currentRepo: JsonlDatabaseRepository) => DatabaseBundle,
+      options?: { coalesceKey?: string }
+    ) => {
       if (readOnlyReason) return;
       const prev = bundleRef.current;
       const freshRepo = new JsonlDatabaseRepository(prev);
       const next = updater(freshRepo);
       if (next !== prev) {
-        undoStackRef.current.push(prev);
-        if (undoStackRef.current.length > 50) {
-          undoStackRef.current.shift();
+        const now = Date.now();
+        const key = options?.coalesceKey;
+        const shouldCoalesce = Boolean(
+          key &&
+            lastUndoCoalesceRef.current?.key === key &&
+            now - lastUndoCoalesceRef.current.at < 600 &&
+            undoStackRef.current.length > 0
+        );
+        if (!shouldCoalesce) {
+          undoStackRef.current.push(prev);
+          if (undoStackRef.current.length > 50) {
+            undoStackRef.current.shift();
+          }
         }
+        lastUndoCoalesceRef.current = key ? { key, at: now } : null;
         redoStackRef.current = [];
         setHistoryTick((t) => t + 1);
       }
@@ -817,6 +864,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
     if (readOnlyReason) return;
     const prev = undoStackRef.current.pop();
     if (!prev) return;
+    lastUndoCoalesceRef.current = null;
     redoStackRef.current.push(bundleRef.current);
     bundleRef.current = prev;
     setBundle(prev);
@@ -915,7 +963,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
               ? titleDefault
               : focusTitle
                 ? ''
-                : '未命名记录',
+                : t('defaults.untitledRecord'),
           ...presetValues,
         });
         createdId = res.record.id;
@@ -959,7 +1007,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
   };
 
   const handleAddColumn = () => {
-    const baseName = newColName.trim() || COLUMN_TYPE_LABELS[newColType];
+    const baseName = newColName.trim() || getColumnTypeLabel(newColType);
     const name = makeUniqueColumnName(baseName, bundleRef.current.schema.columns);
     const col: DatabaseColumn = {
       id: createUlid('col'),
@@ -968,9 +1016,9 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
       width: 160,
       options:
         newColType === 'status'
-          ? [...DEFAULT_STATUS_OPTIONS]
+          ? getDefaultStatusOptions()
           : newColType === 'select' || newColType === 'multi_select'
-            ? [{ id: createUlid('opt'), label: '选项 1', color: 'blue_1' }]
+            ? [{ id: createUlid('opt'), label: t('defaults.optionOne'), color: 'blue_1' }]
             : undefined,
       aggregation: newColType === 'number' ? 'sum' : 'none',
     };
@@ -1004,16 +1052,19 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
     [mutateBundle]
   );
 
-  const handleRenameColumn = (colId: string, nextName: string) => {
-    const trimmed = nextName.trim();
-    if (!trimmed) return;
-    mutateBundle((r) =>
-      r.updateSchema((s) => ({
-        ...s,
-        columns: s.columns.map((c) => (c.id === colId ? { ...c, name: trimmed } : c)),
-      }))
-    );
-  };
+  const handleRenameColumn = useCallback(
+    (colId: string, nextName: string) => {
+      const trimmed = nextName.trim();
+      if (!trimmed) return;
+      mutateBundle((r) =>
+        r.updateSchema((s) => ({
+          ...s,
+          columns: s.columns.map((c) => (c.id === colId ? { ...c, name: trimmed } : c)),
+        }))
+      );
+    },
+    [mutateBundle]
+  );
 
   const handleChangeColumnType = (colId: string, nextType: DatabaseColumnType) => {
     mutateBundle((r) =>
@@ -1027,8 +1078,8 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
             ? c.options && c.options.length > 0
               ? c.options
               : nextType === 'status'
-                ? [...DEFAULT_STATUS_OPTIONS]
-                : [{ id: createUlid('opt'), label: '选项 1', color: 'blue_1' as const }]
+                ? getDefaultStatusOptions()
+                : [{ id: createUlid('opt'), label: t('defaults.optionOne'), color: 'blue_1' as const }]
             : c.options;
           return {
             ...c,
@@ -1140,18 +1191,38 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
   );
 
   useEffect(() => {
-    if (!resizingCol) return;
+    if (!isResizingCol) return;
+    let rafId: number | null = null;
     const onMouseMove = (e: MouseEvent) => {
+      const active = resizingColRef.current;
+      if (!active) return;
       const nextWidth = Math.max(
         96,
-        Math.min(600, Math.round(resizingCol.startWidth + (e.clientX - resizingCol.startX)))
+        Math.min(600, Math.round(active.startWidth + (e.clientX - active.startX)))
       );
-      setResizingCol((prev) => (prev ? { ...prev, liveWidth: nextWidth } : null));
+      if (nextWidth === active.liveWidth) return;
+      active.liveWidth = nextWidth;
+      if (rafId === null) {
+        rafId = window.requestAnimationFrame(() => {
+          rafId = null;
+          const cur = resizingColRef.current;
+          if (cur) {
+            setResizingCol({ ...cur });
+          }
+        });
+      }
     };
     const onMouseUp = () => {
-      const finalWidth = resizingCol.liveWidth;
-      const targetId = resizingCol.colId;
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      const active = resizingColRef.current;
+      resizingColRef.current = null;
       setResizingCol(null);
+      if (!active) return;
+      const finalWidth = active.liveWidth;
+      const targetId = active.colId;
       mutateBundle((r) =>
         r.updateSchema((s) => ({
           ...s,
@@ -1162,10 +1233,13 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
     window.addEventListener('mousemove', onMouseMove);
     window.addEventListener('mouseup', onMouseUp);
     return () => {
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+      }
       window.removeEventListener('mousemove', onMouseMove);
       window.removeEventListener('mouseup', onMouseUp);
     };
-  }, [resizingCol, mutateBundle]);
+  }, [isResizingCol, mutateBundle]);
 
   const handleReorderColumn = useCallback(
     (sourceColId: string, targetColId: string, position: 'before' | 'after' = 'before') => {
@@ -1192,10 +1266,10 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
       const newId = createUlid('col');
       const existingNames = new Set(bundleRef.current.schema.columns.map((c) => c.name));
       let idx = 1;
-      let candidate = `文本 ${idx}`;
+      let candidate = t('defaults.textColumnNumber', { index: idx });
       while (existingNames.has(candidate)) {
         idx += 1;
-        candidate = `文本 ${idx}`;
+        candidate = t('defaults.textColumnNumber', { index: idx });
       }
       const newCol: DatabaseColumn = {
         id: newId,
@@ -1497,17 +1571,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
   );
 
   const handleAddView = (rawName: string, viewType: DatabaseViewType) => {
-    const name =
-      rawName.trim() ||
-      (viewType === 'kanban'
-        ? '看板'
-        : viewType === 'gallery'
-          ? '画册'
-          : viewType === 'calendar'
-            ? '日历'
-            : viewType === 'list'
-              ? '清单'
-              : '表格');
+    const name = rawName.trim() || t(`viewTypes.${viewType}`);
     const groupCol = bundle.schema.columns.find((c) => c.type === 'status' || c.type === 'select');
     const dateCol = bundle.schema.columns.find((c) => c.type === 'date');
     const attachCol = bundle.schema.columns.find((c) => c.type === 'attachment');
@@ -1547,7 +1611,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
     const copy: DatabaseView = {
       ...src,
       id: createUlid('view'),
-      name: `${src.name} 副本`,
+      name: t('viewPanel.duplicateSuffix', { name: src.name }),
       hiddenColumnIds: src.hiddenColumnIds ? [...src.hiddenColumnIds] : [],
       filters: src.filters ? src.filters.map((f) => ({ ...f, id: createUlid('flt') })) : [],
       sorts: src.sorts ? src.sorts.map((sr) => ({ ...sr })) : [],
@@ -1575,7 +1639,9 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
 
   const handleCellChange = useCallback(
     (recordId: string, colId: string, value: CellValue) => {
-      mutateBundle((r) => r.mutateCell(recordId, colId, value));
+      mutateBundle((r) => r.mutateCell(recordId, colId, value), {
+        coalesceKey: `cell:${recordId}:${colId}`,
+      });
     },
     [mutateBundle]
   );
@@ -1591,9 +1657,31 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
     setCsvModal({ open: true, mode: 'export', text: csvText });
   }, [visibleColumns, queryResult.records, bundle.schema.title, onExportCsv]);
 
+  // 复用 recordIndexMap：仅当记录数量或顺序/ID 变更时重建，单格编辑不击穿所有行的 DatabaseCell memo
+  const recordIndexMapRef = useRef<{ ids: string[]; map: Map<string, number> }>({
+    ids: [],
+    map: new Map(),
+  });
   const recordIndexMap = useMemo(() => {
+    const prev = recordIndexMapRef.current;
+    if (prev.ids.length === bundle.records.length) {
+      let sameOrder = true;
+      for (let i = 0; i < bundle.records.length; i += 1) {
+        if (prev.ids[i] !== bundle.records[i]!.id) {
+          sameOrder = false;
+          break;
+        }
+      }
+      if (sameOrder) return prev.map;
+    }
+    const ids = new Array<string>(bundle.records.length);
     const map = new Map<string, number>();
-    bundle.records.forEach((rec, idx) => map.set(rec.id, idx));
+    for (let i = 0; i < bundle.records.length; i += 1) {
+      const id = bundle.records[i]!.id;
+      ids[i] = id;
+      map.set(id, i);
+    }
+    recordIndexMapRef.current = { ids, map };
     return map;
   }, [bundle.records]);
 
@@ -1638,189 +1726,183 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
     ]
   );
 
-  // TanStack Table 列定义（稳定引用，仅展示类型图标 + 列名）
+  // TanStack Table 列定义（彻底剥离瞬态 UI 状态，避免列宽拖拽/菜单/选中触发整表列模型重建）
   const tableColumns = useMemo<ColumnDef<DatabaseRecord>[]>(() => {
-    return visibleColumns.map((col) => {
-      const colMeta = { column: col };
-      const width =
-        resizingCol && resizingCol.colId === col.id
-          ? resizingCol.liveWidth
-          : (col.width ?? 160);
-      const sortRule = (activeView.sorts ?? []).find((s) => s.columnId === col.id);
-      return {
-        id: col.id,
-        header: () => (
-          <div
-            ref={(el) => {
-              if (el) headerRefs.current.set(col.id, el);
-              else headerRefs.current.delete(col.id);
-            }}
-            className="group/col relative flex w-full items-center justify-between gap-1"
-          >
-            {inlineRenameColId === col.id ? (
-              <div className="flex min-w-0 flex-1 items-center gap-1.5 px-1 py-0.5">
-                <ColumnTypeIcon type={col.type} />
-                <input
-                  type="text"
-                  autoFocus
-                  value={inlineRenameDraft}
-                  onChange={(e) => setInlineRenameDraft(e.target.value)}
-                  onPointerDown={(e) => e.stopPropagation()}
-                  onBlur={() => {
-                    const trimmed = inlineRenameDraft.trim();
-                    if (trimmed && trimmed !== col.name) {
-                      handleRenameColumn(col.id, trimmed);
-                    }
-                    setInlineRenameColId(null);
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      const trimmed = inlineRenameDraft.trim();
-                      if (trimmed && trimmed !== col.name) {
-                        handleRenameColumn(col.id, trimmed);
-                      }
-                      setInlineRenameColId(null);
-                    } else if (e.key === 'Escape') {
-                      e.preventDefault();
-                      setInlineRenameColId(null);
-                    }
-                  }}
-                  className="selectable-text min-w-0 flex-1 rounded border border-[var(--accent)] bg-[var(--bg-surface)] px-1.5 py-0 text-sm font-medium text-[var(--fg-primary)] outline-none"
-                />
-              </div>
-            ) : (
-              <div
-                onPointerDown={(e) => {
-                  if (!readOnlyReason && col.type !== 'title') {
-                    startColumnDrag(col.id, e);
-                  }
-                }}
-                onClick={() => {
-                  if (suppressColClickRef.current) return;
-                  setSelectedColumnId(col.id);
-                  setActiveCell(null);
-                  setSelectedRowIds((prev) => (prev.size > 0 ? new Set() : prev));
-                  if (document.activeElement instanceof HTMLElement) {
-                    document.activeElement.blur();
-                  }
-                }}
-                onDoubleClick={(e) => {
-                  if (readOnlyReason) return;
-                  e.preventDefault();
-                  e.stopPropagation();
-                  setInlineRenameColId(col.id);
-                  setInlineRenameDraft(col.name);
-                }}
-                className={`flex min-w-0 flex-1 select-none items-center gap-1.5 rounded px-1 py-0.5 text-left transition-colors hover:bg-[var(--bg-muted)]/60 ${
-                  !readOnlyReason && col.type !== 'title'
-                    ? 'cursor-grab active:cursor-grabbing'
-                    : 'cursor-default'
-                }`}
-                title={
-                  readOnlyReason
-                    ? col.name
-                    : col.type === 'title'
-                      ? '双击修改列名，右键或点击右侧箭头打开菜单'
-                      : '双击修改列名，按住拖动调整列序，右键或点击右侧箭头打开菜单'
+    return visibleColumns.map((col) => ({
+      id: col.id,
+      header: col.name,
+      size: col.width ?? 160,
+      meta: { column: col },
+      cell: DatabaseTableCell,
+    }));
+  }, [visibleColumns]);
+
+  const sortRuleByColId = useMemo(() => {
+    const map = new Map<string, 'asc' | 'desc'>();
+    for (const s of activeView.sorts ?? []) {
+      if (!map.has(s.columnId)) map.set(s.columnId, s.direction);
+    }
+    return map;
+  }, [activeView.sorts]);
+
+  const renderColumnHeader = (col: DatabaseColumn) => {
+    const sortDir = sortRuleByColId.get(col.id);
+    return (
+      <div
+        ref={(el) => {
+          if (el) headerRefs.current.set(col.id, el);
+          else headerRefs.current.delete(col.id);
+        }}
+        className="group/col relative flex w-full items-center justify-between gap-1"
+      >
+        {inlineRenameColId === col.id ? (
+          <div className="flex min-w-0 flex-1 items-center gap-1.5 px-1 py-0.5">
+            <ColumnTypeIcon type={col.type} />
+            <input
+              type="text"
+              autoFocus
+              value={inlineRenameDraft}
+              onChange={(e) => setInlineRenameDraft(e.target.value)}
+              onPointerDown={(e) => e.stopPropagation()}
+              onBlur={() => {
+                const trimmed = inlineRenameDraft.trim();
+                if (trimmed && trimmed !== col.name) {
+                  handleRenameColumn(col.id, trimmed);
                 }
-              >
-                <ColumnTypeIcon type={col.type} />
-                <span className="truncate font-medium text-[var(--fg-secondary)]">{col.name}</span>
-                {sortRule &&
-                  (sortRule.direction === 'asc' ? (
-                    <ArrowUp className="ml-auto h-3 w-3 shrink-0 text-[var(--accent)]" />
-                  ) : (
-                    <ArrowDown className="ml-auto h-3 w-3 shrink-0 text-[var(--accent)]" />
-                  ))}
-              </div>
-            )}
-
-            {!readOnlyReason && inlineRenameColId !== col.id && (
-              <button
-                type="button"
-                aria-label={`${col.name} 列菜单`}
-                title="字段菜单"
-                onPointerDown={(e) => e.stopPropagation()}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  if (columnMenuIdRef.current === col.id && columnMenuMode === 'menu') {
-                    setColumnMenuId(null);
-                    setColumnMenuAnchorRect(null);
-                  } else {
-                    const rect = e.currentTarget.getBoundingClientRect();
-                    setColumnMenuAnchorRect({
-                      top: rect.top,
-                      left: rect.left,
-                      bottom: rect.bottom,
-                      right: rect.right,
-                      width: rect.width,
-                      height: rect.height,
-                    });
-                    setColumnMenuMode('menu');
-                    setColumnMenuId(col.id);
-                    setColRenameDraft(col.name);
-                    setColNewOptionLabel('');
+                setInlineRenameColId(null);
+              }}
+              onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  const trimmed = inlineRenameDraft.trim();
+                  if (trimmed && trimmed !== col.name) {
+                    handleRenameColumn(col.id, trimmed);
                   }
-                }}
-                className={`flex h-5 w-5 shrink-0 items-center justify-center rounded text-[var(--fg-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] focus-visible:opacity-100 ${
-                  resizingCol
-                    ? 'pointer-events-none opacity-0'
-                    : columnMenuId === col.id || selectedColumnId === col.id
-                      ? 'opacity-100 transition-opacity'
-                      : 'opacity-0 transition-opacity group-hover/col:opacity-100'
-                }`}
-              >
-                <ChevronDown className="h-3.5 w-3.5" />
-              </button>
-            )}
-
-            {!readOnlyReason && (
-              <div
-                role="separator"
-                aria-orientation="vertical"
-                title="拖动调整列宽，双击自适应"
-                onDoubleClick={(e) => {
+                  setInlineRenameColId(null);
+                } else if (e.key === 'Escape') {
                   e.preventDefault();
-                  e.stopPropagation();
-                  handleAutoFitColumnWidth(col.id);
-                }}
-                onPointerDown={(e) => e.stopPropagation()}
-                onMouseDown={(e) => {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  setResizingCol({
-                    colId: col.id,
-                    startX: e.clientX,
-                    startWidth: col.width ?? 160,
-                    liveWidth: col.width ?? 160,
-                  });
-                }}
-                className="absolute -right-2.5 top-0 h-full w-1.5 cursor-col-resize hover:bg-[var(--accent)]/60"
-              />
-            )}
+                  setInlineRenameColId(null);
+                }
+              }}
+              className="selectable-text min-w-0 flex-1 rounded border border-[var(--accent)] bg-[var(--bg-surface)] px-1.5 py-0 text-sm font-medium text-[var(--fg-primary)] outline-none"
+            />
           </div>
-        ),
-        size: width,
-        meta: colMeta,
-        cell: DatabaseTableCell,
-      };
-    });
-  }, [
-    visibleColumns,
-    resizingCol,
-    readOnlyReason,
-    activeView.sorts,
-    inlineRenameColId,
-    inlineRenameDraft,
-    columnMenuId,
-    columnMenuMode,
-    selectedColumnId,
-    startColumnDrag,
-    handleAutoFitColumnWidth,
-    handleRenameColumn,
-  ]);
+        ) : (
+          <div
+            onPointerDown={(e) => {
+              if (!readOnlyReason && col.type !== 'title') {
+                startColumnDrag(col.id, e);
+              }
+            }}
+            onClick={() => {
+              if (suppressColClickRef.current) return;
+              setSelectedColumnId(col.id);
+              setActiveCell(null);
+              setSelectedRowIds((prev) => (prev.size > 0 ? new Set() : prev));
+              if (document.activeElement instanceof HTMLElement) {
+                document.activeElement.blur();
+              }
+            }}
+            onDoubleClick={(e) => {
+              if (readOnlyReason) return;
+              e.preventDefault();
+              e.stopPropagation();
+              setInlineRenameColId(col.id);
+              setInlineRenameDraft(col.name);
+            }}
+            className={`flex min-w-0 flex-1 select-none items-center gap-1.5 rounded px-1 py-0.5 text-left transition-colors hover:bg-[var(--bg-muted)]/60 ${
+              !readOnlyReason && col.type !== 'title'
+                ? 'cursor-grab active:cursor-grabbing'
+                : 'cursor-default'
+            }`}
+            title={
+              readOnlyReason
+                ? col.name
+                : col.type === 'title'
+                  ? t('header.titleColumnTooltip')
+                  : t('header.columnTooltip')
+            }
+          >
+            <ColumnTypeIcon type={col.type} />
+            <span className="truncate font-medium text-[var(--fg-secondary)]">{col.name}</span>
+            {sortDir &&
+              (sortDir === 'asc' ? (
+                <ArrowUp className="ml-auto h-3 w-3 shrink-0 text-[var(--accent)]" />
+              ) : (
+                <ArrowDown className="ml-auto h-3 w-3 shrink-0 text-[var(--accent)]" />
+              ))}
+          </div>
+        )}
+
+        {!readOnlyReason && inlineRenameColId !== col.id && (
+          <button
+            type="button"
+            aria-label={t('header.columnMenuAria', { name: col.name })}
+            title={t('header.columnMenuTitle')}
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              if (columnMenuIdRef.current === col.id && columnMenuMode === 'menu') {
+                setColumnMenuId(null);
+                setColumnMenuAnchorRect(null);
+              } else {
+                const rect = e.currentTarget.getBoundingClientRect();
+                setColumnMenuAnchorRect({
+                  top: rect.top,
+                  left: rect.left,
+                  bottom: rect.bottom,
+                  right: rect.right,
+                  width: rect.width,
+                  height: rect.height,
+                });
+                setColumnMenuMode('menu');
+                setColumnMenuId(col.id);
+                setColRenameDraft(col.name);
+                setColNewOptionLabel('');
+              }
+            }}
+            className={`flex h-5 w-5 shrink-0 items-center justify-center rounded text-[var(--fg-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] focus-visible:opacity-100 ${
+              isResizingCol
+                ? 'pointer-events-none opacity-0'
+                : columnMenuId === col.id || selectedColumnId === col.id
+                  ? 'opacity-100 transition-opacity'
+                  : 'opacity-0 transition-opacity group-hover/col:opacity-100'
+            }`}
+          >
+            <ChevronDown className="h-3.5 w-3.5" />
+          </button>
+        )}
+
+        {!readOnlyReason && (
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            title={t('header.resizeTooltip')}
+            onDoubleClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              handleAutoFitColumnWidth(col.id);
+            }}
+            onPointerDown={(e) => e.stopPropagation()}
+            onMouseDown={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              const startState = {
+                colId: col.id,
+                startX: e.clientX,
+                startWidth: col.width ?? 160,
+                liveWidth: col.width ?? 160,
+              };
+              resizingColRef.current = startState;
+              setResizingCol(startState);
+            }}
+            className="absolute -right-2.5 top-0 h-full w-1.5 cursor-col-resize hover:bg-[var(--accent)]/60"
+          />
+        )}
+      </div>
+    );
+  };
 
   const table = useReactTable({
     data: queryResult.records,
@@ -2017,6 +2099,43 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
     return bundle.schema.columns.find((c) => c.type === 'status' || c.type === 'select') ?? null;
   }, [activeView.groupByColumnId, bundle.schema.columns]);
 
+  // 看板视图 O(N) 单次预分桶缓存，避免每次渲染对每个分组选项重复全表过滤
+  const kanbanBuckets = useMemo(() => {
+    if (activeView.type !== 'kanban' || !kanbanGroupColumn) {
+      return [] as Array<{
+        opt: { id: string; label: string; color: PillColorToken };
+        groupRecords: DatabaseRecord[];
+      }>;
+    }
+    const opts = kanbanGroupColumn.options ?? [];
+    const validOptIds = new Set(opts.map((o) => o.id));
+    const bucketMap = new Map<string, DatabaseRecord[]>();
+    for (const o of opts) bucketMap.set(o.id, []);
+    bucketMap.set('__unassigned__', []);
+    for (const rec of queryResult.records) {
+      const v = rec.values[kanbanGroupColumn.id];
+      const key = typeof v === 'string' && validOptIds.has(v) ? v : '__unassigned__';
+      bucketMap.get(key)!.push(rec);
+    }
+    const allOpts = [
+      ...opts,
+      { id: '__unassigned__', label: t('kanban.unassigned'), color: 'gray_1' as PillColorToken },
+    ];
+    return allOpts
+      .map((opt) => ({ opt, groupRecords: bucketMap.get(opt.id) ?? [] }))
+      .filter(({ groupRecords }) => !activeView.hideEmptyGroups || groupRecords.length > 0);
+  }, [activeView.type, activeView.hideEmptyGroups, kanbanGroupColumn, queryResult.records, t]);
+
+  const kanbanPreviewCols = useMemo(
+    () =>
+      kanbanGroupColumn
+        ? visibleColumns.filter(
+            (c) => c.id !== titleColumn.id && c.id !== kanbanGroupColumn.id
+          )
+        : [],
+    [visibleColumns, titleColumn.id, kanbanGroupColumn]
+  );
+
   const handleKanbanDragEnd = (event: DragEndEvent) => {
     if (readOnlyReason || !kanbanGroupColumn) return;
     const { active, over } = event;
@@ -2052,7 +2171,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
       const val = record.values[col.id];
       let text = '';
       if (col.type === 'checkbox') {
-        text = val ? '已勾选' : '未勾选';
+        text = val ? t('filter.checked') : t('filter.unchecked');
       } else if (col.type === 'formula') {
         const res = evaluateFormula(
           col.formulaExpression ?? '',
@@ -2082,9 +2201,15 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
           record.createdAt ?? Date.now()
         );
       } else if (col.type === 'attachment') {
-        text = Array.isArray(val) && val.length > 0 ? `${val.length} 个附件` : '';
+        text =
+          Array.isArray(val) && val.length > 0
+            ? t('group.attachmentCount', { count: val.length })
+            : '';
       } else if (col.type === 'relation') {
-        text = Array.isArray(val) && val.length > 0 ? `${val.length} 条关联` : '';
+        text =
+          Array.isArray(val) && val.length > 0
+            ? t('group.relationCount', { count: val.length })
+            : '';
       } else if (col.type === 'created_time') {
         text = record.createdAt ? new Date(record.createdAt).toISOString().slice(0, 10) : '';
       } else if (col.type === 'updated_time') {
@@ -2094,24 +2219,25 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
       } else {
         text = formatCellToString(col, val).trim();
       }
-      return text || '未设置';
+      return text || t('group.unset');
     },
-    [bundle.schema.columns, recordIndexMap]
+    [bundle.schema.columns, recordIndexMap, t]
   );
 
   const groupedDisplayData = useMemo(() => {
     if (activeGroups.length === 0) {
       return { items: [] as Array<
         | { kind: 'group'; key: string; depth: number; col: DatabaseColumn; label: string; count: number; isCollapsed: boolean }
-        | { kind: 'row'; row: (typeof rows)[number]; index: number }
+        | { kind: 'row'; row: (typeof rows)[number]; index: number; displayRowNum: number }
       >, allKeys: [] as string[] };
     }
     const colMap = new Map(bundle.schema.columns.map((c) => [c.id, c]));
     const items: Array<
       | { kind: 'group'; key: string; depth: number; col: DatabaseColumn; label: string; count: number; isCollapsed: boolean }
-      | { kind: 'row'; row: (typeof rows)[number]; index: number }
+      | { kind: 'row'; row: (typeof rows)[number]; index: number; displayRowNum: number }
     > = [];
     const allKeys: string[] = [];
+    let displayRowNum = 0;
 
     const buildLevel = (
       levelRows: Array<{ row: (typeof rows)[number]; index: number }>,
@@ -2121,7 +2247,8 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
       const rule = activeGroups[depth];
       if (!rule) {
         for (const entry of levelRows) {
-          items.push({ kind: 'row', row: entry.row, index: entry.index });
+          displayRowNum += 1;
+          items.push({ kind: 'row', row: entry.row, index: entry.index, displayRowNum });
         }
         return;
       }
@@ -2137,10 +2264,12 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
         if (list) list.push(entry);
         else buckets.set(label, [entry]);
       }
+      const unsetLabel = t('group.unset');
+      const locale = getIntlLocale();
       const sortedLabels = Array.from(buckets.keys()).sort((a, b) => {
-        if (a === '未设置' && b !== '未设置') return 1;
-        if (b === '未设置' && a !== '未设置') return -1;
-        const cmp = a.localeCompare(b, 'zh-CN', { numeric: true });
+        if (a === unsetLabel && b !== unsetLabel) return 1;
+        if (b === unsetLabel && a !== unsetLabel) return -1;
+        const cmp = a.localeCompare(b, locale, { numeric: true });
         return rule.direction === 'desc' ? -cmp : cmp;
       });
       for (const label of sortedLabels) {
@@ -2170,6 +2299,71 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
     );
     return { items, allKeys };
   }, [activeGroups, bundle.schema.columns, rows, collapsedGroupKeys, getRecordGroupLabel]);
+
+  // 分组表格一维扁平化虚拟滚动，消除分组视图绕过虚拟化导致的全量 DOM 挂载
+  const groupedRowVirtualizer = useVirtualizer({
+    count: activeGroups.length > 0 ? groupedDisplayData.items.length : 0,
+    getScrollElement: () => tableScrollRef.current,
+    estimateSize: (idx) => (groupedDisplayData.items[idx]?.kind === 'group' ? 36 : rowHeightPx),
+    measureElement: isAutoRowHeight
+      ? (el) => el.getBoundingClientRect().height
+      : undefined,
+    overscan: 12,
+  });
+
+  useEffect(() => {
+    if (activeGroups.length > 0) {
+      groupedRowVirtualizer.measure();
+    }
+  }, [activeGroups.length, groupedDisplayData.items, rowHeightPx, isAutoRowHeight, groupedRowVirtualizer]);
+
+  // 宽表横向列虚拟化（非冻结列 > 12 列且非列拖拽时启用，冻结列始终常驻以保持 sticky 定位）
+  const nonFrozenColCount = Math.max(0, visibleColumns.length - frozenColumnCount);
+  const enableColVirtualization = nonFrozenColCount > 12 && !draggingColId;
+  const colVirtualizer = useVirtualizer({
+    horizontal: true,
+    count: enableColVirtualization ? nonFrozenColCount : 0,
+    getScrollElement: () => tableScrollRef.current,
+    estimateSize: (idx) => {
+      const col = visibleColumns[frozenColumnCount + idx];
+      if (!col) return 160;
+      return resizingCol && resizingCol.colId === col.id
+        ? resizingCol.liveWidth
+        : (col.width ?? 160);
+    },
+    overscan: 4,
+  });
+
+  useEffect(() => {
+    if (enableColVirtualization) {
+      colVirtualizer.measure();
+    }
+  }, [enableColVirtualization, visibleColumns, frozenColumnCount, resizingCol, colVirtualizer]);
+
+  const virtualNonFrozenCols = enableColVirtualization ? colVirtualizer.getVirtualItems() : [];
+  const colVirtualLeftPad =
+    enableColVirtualization && virtualNonFrozenCols.length > 0
+      ? virtualNonFrozenCols[0]!.start
+      : 0;
+  const colVirtualRightPad =
+    enableColVirtualization && virtualNonFrozenCols.length > 0
+      ? Math.max(
+          0,
+          colVirtualizer.getTotalSize() -
+            virtualNonFrozenCols[virtualNonFrozenCols.length - 1]!.end
+        )
+      : 0;
+  const renderedColIndices = useMemo(() => {
+    if (!enableColVirtualization) {
+      return visibleColumns.map((_, i) => i);
+    }
+    const indices: number[] = [];
+    for (let i = 0; i < frozenColumnCount; i += 1) indices.push(i);
+    for (const vCol of virtualNonFrozenCols) {
+      indices.push(frozenColumnCount + vCol.index);
+    }
+    return indices;
+  }, [enableColVirtualization, visibleColumns, frozenColumnCount, virtualNonFrozenCols]);
 
   // 单元格纯文本序列化（用于复制 Markdown 表格与框选复制）
   const getCellPlainText = useCallback(
@@ -2550,7 +2744,11 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
             handleCloseSearch();
           }
         }}
-        placeholder={activeView.type === 'table' ? '搜索表格内容…' : '搜索记录…'}
+        placeholder={
+          activeView.type === 'table'
+            ? t('search.tablePlaceholder')
+            : t('search.recordsPlaceholder')
+        }
         className="selectable-text w-44 min-w-0 bg-transparent text-sm text-[var(--fg-primary)] outline-none placeholder:text-[var(--fg-muted)]"
       />
       {normalizedQuickSearch && (
@@ -2559,14 +2757,14 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
             ? searchMatches.length > 0
               ? `${safeActiveSearchMatchIdx + 1}/${searchMatches.length}`
               : '0/0'
-            : `${queryResult.records.length} 条`}
+            : t('search.resultCount', { count: queryResult.records.length })}
         </span>
       )}
       {activeView.type === 'table' && (
         <>
           <button
             type="button"
-            title="上一个匹配项 (Shift+Enter)"
+            title={t('search.prevMatch')}
             disabled={searchMatches.length === 0}
             onClick={handlePrevSearchMatch}
             className="shrink-0 rounded-md p-1 text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] disabled:opacity-35 disabled:hover:bg-transparent cursor-pointer"
@@ -2575,7 +2773,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
           </button>
           <button
             type="button"
-            title="下一个匹配项 (Enter)"
+            title={t('search.nextMatch')}
             disabled={searchMatches.length === 0}
             onClick={handleNextSearchMatch}
             className="shrink-0 rounded-md p-1 text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] disabled:opacity-35 disabled:hover:bg-transparent cursor-pointer"
@@ -2586,7 +2784,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
       )}
       <button
         type="button"
-        title="关闭搜索 (Esc)"
+        title={t('search.close')}
         onClick={handleCloseSearch}
         className="shrink-0 rounded-md p-1 text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
       >
@@ -2613,7 +2811,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                   type="button"
                   disabled={Boolean(readOnlyReason)}
                   onClick={() => setOpenToolbarPanel((p) => (p === 'icon' ? null : 'icon'))}
-                  title="更改数据库图标"
+                  title={t('toolbar.changeIcon')}
                   className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-lg transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-default cursor-pointer"
                 >
                   {bundle.schema.icon || <Table2 className="h-4 w-4 text-[var(--sidebar-icon)]" />}
@@ -2624,7 +2822,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                       aria-hidden="true"
                       className="invisible col-start-1 row-start-1 overflow-hidden whitespace-pre pr-1 text-sm font-semibold leading-tight"
                     >
-                      {titleDraft || '未命名数据库'}
+                      {titleDraft || t('defaults.untitledDatabase')}
                     </span>
                     <input
                       type="text"
@@ -2639,7 +2837,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                           e.currentTarget.blur();
                         }
                       }}
-                      placeholder="未命名数据库"
+                      placeholder={t('defaults.untitledDatabase')}
                       className="selectable-text col-start-1 row-start-1 w-full min-w-0 bg-transparent text-sm font-semibold leading-tight text-[var(--fg-primary)] outline-none placeholder:text-[var(--fg-muted)]"
                     />
                   </div>
@@ -2648,7 +2846,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                       aria-hidden="true"
                       className="invisible col-start-1 row-start-1 overflow-hidden whitespace-pre pr-1 text-[11px] leading-tight"
                     >
-                      {bundle.schema.description || '添加简介…'}
+                      {bundle.schema.description || t('toolbar.addDescriptionPlaceholder')}
                     </span>
                     <input
                       type="text"
@@ -2660,7 +2858,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                           r.updateSchema((s) => ({ ...s, description: e.target.value }))
                         )
                       }
-                      placeholder="添加简介…"
+                      placeholder={t('toolbar.addDescriptionPlaceholder')}
                       className="selectable-text col-start-1 row-start-1 w-full min-w-0 bg-transparent text-[11px] leading-tight text-[var(--fg-muted)] outline-none placeholder:text-[var(--fg-muted)]/60"
                     />
                   </div>
@@ -2673,15 +2871,15 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
           {!readOnlyReason && (
             <button
               type="button"
-              title="添加记录"
-              aria-label="添加记录"
+              title={t('toolbar.addRecord')}
+              aria-label={t('toolbar.addRecord')}
               onClick={() => handleAddRecord(undefined, true)}
               className={`inline-flex h-8 shrink-0 items-center justify-center rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] text-sm font-medium text-[var(--accent)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer ${
                 compactToolbar ? 'w-8' : 'gap-1.5 px-2.5'
               }`}
             >
-              <Plus className="h-3.5 w-3.5" />
-              {!compactToolbar && <span>添加记录</span>}
+              <Plus className="h-3.5 w-3.5 shrink-0" />
+              {!compactToolbar && <span className="max-w-[120px] truncate">{t('toolbar.addRecord')}</span>}
             </button>
           )}
 
@@ -2692,11 +2890,12 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
               <button
                 ref={viewMenuAnchorRef}
                 type="button"
+                title={activeView.name}
                 aria-expanded={viewMenuOpen}
                 onClick={() =>
                   setOpenToolbarPanel((p) => (p === 'view-menu' ? null : 'view-menu'))
                 }
-                className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-sm font-medium text-[var(--fg-primary)] transition-colors cursor-pointer ${
+                className={`inline-flex h-8 min-w-0 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-sm font-medium text-[var(--fg-primary)] transition-colors cursor-pointer ${
                   viewMenuOpen
                     ? 'bg-[var(--bg-active)]'
                     : 'hover:bg-[var(--bg-hover)]'
@@ -2723,17 +2922,17 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
               type="button"
               title={
                 activeView.type === 'kanban'
-                  ? '分组设置'
+                  ? t('toolbar.groupSettings')
                   : activeView.type === 'calendar'
-                    ? '日期字段'
-                    : '画册设置'
+                    ? t('toolbar.dateField')
+                    : t('toolbar.gallerySettings')
               }
               aria-label={
                 activeView.type === 'kanban'
-                  ? '分组设置'
+                  ? t('toolbar.groupSettings')
                   : activeView.type === 'calendar'
-                    ? '日期字段'
-                    : '画册设置'
+                    ? t('toolbar.dateField')
+                    : t('toolbar.gallerySettings')
               }
               onClick={() =>
                 setOpenToolbarPanel((p) => (p === 'view-settings' ? null : 'view-settings'))
@@ -2746,14 +2945,14 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                   : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
               }`}
             >
-              <Settings2 className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+              <Settings2 className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
               {!compactToolbar && (
-                <span>
+                <span className="max-w-[100px] truncate">
                   {activeView.type === 'kanban'
-                    ? '分组'
+                    ? t('toolbar.group')
                     : activeView.type === 'calendar'
-                      ? '日期'
-                      : '画册'}
+                      ? t('toolbar.date')
+                      : t('toolbar.gallery')}
                 </span>
               )}
             </button>
@@ -2762,8 +2961,12 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
           <button
             ref={filterAnchorRef}
             type="button"
-            title={filterCount > 0 ? `筛选 (${filterCount})` : '筛选'}
-            aria-label="筛选"
+            title={
+              filterCount > 0
+                ? t('toolbar.filterWithCount', { count: filterCount })
+                : t('toolbar.filter')
+            }
+            aria-label={t('toolbar.filter')}
             onClick={() => setOpenToolbarPanel((p) => (p === 'filter' ? null : 'filter'))}
             className={`inline-flex h-8 shrink-0 items-center justify-center rounded-lg text-sm transition-colors cursor-pointer ${
               compactToolbar ? 'w-8' : 'gap-1.5 px-2'
@@ -2773,15 +2976,24 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                 : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
             }`}
           >
-            <Filter className={`h-3.5 w-3.5 ${filterCount > 0 || openToolbarPanel === 'filter' ? 'text-[var(--accent)]' : 'text-[var(--sidebar-icon)]'}`} />
-            {!compactToolbar && <span>筛选{filterCount > 0 ? ` ${filterCount}` : ''}</span>}
+            <Filter className={`h-3.5 w-3.5 shrink-0 ${filterCount > 0 || openToolbarPanel === 'filter' ? 'text-[var(--accent)]' : 'text-[var(--sidebar-icon)]'}`} />
+            {!compactToolbar && (
+              <span className="max-w-[110px] truncate">
+                {t('toolbar.filter')}
+                {filterCount > 0 ? ` ${filterCount}` : ''}
+              </span>
+            )}
           </button>
 
           <button
             ref={sortAnchorRef}
             type="button"
-            title={sortCount > 0 ? `排序 (${sortCount})` : '排序'}
-            aria-label="排序"
+            title={
+              sortCount > 0
+                ? t('toolbar.sortWithCount', { count: sortCount })
+                : t('toolbar.sort')
+            }
+            aria-label={t('toolbar.sort')}
             onClick={() => setOpenToolbarPanel((p) => (p === 'sort' ? null : 'sort'))}
             className={`inline-flex h-8 shrink-0 items-center justify-center rounded-lg text-sm transition-colors cursor-pointer ${
               compactToolbar ? 'w-8' : 'gap-1.5 px-2'
@@ -2791,15 +3003,24 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                 : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
             }`}
           >
-            <ArrowUpDown className={`h-3.5 w-3.5 ${sortCount > 0 || openToolbarPanel === 'sort' ? 'text-[var(--accent)]' : 'text-[var(--sidebar-icon)]'}`} />
-            {!compactToolbar && <span>排序{sortCount > 0 ? ` ${sortCount}` : ''}</span>}
+            <ArrowUpDown className={`h-3.5 w-3.5 shrink-0 ${sortCount > 0 || openToolbarPanel === 'sort' ? 'text-[var(--accent)]' : 'text-[var(--sidebar-icon)]'}`} />
+            {!compactToolbar && (
+              <span className="max-w-[110px] truncate">
+                {t('toolbar.sort')}
+                {sortCount > 0 ? ` ${sortCount}` : ''}
+              </span>
+            )}
           </button>
 
           <button
             ref={groupAnchorRef}
             type="button"
-            title={groupCount > 0 ? `分组 (${groupCount})` : '分组'}
-            aria-label="分组"
+            title={
+              groupCount > 0
+                ? t('toolbar.groupWithCount', { count: groupCount })
+                : t('toolbar.group')
+            }
+            aria-label={t('toolbar.group')}
             onClick={() => setOpenToolbarPanel((p) => (p === 'group' ? null : 'group'))}
             className={`inline-flex h-8 shrink-0 items-center justify-center rounded-lg text-sm transition-colors cursor-pointer ${
               compactToolbar ? 'w-8' : 'gap-1.5 px-2'
@@ -2809,15 +3030,20 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                 : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
             }`}
           >
-            <List className={`h-3.5 w-3.5 ${groupCount > 0 || openToolbarPanel === 'group' ? 'text-[var(--accent)]' : 'text-[var(--sidebar-icon)]'}`} />
-            {!compactToolbar && <span>分组{groupCount > 0 ? ` ${groupCount}` : ''}</span>}
+            <List className={`h-3.5 w-3.5 shrink-0 ${groupCount > 0 || openToolbarPanel === 'group' ? 'text-[var(--accent)]' : 'text-[var(--sidebar-icon)]'}`} />
+            {!compactToolbar && (
+              <span className="max-w-[110px] truncate">
+                {t('toolbar.group')}
+                {groupCount > 0 ? ` ${groupCount}` : ''}
+              </span>
+            )}
           </button>
 
           <button
             ref={fieldsAnchorRef}
             type="button"
-            title="字段"
-            aria-label="字段"
+            title={t('toolbar.fields')}
+            aria-label={t('toolbar.fields')}
             onClick={() => setOpenToolbarPanel((p) => (p === 'fields' ? null : 'fields'))}
             className={`inline-flex h-8 shrink-0 items-center justify-center rounded-lg text-sm transition-colors cursor-pointer ${
               compactToolbar ? 'w-8' : 'gap-1.5 px-2'
@@ -2827,16 +3053,16 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                 : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
             }`}
           >
-            <Settings className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-            {!compactToolbar && <span>字段</span>}
+            <Settings className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+            {!compactToolbar && <span className="max-w-[110px] truncate">{t('toolbar.fields')}</span>}
           </button>
 
           {activeView.type === 'table' && (
             <button
               ref={rowHeightAnchorRef}
               type="button"
-              title="行高"
-              aria-label="行高"
+              title={t('toolbar.rowHeight')}
+              aria-label={t('toolbar.rowHeight')}
               onClick={() => setOpenToolbarPanel((p) => (p === 'row-height' ? null : 'row-height'))}
               className={`inline-flex h-8 shrink-0 items-center justify-center rounded-lg text-sm transition-colors cursor-pointer ${
                 compactToolbar ? 'w-8' : 'gap-1.5 px-2'
@@ -2853,7 +3079,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                 strokeWidth="2"
                 strokeLinecap="round"
                 strokeLinejoin="round"
-                className="h-3.5 w-3.5 text-[var(--sidebar-icon)]"
+                className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]"
                 aria-hidden="true"
               >
                 <path d="M3 6h8" />
@@ -2863,7 +3089,9 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                 <path d="m14.5 7.5 3.5-3.5 3.5 3.5" />
                 <path d="m14.5 16.5 3.5 3.5 3.5-3.5" />
               </svg>
-              {!compactToolbar && <span>行高</span>}
+              {!compactToolbar && (
+                <span className="max-w-[110px] truncate">{t('toolbar.rowHeight')}</span>
+              )}
             </button>
           )}
 
@@ -2871,8 +3099,12 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
             <button
               ref={fillColorAnchorRef}
               type="button"
-              title={rowColorConditionCount > 0 ? `填色 (${rowColorConditionCount})` : '填色'}
-              aria-label="填色"
+              title={
+                rowColorConditionCount > 0
+                  ? t('toolbar.fillColorWithCount', { count: rowColorConditionCount })
+                  : t('toolbar.fillColor')
+              }
+              aria-label={t('toolbar.fillColor')}
               onClick={() => {
                 setOpenFillColorSwatchRuleId(null);
                 setOpenToolbarPanel((p) => (p === 'fill-color' ? null : 'fill-color'));
@@ -2886,13 +3118,18 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
               }`}
             >
               <PaintBucket
-                className={`h-3.5 w-3.5 ${
+                className={`h-3.5 w-3.5 shrink-0 ${
                   rowColorConditionCount > 0 || openToolbarPanel === 'fill-color'
                     ? 'text-[var(--accent)]'
                     : 'text-[var(--sidebar-icon)]'
                 }`}
               />
-              {!compactToolbar && <span>填色{rowColorConditionCount > 0 ? ` ${rowColorConditionCount}` : ''}</span>}
+              {!compactToolbar && (
+                <span className="max-w-[110px] truncate">
+                  {t('toolbar.fillColor')}
+                  {rowColorConditionCount > 0 ? ` ${rowColorConditionCount}` : ''}
+                </span>
+              )}
             </button>
           )}
 
@@ -2903,8 +3140,8 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                 <>
                   <button
                     type="button"
-                    title="撤销 (Ctrl+Z)"
-                    aria-label="撤销"
+                    title={t('toolbar.undoTooltip')}
+                    aria-label={t('toolbar.undo')}
                     disabled={undoStackRef.current.length === 0}
                     onClick={handleUndo}
                     className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[var(--sidebar-icon)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] disabled:pointer-events-none disabled:opacity-35 cursor-pointer"
@@ -2913,8 +3150,8 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                   </button>
                   <button
                     type="button"
-                    title="重做 (Ctrl+Y)"
-                    aria-label="重做"
+                    title={t('toolbar.redoTooltip')}
+                    aria-label={t('toolbar.redo')}
                     disabled={redoStackRef.current.length === 0}
                     onClick={handleRedo}
                     className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[var(--sidebar-icon)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] disabled:pointer-events-none disabled:opacity-35 cursor-pointer"
@@ -2928,8 +3165,8 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
               <button
                 ref={searchAnchorRef}
                 type="button"
-                title="表内搜索"
-                aria-label="表内搜索"
+                title={t('toolbar.search')}
+                aria-label={t('toolbar.search')}
                 onClick={() => {
                   setSearchExpanded(true);
                   requestAnimationFrame(() => searchInputRef.current?.focus());
@@ -2951,8 +3188,8 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
               <button
                 ref={moreAnchorRef}
                 type="button"
-                title="更多操作"
-                aria-label="更多操作"
+                title={t('toolbar.moreActions')}
+                aria-label={t('toolbar.moreActions')}
                 onClick={() => setOpenToolbarPanel((p) => (p === 'more' ? null : 'more'))}
                 className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[var(--sidebar-icon)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer ${
                   openToolbarPanel === 'more' ? 'bg-[var(--bg-active)] text-[var(--fg-primary)]' : ''
@@ -3016,7 +3253,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
       >
         <div className="mb-3 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5">
-            <span className="text-sm font-medium text-[var(--fg-primary)]">设置筛选条件</span>
+            <span className="text-sm font-medium text-[var(--fg-primary)]">{t('filter.title')}</span>
             {filterCount >= 2 && (
               <div className="inline-flex shrink-0 items-center rounded-xl bg-[var(--bg-muted)] p-0.5">
                 <button
@@ -3028,7 +3265,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                       : 'text-[var(--fg-muted)] hover:text-[var(--fg-primary)]'
                   }`}
                 >
-                  且
+                  {t('filter.and')}
                 </button>
                 <button
                   type="button"
@@ -3039,7 +3276,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                       : 'text-[var(--fg-muted)] hover:text-[var(--fg-primary)]'
                   }`}
                 >
-                  或
+                  {t('filter.or')}
                 </button>
               </div>
             )}
@@ -3050,14 +3287,14 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
               onClick={() => updateActiveView({ filters: [] })}
               className="text-xs text-[var(--fg-muted)] transition-colors hover:text-[var(--fg-primary)]"
             >
-              清空筛选
+              {t('filter.clear')}
             </button>
           )}
         </div>
         <div className="space-y-2.5">
           {(activeView.filters ?? []).map((f) => {
             const targetCol = bundle.schema.columns.find((c) => c.id === f.columnId) ?? titleColumn;
-            const ops = getFilterOperatorsForType(targetCol.type);
+            const ops = getFilterOperatorsForType(targetCol.type, t);
             const hideValue = f.operator === 'is_empty' || f.operator === 'is_not_empty';
             return (
               <div key={f.id} className="flex items-center gap-2">
@@ -3067,7 +3304,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                     value={f.columnId}
                     onChange={(nextColId) => {
                       const nextCol = bundle.schema.columns.find((c) => c.id === nextColId);
-                      const nextOps = getFilterOperatorsForType(nextCol?.type ?? 'text');
+                      const nextOps = getFilterOperatorsForType(nextCol?.type ?? 'text', t);
                       const nextDefaultOp = nextOps[0]?.value ?? 'contains';
                       updateActiveView({
                         filters: (activeView.filters ?? []).map((x) =>
@@ -3122,8 +3359,8 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                           })
                         }
                         options={[
-                          { value: 'true', label: '已勾选' },
-                          { value: 'false', label: '未勾选' },
+                          { value: 'true', label: t('filter.checked') },
+                          { value: 'false', label: t('filter.unchecked') },
                         ]}
                         className="w-full rounded-xl"
                       />
@@ -3143,7 +3380,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                             ),
                           })
                         }
-                        placeholder="选择选项…"
+                        placeholder={t('filter.selectOptionPlaceholder')}
                         options={(targetCol.options ?? []).map((opt) => ({
                           value: opt.id,
                           label: opt.label,
@@ -3161,7 +3398,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                             : 'text'
                       }
                       value={f.value}
-                      placeholder="输入值…"
+                      placeholder={t('filter.valuePlaceholder')}
                       onChange={(e) =>
                         updateActiveView({
                           filters: (activeView.filters ?? []).map((x) =>
@@ -3177,7 +3414,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                 )}
                 <button
                   type="button"
-                  title="移除此筛选条件"
+                  title={t('filter.remove')}
                   onClick={() =>
                     updateActiveView({
                       filters: (activeView.filters ?? []).filter((x) => x.id !== f.id),
@@ -3203,7 +3440,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
             }}
             className="inline-flex items-center gap-1.5 rounded-xl px-1.5 py-1 text-sm text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)]"
           >
-            <Plus className="h-4 w-4" /> 添加条件
+            <Plus className="h-4 w-4" /> {t('filter.addCondition')}
           </button>
         </div>
       </AnchoredPopover>
@@ -3216,7 +3453,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
         minWidth={360}
         className="w-[380px] p-4 text-sm"
       >
-        <div className="mb-3 text-sm font-medium text-[var(--fg-primary)]">设置分组条件</div>
+        <div className="mb-3 text-sm font-medium text-[var(--fg-primary)]">{t('group.title')}</div>
         <div className="space-y-2.5">
           {activeGroups.map((rule, idx) => {
             const usedElsewhere = new Set(
@@ -3281,7 +3518,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                 </div>
                 <button
                   type="button"
-                  title="移除此分组条件"
+                  title={t('group.remove')}
                   onClick={() => {
                     const next = activeGroups.filter((_, i) => i !== idx);
                     updateActiveView({ groups: next });
@@ -3304,7 +3541,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                 <DatabaseSelect
                   size="md"
                   value=""
-                  placeholder="选择条件"
+                  placeholder={t('group.selectPlaceholder')}
                   onChange={(colId) => {
                     if (!colId) return;
                     updateActiveView({
@@ -3330,14 +3567,14 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
               onClick={() => setCollapsedGroupKeys(new Set(groupedDisplayData.allKeys))}
               className="text-sm text-[var(--fg-primary)] transition-colors hover:text-[var(--accent)]"
             >
-              全部折叠
+              {t('group.collapseAll')}
             </button>
             <button
               type="button"
               onClick={() => setCollapsedGroupKeys(new Set())}
               className="text-sm text-[var(--fg-primary)] transition-colors hover:text-[var(--accent)]"
             >
-              全部展开
+              {t('group.expandAll')}
             </button>
           </div>
         )}
@@ -3352,14 +3589,14 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
         className="w-[380px] p-4 text-sm"
       >
         <div className="mb-3 flex items-center justify-between gap-2">
-          <span className="text-sm font-medium text-[var(--fg-primary)]">设置排序条件</span>
+          <span className="text-sm font-medium text-[var(--fg-primary)]">{t('sort.title')}</span>
           {sortCount > 0 && (
             <button
               type="button"
               onClick={() => updateActiveView({ sorts: [] })}
               className="text-xs text-[var(--fg-muted)] transition-colors hover:text-[var(--fg-primary)]"
             >
-              清空排序
+              {t('sort.clear')}
             </button>
           )}
         </div>
@@ -3376,7 +3613,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                     next.splice(idx - 1, 0, moved!);
                     updateActiveView({ sorts: next });
                   }}
-                  title="上移优先级"
+                  title={t('sort.moveUp')}
                   className="rounded px-0.5 text-[var(--fg-muted)] transition-colors hover:text-[var(--fg-primary)] disabled:opacity-25"
                 >
                   <ArrowUp className="h-2.5 w-2.5" />
@@ -3390,7 +3627,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                     next.splice(idx + 1, 0, moved!);
                     updateActiveView({ sorts: next });
                   }}
-                  title="下移优先级"
+                  title={t('sort.moveDown')}
                   className="rounded px-0.5 text-[var(--fg-muted)] transition-colors hover:text-[var(--fg-primary)] disabled:opacity-25"
                 >
                   <ArrowDown className="h-2.5 w-2.5" />
@@ -3453,7 +3690,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
               </div>
               <button
                 type="button"
-                title="移除此排序条件"
+                title={t('sort.remove')}
                 onClick={() =>
                   updateActiveView({
                     sorts: (activeView.sorts ?? []).filter((_, i) => i !== idx),
@@ -3473,7 +3710,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
             }}
             className="inline-flex items-center gap-1.5 rounded-xl px-1.5 py-1 text-sm text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)]"
           >
-            <Plus className="h-4 w-4" /> 添加条件
+            <Plus className="h-4 w-4" /> {t('filter.addCondition')}
           </button>
         </div>
       </AnchoredPopover>
@@ -3504,7 +3741,9 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
       >
         {activeView.type === 'calendar' ? (
           <div>
-            <div className="mb-1 text-[0.875em] font-medium text-[var(--fg-muted)]">日期字段</div>
+            <div className="mb-1 text-[0.875em] font-medium text-[var(--fg-muted)]">
+              {t('toolbar.dateField')}
+            </div>
             <DatabaseSelect
               value={calendarDateColumn?.id ?? ''}
               onChange={(nextColId) => updateActiveView({ dateColumnId: nextColId })}
@@ -3518,10 +3757,12 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
         ) : activeView.type === 'kanban' ? (
           <div className="space-y-3">
             <div>
-              <div className="mb-1 text-[0.875em] font-medium text-[var(--fg-muted)]">分组依据</div>
+              <div className="mb-1 text-[0.875em] font-medium text-[var(--fg-muted)]">
+                {t('viewSettings.groupBy')}
+              </div>
               {groupableColumns.length === 0 ? (
                 <div className="text-[0.875em] text-[var(--fg-muted)]">
-                  请先添加单选或状态列
+                  {t('viewSettings.noGroupableColumns')}
                 </div>
               ) : (
                 <DatabaseSelect
@@ -3540,7 +3781,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
               onClick={() => updateActiveView({ hideEmptyGroups: !activeView.hideEmptyGroups })}
               className="flex w-full items-center justify-between rounded-md px-1.5 py-1 hover:bg-[var(--bg-hover)]"
             >
-              <span className="text-[var(--fg-primary)]">隐藏空分组</span>
+              <span className="text-[var(--fg-primary)]">{t('viewSettings.hideEmptyGroups')}</span>
               {activeView.hideEmptyGroups ? (
                 <Check className="h-3.5 w-3.5 text-[var(--accent)]" />
               ) : (
@@ -3551,7 +3792,9 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
         ) : (
           <div className="space-y-3">
             <div>
-              <div className="mb-1 text-[0.875em] font-medium text-[var(--fg-muted)]">封面来源</div>
+              <div className="mb-1 text-[0.875em] font-medium text-[var(--fg-muted)]">
+                {t('viewSettings.coverSource')}
+              </div>
               <DatabaseSelect
                 value={activeView.galleryCoverColumnId ?? '__none__'}
                 onChange={(nextVal) =>
@@ -3560,7 +3803,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                   })
                 }
                 options={[
-                  { value: '__none__', label: '无封面' },
+                  { value: '__none__', label: t('viewSettings.noCover') },
                   ...attachmentColumns.map((col) => ({
                     value: col.id,
                     label: col.name,
@@ -3570,11 +3813,13 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
               />
             </div>
             <div>
-              <div className="mb-1 text-[0.875em] font-medium text-[var(--fg-muted)]">封面填充</div>
+              <div className="mb-1 text-[0.875em] font-medium text-[var(--fg-muted)]">
+                {t('viewSettings.coverFit')}
+              </div>
               <div className="grid grid-cols-2 gap-1 rounded-md bg-[var(--bg-app)] p-0.5">
                 {([
-                  { id: 'cover', label: '裁切填满' },
-                  { id: 'contain', label: '完整显示' },
+                  { id: 'cover', label: t('viewSettings.fitCover') },
+                  { id: 'contain', label: t('viewSettings.fitContain') },
                 ] as const).map((opt) => (
                   <button
                     key={opt.id}
@@ -3592,12 +3837,14 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
               </div>
             </div>
             <div>
-              <div className="mb-1 text-[0.875em] font-medium text-[var(--fg-muted)]">卡片尺寸</div>
+              <div className="mb-1 text-[0.875em] font-medium text-[var(--fg-muted)]">
+                {t('viewSettings.cardSize')}
+              </div>
               <div className="grid grid-cols-3 gap-1 rounded-md bg-[var(--bg-app)] p-0.5">
                 {([
-                  { id: 'sm', label: '小' },
-                  { id: 'md', label: '中' },
-                  { id: 'lg', label: '大' },
+                  { id: 'sm', label: t('viewSettings.sizeSm') },
+                  { id: 'md', label: t('viewSettings.sizeMd') },
+                  { id: 'lg', label: t('viewSettings.sizeLg') },
                 ] as const).map((opt) => (
                   <button
                     key={opt.id}
@@ -3626,7 +3873,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
         minWidth={260}
         className="w-[280px] p-4 text-sm"
       >
-        <div className="mb-3 text-sm font-medium text-[var(--fg-primary)]">设置显示字段</div>
+        <div className="mb-3 text-sm font-medium text-[var(--fg-primary)]">{t('fields.title')}</div>
         <div className="sedge-scroll max-h-64 space-y-1 overflow-y-auto">
           {bundle.schema.columns.map((col) => {
             const isHidden = (activeView.hiddenColumnIds ?? []).includes(col.id);
@@ -3665,7 +3912,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
               onClick={() => setOpenToolbarPanel('add-column')}
               className="inline-flex items-center gap-1.5 text-sm text-[var(--fg-primary)] transition-colors hover:text-[var(--accent)]"
             >
-              <Plus className="h-4 w-4" /> 新增字段列
+              <Plus className="h-4 w-4" /> {t('fields.addColumn')}
             </button>
           </div>
         )}
@@ -3683,7 +3930,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
         className="w-[520px] max-w-[92vw] p-4 text-sm"
       >
         <div className="mb-3 flex items-center justify-between gap-2">
-          <span className="text-sm font-medium text-[var(--fg-primary)]">设置填色条件</span>
+          <span className="text-sm font-medium text-[var(--fg-primary)]">{t('fillColor.title')}</span>
           {rowColorConditionCount > 0 && (
             <button
               type="button"
@@ -3693,7 +3940,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
               }}
               className="text-xs text-[var(--fg-muted)] transition-colors hover:text-[var(--fg-primary)]"
             >
-              清空条件
+              {t('fillColor.clear')}
             </button>
           )}
         </div>
@@ -3701,7 +3948,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
           {rowColorConditions.map((rule) => {
             const targetCol =
               bundle.schema.columns.find((c) => c.id === rule.columnId) ?? titleColumn;
-            const ops = getFilterOperatorsForType(targetCol.type);
+            const ops = getFilterOperatorsForType(targetCol.type, t);
             const effectiveOp = ops.some((o) => o.value === rule.operator)
               ? rule.operator
               : ops[0]!.value;
@@ -3713,7 +3960,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                 <div className="relative shrink-0">
                   <button
                     type="button"
-                    title="选择行填充色"
+                    title={t('fillColor.pickColor')}
                     onClick={() =>
                       setOpenFillColorSwatchRuleId((cur) => (cur === rule.id ? null : rule.id))
                     }
@@ -3737,7 +3984,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                             <button
                               key={sw.value}
                               type="button"
-                              title={sw.label}
+                              title={t(`cellFillSwatches.${sw.labelKey}`)}
                               onClick={() => {
                                 updateActiveView({
                                   rowColorConditions: rowColorConditions.map((x) =>
@@ -3770,7 +4017,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                     value={targetCol.id}
                     onChange={(nextColId) => {
                       const nextCol = bundle.schema.columns.find((c) => c.id === nextColId);
-                      const nextOps = getFilterOperatorsForType(nextCol?.type ?? 'text');
+                      const nextOps = getFilterOperatorsForType(nextCol?.type ?? 'text', t);
                       const nextDefaultOp = nextOps[0]?.value ?? 'contains';
                       updateActiveView({
                         rowColorConditions: rowColorConditions.map((x) =>
@@ -3827,8 +4074,8 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                           })
                         }
                         options={[
-                          { value: 'true', label: '已勾选' },
-                          { value: 'false', label: '未勾选' },
+                          { value: 'true', label: t('filter.checked') },
+                          { value: 'false', label: t('filter.unchecked') },
                         ]}
                         className="w-full rounded-xl"
                       />
@@ -3848,7 +4095,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                             ),
                           })
                         }
-                        placeholder="选择选项…"
+                        placeholder={t('filter.selectOptionPlaceholder')}
                         options={(targetCol.options ?? []).map((opt) => ({
                           value: opt.id,
                           label: opt.label,
@@ -3866,7 +4113,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                             : 'text'
                       }
                       value={rule.value}
-                      placeholder="输入值…"
+                      placeholder={t('filter.valuePlaceholder')}
                       onChange={(e) =>
                         updateActiveView({
                           rowColorConditions: rowColorConditions.map((x) =>
@@ -3883,7 +4130,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
 
                 <button
                   type="button"
-                  title="移除此填色条件"
+                  title={t('fillColor.remove')}
                   onClick={() => {
                     if (openFillColorSwatchRuleId === rule.id) {
                       setOpenFillColorSwatchRuleId(null);
@@ -3907,7 +4154,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                 CELL_FILL_SWATCHES[
                   (rowColorConditions.length + 10) % CELL_FILL_SWATCHES.length
                 ]?.value ?? '#fef9c3';
-              const ops = getFilterOperatorsForType(titleColumn.type);
+              const ops = getFilterOperatorsForType(titleColumn.type, t);
               const nextRule: RowColorCondition = {
                 id: createUlid('rcc'),
                 color: defaultSwatch,
@@ -3921,7 +4168,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
             }}
             className="inline-flex items-center gap-1.5 rounded-xl px-1.5 py-1 text-sm text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)]"
           >
-            <Plus className="h-4 w-4" /> 添加条件
+            <Plus className="h-4 w-4" /> {t('filter.addCondition')}
           </button>
         </div>
       </AnchoredPopover>
@@ -3937,7 +4184,9 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
         minWidth={280}
         className="w-[300px] p-4 text-sm"
       >
-        <div className="mb-3 text-sm font-medium text-[var(--fg-primary)]">新增字段列</div>
+        <div className="mb-3 text-sm font-medium text-[var(--fg-primary)]">
+          {t('fields.addColumn')}
+        </div>
         <div className="space-y-3">
           <input
             type="text"
@@ -3951,19 +4200,19 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                 handleAddColumn();
               }
             }}
-            placeholder="字段名称…"
+            placeholder={t('addColumn.namePlaceholder')}
             className="selectable-text h-9 w-full rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] px-3 text-sm text-[var(--fg-primary)] outline-none transition-colors placeholder:text-[var(--fg-muted)] focus:border-[var(--accent)]"
           />
           <DatabaseSelect
             size="md"
             value={newColType}
             onChange={(nextType) => setNewColType(nextType as DatabaseColumnType)}
-            options={COLUMN_TYPE_GROUPS.flatMap(({ group, types }) =>
-              types.map((t) => ({
-                value: t,
-                label: COLUMN_TYPE_LABELS[t],
-                group,
-                icon: <ColumnTypeIcon type={t} className="h-4 w-4 text-[var(--fg-secondary)]" />,
+            options={COLUMN_TYPE_GROUPS.flatMap(({ groupKey, types }) =>
+              types.map((typeId) => ({
+                value: typeId,
+                label: t(`columnTypes.${typeId}`),
+                group: t(`columnTypeGroups.${groupKey}`),
+                icon: <ColumnTypeIcon type={typeId} className="h-4 w-4 text-[var(--fg-secondary)]" />,
               }))
             )}
             className="w-full"
@@ -3977,14 +4226,14 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
               }}
               className="h-8 rounded-lg px-3 text-sm text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]"
             >
-              取消
+              {t('actions.cancel')}
             </button>
             <button
               type="button"
               onClick={handleAddColumn}
               className="h-8 rounded-lg bg-[var(--accent)] px-3.5 text-sm font-medium text-[var(--accent-fg)] transition-opacity hover:opacity-90"
             >
-              添加
+              {t('actions.add')}
             </button>
           </div>
         </div>
@@ -3996,11 +4245,12 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
         onClose={() => setOpenToolbarPanel(null)}
         align="end"
         minWidth={180}
-        className="w-48 p-1.5 text-sm"
+        className="w-52 p-1.5 text-sm"
       >
         <div className="space-y-0.5">
           {ROW_HEIGHT_OPTIONS.map((opt) => {
             const isCurrent = activeRowHeight === opt.value;
+            const hintText = opt.hintKey ? t(`rowHeight.${opt.hintKey}`) : (opt.hintFixed ?? `${opt.px}px`);
             return (
               <button
                 key={opt.value}
@@ -4009,16 +4259,16 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                   updateActiveView({ rowHeight: opt.value });
                   setOpenToolbarPanel(null);
                 }}
-                className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-sm transition-colors cursor-pointer ${
+                className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm transition-colors cursor-pointer ${
                   isCurrent
                     ? 'bg-[var(--accent-soft)] font-medium text-[var(--accent)]'
                     : 'text-[var(--fg-primary)] hover:bg-[var(--bg-hover)]'
                 }`}
               >
-                <span>{opt.label}</span>
-                <span className="flex items-center gap-1.5 text-xs">
+                <span className="truncate">{t(`rowHeight.${opt.labelKey}`)}</span>
+                <span className="flex shrink-0 items-center gap-1.5 text-xs">
                   <span className={isCurrent ? 'text-[var(--accent)]/80' : 'text-[var(--fg-muted)]'}>
-                    {opt.hint ?? `${opt.px}px`}
+                    {hintText}
                   </span>
                   {isCurrent && <Check className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />}
                 </span>
@@ -4034,10 +4284,10 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
         onClose={() => setOpenToolbarPanel(null)}
         align="end"
         minWidth={200}
-        className="w-52 p-1.5 text-sm"
+        className="w-56 p-1.5 text-sm"
       >
         <div className="px-2.5 pb-1 pt-1 text-xs font-medium text-[var(--fg-muted)]">
-          数据与导出
+          {t('more.dataAndExport')}
         </div>
         <div className="space-y-0.5">
           <button
@@ -4048,16 +4298,16 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
             }}
             className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)]"
           >
-            <Copy className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-            <span>复制 Markdown 表格</span>
+            <Copy className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+            <span className="truncate">{t('more.copyMarkdown')}</span>
           </button>
           <button
             type="button"
             onClick={() => void handleExportCsvAction()}
             className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)]"
           >
-            <Download className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-            <span>导出 CSV</span>
+            <Download className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+            <span className="truncate">{t('more.exportCsv')}</span>
           </button>
           {!readOnlyReason && (
             <button
@@ -4068,8 +4318,8 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
               }}
               className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)]"
             >
-              <Upload className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-              <span>导入 CSV</span>
+              <Upload className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+              <span className="truncate">{t('more.importCsv')}</span>
             </button>
           )}
         </div>
@@ -4094,8 +4344,8 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
           setOpenColorPicker(null);
           setEditOptDrag(null);
         }}
-        minWidth={columnMenuMode === 'menu' ? 224 : 320}
-        className={columnMenuMode === 'menu' ? 'w-56 p-1.5 text-sm' : 'w-80 p-4 text-sm'}
+        minWidth={columnMenuMode === 'menu' ? 236 : 336}
+        className={columnMenuMode === 'menu' ? 'w-60 p-1.5 text-sm' : 'w-[340px] p-4 text-sm'}
       >
         {activeMenuColumn && columnMenuMode === 'menu' && (() => {
           const colVisibleIdx = visibleColumns.findIndex((c) => c.id === activeMenuColumn.id);
@@ -4159,7 +4409,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                 className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
               >
                 <Pencil className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
-                <span>修改字段/列</span>
+                <span className="truncate">{t('columnMenu.edit')}</span>
               </button>
               <button
                 type="button"
@@ -4170,7 +4420,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                 className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
               >
                 <Copy className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
-                <span>复制字段/列</span>
+                <span className="truncate">{t('columnMenu.duplicate')}</span>
               </button>
 
               <div className="my-1 border-t border-[var(--border-subtle)]" />
@@ -4186,7 +4436,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                 className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-40 disabled:hover:bg-transparent"
               >
                 <ArrowLeftToLine className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
-                <span>向左插入字段/列</span>
+                <span className="truncate">{t('columnMenu.insertLeft')}</span>
               </button>
               <button
                 type="button"
@@ -4198,7 +4448,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                 className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
               >
                 <ArrowRightToLine className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
-                <span>向右插入字段/列</span>
+                <span className="truncate">{t('columnMenu.insertRight')}</span>
               </button>
               <button
                 type="button"
@@ -4218,8 +4468,10 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                     isFrozenHere ? 'text-[var(--accent)]' : 'text-[var(--sidebar-icon)]'
                   }`}
                 />
-                <span className="flex-1">
-                  {isFrozenHere && colVisibleIdx > 0 ? '取消冻结至此列' : '冻结至此字段/列'}
+                <span className="min-w-0 flex-1 truncate">
+                  {isFrozenHere && colVisibleIdx > 0
+                    ? t('columnMenu.unfreeze')
+                    : t('columnMenu.freezeToHere')}
                 </span>
               </button>
               <button
@@ -4228,7 +4480,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                 className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
               >
                 <WrapText className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
-                <span className="flex-1">自动换行</span>
+                <span className="min-w-0 flex-1 truncate">{t('columnMenu.wrapCells')}</span>
                 <span
                   aria-hidden
                   className={`inline-flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 transition-colors ${
@@ -4251,7 +4503,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                 className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
               >
                 <ArrowUpAZ className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
-                <span>按 A 到 Z 排序</span>
+                <span className="truncate">{t('columnMenu.sortAsc')}</span>
               </button>
               <button
                 type="button"
@@ -4259,12 +4511,12 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                 className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
               >
                 <ArrowDownAZ className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
-                <span>按 Z 到 A 排序</span>
+                <span className="truncate">{t('columnMenu.sortDesc')}</span>
               </button>
               <button
                 type="button"
                 onClick={() => {
-                  const ops = getFilterOperatorsForType(activeMenuColumn.type);
+                  const ops = getFilterOperatorsForType(activeMenuColumn.type, t);
                   const newFilter: FilterCondition = {
                     id: createUlid('flt'),
                     columnId: activeMenuColumn.id,
@@ -4281,12 +4533,12 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                 className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
               >
                 <Filter className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
-                <span>按此字段筛选</span>
+                <span className="truncate">{t('columnMenu.filterBy')}</span>
               </button>
               <button
                 type="button"
                 disabled={!canGroupBy}
-                title="按此字段分组"
+                title={t('columnMenu.groupBy')}
                 onClick={() => {
                   const targetColId = activeMenuColumn.id;
                   if (activeView.type === 'kanban') {
@@ -4306,7 +4558,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                 className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-40 disabled:hover:bg-transparent"
               >
                 <List className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
-                <span>按此字段分组</span>
+                <span className="truncate">{t('columnMenu.groupBy')}</span>
               </button>
 
               {activeMenuColumn.type !== 'title' && (
@@ -4325,7 +4577,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                     className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
                   >
                     <EyeOff className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
-                    <span>隐藏字段/列</span>
+                    <span className="truncate">{t('columnMenu.hide')}</span>
                   </button>
                   <button
                     type="button"
@@ -4336,7 +4588,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                     className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[var(--danger)] transition-colors hover:bg-[var(--danger-soft)]"
                   >
                     <Trash2 className="h-4 w-4 shrink-0" />
-                    <span>删除字段/列</span>
+                    <span className="truncate">{t('columnMenu.delete')}</span>
                   </button>
                 </>
               )}
@@ -4473,7 +4725,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
             <div className="space-y-3.5 text-[var(--fg-primary)]">
               <div>
                 <label className="mb-1.5 block text-sm font-medium text-[var(--fg-primary)]">
-                  标题
+                  {t('columnEdit.title')}
                 </label>
                 <input
                   type="text"
@@ -4490,14 +4742,14 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                       commitEdit();
                     }
                   }}
-                  placeholder="请输入标题"
+                  placeholder={t('columnEdit.titlePlaceholder')}
                   className="selectable-text w-full rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] px-3 py-2 text-sm text-[var(--fg-primary)] outline-none transition-shadow placeholder:text-[var(--fg-muted)] focus:border-[var(--border-strong)] focus:ring-2 focus:ring-[var(--fg-muted)]/20"
                 />
               </div>
 
               <div>
                 <label className="mb-1.5 block text-sm font-medium text-[var(--fg-primary)]">
-                  字段类型
+                  {t('columnEdit.type')}
                 </label>
                 {(() => {
                   const isPrimaryColumn =
@@ -4521,7 +4773,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                             ? prev.options.length > 0
                               ? prev.options
                               : nextType === 'status'
-                                ? DEFAULT_STATUS_OPTIONS.map((o) => ({ ...o }))
+                                ? getDefaultStatusOptions()
                                 : [{ id: createUlid('opt'), label: '', color: 'blue_1' as const }]
                             : prev.options;
                           const isTimestamp =
@@ -4541,17 +4793,17 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                           };
                         });
                       }}
-                      options={COLUMN_TYPE_GROUPS.flatMap(({ group, types }) =>
-                        types.map((t) => {
-                          const disabled = isPrimaryColumn && !PRIMARY_KEY_ALLOWED_TYPES.has(t);
+                      options={COLUMN_TYPE_GROUPS.flatMap(({ groupKey, types }) =>
+                        types.map((typeId) => {
+                          const disabled = isPrimaryColumn && !PRIMARY_KEY_ALLOWED_TYPES.has(typeId);
                           return {
-                            value: t,
-                            label: COLUMN_TYPE_LABELS[t],
-                            group,
+                            value: typeId,
+                            label: t(`columnTypes.${typeId}`),
+                            group: t(`columnTypeGroups.${groupKey}`),
                             disabled,
                             icon: (
                               <ColumnTypeIcon
-                                type={t}
+                                type={typeId}
                                 className={`h-4 w-4 ${disabled ? 'text-[var(--fg-muted)]' : 'text-[var(--fg-secondary)]'}`}
                               />
                             ),
@@ -4568,7 +4820,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                 <div className="space-y-3">
                   <div>
                     <label className="mb-1.5 block text-sm font-medium text-[var(--fg-primary)]">
-                      数值格式
+                      {t('columnEdit.numberFormat')}
                     </label>
                     <DatabaseSelect
                       size="md"
@@ -4579,16 +4831,16 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                         )
                       }
                       options={[
-                        { value: 'plain', label: '数字' },
-                        { value: 'percent', label: '百分比' },
-                        { value: 'comma', label: '千分位' },
+                        { value: 'plain', label: t('columnEdit.formatPlain') },
+                        { value: 'percent', label: t('columnEdit.formatPercent') },
+                        { value: 'comma', label: t('columnEdit.formatComma') },
                       ]}
                       className="w-full rounded-xl"
                     />
                   </div>
                   <div>
                     <label className="mb-1.5 block text-sm font-medium text-[var(--fg-primary)]">
-                      小数位数
+                      {t('columnEdit.decimalPlaces')}
                     </label>
                     <DatabaseSelect
                       size="md"
@@ -4599,11 +4851,11 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                         )
                       }
                       options={[
-                        { value: '0', label: '整数 (0)' },
-                        { value: '1', label: '1 位小数 (0.0)' },
-                        { value: '2', label: '2 位小数 (0.00)' },
-                        { value: '3', label: '3 位小数 (0.000)' },
-                        { value: '4', label: '4 位小数 (0.0000)' },
+                        { value: '0', label: t('columnEdit.decimalInt') },
+                        { value: '1', label: t('columnEdit.decimalOne') },
+                        { value: '2', label: t('columnEdit.decimalTwo') },
+                        { value: '3', label: t('columnEdit.decimalThree') },
+                        { value: '4', label: t('columnEdit.decimalFour') },
                       ]}
                       className="w-full rounded-xl"
                     />
@@ -4614,7 +4866,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
               {(isTextLikeDraft || colEditDraft.type === 'number') && (
                 <div>
                   <label className="mb-1.5 block text-sm font-medium text-[var(--fg-primary)]">
-                    默认值
+                    {t('columnEdit.defaultValue')}
                   </label>
                   <input
                     type={colEditDraft.type === 'number' ? 'number' : 'text'}
@@ -4631,7 +4883,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                         commitEdit();
                       }
                     }}
-                    placeholder="请输入默认值"
+                    placeholder={t('columnEdit.defaultValuePlaceholder')}
                     className="selectable-text w-full rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] px-3 py-2 text-sm text-[var(--fg-primary)] outline-none transition-shadow placeholder:text-[var(--fg-muted)] focus:border-[var(--border-strong)] focus:ring-2 focus:ring-[var(--fg-muted)]/20"
                   />
                 </div>
@@ -4641,7 +4893,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                 <>
                   <div>
                     <label className="mb-1.5 block text-sm font-medium text-[var(--fg-primary)]">
-                      选项内容
+                      {t('columnEdit.options')}
                     </label>
                     <div className="rounded-xl bg-[color-mix(in_srgb,var(--bg-muted)_55%,var(--bg-surface))] p-2.5">
                       <button
@@ -4667,7 +4919,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                         className="mb-2 flex items-center gap-1 rounded-lg px-1.5 py-1 text-sm font-medium text-[var(--accent)] transition-colors hover:bg-[var(--bg-hover)]"
                       >
                         <Plus className="h-4 w-4" />
-                        <span>添加选项</span>
+                        <span>{t('columnEdit.addOption')}</span>
                       </button>
                       <div
                         ref={editOptListRef}
@@ -4714,7 +4966,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                               }`}
                             >
                               <span
-                                title="拖动排序"
+                                title={t('columnEdit.dragToReorder')}
                                 onPointerDown={(e) =>
                                   startEditOptDrag(e, opt.id, optIdx, colEditDraft.options.length)
                                 }
@@ -4728,7 +4980,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                               </span>
                               <button
                                 type="button"
-                                title="选择颜色"
+                                title={t('columnEdit.pickColor')}
                                 data-sedge-color-trigger="true"
                                 onClick={(e) => {
                                   const rect = e.currentTarget.getBoundingClientRect();
@@ -4796,12 +5048,12 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                                     );
                                   }
                                 }}
-                                placeholder="请输入选项"
+                                placeholder={t('columnEdit.optionPlaceholder')}
                                 className="selectable-text min-w-0 flex-1 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-sm text-[var(--fg-primary)] outline-none transition-shadow placeholder:text-[var(--fg-muted)] focus:border-[var(--border-strong)] focus:ring-2 focus:ring-[var(--fg-muted)]/20"
                               />
                               <button
                                 type="button"
-                                title="删除选项"
+                                title={t('columnEdit.deleteOption')}
                                 onClick={() => {
                                   if (openColorPicker?.optId === opt.id) {
                                     setOpenColorPicker(null);
@@ -4829,7 +5081,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                   </div>
                   <div>
                     <label className="mb-1.5 block text-sm font-medium text-[var(--fg-primary)]">
-                      默认值
+                      {t('columnEdit.defaultValue')}
                     </label>
                     <DatabaseSelect
                       size="md"
@@ -4839,9 +5091,9 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                           prev ? { ...prev, defaultValue: nextVal } : prev
                         )
                       }
-                      placeholder="请选择选项"
+                      placeholder={t('columnEdit.selectOptionPlaceholder')}
                       options={[
-                        { value: '', label: '无默认值' },
+                        { value: '', label: t('columnEdit.noDefaultValue') },
                         ...colEditDraft.options
                           .filter((o) => o.label.trim().length > 0)
                           .map((o) => ({
@@ -4931,7 +5183,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                 <>
                   <div>
                     <label className="mb-1.5 block text-sm font-medium text-[var(--fg-primary)]">
-                      日期格式
+                      {t('columnEdit.dateFormat')}
                     </label>
                     <DatabaseSelect
                       size="md"
@@ -4951,8 +5203,10 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                       className="w-full rounded-xl"
                     />
                   </div>
-                  <div className="flex items-center justify-between py-0.5">
-                    <span className="text-sm text-[var(--fg-primary)]">显示时间</span>
+                  <div className="flex items-center justify-between gap-2 py-0.5">
+                    <span className="min-w-0 flex-1 truncate text-sm text-[var(--fg-primary)]">
+                      {t('columnEdit.includeTime')}
+                    </span>
                     <button
                       type="button"
                       role="switch"
@@ -4976,9 +5230,9 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                     </button>
                   </div>
                   {colEditDraft.type === 'date' && (
-                    <div className="flex items-center justify-between py-0.5">
-                      <span className="text-sm text-[var(--fg-primary)]">
-                        新记录默认填入创建日期
+                    <div className="flex items-center justify-between gap-2 py-0.5">
+                      <span className="min-w-0 flex-1 truncate text-sm text-[var(--fg-primary)]">
+                        {t('columnEdit.defaultToCreateDate')}
                       </span>
                       <button
                         type="button"
@@ -5012,7 +5266,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                 <div className="space-y-2.5">
                   <div>
                     <label className="mb-1.5 block text-sm font-medium text-[var(--fg-primary)]">
-                      公式表达式
+                      {t('columnEdit.formulaExpression')}
                     </label>
                     <textarea
                       rows={3}
@@ -5022,12 +5276,14 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                           prev ? { ...prev, formulaExpression: e.target.value } : prev
                         )
                       }
-                      placeholder="例如：IF([金额] > 1000, [金额] * 0.9, [金额])"
+                      placeholder={t('columnEdit.formulaPlaceholder')}
                       className="selectable-text w-full resize-none rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] px-3 py-2 font-mono text-xs text-[var(--fg-primary)] outline-none transition-shadow placeholder:text-[var(--fg-muted)] focus:border-[var(--border-strong)] focus:ring-2 focus:ring-[var(--fg-muted)]/20"
                     />
                   </div>
                   <div>
-                    <div className="mb-1 text-xs text-[var(--fg-muted)]">点击插入引用字段</div>
+                    <div className="mb-1 text-xs text-[var(--fg-muted)]">
+                      {t('columnEdit.insertFieldRef')}
+                    </div>
                     <div className="flex flex-wrap gap-1">
                       {bundle.schema.columns
                         .filter((c) => c.id !== activeMenuColumn.id)
@@ -5054,7 +5310,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                     </div>
                   </div>
                   <div className="rounded-lg bg-[var(--bg-muted)]/50 px-2.5 py-1.5 text-[11px] leading-relaxed text-[var(--fg-muted)]">
-                    支持 Excel 常用函数：IF、IFS、AND、OR、IFERROR、SUM、AVERAGE、MIN、MAX、ROUND、ABS、CONCAT、LEFT、RIGHT、MID、LEN、TODAY、DATEDIF 等
+                    {t('columnEdit.formulaHelp')}
                   </div>
                 </div>
               )}
@@ -5062,7 +5318,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
               {colEditDraft.type === 'auto_number' && (
                 <div className="space-y-2.5">
                   <label className="block text-sm font-medium text-[var(--fg-primary)]">
-                    编号规则
+                    {t('columnEdit.autoNumberRules')}
                   </label>
                   <div className="rounded-xl bg-[color-mix(in_srgb,var(--bg-muted)_55%,var(--bg-surface))] p-2.5">
                     <div className="space-y-2">
@@ -5089,7 +5345,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                           }`}
                         >
                           <span
-                            title="拖动排序"
+                            title={t('columnEdit.dragToReorder')}
                             onPointerDown={(e) => {
                               e.preventDefault();
                               setDraggingAutoRuleId(rule.id);
@@ -5101,12 +5357,15 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
 
                           {rule.type === 'auto_increment' && (
                             <>
-                              <div className="flex w-[76px] shrink-0 items-center gap-1 text-sm text-[var(--fg-primary)]">
-                                <span>自增数字</span>
-                                <span className="group relative inline-flex items-center">
+                              <div
+                                title={t('columnEdit.autoIncrement')}
+                                className="flex w-[88px] shrink-0 items-center gap-1 text-sm text-[var(--fg-primary)]"
+                              >
+                                <span className="truncate">{t('columnEdit.autoIncrement')}</span>
+                                <span className="group relative inline-flex shrink-0 items-center">
                                   <HelpCircle className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
                                   <span className="pointer-events-none absolute bottom-full left-1/2 z-50 mb-1.5 hidden w-max max-w-[220px] -translate-x-1/2 rounded-lg bg-[#1F2329] px-2.5 py-1.5 text-xs text-white shadow-lg group-hover:block">
-                                    超过当前位数最大值后，数字将自动递增
+                                    {t('columnEdit.autoIncrementHelp')}
                                   </span>
                                 </span>
                               </div>
@@ -5173,8 +5432,8 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                                     <ChevronDown className="h-2.5 w-2.5" />
                                   </button>
                                 </div>
-                                <span className="flex items-center border-l border-[var(--border-default)] bg-[var(--bg-muted)]/60 px-2.5 text-xs text-[var(--fg-secondary)]">
-                                  位
+                                <span className="flex items-center border-l border-[var(--border-default)] bg-[var(--bg-muted)]/60 px-2 text-xs text-[var(--fg-secondary)]">
+                                  {t('columnEdit.digitsUnit')}
                                 </span>
                               </div>
                               <span className="w-6 shrink-0" />
@@ -5183,8 +5442,11 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
 
                           {rule.type === 'fixed_text' && (
                             <>
-                              <span className="w-[76px] shrink-0 text-sm text-[var(--fg-primary)]">
-                                固定字符
+                              <span
+                                title={t('columnEdit.fixedText')}
+                                className="w-[88px] shrink-0 truncate text-sm text-[var(--fg-primary)]"
+                              >
+                                {t('columnEdit.fixedText')}
                               </span>
                               <input
                                 type="text"
@@ -5202,12 +5464,12 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                                       : prev
                                   );
                                 }}
-                                placeholder="如 XX"
+                                placeholder={t('columnEdit.fixedTextPlaceholder')}
                                 className="selectable-text h-8 min-w-0 flex-1 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 text-sm text-[var(--fg-primary)] outline-none placeholder:text-[var(--fg-muted)] focus:border-[var(--border-strong)]"
                               />
                               <button
                                 type="button"
-                                title="删除规则"
+                                title={t('columnEdit.deleteRule')}
                                 onClick={() =>
                                   setColEditDraft((prev) =>
                                     prev
@@ -5229,8 +5491,11 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
 
                           {rule.type === 'create_date' && (
                             <>
-                              <span className="w-[76px] shrink-0 text-sm text-[var(--fg-primary)]">
-                                创建日期
+                              <span
+                                title={t('columnEdit.createDate')}
+                                className="w-[88px] shrink-0 truncate text-sm text-[var(--fg-primary)]"
+                              >
+                                {t('columnEdit.createDate')}
                               </span>
                               <DatabaseSelect
                                 size="md"
@@ -5260,7 +5525,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                               />
                               <button
                                 type="button"
-                                title="删除规则"
+                                title={t('columnEdit.deleteRule')}
                                 onClick={() =>
                                   setColEditDraft((prev) =>
                                     prev
@@ -5282,7 +5547,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                         </div>
                       ))}
                     </div>
-                    <div className="mt-2.5 flex items-center gap-2 border-t border-[var(--border-subtle)] pt-2">
+                    <div className="mt-2.5 flex flex-wrap items-center gap-2 border-t border-[var(--border-subtle)] pt-2">
                       <button
                         type="button"
                         onClick={() =>
@@ -5301,7 +5566,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                         className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-[var(--accent)] hover:bg-[var(--bg-hover)]"
                       >
                         <Plus className="h-3.5 w-3.5" />
-                        <span>固定字符</span>
+                        <span>{t('columnEdit.fixedText')}</span>
                       </button>
                       <button
                         type="button"
@@ -5325,12 +5590,12 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                         className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-[var(--accent)] hover:bg-[var(--bg-hover)]"
                       >
                         <Plus className="h-3.5 w-3.5" />
-                        <span>创建日期</span>
+                        <span>{t('columnEdit.createDate')}</span>
                       </button>
                     </div>
                   </div>
                   <div className="flex items-center justify-between rounded-lg bg-[var(--bg-muted)]/50 px-2.5 py-1.5 text-xs">
-                    <span className="text-[var(--fg-muted)]">预览效果</span>
+                    <span className="text-[var(--fg-muted)]">{t('columnEdit.preview')}</span>
                     <span className="font-mono font-medium text-[var(--fg-primary)]">
                       {formatAutoNumber(colEditDraft.autoNumberRules, 1, Date.now())}
                     </span>
@@ -5343,7 +5608,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                   <div className="grid grid-cols-2 gap-2.5">
                     <div>
                       <label className="mb-1.5 block text-sm font-medium text-[var(--fg-primary)]">
-                        起始值
+                        {t('columnEdit.progressStart')}
                       </label>
                       <input
                         type="number"
@@ -5358,7 +5623,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                     </div>
                     <div>
                       <label className="mb-1.5 block text-sm font-medium text-[var(--fg-primary)]">
-                        目标值
+                        {t('columnEdit.progressTarget')}
                       </label>
                       <input
                         type="number"
@@ -5374,7 +5639,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                   </div>
                   <div>
                     <label className="mb-1.5 block text-sm font-medium text-[var(--fg-primary)]">
-                      小数点
+                      {t('columnEdit.decimalsShort')}
                     </label>
                     <DatabaseSelect
                       size="md"
@@ -5385,16 +5650,16 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                         )
                       }
                       options={[
-                        { value: '0', label: '整数 (0%)' },
-                        { value: '1', label: '1 位小数 (0.0%)' },
-                        { value: '2', label: '2 位小数 (0.00%)' },
+                        { value: '0', label: t('columnEdit.percentInt') },
+                        { value: '1', label: t('columnEdit.percentOne') },
+                        { value: '2', label: t('columnEdit.percentTwo') },
                       ]}
                       className="w-full rounded-xl"
                     />
                   </div>
                   <div>
                     <label className="mb-1.5 block text-sm font-medium text-[var(--fg-primary)]">
-                      默认值
+                      {t('columnEdit.defaultValue')}
                     </label>
                     <input
                       type="number"
@@ -5404,7 +5669,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                           prev ? { ...prev, defaultValue: e.target.value } : prev
                         )
                       }
-                      placeholder="请输入默认值"
+                      placeholder={t('columnEdit.defaultValuePlaceholder')}
                       className="selectable-text w-full rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] px-3 py-2 text-sm tabular-nums text-[var(--fg-primary)] outline-none placeholder:text-[var(--fg-muted)] focus:border-[var(--border-strong)]"
                     />
                   </div>
@@ -5415,7 +5680,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                 <div className="space-y-3">
                   <div>
                     <label className="mb-1.5 block text-sm font-medium text-[var(--fg-primary)]">
-                      货币
+                      {t('columnEdit.currency')}
                     </label>
                     <DatabaseSelect
                       size="md"
@@ -5427,14 +5692,14 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                       }
                       options={CURRENCY_OPTIONS.map((c) => ({
                         value: c.code,
-                        label: c.label,
+                        label: getCurrencyOptionLabel(c.code),
                       }))}
                       className="w-full rounded-xl"
                     />
                   </div>
                   <div>
                     <label className="mb-1.5 block text-sm font-medium text-[var(--fg-primary)]">
-                      小数点
+                      {t('columnEdit.decimalsShort')}
                     </label>
                     <DatabaseSelect
                       size="md"
@@ -5445,18 +5710,18 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                         )
                       }
                       options={[
-                        { value: '0', label: '整数 (0)' },
-                        { value: '1', label: '1 位小数 (0.0)' },
-                        { value: '2', label: '2 位小数 (0.00)' },
-                        { value: '3', label: '3 位小数 (0.000)' },
-                        { value: '4', label: '4 位小数 (0.0000)' },
+                        { value: '0', label: t('columnEdit.decimalInt') },
+                        { value: '1', label: t('columnEdit.decimalOne') },
+                        { value: '2', label: t('columnEdit.decimalTwo') },
+                        { value: '3', label: t('columnEdit.decimalThree') },
+                        { value: '4', label: t('columnEdit.decimalFour') },
                       ]}
                       className="w-full rounded-xl"
                     />
                   </div>
                   <div>
                     <label className="mb-1.5 block text-sm font-medium text-[var(--fg-primary)]">
-                      默认值
+                      {t('columnEdit.defaultValue')}
                     </label>
                     <input
                       type="number"
@@ -5466,7 +5731,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                           prev ? { ...prev, defaultValue: e.target.value } : prev
                         )
                       }
-                      placeholder="请输入默认值"
+                      placeholder={t('columnEdit.defaultValuePlaceholder')}
                       className="selectable-text w-full rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] px-3 py-2 text-sm tabular-nums text-[var(--fg-primary)] outline-none placeholder:text-[var(--fg-muted)] focus:border-[var(--border-strong)]"
                     />
                   </div>
@@ -5479,14 +5744,14 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                   onClick={closeEdit}
                   className="rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] px-4 py-1.5 text-sm font-medium text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)]"
                 >
-                  取消
+                  {t('actions.cancel')}
                 </button>
                 <button
                   type="button"
                   onClick={commitEdit}
                   className="rounded-xl bg-[var(--fg-primary)] px-4 py-1.5 text-sm font-medium text-[var(--bg-surface)] transition-opacity hover:opacity-90"
                 >
-                  确定
+                  {t('actions.confirm')}
                 </button>
               </div>
             </div>
@@ -5635,7 +5900,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                 {!readOnlyReason ? (
                   <button
                     type="button"
-                    aria-label="全选"
+                    aria-label={t('table.selectAllAria')}
                     onClick={toggleSelectAll}
                     className={`flex h-3.5 w-3.5 items-center justify-center rounded border transition-colors ${
                       allVisibleSelected
@@ -5650,90 +5915,131 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                 )}
               </div>
 
-              {table.getHeaderGroups()[0]?.headers.map((header, idx) => {
-                const isColDragging = draggingColId === header.column.id;
-                const isColSelected = selectedColumnId === header.column.id;
-                const isFrozen = idx < frozenColumnCount;
-                const stickyLeft = isFrozen ? frozenLeftOffsets[idx] : undefined;
-                const isLastFrozen = isFrozen && idx === frozenColumnCount - 1;
-
-                let colShiftX = 0;
-                if (dragColShiftInfo && !isColDragging) {
-                  const { fromIdx, toIdx, width: dragW } = dragColShiftInfo;
-                  if (toIdx > fromIdx && idx > fromIdx && idx <= toIdx) {
-                    colShiftX = -dragW;
-                  } else if (toIdx < fromIdx && idx >= toIdx && idx < fromIdx) {
-                    colShiftX = dragW;
-                  }
-                }
-
+              {(() => {
+                const headers = table.getHeaderGroups()[0]?.headers ?? [];
                 return (
-                  <div
-                    key={header.id}
-                    data-db-col-id={header.column.id}
-                    onContextMenu={(e) => {
-                      if (readOnlyReason) return;
-                      e.preventDefault();
-                      e.stopPropagation();
-                      const col = bundleRef.current.schema.columns.find(
-                        (c) => c.id === header.column.id
+                  <>
+                    {renderedColIndices.map((idx) => {
+                      const header = headers[idx];
+                      if (!header) return null;
+                      const isColDragging = draggingColId === header.column.id;
+                      const isColSelected = selectedColumnId === header.column.id;
+                      const isFrozen = idx < frozenColumnCount;
+                      const stickyLeft = isFrozen ? frozenLeftOffsets[idx] : undefined;
+                      const isLastFrozen = isFrozen && idx === frozenColumnCount - 1;
+                      const needsLeftPad =
+                        enableColVirtualization &&
+                        idx === renderedColIndices[frozenColumnCount] &&
+                        colVirtualLeftPad > 0;
+
+                      let colShiftX = 0;
+                      if (dragColShiftInfo && !isColDragging) {
+                        const { fromIdx, toIdx, width: dragW } = dragColShiftInfo;
+                        if (toIdx > fromIdx && idx > fromIdx && idx <= toIdx) {
+                          colShiftX = -dragW;
+                        } else if (toIdx < fromIdx && idx >= toIdx && idx < fromIdx) {
+                          colShiftX = dragW;
+                        }
+                      }
+
+                      return (
+                        <React.Fragment key={header.id}>
+                          {needsLeftPad && (
+                            <div
+                              aria-hidden="true"
+                              style={{ width: `${colVirtualLeftPad}px` }}
+                              className="shrink-0"
+                            />
+                          )}
+                          <div
+                            data-db-col-id={header.column.id}
+                            onContextMenu={(e) => {
+                              if (readOnlyReason) return;
+                              e.preventDefault();
+                              e.stopPropagation();
+                              const col = bundleRef.current.schema.columns.find(
+                                (c) => c.id === header.column.id
+                              );
+                              if (!col) return;
+                              setSelectedColumnId(col.id);
+                              setActiveCell(null);
+                              setSelectedRowIds((prev) => (prev.size > 0 ? new Set() : prev));
+                              setColumnMenuAnchorRect({
+                                top: e.clientY,
+                                left: e.clientX,
+                                bottom: e.clientY,
+                                right: e.clientX,
+                                width: 1,
+                                height: 1,
+                              });
+                              setColumnMenuMode('menu');
+                              setColumnMenuId(col.id);
+                              setColRenameDraft(col.name);
+                              setColNewOptionLabel('');
+                            }}
+                            style={{
+                              width: `${
+                                resizingCol && resizingCol.colId === header.column.id
+                                  ? resizingCol.liveWidth
+                                  : header.getSize()
+                              }px`,
+                              left: stickyLeft !== undefined ? `${stickyLeft}px` : undefined,
+                              transform: isColDragging
+                                ? `translateX(${dragColOffsetX}px)`
+                                : colShiftX !== 0
+                                  ? `translateX(${colShiftX}px)`
+                                  : undefined,
+                              transition:
+                                draggingColId && !isColDragging
+                                  ? 'transform 150ms cubic-bezier(0.2, 0, 0, 1)'
+                                  : undefined,
+                              position: isColDragging && !isFrozen ? 'relative' : undefined,
+                              zIndex: isColDragging ? 35 : undefined,
+                            }}
+                            className={`shrink-0 border-r border-[var(--border-subtle)] px-2 py-1.5 ${
+                              isColDragging
+                                ? 'pointer-events-none border-l border-[var(--border-subtle)] bg-[color-mix(in_srgb,var(--bg-app)_88%,var(--bg-surface))]'
+                                : isFrozen
+                                  ? `sticky z-20 ${
+                                      isColSelected
+                                        ? 'bg-[color-mix(in_srgb,var(--bg-app)_88%,var(--bg-surface))]'
+                                        : 'bg-[color-mix(in_srgb,var(--bg-app)_45%,var(--bg-surface))]'
+                                    } ${isLastFrozen ? 'shadow-[2px_0_6px_-2px_rgba(0,0,0,0.06)]' : ''}`
+                                  : isColSelected
+                                    ? 'bg-[color-mix(in_srgb,var(--bg-app)_88%,var(--bg-surface))]'
+                                    : ''
+                            }`}
+                          >
+                            {(() => {
+                              const headerCol = (
+                                header.column.columnDef.meta as
+                                  | { column?: DatabaseColumn }
+                                  | undefined
+                              )?.column;
+                              return headerCol
+                                ? renderColumnHeader(headerCol)
+                                : flexRender(header.column.columnDef.header, header.getContext());
+                            })()}
+                          </div>
+                        </React.Fragment>
                       );
-                      if (!col) return;
-                      setSelectedColumnId(col.id);
-                      setActiveCell(null);
-                      setSelectedRowIds((prev) => (prev.size > 0 ? new Set() : prev));
-                      setColumnMenuAnchorRect({
-                        top: e.clientY,
-                        left: e.clientX,
-                        bottom: e.clientY,
-                        right: e.clientX,
-                        width: 1,
-                        height: 1,
-                      });
-                      setColumnMenuMode('menu');
-                      setColumnMenuId(col.id);
-                      setColRenameDraft(col.name);
-                      setColNewOptionLabel('');
-                    }}
-                    style={{
-                      width: `${header.getSize()}px`,
-                      left: stickyLeft !== undefined ? `${stickyLeft}px` : undefined,
-                      transform: isColDragging
-                        ? `translateX(${dragColOffsetX}px)`
-                        : colShiftX !== 0
-                          ? `translateX(${colShiftX}px)`
-                          : undefined,
-                      transition:
-                        draggingColId && !isColDragging
-                          ? 'transform 150ms cubic-bezier(0.2, 0, 0, 1)'
-                          : undefined,
-                      position: isColDragging && !isFrozen ? 'relative' : undefined,
-                      zIndex: isColDragging ? 35 : undefined,
-                    }}
-                    className={`shrink-0 border-r border-[var(--border-subtle)] px-2 py-1.5 ${
-                      isColDragging
-                        ? 'pointer-events-none border-l border-[var(--border-subtle)] bg-[color-mix(in_srgb,var(--bg-app)_88%,var(--bg-surface))]'
-                        : isFrozen
-                          ? `sticky z-20 ${
-                              isColSelected
-                                ? 'bg-[color-mix(in_srgb,var(--bg-app)_88%,var(--bg-surface))]'
-                                : 'bg-[color-mix(in_srgb,var(--bg-app)_45%,var(--bg-surface))]'
-                            } ${isLastFrozen ? 'shadow-[2px_0_6px_-2px_rgba(0,0,0,0.06)]' : ''}`
-                          : isColSelected
-                            ? 'bg-[color-mix(in_srgb,var(--bg-app)_88%,var(--bg-surface))]'
-                            : ''
-                    }`}
-                  >
-                    {flexRender(header.column.columnDef.header, header.getContext())}
-                  </div>
+                    })}
+                    {enableColVirtualization && colVirtualRightPad > 0 && (
+                      <div
+                        aria-hidden="true"
+                        style={{ width: `${colVirtualRightPad}px` }}
+                        className="shrink-0"
+                      />
+                    )}
+                  </>
                 );
-              })}
+              })()}
 
               {!readOnlyReason && (
                 <button
                   ref={addColAnchorRef}
                   type="button"
-                  title="新增字段列"
+                  title={t('fields.addColumn')}
                   onClick={() =>
                     setOpenToolbarPanel((p) => (p === 'add-column' ? null : 'add-column'))
                   }
@@ -5744,16 +6050,18 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
               )}
             </div>
 
-            {/* 数据行（有分组时渲染多级可折叠分组，无分组时保持虚拟化滚动） */}
+            {/* 数据行（分组模式与普通模式统一启用虚拟化滚动 + 宽表横向列虚拟化） */}
             {activeGroups.length > 0 ? (
-              <div>
-                {(() => {
-                  let displayRowNum = 0;
-                  return groupedDisplayData.items.map((item) => {
+              <div style={{ height: `${groupedRowVirtualizer.getTotalSize()}px`, position: 'relative' }}>
+                {groupedRowVirtualizer.getVirtualItems().map((vItem) => {
+                  const item = groupedDisplayData.items[vItem.index];
+                  if (!item) return null;
                   if (item.kind === 'group') {
                     return (
                       <div
                         key={item.key}
+                        ref={isAutoRowHeight ? groupedRowVirtualizer.measureElement : undefined}
+                        data-index={vItem.index}
                         onClick={() => {
                           setCollapsedGroupKeys((prev) => {
                             const next = new Set(prev);
@@ -5762,7 +6070,15 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                             return next;
                           });
                         }}
-                        className="flex h-9 w-full cursor-pointer items-center border-b border-[var(--border-subtle)] bg-[color-mix(in_srgb,var(--bg-app)_45%,var(--bg-surface))] transition-colors hover:bg-[color-mix(in_srgb,var(--bg-app)_75%,var(--bg-surface))]"
+                        style={{
+                          position: 'absolute',
+                          top: 0,
+                          left: 0,
+                          width: '100%',
+                          height: '36px',
+                          transform: `translateY(${vItem.start}px)`,
+                        }}
+                        className="flex cursor-pointer items-center border-b border-[var(--border-subtle)] bg-[color-mix(in_srgb,var(--bg-app)_45%,var(--bg-surface))] transition-colors hover:bg-[color-mix(in_srgb,var(--bg-app)_75%,var(--bg-surface))]"
                       >
                         <div
                           className="sticky left-0 z-[6] flex items-center gap-1.5 px-3"
@@ -5785,14 +6101,15 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                       </div>
                     );
                   }
-                  const { row, index: rowIdx } = item;
-                  displayRowNum += 1;
-                  const currentDisplayNum = displayRowNum;
+                  const { row, index: rowIdx, displayRowNum: currentDisplayNum } = item;
                   const isSelected = selectedRowIds.has(row.original.id);
                   const rowFillColor = getRowFillColor(row.original);
+                  const visibleCells = row.getVisibleCells();
                   return (
                     <div
                       key={row.id}
+                      ref={isAutoRowHeight ? groupedRowVirtualizer.measureElement : undefined}
+                      data-index={vItem.index}
                       data-db-row-id={row.original.id}
                       onContextMenu={(e) => {
                         if (readOnlyReason) return;
@@ -5805,7 +6122,13 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                         });
                       }}
                       style={{
+                        position: 'absolute',
+                        top: 0,
+                        left: 0,
+                        width: '100%',
+                        height: isAutoRowHeight ? undefined : `${vItem.size}px`,
                         minHeight: `${rowHeightPx}px`,
+                        transform: `translateY(${vItem.start}px)`,
                         backgroundColor: !isSelected && rowFillColor ? rowFillColor : undefined,
                       }}
                       className={`group/row flex items-stretch border-b border-[var(--border-subtle)] transition-colors ${
@@ -5832,7 +6155,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                           {!readOnlyReason && (
                             <button
                               type="button"
-                              aria-label={`选择第 ${currentDisplayNum} 行`}
+                              aria-label={t('table.selectRowAria', { index: currentDisplayNum })}
                               onClick={(e) => toggleRowSelection(row.original.id, rowIdx, e.shiftKey)}
                               className={`peer relative z-[1] flex h-3.5 w-3.5 items-center justify-center rounded border transition-opacity ${
                                 isSelected
@@ -5857,7 +6180,9 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                           </span>
                         </div>
                       </div>
-                      {row.getVisibleCells().map((cell, idx) => {
+                      {renderedColIndices.map((idx) => {
+                        const cell = visibleCells[idx];
+                        if (!cell) return null;
                         const isActive =
                           activeCell?.rowIndex === rowIdx && activeCell?.colIndex === idx;
                         const isInRange =
@@ -5871,6 +6196,10 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                         const isFrozen = idx < frozenColumnCount;
                         const stickyLeft = isFrozen ? frozenLeftOffsets[idx] : undefined;
                         const isLastFrozen = isFrozen && idx === frozenColumnCount - 1;
+                        const needsLeftPad =
+                          enableColVirtualization &&
+                          idx === renderedColIndices[frozenColumnCount] &&
+                          colVirtualLeftPad > 0;
                         const searchCellKey = `${row.original.id}::${cell.column.id}`;
                         const isActiveSearchMatch =
                           activeSearchMatchKey === searchCellKey;
@@ -5883,70 +6212,88 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                             : row.original.cellColors?.[cell.column.id] ||
                               (!isSelected && isFrozen ? rowFillColor : undefined);
                         return (
-                          <div
-                            key={cell.id}
-                            data-row-index={rowIdx}
-                            data-col-index={idx}
-                            onMouseDown={(e) => {
-                              if (e.button !== 0) return;
-                              if (e.shiftKey && activeCell) {
-                                e.preventDefault();
-                                setCellRange({
-                                  startRow: activeCell.rowIndex,
-                                  startCol: activeCell.colIndex,
-                                  endRow: rowIdx,
-                                  endCol: idx,
-                                });
-                              } else {
-                                setActiveCell({ rowIndex: rowIdx, colIndex: idx });
-                                setCellRange({
-                                  startRow: rowIdx,
-                                  startCol: idx,
-                                  endRow: rowIdx,
-                                  endCol: idx,
-                                });
-                                isSelectingRangeRef.current = true;
-                              }
-                              if (selectedColumnId) setSelectedColumnId(null);
-                            }}
-                            style={{
-                              width: `${cell.column.getSize()}px`,
-                              left: stickyLeft !== undefined ? `${stickyLeft}px` : undefined,
-                              minHeight: `${rowHeightPx}px`,
-                              backgroundColor: cellBg || undefined,
-                            }}
-                            className={`flex shrink-0 items-center border-r border-[var(--border-subtle)] px-1.5 ${
-                              isFrozen
-                                ? `sticky z-[5] ${
-                                    isLastFrozen ? 'shadow-[2px_0_6px_-2px_rgba(0,0,0,0.06)]' : ''
-                                  } ${
-                                    isSelected
-                                      ? 'bg-[color-mix(in_srgb,var(--bg-muted)_78%,var(--bg-surface))]'
-                                      : isCellColSelected
-                                        ? 'bg-[color-mix(in_srgb,var(--bg-app)_45%,var(--bg-surface))]'
-                                        : cellBg
-                                          ? ''
-                                          : 'bg-[var(--bg-surface)] group-hover/row:bg-[var(--bg-muted)]/35'
-                                  }`
-                                : isCellColSelected
-                                  ? 'bg-[color-mix(in_srgb,var(--bg-app)_45%,var(--bg-surface))]'
+                          <React.Fragment key={cell.id}>
+                            {needsLeftPad && (
+                              <div
+                                aria-hidden="true"
+                                style={{ width: `${colVirtualLeftPad}px` }}
+                                className="shrink-0"
+                              />
+                            )}
+                            <div
+                              data-row-index={rowIdx}
+                              data-col-index={idx}
+                              onMouseDown={(e) => {
+                                if (e.button !== 0) return;
+                                if (e.shiftKey && activeCell) {
+                                  e.preventDefault();
+                                  setCellRange({
+                                    startRow: activeCell.rowIndex,
+                                    startCol: activeCell.colIndex,
+                                    endRow: rowIdx,
+                                    endCol: idx,
+                                  });
+                                } else {
+                                  setActiveCell({ rowIndex: rowIdx, colIndex: idx });
+                                  setCellRange({
+                                    startRow: rowIdx,
+                                    startCol: idx,
+                                    endRow: rowIdx,
+                                    endCol: idx,
+                                  });
+                                  isSelectingRangeRef.current = true;
+                                }
+                                if (selectedColumnId) setSelectedColumnId(null);
+                              }}
+                              style={{
+                                width: `${
+                                  resizingCol && resizingCol.colId === cell.column.id
+                                    ? resizingCol.liveWidth
+                                    : cell.column.getSize()
+                                }px`,
+                                left: stickyLeft !== undefined ? `${stickyLeft}px` : undefined,
+                                minHeight: `${rowHeightPx}px`,
+                                backgroundColor: cellBg || undefined,
+                              }}
+                              className={`flex shrink-0 items-center border-r border-[var(--border-subtle)] px-1.5 ${
+                                isFrozen
+                                  ? `sticky z-[5] ${
+                                      isLastFrozen ? 'shadow-[2px_0_6px_-2px_rgba(0,0,0,0.06)]' : ''
+                                    } ${
+                                      isSelected
+                                        ? 'bg-[color-mix(in_srgb,var(--bg-muted)_78%,var(--bg-surface))]'
+                                        : isCellColSelected
+                                          ? 'bg-[color-mix(in_srgb,var(--bg-app)_45%,var(--bg-surface))]'
+                                          : cellBg
+                                            ? ''
+                                            : 'bg-[var(--bg-surface)] group-hover/row:bg-[var(--bg-muted)]/35'
+                                    }`
+                                  : isCellColSelected
+                                    ? 'bg-[color-mix(in_srgb,var(--bg-app)_45%,var(--bg-surface))]'
+                                    : ''
+                              } ${isInRange ? 'bg-[var(--accent)]/[0.08]' : ''} ${
+                                isActive
+                                  ? 'bg-[var(--accent)]/[0.04] ring-1 ring-inset ring-[var(--accent)]/50'
                                   : ''
-                            } ${isInRange ? 'bg-[var(--accent)]/[0.08]' : ''} ${
-                              isActive
-                                ? 'bg-[var(--accent)]/[0.04] ring-1 ring-inset ring-[var(--accent)]/50'
-                                : ''
-                            }`}
-                          >
-                            <div className="sedge-db-cell-content flex h-full w-full items-center overflow-hidden">
-                              {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                              }`}
+                            >
+                              <div className="sedge-db-cell-content flex h-full w-full items-center overflow-hidden">
+                                {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                              </div>
                             </div>
-                          </div>
+                          </React.Fragment>
                         );
                       })}
+                      {enableColVirtualization && colVirtualRightPad > 0 && (
+                        <div
+                          aria-hidden="true"
+                          style={{ width: `${colVirtualRightPad}px` }}
+                          className="shrink-0"
+                        />
+                      )}
                     </div>
                   );
-                  });
-                })()}
+                })}
               </div>
             ) : (
             <div style={{ height: `${rowVirtualizer.getTotalSize()}px`, position: 'relative' }}>
@@ -6019,8 +6366,8 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                       {!readOnlyReason && (
                         <button
                           type="button"
-                          aria-label={`拖动移动第 ${vRow.index + 1} 行`}
-                          title="拖动调整行位置"
+                          aria-label={t('table.dragRowAria', { index: vRow.index + 1 })}
+                          title={t('table.dragRowTooltip')}
                           onPointerDown={(e) => startRowDrag(row.original.id, e)}
                           className={`flex h-5 w-4 shrink-0 cursor-grab touch-none items-center justify-center rounded text-[var(--fg-muted)] transition-opacity hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] active:cursor-grabbing ${
                             isDragging
@@ -6035,7 +6382,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                         {!readOnlyReason && (
                           <button
                             type="button"
-                            aria-label={`选择第 ${vRow.index + 1} 行`}
+                            aria-label={t('table.selectRowAria', { index: vRow.index + 1 })}
                             onClick={(e) => toggleRowSelection(row.original.id, vRow.index, e.shiftKey)}
                             className={`peer relative z-[1] flex h-3.5 w-3.5 items-center justify-center rounded border transition-opacity ${
                               isSelected
@@ -6061,125 +6408,157 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                       </div>
                     </div>
 
-                    {row.getVisibleCells().map((cell, idx) => {
-                      const isActive =
-                        !draggingColId &&
-                        !draggingRowId &&
-                        activeCell?.rowIndex === vRow.index &&
-                        activeCell?.colIndex === idx;
-                      const isCellColDragging = draggingColId === cell.column.id;
-                      const isCellColSelected = selectedColumnId === cell.column.id;
-                      const isFrozen = idx < frozenColumnCount;
-                      const stickyLeft = isFrozen ? frozenLeftOffsets[idx] : undefined;
-                      const isLastFrozen = isFrozen && idx === frozenColumnCount - 1;
-                      const searchCellKey = `${row.original.id}::${cell.column.id}`;
-                      const isActiveSearchMatch =
-                        activeSearchMatchKey === searchCellKey;
-                      const isSearchMatch =
-                        isActiveSearchMatch || searchMatchSet.has(searchCellKey);
-                      const cellBg = isActiveSearchMatch
-                        ? 'rgba(245, 208, 97, 0.72)'
-                        : isSearchMatch
-                          ? 'rgba(254, 240, 138, 0.5)'
-                          : row.original.cellColors?.[cell.column.id] ||
-                            (!isDragging && !isSelected && isFrozen ? rowFillColor : undefined);
-
-                      let cellColShiftX = 0;
-                      if (dragColShiftInfo && !isCellColDragging) {
-                        const { fromIdx, toIdx, width: dragW } = dragColShiftInfo;
-                        if (toIdx > fromIdx && idx > fromIdx && idx <= toIdx) {
-                          cellColShiftX = -dragW;
-                        } else if (toIdx < fromIdx && idx >= toIdx && idx < fromIdx) {
-                          cellColShiftX = dragW;
-                        }
-                      }
-
-                      const isInRange =
-                        !draggingColId &&
-                        !draggingRowId &&
-                        Boolean(normalizedCellRange) &&
-                        isMultiCellRange &&
-                        vRow.index >= normalizedCellRange!.minRow &&
-                        vRow.index <= normalizedCellRange!.maxRow &&
-                        idx >= normalizedCellRange!.minCol &&
-                        idx <= normalizedCellRange!.maxCol;
-
+                    {(() => {
+                      const visibleCells = row.getVisibleCells();
                       return (
-                        <div
-                          key={cell.id}
-                          data-row-index={vRow.index}
-                          data-col-index={idx}
-                          onMouseDown={(e) => {
-                            if (e.button !== 0) return;
-                            if (draggingColIdRef.current || draggingRowIdRef.current) return;
-                            if (e.shiftKey && activeCell) {
-                              e.preventDefault();
-                              setCellRange({
-                                startRow: activeCell.rowIndex,
-                                startCol: activeCell.colIndex,
-                                endRow: vRow.index,
-                                endCol: idx,
-                              });
-                            } else {
-                              setActiveCell({ rowIndex: vRow.index, colIndex: idx });
-                              setCellRange({
-                                startRow: vRow.index,
-                                startCol: idx,
-                                endRow: vRow.index,
-                                endCol: idx,
-                              });
-                              isSelectingRangeRef.current = true;
+                        <>
+                          {renderedColIndices.map((idx) => {
+                            const cell = visibleCells[idx];
+                            if (!cell) return null;
+                            const isActive =
+                              !draggingColId &&
+                              !draggingRowId &&
+                              activeCell?.rowIndex === vRow.index &&
+                              activeCell?.colIndex === idx;
+                            const isCellColDragging = draggingColId === cell.column.id;
+                            const isCellColSelected = selectedColumnId === cell.column.id;
+                            const isFrozen = idx < frozenColumnCount;
+                            const stickyLeft = isFrozen ? frozenLeftOffsets[idx] : undefined;
+                            const isLastFrozen = isFrozen && idx === frozenColumnCount - 1;
+                            const needsLeftPad =
+                              enableColVirtualization &&
+                              idx === renderedColIndices[frozenColumnCount] &&
+                              colVirtualLeftPad > 0;
+                            const searchCellKey = `${row.original.id}::${cell.column.id}`;
+                            const isActiveSearchMatch =
+                              activeSearchMatchKey === searchCellKey;
+                            const isSearchMatch =
+                              isActiveSearchMatch || searchMatchSet.has(searchCellKey);
+                            const cellBg = isActiveSearchMatch
+                              ? 'rgba(245, 208, 97, 0.72)'
+                              : isSearchMatch
+                                ? 'rgba(254, 240, 138, 0.5)'
+                                : row.original.cellColors?.[cell.column.id] ||
+                                  (!isDragging && !isSelected && isFrozen ? rowFillColor : undefined);
+
+                            let cellColShiftX = 0;
+                            if (dragColShiftInfo && !isCellColDragging) {
+                              const { fromIdx, toIdx, width: dragW } = dragColShiftInfo;
+                              if (toIdx > fromIdx && idx > fromIdx && idx <= toIdx) {
+                                cellColShiftX = -dragW;
+                              } else if (toIdx < fromIdx && idx >= toIdx && idx < fromIdx) {
+                                cellColShiftX = dragW;
+                              }
                             }
-                            if (selectedColumnId) setSelectedColumnId(null);
-                          }}
-                          style={{
-                            width: `${cell.column.getSize()}px`,
-                            left: stickyLeft !== undefined ? `${stickyLeft}px` : undefined,
-                            backgroundColor: cellBg || undefined,
-                            transform: isCellColDragging
-                              ? `translateX(${dragColOffsetX}px)`
-                              : cellColShiftX !== 0
-                                ? `translateX(${cellColShiftX}px)`
-                                : undefined,
-                            transition:
-                              draggingColId && !isCellColDragging
-                                ? 'transform 150ms cubic-bezier(0.2, 0, 0, 1)'
-                                : undefined,
-                            position: isCellColDragging && !isFrozen ? 'relative' : undefined,
-                            zIndex: isCellColDragging ? 15 : undefined,
-                          }}
-                          className={`flex shrink-0 items-center border-r border-[var(--border-subtle)] px-1.5 ${
-                            isCellColDragging
-                              ? 'pointer-events-none border-l border-[var(--border-subtle)] bg-[color-mix(in_srgb,var(--bg-muted)_78%,var(--bg-surface))]'
-                              : isFrozen
-                                ? `sticky z-[5] ${
-                                    isLastFrozen
-                                      ? 'shadow-[2px_0_6px_-2px_rgba(0,0,0,0.06)]'
+
+                            const isInRange =
+                              !draggingColId &&
+                              !draggingRowId &&
+                              Boolean(normalizedCellRange) &&
+                              isMultiCellRange &&
+                              vRow.index >= normalizedCellRange!.minRow &&
+                              vRow.index <= normalizedCellRange!.maxRow &&
+                              idx >= normalizedCellRange!.minCol &&
+                              idx <= normalizedCellRange!.maxCol;
+
+                            return (
+                              <React.Fragment key={cell.id}>
+                                {needsLeftPad && (
+                                  <div
+                                    aria-hidden="true"
+                                    style={{ width: `${colVirtualLeftPad}px` }}
+                                    className="shrink-0"
+                                  />
+                                )}
+                                <div
+                                  data-row-index={vRow.index}
+                                  data-col-index={idx}
+                                  onMouseDown={(e) => {
+                                    if (e.button !== 0) return;
+                                    if (draggingColIdRef.current || draggingRowIdRef.current) return;
+                                    if (e.shiftKey && activeCell) {
+                                      e.preventDefault();
+                                      setCellRange({
+                                        startRow: activeCell.rowIndex,
+                                        startCol: activeCell.colIndex,
+                                        endRow: vRow.index,
+                                        endCol: idx,
+                                      });
+                                    } else {
+                                      setActiveCell({ rowIndex: vRow.index, colIndex: idx });
+                                      setCellRange({
+                                        startRow: vRow.index,
+                                        startCol: idx,
+                                        endRow: vRow.index,
+                                        endCol: idx,
+                                      });
+                                      isSelectingRangeRef.current = true;
+                                    }
+                                    if (selectedColumnId) setSelectedColumnId(null);
+                                  }}
+                                  style={{
+                                    width: `${
+                                      resizingCol && resizingCol.colId === cell.column.id
+                                        ? resizingCol.liveWidth
+                                        : cell.column.getSize()
+                                    }px`,
+                                    left: stickyLeft !== undefined ? `${stickyLeft}px` : undefined,
+                                    backgroundColor: cellBg || undefined,
+                                    transform: isCellColDragging
+                                      ? `translateX(${dragColOffsetX}px)`
+                                      : cellColShiftX !== 0
+                                        ? `translateX(${cellColShiftX}px)`
+                                        : undefined,
+                                    transition:
+                                      draggingColId && !isCellColDragging
+                                        ? 'transform 150ms cubic-bezier(0.2, 0, 0, 1)'
+                                        : undefined,
+                                    position: isCellColDragging && !isFrozen ? 'relative' : undefined,
+                                    zIndex: isCellColDragging ? 15 : undefined,
+                                  }}
+                                  className={`flex shrink-0 items-center border-r border-[var(--border-subtle)] px-1.5 ${
+                                    isCellColDragging
+                                      ? 'pointer-events-none border-l border-[var(--border-subtle)] bg-[color-mix(in_srgb,var(--bg-muted)_78%,var(--bg-surface))]'
+                                      : isFrozen
+                                        ? `sticky z-[5] ${
+                                            isLastFrozen
+                                              ? 'shadow-[2px_0_6px_-2px_rgba(0,0,0,0.06)]'
+                                              : ''
+                                          } ${
+                                            isDragging || isSelected
+                                              ? 'bg-[color-mix(in_srgb,var(--bg-muted)_78%,var(--bg-surface))]'
+                                              : isCellColSelected
+                                                ? 'bg-[color-mix(in_srgb,var(--bg-app)_45%,var(--bg-surface))]'
+                                                : cellBg
+                                                  ? ''
+                                                  : 'bg-[var(--bg-surface)] group-hover/row:bg-[var(--bg-muted)]/35'
+                                          }`
+                                        : isCellColSelected
+                                          ? 'bg-[color-mix(in_srgb,var(--bg-app)_45%,var(--bg-surface))]'
+                                          : ''
+                                  } ${isInRange ? 'bg-[var(--accent)]/[0.08]' : ''} ${
+                                    isActive
+                                      ? 'bg-[var(--accent)]/[0.04] ring-1 ring-inset ring-[var(--accent)]/50'
                                       : ''
-                                  } ${
-                                    isDragging || isSelected
-                                      ? 'bg-[color-mix(in_srgb,var(--bg-muted)_78%,var(--bg-surface))]'
-                                      : isCellColSelected
-                                        ? 'bg-[color-mix(in_srgb,var(--bg-app)_45%,var(--bg-surface))]'
-                                        : cellBg
-                                          ? ''
-                                          : 'bg-[var(--bg-surface)] group-hover/row:bg-[var(--bg-muted)]/35'
-                                  }`
-                                : isCellColSelected
-                                  ? 'bg-[color-mix(in_srgb,var(--bg-app)_45%,var(--bg-surface))]'
-                                  : ''
-                          } ${isInRange ? 'bg-[var(--accent)]/[0.08]' : ''} ${
-                            isActive
-                              ? 'bg-[var(--accent)]/[0.04] ring-1 ring-inset ring-[var(--accent)]/50'
-                              : ''
-                          }`}
-                        >
-                          <div className="sedge-db-cell-content flex h-full w-full items-center overflow-hidden">
-                            {flexRender(cell.column.columnDef.cell, cell.getContext())}
-                          </div>
-                        </div>
+                                  }`}
+                                >
+                                  <div className="sedge-db-cell-content flex h-full w-full items-center overflow-hidden">
+                                    {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                                  </div>
+                                </div>
+                              </React.Fragment>
+                            );
+                          })}
+                          {enableColVirtualization && colVirtualRightPad > 0 && (
+                            <div
+                              aria-hidden="true"
+                              style={{ width: `${colVirtualRightPad}px` }}
+                              className="shrink-0"
+                            />
+                          )}
+                        </>
                       );
-                    })}
+                    })()}
                   </div>
                 );
               })}
@@ -6189,7 +6568,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
             {/* 仅在搜索/筛选无结果时展示提示，普通无记录直接依赖左下角「新建」 */}
             {rows.length === 0 && (quickSearch || filterCount > 0) && (
               <div className="flex flex-col items-center justify-center gap-2 border-b border-[var(--border-subtle)] py-10 text-sm text-[var(--fg-muted)]">
-                <span>没有找到符合条件的记录</span>
+                <span>{t('table.noMatchingRecords')}</span>
                 <button
                   type="button"
                   onClick={() => {
@@ -6199,7 +6578,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                   }}
                   className="rounded-md border border-[var(--border-subtle)] px-2.5 py-1 text-[0.875em] text-[var(--fg-primary)] hover:bg-[var(--bg-hover)]"
                 >
-                  清空筛选与搜索
+                  {t('table.clearFilterAndSearch')}
                 </button>
               </div>
             )}
@@ -6209,8 +6588,8 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
               <button
                 type="button"
                 onClick={() => handleAddRecord(undefined, true)}
-                title="添加记录"
-                aria-label="添加记录"
+                title={t('toolbar.addRecord')}
+                aria-label={t('toolbar.addRecord')}
                 className="group/add flex h-10 w-full items-center border-b border-[var(--border-subtle)] text-sm text-[var(--fg-muted)] transition-colors hover:bg-[var(--bg-hover)]"
               >
                 <span className="sticky left-0 flex h-full w-14 shrink-0 items-center justify-end pr-2">
@@ -6227,16 +6606,18 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
               {visibleColumns.map((col, idx) => {
                 const aggText =
                   idx === 0 && (!col.aggregation || col.aggregation === 'none')
-                    ? `共 ${queryResult.totalCount} 条`
+                    ? t('table.totalRecords', { count: queryResult.totalCount })
                     : columnAggregations.get(col.id) ?? null;
-                const aggOptions = getAggregationOptions(col.type);
+                const aggOptions = getAggregationOptions(col.type, t);
                 return (
                   <div
                     key={col.id}
                     style={{ width: `${col.width ?? 160}px` }}
                     className="group/agg flex shrink-0 items-center justify-between gap-1 border-r border-[var(--border-subtle)] px-2.5 py-1.5"
                   >
-                    <span className="truncate tabular-nums">{aggText ?? ''}</span>
+                    <span title={aggText ?? undefined} className="min-w-0 truncate tabular-nums">
+                      {aggText ?? ''}
+                    </span>
                     {!readOnlyReason && (
                       <DatabaseSelect
                         size="sm"
@@ -6273,9 +6654,9 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
 
       {/* 批量操作浮条 */}
       {activeView.type === 'table' && selectedRowIds.size > 0 && !readOnlyReason && (
-        <div className="absolute bottom-11 left-1/2 z-30 flex -translate-x-1/2 items-center gap-2 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] px-3 py-1.5 text-sm shadow-xl">
-          <span className="font-medium tabular-nums text-[var(--fg-primary)]">
-            已选 {selectedRowIds.size} 项
+        <div className="absolute bottom-11 left-1/2 z-30 flex max-w-[92vw] -translate-x-1/2 flex-wrap items-center gap-2 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] px-3 py-1.5 text-sm shadow-xl">
+          <span className="shrink-0 font-medium tabular-nums text-[var(--fg-primary)]">
+            {t('bulk.selectedCount', { count: selectedRowIds.size })}
           </span>
           <div className="h-3.5 w-px bg-[var(--border-subtle)]" />
           {primaryStatusCol && (primaryStatusCol.options?.length ?? 0) > 0 && (
@@ -6284,16 +6665,16 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                 ref={bulkStatusAnchorRef}
                 type="button"
                 onClick={() => setOpenToolbarPanel((p) => (p === 'bulk-status' ? null : 'bulk-status'))}
-                className="rounded-md px-2 py-1 text-[var(--fg-primary)] hover:bg-[var(--bg-hover)]"
+                className="max-w-[160px] truncate rounded-md px-2 py-1 text-[var(--fg-primary)] hover:bg-[var(--bg-hover)]"
               >
-                设为{primaryStatusCol.name}…
+                {t('bulk.setField', { name: primaryStatusCol.name })}
               </button>
               <AnchoredPopover
                 open={openToolbarPanel === 'bulk-status'}
                 anchorEl={bulkStatusAnchorRef.current}
                 onClose={() => setOpenToolbarPanel(null)}
                 minWidth={160}
-                className="w-44 p-1.5 text-sm"
+                className="min-w-44 w-max max-w-[min(320px,calc(100vw-16px))] p-1.5 text-sm"
               >
                 {(primaryStatusCol.options ?? []).map((opt) => (
                   <button
@@ -6315,7 +6696,10 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                     }}
                     className="flex w-full items-center gap-2 rounded-md px-2 py-1 text-left hover:bg-[var(--bg-hover)]"
                   >
-                    <span className={`inline-flex rounded border px-1.5 py-0.5 text-[0.875em] ${PILL_COLOR_CLASSES[opt.color]}`}>
+                    <span
+                      title={opt.label}
+                      className={`inline-flex max-w-full truncate rounded border px-1.5 py-0.5 text-[0.875em] ${PILL_COLOR_CLASSES[opt.color]}`}
+                    >
                       {opt.label}
                     </span>
                   </button>
@@ -6330,9 +6714,9 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
               const csvText = serializeCsv(visibleColumns, targetRecords);
               void navigator.clipboard?.writeText(csvText);
             }}
-            className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[var(--fg-primary)] hover:bg-[var(--bg-hover)]"
+            className="inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-[var(--fg-primary)] hover:bg-[var(--bg-hover)]"
           >
-            <Copy className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" /> 复制 CSV
+            <Copy className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" /> {t('bulk.copyCsv')}
           </button>
           <button
             type="button"
@@ -6340,33 +6724,41 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
               mutateBundle((r) => r.deleteRecords(selectedRowIds));
               setSelectedRowIds(new Set());
             }}
-            className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-red-500 hover:bg-red-500/10"
+            className="inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-red-500 hover:bg-red-500/10"
           >
-            <Trash2 className="h-3.5 w-3.5" /> 删除
+            <Trash2 className="h-3.5 w-3.5" /> {t('actions.delete')}
           </button>
           <button
             type="button"
             onClick={() => setSelectedRowIds(new Set())}
             className="rounded-md p-1 text-[var(--fg-muted)] hover:bg-[var(--bg-hover)]"
-            title="取消选择"
+            title={t('bulk.clearSelection')}
           >
             <X className="h-3.5 w-3.5" />
           </button>
         </div>
       )}
 
-      {/* 行右键菜单 */}
+      {/* 行右键菜单（动态测量真实高度防越界） */}
       {rowContextMenu &&
         typeof document !== 'undefined' &&
         createPortal(
           <div
+            ref={(el) => {
+              if (!el) return;
+              const rect = el.getBoundingClientRect();
+              const clampedLeft = Math.max(8, Math.min(rowContextMenu.x, window.innerWidth - rect.width - 8));
+              const clampedTop = Math.max(8, Math.min(rowContextMenu.y, window.innerHeight - rect.height - 8));
+              el.style.left = `${clampedLeft}px`;
+              el.style.top = `${clampedTop}px`;
+            }}
             style={{
               position: 'fixed',
-              left: Math.min(rowContextMenu.x, window.innerWidth - 180),
-              top: Math.min(rowContextMenu.y, window.innerHeight - 200),
+              left: Math.max(8, Math.min(rowContextMenu.x, window.innerWidth - 208)),
+              top: Math.max(8, Math.min(rowContextMenu.y, window.innerHeight - 280)),
             }}
             onMouseDown={(e) => e.stopPropagation()}
-            className="z-[90] w-44 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 text-sm shadow-xl"
+            className="z-[90] w-48 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 text-sm shadow-xl"
           >
             <button
               type="button"
@@ -6376,7 +6768,8 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
               }}
               className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)]"
             >
-              <Eye className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" /> 打开详情
+              <Eye className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+              <span className="truncate">{t('rowMenu.openDetail')}</span>
             </button>
             {(normalizedCellRange || activeCell) && (
               <>
@@ -6408,9 +6801,9 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                   }}
                   className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)]"
                 >
-                  <Copy className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                  <span className="flex-1">复制</span>
-                  <span className="text-[11px] text-[var(--fg-muted)]">Ctrl+C</span>
+                  <Copy className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                  <span className="min-w-0 flex-1 truncate">{t('actions.copy')}</span>
+                  <span className="shrink-0 text-[11px] text-[var(--fg-muted)]">Ctrl+C</span>
                 </button>
                 <button
                   type="button"
@@ -6466,9 +6859,9 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                   }}
                   className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)]"
                 >
-                  <ClipboardPaste className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                  <span className="flex-1">粘贴</span>
-                  <span className="text-[11px] text-[var(--fg-muted)]">Ctrl+V</span>
+                  <ClipboardPaste className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                  <span className="min-w-0 flex-1 truncate">{t('actions.paste')}</span>
+                  <span className="shrink-0 text-[11px] text-[var(--fg-muted)]">Ctrl+V</span>
                 </button>
                 <div className="my-1 border-t border-[var(--border-subtle)]" />
               </>
@@ -6482,7 +6875,8 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
               }}
               className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)]"
             >
-              <Plus className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" /> 在上方插入行
+              <Plus className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+              <span className="truncate">{t('rowMenu.insertAbove')}</span>
             </button>
             <button
               type="button"
@@ -6493,7 +6887,8 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
               }}
               className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)]"
             >
-              <Plus className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" /> 在下方插入行
+              <Plus className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+              <span className="truncate">{t('rowMenu.insertBelow')}</span>
             </button>
             <button
               type="button"
@@ -6503,7 +6898,8 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
               }}
               className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)]"
             >
-              <Copy className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" /> 复制此行
+              <Copy className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+              <span className="truncate">{t('rowMenu.duplicateRow')}</span>
             </button>
             <div className="my-1 border-t border-[var(--border-subtle)]" />
             <button
@@ -6520,7 +6916,8 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
               }}
               className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-red-500 hover:bg-red-500/10"
             >
-              <Trash2 className="h-3.5 w-3.5" /> 删除行
+              <Trash2 className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">{t('rowMenu.deleteRow')}</span>
             </button>
           </div>,
           document.body
@@ -6530,30 +6927,13 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
         <div className="sedge-scroll flex flex-1 gap-3 overflow-x-auto p-4">
           {!kanbanGroupColumn ? (
             <div className="m-auto text-xs text-[var(--fg-muted)]">
-              当前数据库缺少「单选」或「状态」字段，请先添加一个单选/状态列以启用看板分组。
+              {t('kanban.missingGroupColumn')}
             </div>
           ) : (
             <DndContext sensors={sensors} onDragEnd={handleKanbanDragEnd}>
-              {[
-                ...(kanbanGroupColumn.options ?? []),
-                { id: '__unassigned__', label: '未分组', color: 'gray_1' as PillColorToken },
-              ]
-                .map((opt) => {
-                  const groupRecords = queryResult.records.filter((r) => {
-                    const v = r.values[kanbanGroupColumn.id];
-                    if (opt.id === '__unassigned__') {
-                      return !v || !(kanbanGroupColumn.options ?? []).some((o) => o.id === v);
-                    }
-                    return v === opt.id;
-                  });
-                  return { opt, groupRecords };
-                })
-                .filter(({ groupRecords }) => !activeView.hideEmptyGroups || groupRecords.length > 0)
-                .map(({ opt, groupRecords }) => {
-                  const previewCols = visibleColumns.filter(
-                    (c) => c.id !== titleColumn.id && c.id !== kanbanGroupColumn.id
-                  );
-                  return (
+              {kanbanBuckets.map(({ opt, groupRecords }) => {
+                const previewCols = kanbanPreviewCols;
+                return (
                     <KanbanDroppableColumn
                       key={opt.id}
                       id={opt.id}
@@ -6610,7 +6990,8 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                     ? (rec.values[coverColId] as string[])[0]
                     : undefined;
                 const title =
-                  formatCellToString(titleColumn, rec.values[titleColumn.id]) || '未命名记录';
+                  formatCellToString(titleColumn, rec.values[titleColumn.id]) ||
+                  t('defaults.untitledRecord');
                 return (
                   <div
                     key={rec.id}
@@ -6624,7 +7005,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                       >
                         <button
                           type="button"
-                          title="复制记录"
+                          title={t('gallery.duplicateRecord')}
                           onClick={() => mutateBundle((r) => r.duplicateRecord(rec.id).bundle)}
                           className="rounded p-1 text-[var(--sidebar-icon)] hover:bg-[var(--bg-hover)]"
                         >
@@ -6632,7 +7013,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                         </button>
                         <button
                           type="button"
-                          title="删除记录"
+                          title={t('gallery.deleteRecord')}
                           onClick={() => mutateBundle((r) => r.deleteRecord(rec.id))}
                           className="rounded p-1 text-red-500 hover:bg-red-500/10"
                         >
@@ -6744,9 +7125,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
               <div className="flex items-center gap-2">
                 <FileSpreadsheet className="h-4 w-4 text-[var(--sidebar-icon)]" />
                 <h3 className="text-sm font-semibold text-[var(--fg-primary)]">
-                  {csvModal.mode === 'import'
-                    ? '导入标准 RFC 4180 CSV（自动字段类型推断）'
-                    : '导出当前视图为 UTF-8 CSV'}
+                  {csvModal.mode === 'import' ? t('csv.importTitle') : t('csv.exportTitle')}
                 </h3>
               </div>
               <button
@@ -6762,29 +7141,29 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
               rows={10}
               value={csvModal.text}
               readOnly={csvModal.mode === 'export'}
-              placeholder="粘贴 CSV 文本（首行为列头）…"
+              placeholder={t('csv.pastePlaceholder')}
               onChange={(e) => setCsvModal((s) => ({ ...s, text: e.target.value }))}
               className="sedge-scroll selectable-text w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-app)] p-3 font-[var(--font-mono)] text-xs text-[var(--fg-primary)] outline-none focus:border-[var(--accent)]"
             />
 
             {csvModal.mode === 'import' && csvPreviewColumns.length > 0 && (
               <div className="mt-2.5 flex flex-wrap gap-1.5 text-[11px]">
-                <span className="text-[var(--fg-muted)]">自动推断字段：</span>
+                <span className="text-[var(--fg-muted)]">{t('csv.inferredColumnsLabel')}</span>
                 {csvPreviewColumns.map((c) => (
                   <span
                     key={c.index}
                     className="rounded-md bg-[var(--bg-muted)] px-2 py-0.5 text-[var(--fg-secondary)]"
                   >
-                    {c.headerName} → {COLUMN_TYPE_LABELS[c.inferredType]}
+                    {c.headerName} → {t(`columnTypes.${c.inferredType}`)}
                   </span>
                 ))}
               </div>
             )}
 
-            <div className="mt-4 flex items-center justify-between gap-2">
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
               {csvModal.mode === 'import' ? (
                 <label className="cursor-pointer rounded-lg border border-[var(--border-subtle)] px-3 py-1.5 text-xs text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)]">
-                  选择本地 CSV 文件
+                  {t('csv.chooseFile')}
                   <input
                     type="file"
                     accept=".csv,text/csv"
@@ -6818,7 +7197,7 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                     }}
                     className="rounded-lg bg-[var(--accent)] px-4 py-1.5 text-xs font-medium text-[var(--accent-fg)] hover:opacity-90"
                   >
-                    确认导入
+                    {t('csv.confirmImport')}
                   </button>
                 ) : (
                   <>
@@ -6840,14 +7219,14 @@ export const DatabaseEditor: React.FC<DatabaseEditorProps> = ({
                       }}
                       className="rounded-lg border border-[var(--border-subtle)] px-3 py-1.5 text-xs text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)]"
                     >
-                      下载 CSV 文件
+                      {t('csv.downloadCsv')}
                     </button>
                     <button
                       type="button"
                       onClick={() => void navigator.clipboard?.writeText(csvModal.text)}
                       className="rounded-lg bg-[var(--accent)] px-4 py-1.5 text-xs font-medium text-[var(--accent-fg)] hover:opacity-90"
                     >
-                      复制 CSV 内容
+                      {t('csv.copyCsv')}
                     </button>
                   </>
                 )}

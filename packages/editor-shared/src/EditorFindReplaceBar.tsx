@@ -1,4 +1,5 @@
 import React from 'react';
+import { useTranslation } from '@sedge/i18n';
 import {
   CaseSensitive,
   ChevronDown,
@@ -54,27 +55,28 @@ export const EditorFindReplaceBar: React.FC<EditorFindReplaceBarProps> = ({
   onClose,
   inputRef,
 }) => {
+  const { t } = useTranslation('editor');
   if (!open) return null;
 
   return (
     <div
       role="dialog"
-      aria-label="查找与替换"
+      aria-label={t('findReplace.dialogLabel')}
       onKeyDown={(e) => {
         if (e.key === 'Escape') {
           e.stopPropagation();
           onClose();
         }
       }}
-      className={`absolute right-6 z-40 w-[372px] rounded-[10px] border border-[var(--border-default)] bg-[var(--bg-elevated)]/95 p-2 font-[family-name:var(--font-ui)] shadow-[var(--shadow-lg)] backdrop-blur-md ${
+      className={`absolute right-6 z-40 w-[388px] max-w-[calc(100vw-2rem)] rounded-[10px] border border-[var(--border-default)] bg-[var(--bg-elevated)]/95 p-2 font-[family-name:var(--font-ui)] shadow-[var(--shadow-lg)] backdrop-blur-md ${
         embedded ? 'top-3' : 'top-[52px]'
       }`}
     >
       <div className="flex items-center gap-1.5">
         <button
           type="button"
-          aria-label={showReplaceRow ? '收起替换' : '展开替换'}
-          title={showReplaceRow ? '收起替换' : '展开替换'}
+          aria-label={showReplaceRow ? t('findReplace.collapseReplace') : t('findReplace.expandReplace')}
+          title={showReplaceRow ? t('findReplace.collapseReplace') : t('findReplace.expandReplace')}
           onClick={onToggleReplaceRow}
           className="flex h-[30px] w-6 shrink-0 items-center justify-center rounded-md text-[var(--fg-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
         >
@@ -102,8 +104,8 @@ export const EditorFindReplaceBar: React.FC<EditorFindReplaceBarProps> = ({
                 }
               }
             }}
-            placeholder="查找"
-            className="h-[30px] w-full rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] pl-8 pr-[72px] text-[13px] leading-none text-[var(--fg-primary)] placeholder:text-[var(--fg-muted)]/75 outline-none transition-all focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/15"
+            placeholder={t('findReplace.findPlaceholder')}
+            className="h-[30px] w-full min-w-0 rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] pl-8 pr-[72px] text-[13px] leading-none text-[var(--fg-primary)] placeholder:text-[var(--fg-muted)]/75 outline-none transition-all focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/15"
           />
           <div className="absolute right-1 flex items-center gap-1">
             {findQuery && (
@@ -117,9 +119,9 @@ export const EditorFindReplaceBar: React.FC<EditorFindReplaceBarProps> = ({
             )}
             <button
               type="button"
-              aria-label="区分大小写"
+              aria-label={t('findReplace.caseSensitive')}
               aria-pressed={caseSensitive}
-              title="区分大小写"
+              title={t('findReplace.caseSensitive')}
               onClick={onToggleCaseSensitive}
               className={`flex h-5 w-5 shrink-0 items-center justify-center rounded transition-colors cursor-pointer ${
                 caseSensitive
@@ -134,8 +136,8 @@ export const EditorFindReplaceBar: React.FC<EditorFindReplaceBarProps> = ({
         <div className="flex shrink-0 items-center gap-0.5 border-l border-[var(--border-subtle)] pl-1">
           <button
             type="button"
-            aria-label="上一处"
-            title="上一处 (Shift+Enter)"
+            aria-label={t('findReplace.previousMatch')}
+            title={t('findReplace.previousMatchTitle')}
             disabled={matchCount === 0}
             onClick={onPrevMatch}
             className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--fg-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:bg-transparent cursor-pointer"
@@ -144,8 +146,8 @@ export const EditorFindReplaceBar: React.FC<EditorFindReplaceBarProps> = ({
           </button>
           <button
             type="button"
-            aria-label="下一处"
-            title="下一处 (Enter)"
+            aria-label={t('findReplace.nextMatch')}
+            title={t('findReplace.nextMatchTitle')}
             disabled={matchCount === 0}
             onClick={onNextMatch}
             className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--fg-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:bg-transparent cursor-pointer"
@@ -154,8 +156,8 @@ export const EditorFindReplaceBar: React.FC<EditorFindReplaceBarProps> = ({
           </button>
           <button
             type="button"
-            aria-label="关闭查找"
-            title="关闭 (Esc)"
+            aria-label={t('findReplace.closeLabel')}
+            title={t('findReplace.closeTitle')}
             onClick={onClose}
             className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--fg-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
           >
@@ -177,24 +179,28 @@ export const EditorFindReplaceBar: React.FC<EditorFindReplaceBarProps> = ({
                 onReplaceCurrent();
               }
             }}
-            placeholder={readOnly ? '页面已锁定，无法替换' : '替换为'}
+            placeholder={
+              readOnly
+                ? t('findReplace.replaceLockedPlaceholder')
+                : t('findReplace.replacePlaceholder')
+            }
             className="h-[30px] min-w-0 flex-1 rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 text-[13px] leading-none text-[var(--fg-primary)] placeholder:text-[var(--fg-muted)]/75 outline-none transition-all focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/15 disabled:cursor-not-allowed disabled:opacity-50"
           />
           <button
             type="button"
             disabled={readOnly || matchCount === 0}
             onClick={onReplaceCurrent}
-            className="h-[30px] shrink-0 rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 text-[12px] font-medium text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-[var(--bg-surface)] cursor-pointer"
+            className="h-[30px] shrink-0 whitespace-nowrap rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 text-[12px] font-medium text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-[var(--bg-surface)] cursor-pointer"
           >
-            替换
+            {t('findReplace.replace')}
           </button>
           <button
             type="button"
             disabled={readOnly || matchCount === 0}
             onClick={onReplaceAll}
-            className="h-[30px] shrink-0 rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 text-[12px] font-medium text-[var(--fg-primary)] transition-colors hover:border-[var(--accent)]/40 hover:bg-[var(--accent-soft)] hover:text-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-[var(--border-default)] disabled:hover:bg-[var(--bg-surface)] disabled:hover:text-[var(--fg-primary)] cursor-pointer"
+            className="h-[30px] shrink-0 whitespace-nowrap rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 text-[12px] font-medium text-[var(--fg-primary)] transition-colors hover:border-[var(--accent)]/40 hover:bg-[var(--accent-soft)] hover:text-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-[var(--border-default)] disabled:hover:bg-[var(--bg-surface)] disabled:hover:text-[var(--fg-primary)] cursor-pointer"
           >
-            全部
+            {t('findReplace.replaceAll')}
           </button>
         </div>
       )}

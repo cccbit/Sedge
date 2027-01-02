@@ -4,6 +4,7 @@ import {
   AUTO_UNTITLED_CHANGED_EVENT,
   formatAutoUntitledDisplayName,
 } from '@sedge/core';
+import { useTranslation } from '@sedge/i18n';
 import type { ContentKind } from '@sedge/shared-types';
 import { cn } from '../primitives/cn';
 import {
@@ -70,12 +71,12 @@ export function WorkspaceTabBar({
   onSplitRight: (path: string) => void;
   onNewTab?: () => void;
 }) {
+  const { t } = useTranslation('ui');
   const [, setAutoUntitledTick] = useState(0);
   const [dragState, setDragState] = useState<{
     readonly sourcePath: string;
     readonly sourceIdx: number;
     readonly targetIdx: number;
-    readonly offsetX: number;
     readonly shiftStep: number;
     readonly slotLeft: number;
     readonly slotWidth: number;
@@ -100,6 +101,8 @@ export function WorkspaceTabBar({
     sourceIdx: number;
     targetIdx: number;
     shiftStep: number;
+    lastOffsetX: number;
+    draggedEl: HTMLElement | null;
     rects: Array<{ path: string; left: number; right: number; width: number; midX: number }>;
   } | null>(null);
   const callbacksRef = useRef({
@@ -213,6 +216,7 @@ export function WorkspaceTabBar({
       if (!s) return;
 
       const rawDx = e.clientX - s.startX;
+      let justActivated = false;
 
       if (!s.activated) {
         if (Math.abs(rawDx) < 5) return;
@@ -236,12 +240,14 @@ export function WorkspaceTabBar({
         if (sourceIdx === -1) return;
 
         s.activated = true;
+        justActivated = true;
         s.containerLeft = containerRect.left;
         s.containerRight = containerRect.right;
         s.scrollLeft = container.scrollLeft;
         s.rects = rects;
         s.sourceIdx = sourceIdx;
         s.targetIdx = sourceIdx;
+        s.draggedEl = tabEls[sourceIdx] ?? null;
         // 计算邻居标签的平滑让位距离（含间距）
         const sourceRect = rects[sourceIdx]!;
         const gap =
@@ -267,6 +273,10 @@ export function WorkspaceTabBar({
       const minOffsetX = s.containerLeft - sourceRect.left;
       const maxOffsetX = s.containerRight - sourceRect.right;
       const offsetX = Math.max(minOffsetX, Math.min(maxOffsetX, rawDx));
+      s.lastOffsetX = offsetX;
+      if (s.draggedEl) {
+        s.draggedEl.style.transform = `translate3d(${offsetX}px, 0, 0) scale(1.015)`;
+      }
       const draggedCenterX = sourceRect.midX + offsetX;
 
       let targetIdx = s.sourceIdx;
@@ -286,24 +296,26 @@ export function WorkspaceTabBar({
           }
         }
       }
+      const prevTargetIdx = s.targetIdx;
       s.targetIdx = targetIdx;
 
-      let slotLeft = sourceRect.left - s.containerLeft + s.scrollLeft;
-      if (targetIdx > s.sourceIdx) {
-        slotLeft = s.rects[targetIdx]!.right - s.containerLeft + s.scrollLeft - sourceRect.width;
-      } else if (targetIdx < s.sourceIdx) {
-        slotLeft = s.rects[targetIdx]!.left - s.containerLeft + s.scrollLeft;
-      }
+      if (justActivated || targetIdx !== prevTargetIdx) {
+        let slotLeft = sourceRect.left - s.containerLeft + s.scrollLeft;
+        if (targetIdx > s.sourceIdx) {
+          slotLeft = s.rects[targetIdx]!.right - s.containerLeft + s.scrollLeft - sourceRect.width;
+        } else if (targetIdx < s.sourceIdx) {
+          slotLeft = s.rects[targetIdx]!.left - s.containerLeft + s.scrollLeft;
+        }
 
-      setDragState({
-        sourcePath: s.sourcePath,
-        sourceIdx: s.sourceIdx,
-        targetIdx,
-        offsetX,
-        shiftStep: s.shiftStep,
-        slotLeft,
-        slotWidth: sourceRect.width,
-      });
+        setDragState({
+          sourcePath: s.sourcePath,
+          sourceIdx: s.sourceIdx,
+          targetIdx,
+          shiftStep: s.shiftStep,
+          slotLeft,
+          slotWidth: sourceRect.width,
+        });
+      }
     };
 
     const finishDrag = () => {
@@ -312,9 +324,13 @@ export function WorkspaceTabBar({
       const wasActivated = s.activated;
       const sourcePath = s.sourcePath;
       const targetRect = s.rects[s.targetIdx];
+      const draggedEl = s.draggedEl;
       const shouldReorder = wasActivated && s.targetIdx !== s.sourceIdx && Boolean(targetRect?.path);
       pressRef.current = null;
       if (wasActivated) {
+        if (draggedEl) {
+          draggedEl.style.transform = '';
+        }
         document.body.style.userSelect = '';
         document.body.style.cursor = '';
         setDragState(null);
@@ -417,7 +433,7 @@ export function WorkspaceTabBar({
           ref={tabListRef}
           data-tauri-drag-region
           role="tablist"
-          aria-label="已打开的标签页"
+          aria-label={t('tabBar.tabListAriaLabel')}
           onWheel={handleTabListWheel}
           className={cn(
             'relative -mb-px flex h-[calc(100%+1px)] w-full min-w-0 items-end overflow-x-auto overflow-y-hidden px-2.5 pt-[3px] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden',
@@ -469,7 +485,7 @@ export function WorkspaceTabBar({
               <div
                 key={`split-group::${leftTab.relativePath}::${rightTab.relativePath}`}
                 role="tablist"
-                aria-label="分屏标签组"
+                aria-label={t('tabBar.splitGroupAriaLabel')}
                 className={cn(
                   'group/split z-30 mb-[5px] flex h-[32px] min-w-[200px] max-w-[360px] flex-[1.6_1_320px] items-center gap-[2px] rounded-[8px] border p-[2px] select-none transition-colors',
                   isViewingThisGroup
@@ -502,7 +518,7 @@ export function WorkspaceTabBar({
                   <span
                     role="button"
                     tabIndex={-1}
-                    aria-label={`关闭 ${leftTitle}`}
+                    aria-label={t('tabBar.closeTabNamed', { title: leftTitle })}
                     onClick={(e) => {
                       e.stopPropagation();
                       if (splitPath === effectiveAnchor) {
@@ -523,8 +539,8 @@ export function WorkspaceTabBar({
                 {splitPath !== effectiveAnchor && onSwapSplit ? (
                   <button
                     type="button"
-                    title="左右互换"
-                    aria-label="左右互换"
+                    title={t('tabBar.swapSplit')}
+                    aria-label={t('tabBar.swapSplit')}
                     onClick={(e) => {
                       e.stopPropagation();
                       onSwapSplit();
@@ -549,7 +565,11 @@ export function WorkspaceTabBar({
                   type="button"
                   role="tab"
                   aria-selected={rightFocused}
-                  title={splitPath === effectiveAnchor ? `${rightTitle}（对照只读）` : rightTitle}
+                  title={
+                    splitPath === effectiveAnchor
+                      ? t('tabBar.readOnlyCompareTitle', { title: rightTitle })
+                      : rightTitle
+                  }
                   onClick={() => onSelectPane?.('right')}
                   className={cn(
                     'group flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-[6px] px-2 text-[0.78125rem] transition-colors cursor-pointer',
@@ -569,7 +589,7 @@ export function WorkspaceTabBar({
                   <span
                     role="button"
                     tabIndex={-1}
-                    aria-label="关闭分屏"
+                    aria-label={t('tabBar.closeSplit')}
                     onClick={(e) => {
                       e.stopPropagation();
                       onCloseSplit?.();
@@ -627,7 +647,7 @@ export function WorkspaceTabBar({
                     style={
                       isDragging
                         ? {
-                            transform: `translateX(${dragState.offsetX}px) scale(1.015)`,
+                            transform: `translate3d(${pressRef.current?.lastOffsetX ?? 0}px, 0, 0) scale(1.015)`,
                             zIndex: 40,
                           }
                         : dragState
@@ -651,6 +671,8 @@ export function WorkspaceTabBar({
                         sourceIdx: idx,
                         targetIdx: idx,
                         shiftStep: 0,
+                        lastOffsetX: 0,
+                        draggedEl: null,
                         rects: [],
                       };
                     }}
@@ -675,8 +697,8 @@ export function WorkspaceTabBar({
                     title={
                       tab.isPreview
                         ? tab.isFolder
-                          ? `${displayTitle}（预览标签，双击可固定）`
-                          : `${displayTitle}（预览标签，双击或编辑可固定）`
+                          ? t('tabBar.previewFolderTitle', { title: displayTitle })
+                          : t('tabBar.previewDocTitle', { title: displayTitle })
                         : displayTitle
                     }
                     className={cn(
@@ -759,13 +781,13 @@ export function WorkspaceTabBar({
                       <>
                         {tab.isDirty && (
                           <span
-                            title="有未保存的修改"
+                            title={t('tabBar.unsavedChanges')}
                             className="pointer-events-none absolute top-1.5 right-1.5 h-1.5 w-1.5 rounded-full bg-[var(--accent)]"
                           />
                         )}
                         <button
                           type="button"
-                          aria-label="关闭标签"
+                          aria-label={t('tabBar.closeTab')}
                           onClick={(e) => {
                             e.stopPropagation();
                             onCloseTab(tab.relativePath);
@@ -828,7 +850,7 @@ export function WorkspaceTabBar({
                         {tabDensity === 'icon' ? (
                           tab.isDirty && (
                             <span
-                              title="有未保存的修改"
+                              title={t('tabBar.unsavedChanges')}
                               className="pointer-events-none absolute top-1.5 right-1.5 h-1.5 w-1.5 rounded-full bg-[var(--accent)]"
                             />
                           )
@@ -836,7 +858,7 @@ export function WorkspaceTabBar({
                           <span className="flex shrink-0 items-center gap-1">
                             {tab.isDirty && (
                               <span
-                                title="有未保存的修改"
+                                title={t('tabBar.unsavedChanges')}
                                 className="h-1.5 w-1.5 rounded-full bg-[var(--accent)]"
                               />
                             )}
@@ -851,13 +873,13 @@ export function WorkspaceTabBar({
                           >
                             {tab.isDirty && (
                               <span
-                                title="有未保存的修改"
+                                title={t('tabBar.unsavedChanges')}
                                 className="pointer-events-none h-1.5 w-1.5 rounded-full bg-[var(--accent)] transition-opacity group-hover:opacity-0"
                               />
                             )}
                             <button
                               type="button"
-                              aria-label="关闭标签"
+                              aria-label={t('tabBar.closeTab')}
                               onClick={(e) => {
                                 e.stopPropagation();
                                 onCloseTab(tab.relativePath);
@@ -876,13 +898,13 @@ export function WorkspaceTabBar({
                           <>
                             {tab.isDirty && (
                               <span
-                                title="有未保存的修改"
+                                title={t('tabBar.unsavedChanges')}
                                 className="pointer-events-none h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--accent)] transition-opacity group-hover:opacity-0"
                               />
                             )}
                             <button
                               type="button"
-                              aria-label="关闭标签"
+                              aria-label={t('tabBar.closeTab')}
                               onClick={(e) => {
                                 e.stopPropagation();
                                 onCloseTab(tab.relativePath);
@@ -895,7 +917,7 @@ export function WorkspaceTabBar({
                         ) : (
                           tab.isDirty && (
                             <span
-                              title="有未保存的修改"
+                              title={t('tabBar.unsavedChanges')}
                               className="pointer-events-none absolute top-1.5 right-1.5 h-1.5 w-1.5 rounded-full bg-[var(--accent)]"
                             />
                           )
@@ -909,27 +931,27 @@ export function WorkspaceTabBar({
                 <ContextMenuContent>
                   {tab.isPreview && (
                     <ContextMenuItem onSelect={() => onPromotePreviewTab?.(tab.relativePath)}>
-                      <Pin className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                      转为常驻标签页
+                      <Pin className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                      {t('tabBar.menu.promotePreview')}
                     </ContextMenuItem>
                   )}
                   {!tab.isFolder && (
                     <ContextMenuItem onSelect={() => onSplitRight(tab.relativePath)}>
-                      <Columns2 className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                      分屏
+                      <Columns2 className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                      {t('tabBar.menu.split')}
                     </ContextMenuItem>
                   )}
                   <ContextMenuItem onSelect={() => onTogglePinTab(tab.relativePath)}>
-                    <Pin className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                    {tab.isPinned ? '取消固定标签页' : '固定标签页'}
+                    <Pin className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                    {tab.isPinned ? t('tabBar.menu.unpin') : t('tabBar.menu.pin')}
                   </ContextMenuItem>
                   <ContextMenuSeparator />
                   <ContextMenuItem onSelect={() => onCloseOtherTabs(tab.relativePath)}>
-                    关闭其他标签页
+                    {t('tabBar.menu.closeOthers')}
                   </ContextMenuItem>
                   {!tab.isPinned && (
                     <ContextMenuItem onSelect={() => onCloseTab(tab.relativePath)}>
-                      关闭当前标签页
+                      {t('tabBar.menu.closeCurrent')}
                     </ContextMenuItem>
                   )}
                 </ContextMenuContent>
@@ -949,8 +971,8 @@ export function WorkspaceTabBar({
         >
           <button
             type="button"
-            title="新建标签页 (Ctrl+N)"
-            aria-label="新建标签页"
+            title={t('tabBar.newTabTooltip')}
+            aria-label={t('tabBar.newTabAriaLabel')}
             onClick={onNewTab}
             className={cn(
               'mb-[6px] flex h-7 shrink-0 items-center justify-center rounded-md text-[var(--fg-secondary)] outline-none transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] focus-visible:ring-1 focus-visible:ring-[var(--accent)] cursor-pointer',

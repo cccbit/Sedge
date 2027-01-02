@@ -21,6 +21,7 @@ import {
   Trash2,
   Underline,
 } from 'lucide-react';
+import { useTranslation } from '@sedge/i18n';
 import { Select } from '@sedge/ui';
 import { toggleMarkerInList } from '../markers';
 import { validateExternalUrl } from '../model';
@@ -114,12 +115,7 @@ const HIGHLIGHT_SWATCHES = [
   '#E2E8F0',
 ];
 
-const SHAPE_OPTIONS: readonly { id: MindmapNodeShape; label: string }[] = [
-  { id: 'rounded', label: '圆角' },
-  { id: 'pill', label: '胶囊' },
-  { id: 'underline', label: '下划线' },
-  { id: 'rectangle', label: '直角' },
-];
+const SHAPE_IDS: readonly MindmapNodeShape[] = ['rounded', 'pill', 'underline', 'rectangle'];
 
 /**
  * 底部居中纯图标样式工具条（选中节点时浮现，点击图标在上方展开二级小浮层）
@@ -159,6 +155,7 @@ export const MindmapBottomBar: React.FC<MindmapBottomBarProps> = ({
   onDeleteSingle,
   onDeleteSubtree,
 }) => {
+  const { t } = useTranslation('mindmap');
   const mode: 'node' | 'summary' | 'relation' = relation
     ? 'relation'
     : summary
@@ -207,7 +204,7 @@ export const MindmapBottomBar: React.FC<MindmapBottomBarProps> = ({
     if (!node) return;
     const res = validateExternalUrl(raw);
     if (!res.valid) {
-      setUrlError(res.error ?? '链接格式不正确');
+      setUrlError(res.error ?? t('bottomBar.invalidUrl'));
       return;
     }
     setUrlError(null);
@@ -344,7 +341,7 @@ export const MindmapBottomBar: React.FC<MindmapBottomBarProps> = ({
             <div className="flex items-center gap-1 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] px-2 py-1.5 shadow-[var(--shadow-lg)]">
           <button
             type="button"
-            title="加粗"
+            title={t('textStyle.bold')}
             onClick={() => patchStyle({ bold: !curStyle.bold })}
             className={iconBtnCls(Boolean(curStyle.bold))}
           >
@@ -352,7 +349,7 @@ export const MindmapBottomBar: React.FC<MindmapBottomBarProps> = ({
           </button>
           <button
             type="button"
-            title="斜体"
+            title={t('textStyle.italic')}
             onClick={() => patchStyle({ italic: !curStyle.italic })}
             className={iconBtnCls(Boolean(curStyle.italic))}
           >
@@ -360,7 +357,7 @@ export const MindmapBottomBar: React.FC<MindmapBottomBarProps> = ({
           </button>
           <button
             type="button"
-            title="下划线"
+            title={t('textStyle.underline')}
             onClick={() => patchStyle({ underline: !curStyle.underline })}
             className={iconBtnCls(Boolean(curStyle.underline))}
           >
@@ -368,7 +365,7 @@ export const MindmapBottomBar: React.FC<MindmapBottomBarProps> = ({
           </button>
           <button
             type="button"
-            title="删除线"
+            title={t('textStyle.strikethrough')}
             onClick={() => patchStyle({ strikethrough: !curStyle.strikethrough })}
             className={iconBtnCls(Boolean(curStyle.strikethrough))}
           >
@@ -379,7 +376,9 @@ export const MindmapBottomBar: React.FC<MindmapBottomBarProps> = ({
 
       {openPopover === 'fill' && (
         <div className="rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-2.5 shadow-[var(--shadow-lg)]">
-          <div className="mb-1.5 text-[11px] font-medium text-[var(--fg-muted)]">文字高亮</div>
+          <div className="mb-1.5 text-[11px] font-medium text-[var(--fg-muted)]">
+            {t('bottomBar.highlightTitle')}
+          </div>
           <div className="flex items-center gap-1.5">
             {HIGHLIGHT_SWATCHES.map((c) => (
               <button
@@ -395,7 +394,7 @@ export const MindmapBottomBar: React.FC<MindmapBottomBarProps> = ({
             {curStyle.highlightColor && (
               <button
                 type="button"
-                title="清除文字高亮"
+                title={t('bottomBar.clearHighlight')}
                 onClick={() => patchStyle({ highlightColor: undefined })}
                 className="ml-1 rounded p-1 text-[var(--fg-muted)] hover:bg-[var(--bg-hover)] cursor-pointer"
               >
@@ -408,7 +407,9 @@ export const MindmapBottomBar: React.FC<MindmapBottomBarProps> = ({
 
       {openPopover === 'color' && (
         <div className="rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-2.5 shadow-[var(--shadow-lg)]">
-          <div className="mb-1.5 text-[11px] font-medium text-[var(--fg-muted)]">文字颜色</div>
+          <div className="mb-1.5 text-[11px] font-medium text-[var(--fg-muted)]">
+            {t('bottomBar.textColorTitle')}
+          </div>
           <div className="flex items-center gap-1.5">
             {['#0F172A', '#FFFFFF', ...SWATCH_COLORS].map((c) => (
               <button
@@ -424,7 +425,7 @@ export const MindmapBottomBar: React.FC<MindmapBottomBarProps> = ({
             {curStyle.textColor && (
               <button
                 type="button"
-                title="恢复默认文字色"
+                title={t('bottomBar.resetTextColor')}
                 onClick={() => patchStyle({ textColor: undefined })}
                 className="ml-1 rounded p-1 text-[var(--fg-muted)] hover:bg-[var(--bg-hover)] cursor-pointer"
               >
@@ -440,10 +441,10 @@ export const MindmapBottomBar: React.FC<MindmapBottomBarProps> = ({
           <div>
             <div className="mb-1.5 text-[11px] font-medium text-[var(--fg-muted)]">
               {mode === 'relation'
-                ? '线条颜色'
+                ? t('bottomBar.relationLineColor')
                 : mode === 'summary'
-                  ? '括号与边框色'
-                  : '分支与连线色'}
+                  ? t('bottomBar.summaryColor')
+                  : t('bottomBar.branchColor')}
             </div>
             <div className="flex flex-wrap gap-1.5">
               {SWATCH_COLORS.map((c) => {
@@ -480,21 +481,22 @@ export const MindmapBottomBar: React.FC<MindmapBottomBarProps> = ({
           {mode !== 'relation' && (
             <div>
               <div className="mb-1.5 text-[11px] font-medium text-[var(--fg-muted)]">
-                {mode === 'summary' ? '概要形状' : '节点形状'}
+                {mode === 'summary' ? t('bottomBar.summaryShape') : t('bottomBar.nodeShape')}
               </div>
               <div className={`grid gap-1 ${mode === 'node' && isRoot ? 'grid-cols-3' : 'grid-cols-4'}`}>
-                {SHAPE_OPTIONS.filter((opt) => !(mode === 'node' && isRoot) || opt.id !== 'underline').map((opt) => (
+                {SHAPE_IDS.filter((id) => !(mode === 'node' && isRoot) || id !== 'underline').map((id) => (
                   <button
-                    key={opt.id}
+                    key={id}
                     type="button"
-                    onClick={() => patchStyle({ shape: opt.id })}
-                    className={`rounded-lg border py-1 text-[11px] cursor-pointer ${
-                      (curStyle.shape ?? 'rounded') === opt.id
+                    title={t(`shapes.${id}`)}
+                    onClick={() => patchStyle({ shape: id })}
+                    className={`truncate rounded-lg border px-1 py-1 text-[11px] cursor-pointer ${
+                      (curStyle.shape ?? 'rounded') === id
                         ? 'border-[var(--accent)] bg-[var(--accent)]/12 font-medium text-[var(--accent)]'
                         : 'border-[var(--border-subtle)] text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)]'
                     }`}
                   >
-                    {opt.label}
+                    {t(`shapes.${id}`)}
                   </button>
                 ))}
               </div>
@@ -504,20 +506,20 @@ export const MindmapBottomBar: React.FC<MindmapBottomBarProps> = ({
             <button
               type="button"
               onClick={() => onUpdateNode({ style: undefined, branchColor: undefined })}
-              className="flex w-full items-center justify-center gap-1 rounded-lg border border-[var(--border-subtle)] py-1 text-[11px] text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+              className="flex w-full items-center justify-center gap-1 rounded-lg border border-[var(--border-subtle)] px-2 py-1 text-[11px] text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] cursor-pointer"
             >
-              <RotateCcw className="h-3 w-3" />
-              恢复主题默认
+              <RotateCcw className="h-3 w-3 shrink-0" />
+              <span className="truncate">{t('bottomBar.resetThemeDefault')}</span>
             </button>
           )}
           {mode === 'summary' && summary?.style && onResetSummaryStyle && (
             <button
               type="button"
               onClick={() => onResetSummaryStyle(summary.id)}
-              className="flex w-full items-center justify-center gap-1 rounded-lg border border-[var(--border-subtle)] py-1 text-[11px] text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+              className="flex w-full items-center justify-center gap-1 rounded-lg border border-[var(--border-subtle)] px-2 py-1 text-[11px] text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] cursor-pointer"
             >
-              <RotateCcw className="h-3 w-3" />
-              恢复主题默认
+              <RotateCcw className="h-3 w-3 shrink-0" />
+              <span className="truncate">{t('bottomBar.resetThemeDefault')}</span>
             </button>
           )}
         </div>
@@ -543,15 +545,17 @@ export const MindmapBottomBar: React.FC<MindmapBottomBarProps> = ({
       {openPopover === 'link' && node && (
         <div className="w-72 space-y-2.5 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-3 text-xs shadow-[var(--shadow-lg)]">
           <div>
-            <div className="mb-1 text-[11px] font-medium text-[var(--fg-muted)]">关联工作空间文档</div>
+            <div className="mb-1 text-[11px] font-medium text-[var(--fg-muted)]">
+              {t('bottomBar.docLinkLabel')}
+            </div>
             <Select
               size="sm"
               className="w-full"
-              ariaLabel="关联工作空间文档"
+              ariaLabel={t('bottomBar.docLinkLabel')}
               value={node.docLink ?? ''}
               onChange={(val) => onUpdateNode({ docLink: val || undefined })}
               options={[
-                { value: '', label: '无关联文档' },
+                { value: '', label: t('bottomBar.noDocLink') },
                 ...linkSuggestions.map((s) => ({
                   value: s.relativePath,
                   label: s.title,
@@ -561,7 +565,9 @@ export const MindmapBottomBar: React.FC<MindmapBottomBarProps> = ({
             />
           </div>
           <div>
-            <div className="mb-1 text-[11px] font-medium text-[var(--fg-muted)]">外部网页链接</div>
+            <div className="mb-1 text-[11px] font-medium text-[var(--fg-muted)]">
+              {t('bottomBar.externalUrlLabel')}
+            </div>
             <input
               type="url"
               value={urlDraft}
@@ -596,20 +602,20 @@ export const MindmapBottomBar: React.FC<MindmapBottomBarProps> = ({
       )}
 
       {openPopover === 'more' && node && (
-        <div className="w-48 space-y-0.5 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 text-xs shadow-[var(--shadow-lg)]">
+        <div className="min-w-48 max-w-[260px] space-y-0.5 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 text-xs shadow-[var(--shadow-lg)]">
           <button
             type="button"
             onClick={() => {
               onAddChild();
               setOpenPopover(null);
             }}
-            className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[var(--fg-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+            className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-[var(--fg-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
           >
-            <span className="inline-flex items-center gap-2">
-              <Plus className="h-3.5 w-3.5" />
-              插入子节点
+            <span className="inline-flex min-w-0 items-center gap-2">
+              <Plus className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">{t('bottomBar.insertChild')}</span>
             </span>
-            <span className="text-[10px] text-[var(--fg-muted)]">Tab</span>
+            <span className="shrink-0 whitespace-nowrap text-[10px] text-[var(--fg-muted)]">Tab</span>
           </button>
           {!isRoot && (
             <>
@@ -619,13 +625,13 @@ export const MindmapBottomBar: React.FC<MindmapBottomBarProps> = ({
                   onAddSibling();
                   setOpenPopover(null);
                 }}
-                className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[var(--fg-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-[var(--fg-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
               >
-                <span className="inline-flex items-center gap-2">
-                  <CornerDownRight className="h-3.5 w-3.5" />
-                  插入同级节点
+                <span className="inline-flex min-w-0 items-center gap-2">
+                  <CornerDownRight className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">{t('bottomBar.insertSibling')}</span>
                 </span>
-                <span className="text-[10px] text-[var(--fg-muted)]">Enter</span>
+                <span className="shrink-0 whitespace-nowrap text-[10px] text-[var(--fg-muted)]">Enter</span>
               </button>
               <button
                 type="button"
@@ -633,13 +639,13 @@ export const MindmapBottomBar: React.FC<MindmapBottomBarProps> = ({
                   onInsertParent();
                   setOpenPopover(null);
                 }}
-                className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[var(--fg-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-[var(--fg-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
               >
-                <span className="inline-flex items-center gap-2">
-                  <GitPullRequestDraft className="h-3.5 w-3.5" />
-                  插入父节点
+                <span className="inline-flex min-w-0 items-center gap-2">
+                  <GitPullRequestDraft className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">{t('bottomBar.insertParent')}</span>
                 </span>
-                <span className="text-[10px] text-[var(--fg-muted)]">⇧Tab</span>
+                <span className="shrink-0 whitespace-nowrap text-[10px] text-[var(--fg-muted)]">⇧Tab</span>
               </button>
               <button
                 type="button"
@@ -649,8 +655,8 @@ export const MindmapBottomBar: React.FC<MindmapBottomBarProps> = ({
                 }}
                 className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-[var(--fg-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
               >
-                <Focus className="h-3.5 w-3.5" />
-                聚焦此分支
+                <Focus className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">{t('bottomBar.focusBranch')}</span>
               </button>
             </>
           )}
@@ -664,13 +670,13 @@ export const MindmapBottomBar: React.FC<MindmapBottomBarProps> = ({
                     onDeleteSingle();
                     setOpenPopover(null);
                   }}
-                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[var(--fg-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                  className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-[var(--fg-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
                 >
-                  <span className="inline-flex items-center gap-2">
-                    <Trash2 className="h-3.5 w-3.5" />
-                    仅删当前节点
+                  <span className="inline-flex min-w-0 items-center gap-2">
+                    <Trash2 className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate">{t('bottomBar.deleteSingle')}</span>
                   </span>
-                  <span className="text-[10px] text-[var(--fg-muted)]">⌫</span>
+                  <span className="shrink-0 whitespace-nowrap text-[10px] text-[var(--fg-muted)]">⌫</span>
                 </button>
               )}
               <button
@@ -679,13 +685,13 @@ export const MindmapBottomBar: React.FC<MindmapBottomBarProps> = ({
                   onDeleteSubtree();
                   setOpenPopover(null);
                 }}
-                className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[var(--danger)] hover:bg-[var(--danger-soft)] cursor-pointer"
+                className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-[var(--danger)] hover:bg-[var(--danger-soft)] cursor-pointer"
               >
-                <span className="inline-flex items-center gap-2">
-                  <Trash2 className="h-3.5 w-3.5" />
-                  删除子树
+                <span className="inline-flex min-w-0 items-center gap-2">
+                  <Trash2 className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">{t('bottomBar.deleteSubtree')}</span>
                 </span>
-                <span className="text-[10px]">Del</span>
+                <span className="shrink-0 whitespace-nowrap text-[10px]">Del</span>
               </button>
             </>
           )}
@@ -702,10 +708,10 @@ export const MindmapBottomBar: React.FC<MindmapBottomBarProps> = ({
       >
         {mode === 'node' && multiSelectCount > 1 && (
           <>
-            <span className="px-2 text-[11px] font-medium text-[var(--fg-muted)] tabular-nums">
-              {multiSelectCount} 项
+            <span className="shrink-0 whitespace-nowrap px-2 text-[11px] font-medium text-[var(--fg-muted)] tabular-nums">
+              {t('bottomBar.selectedCount', { count: multiSelectCount })}
             </span>
-            <div className="mx-0.5 h-4 w-px bg-[var(--border-subtle)]" />
+            <div className="mx-0.5 h-4 w-px shrink-0 bg-[var(--border-subtle)]" />
           </>
         )}
 
@@ -713,8 +719,8 @@ export const MindmapBottomBar: React.FC<MindmapBottomBarProps> = ({
         {mode !== 'relation' && (
           <button
             type="button"
-            title="文字样式"
-            aria-label="文字样式"
+            title={t('textStyle.title')}
+            aria-label={t('textStyle.title')}
             onMouseEnter={(e) => openByHover('text', e.currentTarget)}
             onMouseLeave={scheduleClosePopover}
             onClick={(e) => toggle('text', e.currentTarget)}
@@ -728,8 +734,8 @@ export const MindmapBottomBar: React.FC<MindmapBottomBarProps> = ({
         {mode !== 'relation' && (
           <button
             type="button"
-            title="文字高亮"
-            aria-label="文字高亮"
+            title={t('bottomBar.highlightTitle')}
+            aria-label={t('bottomBar.highlightTitle')}
             onMouseEnter={(e) => openByHover('fill', e.currentTarget)}
             onMouseLeave={scheduleClosePopover}
             onClick={(e) => toggle('fill', e.currentTarget)}
@@ -747,8 +753,8 @@ export const MindmapBottomBar: React.FC<MindmapBottomBarProps> = ({
         {mode !== 'relation' && (
           <button
             type="button"
-            title="文字颜色"
-            aria-label="文字颜色"
+            title={t('bottomBar.textColorTitle')}
+            aria-label={t('bottomBar.textColorTitle')}
             onMouseEnter={(e) => openByHover('color', e.currentTarget)}
             onMouseLeave={scheduleClosePopover}
             onClick={(e) => toggle('color', e.currentTarget)}
@@ -767,12 +773,12 @@ export const MindmapBottomBar: React.FC<MindmapBottomBarProps> = ({
           type="button"
           title={
             mode === 'relation'
-              ? '线条颜色'
+              ? t('bottomBar.relationLineColor')
               : mode === 'summary'
-                ? '颜色与形状'
-                : '分支颜色与节点形状'
+                ? t('bottomBar.colorAndShape')
+                : t('bottomBar.branchColorAndShape')
           }
-          aria-label="颜色与形状"
+          aria-label={t('bottomBar.colorAndShape')}
           onMouseEnter={(e) => openByHover('branch', e.currentTarget)}
           onMouseLeave={scheduleClosePopover}
           onClick={(e) => toggle('branch', e.currentTarget)}
@@ -787,8 +793,8 @@ export const MindmapBottomBar: React.FC<MindmapBottomBarProps> = ({
         {mode === 'relation' && relation && onDeleteRelation ? (
           <button
             type="button"
-            title="删除连接"
-            aria-label="删除连接"
+            title={t('bottomBar.deleteRelation')}
+            aria-label={t('bottomBar.deleteRelation')}
             onClick={() => onDeleteRelation(relation.id)}
             className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--danger)] transition-colors hover:bg-[var(--danger-soft)] cursor-pointer"
           >
@@ -797,8 +803,8 @@ export const MindmapBottomBar: React.FC<MindmapBottomBarProps> = ({
         ) : mode === 'summary' && summary && onDeleteSummary ? (
           <button
             type="button"
-            title="删除概要"
-            aria-label="删除概要"
+            title={t('bottomBar.deleteSummary')}
+            aria-label={t('bottomBar.deleteSummary')}
             onClick={() => onDeleteSummary(summary.id)}
             className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--danger)] transition-colors hover:bg-[var(--danger-soft)] cursor-pointer"
           >
@@ -809,8 +815,8 @@ export const MindmapBottomBar: React.FC<MindmapBottomBarProps> = ({
             {/* 批量添加/删除待办 */}
             <button
               type="button"
-              title={allMultiSelectedHaveTask ? '删除待办' : '添加待办'}
-              aria-label={allMultiSelectedHaveTask ? '删除待办' : '添加待办'}
+              title={allMultiSelectedHaveTask ? t('bottomBar.removeTask') : t('bottomBar.addTask')}
+              aria-label={allMultiSelectedHaveTask ? t('bottomBar.removeTask') : t('bottomBar.addTask')}
               onClick={onToggleTask}
               className={iconBtnCls(allMultiSelectedHaveTask)}
             >
@@ -820,8 +826,8 @@ export const MindmapBottomBar: React.FC<MindmapBottomBarProps> = ({
             {/* 批量图标标记 */}
             <button
               type="button"
-              title="批量图标标记"
-              aria-label="批量图标标记"
+              title={t('bottomBar.batchMarkers')}
+              aria-label={t('bottomBar.batchMarkers')}
               onMouseEnter={(e) => openByHover('markers', e.currentTarget)}
               onMouseLeave={scheduleClosePopover}
               onClick={(e) => toggle('markers', e.currentTarget)}
@@ -836,8 +842,8 @@ export const MindmapBottomBar: React.FC<MindmapBottomBarProps> = ({
             {onCopy && (
               <button
                 type="button"
-                title="复制选中节点"
-                aria-label="复制"
+                title={t('bottomBar.copySelected')}
+                aria-label={t('bottomBar.copy')}
                 onClick={onCopy}
                 className={iconBtnCls(false)}
               >
@@ -849,8 +855,8 @@ export const MindmapBottomBar: React.FC<MindmapBottomBarProps> = ({
             {onPaste && (
               <button
                 type="button"
-                title="粘贴为子节点"
-                aria-label="粘贴"
+                title={t('bottomBar.pasteAsChild')}
+                aria-label={t('bottomBar.paste')}
                 disabled={!hasClipboard}
                 onClick={onPaste}
                 className={`${iconBtnCls(false)} disabled:opacity-35 disabled:pointer-events-none`}
@@ -862,8 +868,8 @@ export const MindmapBottomBar: React.FC<MindmapBottomBarProps> = ({
             {/* 批量删除 */}
             <button
               type="button"
-              title="删除选中节点"
-              aria-label="删除选中节点"
+              title={t('bottomBar.deleteSelected')}
+              aria-label={t('bottomBar.deleteSelected')}
               onClick={onDeleteSubtree}
               className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--danger)] transition-colors hover:bg-[var(--danger-soft)] cursor-pointer"
             >
@@ -874,8 +880,8 @@ export const MindmapBottomBar: React.FC<MindmapBottomBarProps> = ({
           <>
             <button
               type="button"
-              title="编辑描述"
-              aria-label="编辑描述"
+              title={t('bottomBar.editDescription')}
+              aria-label={t('bottomBar.editDescription')}
               onClick={() => {
                 setOpenPopover(null);
                 onEditDescription();
@@ -902,8 +908,8 @@ export const MindmapBottomBar: React.FC<MindmapBottomBarProps> = ({
             {/* 6. 添加/删除待办 */}
             <button
               type="button"
-              title={node.task ? '删除待办' : '添加待办'}
-              aria-label={node.task ? '删除待办' : '添加待办'}
+              title={node.task ? t('bottomBar.removeTask') : t('bottomBar.addTask')}
+              aria-label={node.task ? t('bottomBar.removeTask') : t('bottomBar.addTask')}
               onClick={onToggleTask}
               className={iconBtnCls(Boolean(node.task))}
             >
@@ -913,8 +919,8 @@ export const MindmapBottomBar: React.FC<MindmapBottomBarProps> = ({
             {/* 7. 图标标记 */}
             <button
               type="button"
-              title="图标标记"
-              aria-label="图标标记"
+              title={t('bottomBar.markers')}
+              aria-label={t('bottomBar.markers')}
               onMouseEnter={(e) => openByHover('markers', e.currentTarget)}
               onMouseLeave={scheduleClosePopover}
               onClick={(e) => toggle('markers', e.currentTarget)}
@@ -926,8 +932,8 @@ export const MindmapBottomBar: React.FC<MindmapBottomBarProps> = ({
             {/* 8. 关联文档与外链 */}
             <button
               type="button"
-              title="关联文档与网页链接"
-              aria-label="关联文档与网页链接"
+              title={t('bottomBar.docAndWebLink')}
+              aria-label={t('bottomBar.docAndWebLink')}
               onMouseEnter={(e) => openByHover('link', e.currentTarget)}
               onMouseLeave={scheduleClosePopover}
               onClick={(e) => toggle('link', e.currentTarget)}
@@ -943,8 +949,8 @@ export const MindmapBottomBar: React.FC<MindmapBottomBarProps> = ({
             {/* 10. 连接 */}
             <button
               type="button"
-              title={isRelationMode ? '请点击目标节点' : '连接'}
-              aria-label="连接"
+              title={isRelationMode ? t('bottomBar.relationSelectTarget') : t('bottomBar.relation')}
+              aria-label={t('bottomBar.relation')}
               onClick={onStartRelation}
               className={iconBtnCls(isRelationMode)}
             >
@@ -968,8 +974,8 @@ export const MindmapBottomBar: React.FC<MindmapBottomBarProps> = ({
             {!isRoot && (
               <button
                 type="button"
-                title="添加概要括号"
-                aria-label="添加概要"
+                title={t('bottomBar.addSummaryTitle')}
+                aria-label={t('bottomBar.addSummaryAria')}
                 onClick={onAddSummary}
                 className={iconBtnCls(false)}
               >
@@ -980,8 +986,8 @@ export const MindmapBottomBar: React.FC<MindmapBottomBarProps> = ({
             {/* 12. 外框 */}
             <button
               type="button"
-              title="切换子树外框"
-              aria-label="切换外框"
+              title={t('bottomBar.toggleBoundaryTitle')}
+              aria-label={t('bottomBar.toggleBoundaryAria')}
               onClick={onToggleBoundary}
               className={iconBtnCls(hasBoundary)}
             >
@@ -991,8 +997,8 @@ export const MindmapBottomBar: React.FC<MindmapBottomBarProps> = ({
             {/* 13. 更多操作 */}
             <button
               type="button"
-              title="更多节点操作"
-              aria-label="更多节点操作"
+              title={t('bottomBar.moreActions')}
+              aria-label={t('bottomBar.moreActions')}
               onMouseEnter={(e) => openByHover('more', e.currentTarget)}
               onMouseLeave={scheduleClosePopover}
               onClick={(e) => toggle('more', e.currentTarget)}

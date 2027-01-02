@@ -1,6 +1,7 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, ChevronDown } from 'lucide-react';
+import { useTranslation } from '@sedge/i18n';
 import { cn } from './cn';
 import { isComposingEvent } from './Kbd';
 
@@ -35,7 +36,7 @@ export function Select<T extends string = string>({
   value,
   options,
   onChange,
-  placeholder = '请选择',
+  placeholder,
   disabled = false,
   size = 'md',
   variant = 'default',
@@ -44,6 +45,8 @@ export function Select<T extends string = string>({
   menuClassName,
   ariaLabel,
 }: SelectProps<T>) {
+  const { t } = useTranslation('ui');
+  const resolvedPlaceholder = placeholder ?? t('select.placeholder');
   const [open, setOpen] = useState(false);
   const [highlightIdx, setHighlightIdx] = useState<number>(-1);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
@@ -230,7 +233,9 @@ export function Select<T extends string = string>({
           )}
         >
           {selectedOption?.icon && <span className="shrink-0">{selectedOption.icon}</span>}
-          <span className="truncate">{selectedOption ? selectedOption.label : placeholder}</span>
+          <span className="truncate">
+            {selectedOption ? selectedOption.label : resolvedPlaceholder}
+          </span>
         </span>
         <ChevronDown
           className={cn(
@@ -258,7 +263,7 @@ export function Select<T extends string = string>({
             onClick={(e) => e.stopPropagation()}
             onMouseDown={(e) => e.stopPropagation()}
             className={cn(
-              'sedge-scroll z-[var(--z-popover)] max-h-[260px] overflow-y-auto rounded-[var(--radius-lg)] border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1 font-[family-name:var(--font-ui)] text-[var(--fg-primary)] shadow-[var(--shadow-lg)]',
+              'sedge-scroll z-[var(--z-popover)] max-h-[260px] max-w-[calc(100vw-16px)] overflow-y-auto rounded-[var(--radius-lg)] border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1 font-[family-name:var(--font-ui)] text-[var(--fg-primary)] shadow-[var(--shadow-lg)]',
               menuClassName
             )}
           >

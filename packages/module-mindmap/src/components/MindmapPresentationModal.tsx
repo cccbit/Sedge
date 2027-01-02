@@ -11,6 +11,7 @@ import {
   StickyNote,
   X,
 } from 'lucide-react';
+import { useTranslation } from '@sedge/i18n';
 import { getMindmapColorPreset } from '../model';
 import type { MindmapDocumentV1, MindmapNode } from '../types';
 import { MindmapMarkerIcon } from './MindmapMarkerIcon';
@@ -90,6 +91,7 @@ export const MindmapPresentationModal: React.FC<MindmapPresentationModalProps> =
   setWindowFullscreen,
   onClose,
 }) => {
+  const { t } = useTranslation('mindmap');
   const slides = useMemo(() => buildPresentationSlides(doc), [doc]);
   const [index, setIndex] = useState(0);
   const [stepMode, setStepMode] = useState(false);
@@ -294,7 +296,7 @@ export const MindmapPresentationModal: React.FC<MindmapPresentationModalProps> =
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="思维导图演示放映"
+      aria-label={t('presentation.ariaLabel')}
       className={`fixed inset-0 z-[var(--z-modal,1000)] flex flex-col overflow-hidden ${
         isDark ? 'bg-slate-950 text-slate-100' : 'bg-slate-50 text-slate-900'
       }`}
@@ -302,26 +304,26 @@ export const MindmapPresentationModal: React.FC<MindmapPresentationModalProps> =
       {/* 顶部控制栏（窗口内演示时空白处支持拖动软件窗口） */}
       <div
         {...(!isScreenFullscreen ? { 'data-tauri-drag-region': '' } : {})}
-        className="flex h-14 shrink-0 items-center justify-between px-6 select-none"
+        className="flex h-14 shrink-0 items-center justify-between gap-2 px-6 select-none"
       >
-        <div className="flex items-center gap-2 text-xs text-[var(--fg-muted)]">
+        <div className="flex min-w-0 items-center gap-2 text-xs text-[var(--fg-muted)]">
           {currentSlide.breadcrumb.length > 0 ? (
             currentSlide.breadcrumb.map((seg, i) => (
               <React.Fragment key={`${seg}-${i}`}>
-                {i > 0 && <span className="opacity-40">/</span>}
+                {i > 0 && <span className="shrink-0 opacity-40">/</span>}
                 <span className="max-w-[180px] truncate">{seg}</span>
               </React.Fragment>
             ))
           ) : (
-            <span className="font-medium">演示放映</span>
+            <span className="truncate font-medium">{t('presentation.title')}</span>
           )}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex shrink-0 items-center gap-2">
           <button
             type="button"
             onClick={() => setStepMode((v) => !v)}
-            className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+            className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
               stepMode
                 ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
                 : isDark
@@ -329,28 +331,32 @@ export const MindmapPresentationModal: React.FC<MindmapPresentationModalProps> =
                   : 'bg-white text-slate-600 shadow-xs hover:bg-slate-100'
             }`}
           >
-            <Sparkles className="h-3.5 w-3.5" />
-            {stepMode ? '逐步展开：开' : '逐步展开：关'}
+            <Sparkles className="h-3.5 w-3.5 shrink-0" />
+            {stepMode ? t('presentation.stepModeOn') : t('presentation.stepModeOff')}
           </button>
 
           <button
             type="button"
             onClick={() => setShowToc((v) => !v)}
-            className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium cursor-pointer ${
+            className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1.5 text-xs font-medium cursor-pointer ${
               isDark
                 ? 'bg-slate-800 text-slate-300 hover:bg-slate-700'
                 : 'bg-white text-slate-600 shadow-xs hover:bg-slate-100'
             }`}
           >
-            <List className="h-3.5 w-3.5" />
-            目录
+            <List className="h-3.5 w-3.5 shrink-0" />
+            {t('presentation.toc')}
           </button>
 
           <button
             type="button"
             onClick={() => void handleToggleScreenFullscreen()}
-            title={isScreenFullscreen ? '退出屏幕全屏 (F11 / F)' : '切换屏幕全屏 (F11 / F)'}
-            className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+            title={
+              isScreenFullscreen
+                ? t('presentation.exitFullscreenTitle')
+                : t('presentation.enterFullscreenTitle')
+            }
+            className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
               isScreenFullscreen
                 ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
                 : isDark
@@ -360,13 +366,13 @@ export const MindmapPresentationModal: React.FC<MindmapPresentationModalProps> =
           >
             {isScreenFullscreen ? (
               <>
-                <Minimize2 className="h-3.5 w-3.5" />
-                退出全屏
+                <Minimize2 className="h-3.5 w-3.5 shrink-0" />
+                {t('presentation.exitFullscreen')}
               </>
             ) : (
               <>
-                <Maximize2 className="h-3.5 w-3.5" />
-                全屏
+                <Maximize2 className="h-3.5 w-3.5 shrink-0" />
+                {t('presentation.fullscreen')}
               </>
             )}
           </button>
@@ -374,8 +380,8 @@ export const MindmapPresentationModal: React.FC<MindmapPresentationModalProps> =
           <button
             type="button"
             onClick={handleClose}
-            title="退出演示 (Esc)"
-            className={`rounded-full p-2 cursor-pointer ${
+            title={t('presentation.exitTitle')}
+            className={`shrink-0 rounded-full p-2 cursor-pointer ${
               isDark ? 'bg-slate-800 text-slate-300 hover:bg-slate-700' : 'bg-white text-slate-600 shadow-xs hover:bg-slate-100'
             }`}
           >
@@ -522,7 +528,7 @@ export const MindmapPresentationModal: React.FC<MindmapPresentationModalProps> =
                             ))}
                             {grandChildren.length > 5 && (
                               <li className="text-[11px] text-[var(--fg-muted)]">
-                                … 还有 {grandChildren.length - 5} 项
+                                {t('presentation.moreItems', { count: grandChildren.length - 5 })}
                               </li>
                             )}
                           </ul>
@@ -544,8 +550,8 @@ export const MindmapPresentationModal: React.FC<MindmapPresentationModalProps> =
               isDark ? 'border-slate-800 bg-slate-900' : 'border-slate-200 bg-white'
             }`}
           >
-            <div className="mb-2 px-2 text-xs font-semibold text-[var(--fg-muted)]">
-              演示目录（共 {slides.length} 页）
+            <div className="mb-2 truncate px-2 text-xs font-semibold text-[var(--fg-muted)]">
+              {t('presentation.tocTitle', { count: slides.length })}
             </div>
             <div className="space-y-1">
               {slides.map((s, idx) => {
@@ -567,7 +573,7 @@ export const MindmapPresentationModal: React.FC<MindmapPresentationModalProps> =
                     <span className="w-5 shrink-0 text-[10px] opacity-55 tabular-nums">
                       {idx + 1}.
                     </span>
-                    <span className="truncate">{n?.text || '未命名'}</span>
+                    <span className="truncate">{n?.text || t('presentation.untitled')}</span>
                   </button>
                 );
               })}
@@ -587,9 +593,9 @@ export const MindmapPresentationModal: React.FC<MindmapPresentationModalProps> =
             className="h-full rounded-full transition-all duration-300"
           />
         </div>
-        <div className="flex items-center justify-between text-xs text-[var(--fg-muted)]">
-          <span>← / → 或 Space 翻页 · F11 / F 切换屏幕全屏 · Esc 退出演示</span>
-          <div className="flex items-center gap-2">
+        <div className="flex items-center justify-between gap-4 text-xs text-[var(--fg-muted)]">
+          <span className="min-w-0 truncate">{t('presentation.footerHint')}</span>
+          <div className="flex shrink-0 items-center gap-2">
             <button
               type="button"
               disabled={safeIdx === 0}

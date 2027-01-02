@@ -83,17 +83,29 @@ export const AnchoredPopover: React.FC<AnchoredPopoverProps> = ({
         top = Math.max(margin, window.innerHeight - popH - margin);
       }
 
-      setPos({ top, left, ready: true });
+      setPos((prev) =>
+        prev.ready && prev.top === top && prev.left === left ? prev : { top, left, ready: true }
+      );
+    };
+
+    let scrollRaf: number | null = null;
+    const scheduleCompute = () => {
+      if (scrollRaf !== null) return;
+      scrollRaf = requestAnimationFrame(() => {
+        scrollRaf = null;
+        compute();
+      });
     };
 
     compute();
     const raf = requestAnimationFrame(compute);
-    window.addEventListener('resize', compute);
-    window.addEventListener('scroll', compute, true);
+    window.addEventListener('resize', scheduleCompute);
+    window.addEventListener('scroll', scheduleCompute, true);
     return () => {
       cancelAnimationFrame(raf);
-      window.removeEventListener('resize', compute);
-      window.removeEventListener('scroll', compute, true);
+      if (scrollRaf !== null) cancelAnimationFrame(scrollRaf);
+      window.removeEventListener('resize', scheduleCompute);
+      window.removeEventListener('scroll', scheduleCompute, true);
     };
   }, [open, anchorEl, anchorRect, align, minWidth, offset]);
 

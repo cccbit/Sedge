@@ -1,5 +1,6 @@
 import React from 'react';
 import { AlertTriangle, RotateCcw } from 'lucide-react';
+import { useTranslation } from '@sedge/i18n';
 import { Button } from '../primitives/Button';
 
 export interface EditorErrorBoundaryProps {
@@ -13,6 +14,48 @@ export interface EditorErrorBoundaryProps {
 interface EditorErrorBoundaryState {
   hasError: boolean;
   errorMessage: string;
+}
+
+function EditorErrorFallback({
+  title,
+  errorMessage,
+  onReset,
+  onFallbackAction,
+  fallbackActionLabel,
+}: {
+  title?: string;
+  errorMessage: string;
+  onReset: () => void;
+  onFallbackAction?: () => void;
+  fallbackActionLabel?: string;
+}) {
+  const { t } = useTranslation('ui');
+  return (
+    <div className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center">
+      <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[var(--warning-soft)] text-[var(--warning)]">
+        <AlertTriangle className="h-5 w-5" />
+      </div>
+      <div className="space-y-1">
+        <div className="text-sm font-medium text-[var(--fg-primary)]">
+          {title ?? t('errorBoundary.defaultTitle')}
+        </div>
+        <div className="max-w-md break-words text-xs text-[var(--fg-muted)]">
+          {errorMessage || t('errorBoundary.defaultMessage')}
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center justify-center gap-2">
+        <Button size="sm" variant="secondary" onClick={onReset}>
+          <RotateCcw className="h-3.5 w-3.5" />
+          {t('errorBoundary.reloadView')}
+        </Button>
+        {onFallbackAction && (
+          <Button size="sm" variant="primary" onClick={onFallbackAction}>
+            {fallbackActionLabel ?? t('errorBoundary.switchToRaw')}
+          </Button>
+        )}
+      </div>
+    </div>
+  );
 }
 
 export class EditorErrorBoundary extends React.Component<
@@ -44,30 +87,13 @@ export class EditorErrorBoundary extends React.Component<
   override render(): React.ReactNode {
     if (this.state.hasError) {
       return (
-        <div className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center">
-          <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[var(--warning-soft)] text-[var(--warning)]">
-            <AlertTriangle className="h-5 w-5" />
-          </div>
-          <div className="space-y-1">
-            <div className="text-sm font-medium text-[var(--fg-primary)]">
-              {this.props.title ?? '当前编辑器视图渲染异常'}
-            </div>
-            <div className="max-w-md break-words text-xs text-[var(--fg-muted)]">
-              {this.state.errorMessage || '发生了未预期的渲染错误，你的本地文件未被修改。'}
-            </div>
-          </div>
-          <div className="flex items-center gap-2">
-            <Button size="sm" variant="secondary" onClick={this.handleReset}>
-              <RotateCcw className="h-3.5 w-3.5" />
-              重新加载视图
-            </Button>
-            {this.props.onFallbackAction && (
-              <Button size="sm" variant="primary" onClick={this.props.onFallbackAction}>
-                {this.props.fallbackActionLabel ?? '切换原始视图'}
-              </Button>
-            )}
-          </div>
-        </div>
+        <EditorErrorFallback
+          title={this.props.title}
+          errorMessage={this.state.errorMessage}
+          onReset={this.handleReset}
+          onFallbackAction={this.props.onFallbackAction}
+          fallbackActionLabel={this.props.fallbackActionLabel}
+        />
       );
     }
 

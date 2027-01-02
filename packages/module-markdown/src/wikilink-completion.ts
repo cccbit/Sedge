@@ -1,14 +1,11 @@
 import type { CompletionContext, CompletionResult } from '@codemirror/autocomplete';
 import { formatMarkdownDocLink } from '@sedge/core';
+import { t } from '@sedge/i18n';
 import type { LinkSuggestionItem } from '@sedge/shared-types';
 
-const KIND_BADGE: Record<LinkSuggestionItem['contentKind'], string> = {
-  markdown: 'Markdown',
-  document: 'Sedge文档',
-  database: '数据库',
-  board: '白板',
-  mindmap: '导图',
-};
+function getKindBadge(kind: LinkSuggestionItem['contentKind']): string {
+  return t(`markdown:wikilink.kind.${kind}`);
+}
 
 export function createWikiLinkCompletionSource(options: {
   readonly getSourcePath: () => string;
@@ -37,7 +34,7 @@ export function createWikiLinkCompletionSource(options: {
       from: match.from,
       options: items.slice(0, 20).map((item) => ({
         label: item.title,
-        detail: `${KIND_BADGE[item.contentKind]}${item.folder ? ` · ${item.folder}` : ''}`,
+        detail: `${getKindBadge(item.contentKind)}${item.folder ? ` · ${item.folder}` : ''}`,
         apply: (view, _completion, from, to) => {
           const inserted = formatMarkdownDocLink({
             sourceDocPath: sourcePath,

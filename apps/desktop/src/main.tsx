@@ -2,6 +2,7 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { invoke } from '@tauri-apps/api/core';
 import { registerNativeClipboardAdapter } from '@sedge/core';
+import { I18nProvider } from '@sedge/i18n';
 import { isTauriRuntime } from './platform/tauri-adapter';
 import './index.css';
 import { App } from './App';
@@ -40,6 +41,8 @@ if (isTauriRuntime()) {
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
-    <App />
+    <I18nProvider>
+      <App />
+    </I18nProvider>
   </React.StrictMode>
 );

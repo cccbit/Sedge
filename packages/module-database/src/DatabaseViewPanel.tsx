@@ -14,6 +14,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { t as translate, useTranslation } from '@sedge/i18n';
 import { AnchoredPopover } from './DatabasePopover';
 import type { DatabaseView, DatabaseViewType } from './types';
 
@@ -49,15 +50,15 @@ export function getViewTypeIcon(
 export function getViewTypeLabel(type: DatabaseViewType): string {
   switch (type) {
     case 'kanban':
-      return '看板';
+      return translate('database:viewTypes.kanban');
     case 'gallery':
-      return '画册';
+      return translate('database:viewTypes.gallery');
     case 'calendar':
-      return '日历';
+      return translate('database:viewTypes.calendar');
     case 'list':
-      return '清单';
+      return translate('database:viewTypes.list');
     default:
-      return '表格';
+      return translate('database:viewTypes.table');
   }
 }
 
@@ -90,6 +91,7 @@ export const DatabaseViewPanel: React.FC<DatabaseViewPanelProps> = ({
   onDuplicateView,
   onDeleteView,
 }) => {
+  const { t } = useTranslation('database');
   const [step, setStep] = useState<PanelStep>('list');
   const [searchQuery, setSearchQuery] = useState('');
   const [highlightedIdx, setHighlightedIdx] = useState(0);
@@ -265,14 +267,14 @@ export const DatabaseViewPanel: React.FC<DatabaseViewPanelProps> = ({
                   }
                 }
               }}
-              placeholder="搜索视图…"
-              aria-label="搜索视图"
+              placeholder={t('viewPanel.searchPlaceholder')}
+              aria-label={t('viewPanel.searchAria')}
               className="selectable-text min-w-0 flex-1 bg-transparent text-sm text-[var(--fg-primary)] outline-none placeholder:text-[var(--fg-muted)]"
             />
             {searchQuery && (
               <button
                 type="button"
-                aria-label="清空搜索"
+                aria-label={t('viewPanel.clearSearchAria')}
                 onClick={() => {
                   setSearchQuery('');
                   searchInputRef.current?.focus();
@@ -288,7 +290,7 @@ export const DatabaseViewPanel: React.FC<DatabaseViewPanelProps> = ({
           <div className="sedge-scroll max-h-60 space-y-0.5 overflow-y-auto py-0.5">
             {filteredViews.length === 0 ? (
               <div className="px-2.5 py-5 text-center text-xs text-[var(--fg-muted)]">
-                未找到匹配的视图
+                {t('viewPanel.noMatchingViews')}
               </div>
             ) : (
               filteredViews.map((v, idx) => {
@@ -326,6 +328,7 @@ export const DatabaseViewPanel: React.FC<DatabaseViewPanelProps> = ({
                         }`}
                       />
                       <span
+                        title={v.name}
                         className={`min-w-0 flex-1 truncate ${isActive ? 'font-medium' : ''}`}
                       >
                         {v.name}
@@ -337,8 +340,8 @@ export const DatabaseViewPanel: React.FC<DatabaseViewPanelProps> = ({
                     {!readOnly && (
                       <button
                         type="button"
-                        title="视图操作"
-                        aria-label={`管理视图 ${v.name}`}
+                        title={t('viewPanel.viewActions')}
+                        aria-label={t('viewPanel.manageViewAria', { name: v.name })}
                         onClick={(e) => {
                           e.stopPropagation();
                           openActionsFor(v);
@@ -371,7 +374,7 @@ export const DatabaseViewPanel: React.FC<DatabaseViewPanelProps> = ({
                 className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
               >
                 <Plus className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
-                <span>添加视图</span>
+                <span className="truncate">{t('viewPanel.addView')}</span>
               </button>
             </div>
           )}
@@ -387,8 +390,8 @@ export const DatabaseViewPanel: React.FC<DatabaseViewPanelProps> = ({
             <div className="mb-2 flex items-center gap-1.5 border-b border-[var(--border-subtle)] pb-2">
               <button
                 type="button"
-                title="返回视图列表"
-                aria-label="返回视图列表"
+                title={t('viewPanel.backToList')}
+                aria-label={t('viewPanel.backToList')}
                 onClick={() => {
                   commitRename();
                   setActionViewId(null);
@@ -420,8 +423,8 @@ export const DatabaseViewPanel: React.FC<DatabaseViewPanelProps> = ({
                     e.currentTarget.blur();
                   }
                 }}
-                placeholder="输入视图名称…"
-                aria-label="视图名称"
+                placeholder={t('viewPanel.renamePlaceholder')}
+                aria-label={t('viewPanel.viewNameAria')}
                 className="selectable-text h-8 w-full rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 text-sm text-[var(--fg-primary)] outline-none transition-colors placeholder:text-[var(--fg-muted)] focus:border-[var(--accent)]"
               />
             </div>
@@ -438,7 +441,7 @@ export const DatabaseViewPanel: React.FC<DatabaseViewPanelProps> = ({
                 className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
               >
                 <Copy className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
-                <span>复制视图</span>
+                <span className="truncate">{t('viewPanel.duplicateView')}</span>
               </button>
 
               <hr aria-hidden="true" className="my-1 border-[var(--border-subtle)]" />
@@ -447,7 +450,7 @@ export const DatabaseViewPanel: React.FC<DatabaseViewPanelProps> = ({
               <button
                 type="button"
                 disabled={!canDelete}
-                title={canDelete ? undefined : '至少保留一个视图'}
+                title={canDelete ? undefined : t('viewPanel.keepAtLeastOne')}
                 onClick={() => {
                   if (!canDelete) return;
                   onDeleteView(actionView.id);
@@ -457,7 +460,7 @@ export const DatabaseViewPanel: React.FC<DatabaseViewPanelProps> = ({
                 className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm text-red-500 transition-colors hover:bg-red-500/10 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent cursor-pointer"
               >
                 <Trash2 className="h-3.5 w-3.5 shrink-0" />
-                <span>删除视图</span>
+                <span className="truncate">{t('viewPanel.deleteView')}</span>
               </button>
             </div>
           </div>
@@ -470,8 +473,8 @@ export const DatabaseViewPanel: React.FC<DatabaseViewPanelProps> = ({
           <div className="mb-3 flex items-center gap-1.5 border-b border-[var(--border-subtle)] pb-2">
             <button
               type="button"
-              title="返回视图列表"
-              aria-label="返回视图列表"
+              title={t('viewPanel.backToList')}
+              aria-label={t('viewPanel.backToList')}
               onClick={() => {
                 setNewViewName('');
                 setStep('list');
@@ -480,7 +483,9 @@ export const DatabaseViewPanel: React.FC<DatabaseViewPanelProps> = ({
             >
               <ChevronLeft className="h-4 w-4" />
             </button>
-            <span className="text-sm font-medium text-[var(--fg-primary)]">添加视图</span>
+            <span className="truncate text-sm font-medium text-[var(--fg-primary)]">
+              {t('viewPanel.addView')}
+            </span>
           </div>
 
           <div className="space-y-3">
@@ -496,25 +501,29 @@ export const DatabaseViewPanel: React.FC<DatabaseViewPanelProps> = ({
                   commitAddView();
                 }
               }}
-              placeholder="视图名称…"
+              placeholder={t('viewPanel.newViewPlaceholder')}
               className="selectable-text h-9 w-full rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] px-3 text-sm text-[var(--fg-primary)] outline-none transition-colors placeholder:text-[var(--fg-muted)] focus:border-[var(--accent)]"
             />
             <div className="grid grid-cols-5 gap-1.5">
-              {VIEW_TYPE_OPTIONS.map(({ id, label, Icon }) => (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => setNewViewType(id)}
-                  className={`flex flex-col items-center gap-1 rounded-xl border py-2 text-xs transition-colors cursor-pointer ${
-                    newViewType === id
-                      ? 'border-[var(--accent)]/40 bg-[var(--accent-soft)] font-medium text-[var(--accent)]'
-                      : 'border-[var(--border-default)] bg-[var(--bg-surface)] text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
-                  }`}
-                >
-                  <Icon className="h-4 w-4" />
-                  <span>{label}</span>
-                </button>
-              ))}
+              {VIEW_TYPE_OPTIONS.map(({ id, Icon }) => {
+                const label = t(`viewTypes.${id}`);
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    title={label}
+                    onClick={() => setNewViewType(id)}
+                    className={`flex min-w-0 flex-col items-center gap-1 rounded-xl border px-1 py-2 text-xs transition-colors cursor-pointer ${
+                      newViewType === id
+                        ? 'border-[var(--accent)]/40 bg-[var(--accent-soft)] font-medium text-[var(--accent)]'
+                        : 'border-[var(--border-default)] bg-[var(--bg-surface)] text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
+                    }`}
+                  >
+                    <Icon className="h-4 w-4 shrink-0" />
+                    <span className="w-full truncate text-center">{label}</span>
+                  </button>
+                );
+              })}
             </div>
             <div className="flex items-center justify-end gap-2 pt-1">
               <button
@@ -525,14 +534,14 @@ export const DatabaseViewPanel: React.FC<DatabaseViewPanelProps> = ({
                 }}
                 className="h-8 rounded-lg px-3 text-sm text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
               >
-                取消
+                {t('actions.cancel')}
               </button>
               <button
                 type="button"
                 onClick={commitAddView}
                 className="h-8 rounded-lg bg-[var(--accent)] px-3.5 text-sm font-medium text-[var(--accent-fg)] transition-opacity hover:opacity-90 cursor-pointer"
               >
-                创建
+                {t('actions.create')}
               </button>
             </div>
           </div>

@@ -1,3 +1,4 @@
+import { t } from '@sedge/i18n';
 import {
   createMindmapId,
   serializeSubtreeToClipboard,
@@ -70,7 +71,7 @@ export function mindmapToMarkdownOutline(doc: MindmapDocumentV1): string {
  */
 export function markdownOutlineToMindmap(
   markdown: string,
-  fallbackTitle = '导入导图'
+  fallbackTitle = t('mindmap:io.importedMindmap')
 ): MindmapDocumentV1 {
   const rawLines = markdown.split(/\r?\n/);
   const nodes: Record<string, MindmapNode> = {};
@@ -213,7 +214,7 @@ export function parsePlainTextToClipboardTrees(raw: string): MindmapClipboardTre
     mdLines.push(`${indent}- ${content}`);
     hasPrevNode = true;
   }
-  const parsed = markdownOutlineToMindmap(mdLines.join('\n'), '粘贴');
+  const parsed = markdownOutlineToMindmap(mdLines.join('\n'), t('mindmap:io.pasted'));
   const root = parsed.nodes[parsed.rootId];
   if (!root) return [];
   return root.childrenIds
@@ -271,7 +272,10 @@ export function mindmapToOpml(doc: MindmapDocumentV1): string {
 /**
  * 解析标准 OPML 2.0 XML 导入为思维导图（浏览器环境优先使用 DOMParser，Node 环境回退正则解析器）
  */
-export function opmlToMindmap(opmlXml: string, fallbackTitle = 'OPML 导入导图'): MindmapDocumentV1 {
+export function opmlToMindmap(
+  opmlXml: string,
+  fallbackTitle = t('mindmap:io.opmlImported')
+): MindmapDocumentV1 {
   const nodes: Record<string, MindmapNode> = {};
   const topLevelIds: string[] = [];
 
@@ -287,7 +291,9 @@ export function opmlToMindmap(opmlXml: string, fallbackTitle = 'OPML 导入导�
       const walkOutline = (el: Element): string => {
         const id = createMindmapId('n');
         const text =
-          el.getAttribute('text') ?? el.getAttribute('title') ?? '未命名节点';
+          el.getAttribute('text') ??
+          el.getAttribute('title') ??
+          t('mindmap:defaults.untitledNode');
         const note = el.getAttribute('_note') ?? undefined;
         const externalUrl = el.getAttribute('url') ?? undefined;
         const childElements = Array.from(el.children).filter(
@@ -365,7 +371,7 @@ export function opmlToMindmap(opmlXml: string, fallbackTitle = 'OPML 导入导�
       return m ? unescapeXmlAttr(m[1]!) : undefined;
     };
 
-    const text = getAttr('text') ?? getAttr('title') ?? '未命名节点';
+    const text = getAttr('text') ?? getAttr('title') ?? t('mindmap:defaults.untitledNode');
     const note = getAttr('_note');
     const externalUrl = getAttr('url');
 
@@ -422,7 +428,7 @@ export function opmlToMindmap(opmlXml: string, fallbackTitle = 'OPML 导入导�
  */
 export function freemindToMindmap(
   mmXml: string,
-  fallbackTitle = 'FreeMind 导入导图'
+  fallbackTitle = t('mindmap:io.freemindImported')
 ): MindmapDocumentV1 {
   const nodes: Record<string, MindmapNode> = {};
 
@@ -435,7 +441,7 @@ export function freemindToMindmap(
       if (rootNodeEl) {
         const walkNode = (el: Element): string => {
           const id = createMindmapId('n');
-          const text = el.getAttribute('TEXT') ?? '未命名节点';
+          const text = el.getAttribute('TEXT') ?? t('mindmap:defaults.untitledNode');
           const externalUrl = el.getAttribute('LINK') ?? undefined;
           const collapsed = el.getAttribute('FOLDED') === 'true';
 
@@ -501,7 +507,7 @@ export function freemindToMindmap(
     };
 
     const id = createMindmapId('n');
-    const text = getAttr('TEXT') ?? '未命名节点';
+    const text = getAttr('TEXT') ?? t('mindmap:defaults.untitledNode');
     const externalUrl = getAttr('LINK');
     const collapsed = getAttr('FOLDED')?.toLowerCase() === 'true';
 
@@ -559,7 +565,7 @@ interface XmindTopicRaw {
  */
 export function xmindJsonToMindmap(
   rawJson: string,
-  fallbackTitle = 'XMind 导入导图'
+  fallbackTitle = t('mindmap:io.xmindImported')
 ): MindmapDocumentV1 {
   const parsed = JSON.parse(rawJson) as unknown;
   const sheet = Array.isArray(parsed)
@@ -571,7 +577,10 @@ export function xmindJsonToMindmap(
 
   const walkTopic = (topic: XmindTopicRaw): string => {
     const id = createMindmapId('n');
-    const text = typeof topic.title === 'string' && topic.title.trim() ? topic.title : '未命名主题';
+    const text =
+      typeof topic.title === 'string' && topic.title.trim()
+        ? topic.title
+        : t('mindmap:defaults.untitledTopic');
     const note = topic.notes?.plain?.content?.trim() || undefined;
     const externalUrl =
       typeof topic.href === 'string' && /^https?:\/\//i.test(topic.href) ? topic.href : undefined;
@@ -701,11 +710,11 @@ export async function extractTextFromZip(
  */
 export async function importXmindFileBuffer(
   buffer: ArrayBuffer,
-  fallbackTitle = 'XMind 导入导图'
+  fallbackTitle = t('mindmap:io.xmindImported')
 ): Promise<MindmapDocumentV1> {
   const contentJson = await extractTextFromZip(buffer, 'content.json');
   if (contentJson) {
     return xmindJsonToMindmap(contentJson, fallbackTitle);
   }
-  throw new Error('未在 .xmind 文件中找到 content.json（仅支持 XMind Zen / XMind 8+ 格式）。');
+  throw new Error(t('mindmap:io.xmindMissingContentJson'));
 }

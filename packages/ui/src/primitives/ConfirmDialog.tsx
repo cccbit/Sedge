@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
+import { useTranslation } from '@sedge/i18n';
 import { Button } from './Button';
 import { Dialog, DialogContent } from './Overlay';
 
@@ -27,13 +28,16 @@ export function ConfirmDialog({
   title,
   description,
   children,
-  confirmLabel = '确认',
-  cancelLabel = '取消',
+  confirmLabel,
+  cancelLabel,
   tone = 'default',
   loading: externalLoading,
   onConfirm,
   onCancel,
 }: ConfirmDialogProps) {
+  const { t } = useTranslation('ui');
+  const resolvedConfirmLabel = confirmLabel ?? t('confirmDialog.confirm');
+  const resolvedCancelLabel = cancelLabel ?? t('confirmDialog.cancel');
   const [internalLoading, setInternalLoading] = useState(false);
   const busy = Boolean(externalLoading || internalLoading);
 
@@ -66,7 +70,7 @@ export function ConfirmDialog({
         onOpenChange(next);
       }}
     >
-      <DialogContent className="max-w-md" hideClose={busy}>
+      <DialogContent className="max-w-md" hideClose={busy} srTitle={title}>
         <div className="flex items-start gap-3 pr-5">
           {tone === 'danger' && (
             <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--danger-soft)] text-[var(--danger)]">
@@ -86,9 +90,15 @@ export function ConfirmDialog({
           </div>
         </div>
 
-        <div className="mt-5 flex items-center justify-end gap-2">
-          <Button variant="secondary" size="sm" disabled={busy} onClick={handleCancel}>
-            {cancelLabel}
+        <div className="mt-5 flex flex-wrap items-center justify-end gap-2">
+          <Button
+            variant="secondary"
+            size="sm"
+            autoFocus={tone === 'danger'}
+            disabled={busy}
+            onClick={handleCancel}
+          >
+            {resolvedCancelLabel}
           </Button>
           <Button
             variant={tone === 'danger' ? 'danger' : 'primary'}
@@ -96,7 +106,7 @@ export function ConfirmDialog({
             loading={busy}
             onClick={() => void handleConfirm()}
           >
-            {confirmLabel}
+            {resolvedConfirmLabel}
           </Button>
         </div>
       </DialogContent>

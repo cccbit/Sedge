@@ -40,6 +40,8 @@ pub struct WorkspaceConfig {
 pub struct WorkspaceInfo {
     pub root_path: String,
     pub config: WorkspaceConfig,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vault_protocol_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

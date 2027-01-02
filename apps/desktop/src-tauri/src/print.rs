@@ -220,15 +220,19 @@ fn enumerate_unix_printers() -> Result<Vec<PrinterInfo>, String> {
 }
 
 #[tauri::command]
-pub fn list_system_printers() -> Result<Vec<PrinterInfo>, String> {
-    #[cfg(target_os = "windows")]
-    {
-        return enumerate_windows_printers();
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        return enumerate_unix_printers();
-    }
+pub async fn list_system_printers() -> Result<Vec<PrinterInfo>, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        #[cfg(target_os = "windows")]
+        {
+            return enumerate_windows_printers();
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            return enumerate_unix_printers();
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[cfg(target_os = "windows")]
@@ -592,10 +596,14 @@ pub async fn render_print_preview_pdf(
             let _ = std::fs::remove_file(&temp_path);
             return Err(err);
         }
-        let bytes = std::fs::read(&temp_path).map_err(|e| format!("读取预览 PDF 失败: {e}"));
-        let _ = std::fs::remove_file(&temp_path);
-        let bytes = bytes?;
-        return Ok(base64::engine::general_purpose::STANDARD.encode(bytes));
+        return tauri::async_runtime::spawn_blocking(move || {
+            let bytes = std::fs::read(&temp_path).map_err(|e| format!("读取预览 PDF 失败: {e}"));
+            let _ = std::fs::remove_file(&temp_path);
+            let bytes = bytes?;
+            Ok(base64::engine::general_purpose::STANDARD.encode(bytes))
+        })
+        .await
+        .map_err(|e| e.to_string())?;
     }
 
     #[cfg(not(target_os = "windows"))]
@@ -719,7 +727,7 @@ pub async fn print_current_page_to_printer(
 
 /// 调出系统原生打印对话框（Windows 11 现代打印窗口 / macOS / Linux 系统打印窗口）
 #[tauri::command]
-pub fn show_system_print_dialog(window: tauri::WebviewWindow) -> Result<(), String> {
+pub async fn show_system_print_dialog(window: tauri::WebviewWindow) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
         let (tx, rx) = std::sync::mpsc::channel::<Result<(), String>>();
@@ -755,9 +763,12 @@ pub fn show_system_print_dialog(window: tauri::WebviewWindow) -> Result<(), Stri
             })
             .map_err(|e| format!("访问 WebView 失败: {e}"))?;
 
-        return rx
-            .recv_timeout(std::time::Duration::from_secs(5))
-            .map_err(|_| "打开系统打印对话框超时".to_string())?;
+        return tauri::async_runtime::spawn_blocking(move || {
+            rx.recv_timeout(std::time::Duration::from_secs(5))
+                .map_err(|_| "打开系统打印对话框超时".to_string())?
+        })
+        .await
+        .map_err(|e| e.to_string())?;
     }
 
     #[cfg(not(target_os = "windows"))]

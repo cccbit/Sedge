@@ -82,14 +82,30 @@ export interface PlatformAdapter {
   getIndexStatus(rootPath: string): Promise<IndexStatus>;
   rebuildSearchIndex(rootPath: string): Promise<IndexStatus>;
   listDocumentIcons?(rootPath: string): Promise<Record<string, string>>;
+  /** 批量获取文档纯文本预览摘要（优先走索引表直出，避免逐篇读整文件） */
+  getDocumentPreviews?(
+    rootPath: string,
+    relativePaths: string[]
+  ): Promise<Record<string, string>>;
+  /** 批量获取工作空间内所有文档路径及内容 SHA-256 哈希（用于增量同步免全量读盘） */
+  listWorkspaceFileHashes?(rootPath: string): Promise<Record<string, string>>;
+  /** 监听后台索引状态更新（可选） */
+  subscribeIndexStatus?(
+    rootPath: string,
+    onStatus: (status: IndexStatus) => void
+  ): Promise<() => void>;
 
   // 统一附件管理（所有图片/附件统一存入 Vault assets/，正文仅存相对路径）
   saveAsset(rootPath: string, request: SaveAssetRequest): Promise<SaveAssetResult>;
   readAssetDataUrl(rootPath: string, assetPath: string): Promise<string>;
+  /** 优先返回支持 Range 分片播放的自定义流式协议 URL（零 Base64 膨胀） */
+  resolveAssetStreamUrl?(rootPath: string, assetPath: string): Promise<string>;
   checkAssetExists?(rootPath: string, assetPath: string): Promise<boolean>;
   listAssets(rootPath: string): Promise<AssetEntry[]>;
   deleteAssets(rootPath: string, assetPaths: string[]): Promise<{ deletedCount: number }>;
   pickAssetFilesDialog(): Promise<PickedLocalAsset[]>;
+  /** 桌面端原生零 Base64 选文件并直接拷贝入 .assets/ */
+  pickAndImportAssetsDialog?(rootPath: string): Promise<SaveAssetResult[]>;
 
   // 外部变更监听
   subscribeExternalChanges(

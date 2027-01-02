@@ -1,3 +1,4 @@
+import { t } from '@sedge/i18n';
 import type {
   AnchorSide,
   BoardConnectorElement,
@@ -395,15 +396,15 @@ export const CONNECTOR_ARROW_HEAD_OPTIONS: ReadonlyArray<{
   readonly id: BoardConnectorElement['endArrow'];
   readonly label: string;
 }> = [
-  { id: 'none', label: '无箭头' },
-  { id: 'arrow', label: '实心箭头' },
-  { id: 'open', label: '折线箭头' },
-  { id: 'triangle-open', label: '空心三角' },
-  { id: 'diamond', label: '实心菱形' },
-  { id: 'diamond-open', label: '空心菱形' },
-  { id: 'circle', label: '实心圆点' },
-  { id: 'circle-open', label: '空心圆点' },
-  { id: 'bar', label: '垂直短线' },
+  { id: 'none', get label() { return t('board:connectorHeads.none'); } },
+  { id: 'arrow', get label() { return t('board:connectorHeads.arrow'); } },
+  { id: 'open', get label() { return t('board:connectorHeads.open'); } },
+  { id: 'triangle-open', get label() { return t('board:connectorHeads.triangleOpen'); } },
+  { id: 'diamond', get label() { return t('board:connectorHeads.diamond'); } },
+  { id: 'diamond-open', get label() { return t('board:connectorHeads.diamondOpen'); } },
+  { id: 'circle', get label() { return t('board:connectorHeads.circle'); } },
+  { id: 'circle-open', get label() { return t('board:connectorHeads.circleOpen'); } },
+  { id: 'bar', get label() { return t('board:connectorHeads.bar'); } },
 ];
 
 /** 计算连线起点与终点处的切线角度（弧度，指向端点外侧） */

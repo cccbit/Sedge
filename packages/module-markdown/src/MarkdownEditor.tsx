@@ -13,7 +13,17 @@ import {
 } from '@codemirror/view';
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
-import { languages } from '@codemirror/language-data';
+import type { LanguageDescription } from '@codemirror/language';
+
+let cachedCodeMirrorLanguagesPromise: Promise<readonly LanguageDescription[]> | null = null;
+function loadCodeMirrorLanguages(): Promise<readonly LanguageDescription[]> {
+  if (!cachedCodeMirrorLanguagesPromise) {
+    cachedCodeMirrorLanguagesPromise = import('@codemirror/language-data')
+      .then((m) => m.languages)
+      .catch(() => []);
+  }
+  return cachedCodeMirrorLanguagesPromise;
+}
 import {
   HighlightStyle,
   bracketMatching,
@@ -82,6 +92,7 @@ import {
   isAutoUntitledPath,
   readClipboardText,
 } from '@sedge/core';
+import { useLocale, useTranslation } from '@sedge/i18n';
 import type { LinkSuggestionItem } from '@sedge/shared-types';
 import {
   DocEmojiView,
@@ -331,6 +342,38 @@ const findHighlightField = StateField.define<DecorationSet>({
   provide: (f) => EditorView.decorations.from(f),
 });
 
+function buildCodeMirrorPhrases(t: (key: string) => string): Record<string, string> {
+  return {
+    'Control character': t('codemirror.controlCharacter'),
+    'Selection deleted': t('codemirror.selectionDeleted'),
+    'Folded lines': t('codemirror.foldedLines'),
+    'Unfolded lines': t('codemirror.unfoldedLines'),
+    to: t('codemirror.to'),
+    'folded code': t('codemirror.foldedCode'),
+    unfold: t('codemirror.unfold'),
+    Completions: t('codemirror.completions'),
+    Diagnostics: t('codemirror.diagnostics'),
+    'No diagnostics': t('codemirror.noDiagnostics'),
+    Find: t('codemirror.find'),
+    Replace: t('codemirror.replace'),
+    next: t('codemirror.next'),
+    previous: t('codemirror.previous'),
+    all: t('codemirror.all'),
+    'match case': t('codemirror.matchCase'),
+    'by word': t('codemirror.byWord'),
+    regexp: t('codemirror.regexp'),
+    replace: t('codemirror.replace'),
+    'replace all': t('codemirror.replaceAll'),
+    close: t('codemirror.close'),
+    'current match': t('codemirror.currentMatch'),
+    'replaced $ matches': t('codemirror.replacedMatches'),
+    'replaced match on line $': t('codemirror.replacedMatchOnLine'),
+    'on line': t('codemirror.onLine'),
+    'Go to line': t('codemirror.goToLine'),
+    go: t('codemirror.go'),
+  };
+}
+
 export function MarkdownEditor({
   relativePath,
   documentTitle,
@@ -363,6 +406,10 @@ export function MarkdownEditor({
   editorMode: controlledMode,
   onEditorModeChange,
 }: MarkdownEditorProps) {
+  const { t } = useTranslation('markdown');
+  const { resolvedLocale } = useLocale();
+  const tRef = useRef(t);
+  tRef.current = t;
   const onHistoryStateChangeRef = useRef(onHistoryStateChange);
   onHistoryStateChangeRef.current = onHistoryStateChange;
   const lastHistoryActionTokenRef = useRef<number>(0);
@@ -396,6 +443,19 @@ export function MarkdownEditor({
   const highlightCompartmentRef = useRef(new Compartment());
   const indentCompartmentRef = useRef(new Compartment());
   const modeCompartmentRef = useRef(new Compartment());
+  const markdownLangCompartmentRef = useRef(new Compartment());
+  const placeholderCompartmentRef = useRef(new Compartment());
+  const phrasesCompartmentRef = useRef(new Compartment());
+  const [sourceEngineMounted, setSourceEngineMounted] = useState<boolean>(
+    () => activeMode === 'source'
+  );
+  const pendingSourceSwitchRef = useRef<{
+    markdown: string;
+    cursorOffset: number;
+    scrollRatio: number;
+  } | null>(null);
+  const sourceChangeTimerRef = useRef<number | null>(null);
+  const flushPendingSourceChangeRef = useRef<() => void>(() => {});
   const [bubbleState, setBubbleState] = useState<MarkdownBubbleState | null>(null);
   const [linkDialog, setLinkDialog] = useState<{
     from: number;
@@ -615,6 +675,7 @@ export function MarkdownEditor({
 
   const applySessionRestore = (direction: 'undo' | 'redo'): boolean => {
     if (lockedRef.current) return false;
+    flushPendingSourceChangeRef.current();
     const restored = direction === 'undo' ? sessionRef.current.undo() : sessionRef.current.redo();
     if (!restored) return true;
     const nextMd = restored.entry.markdown;
@@ -887,91 +948,91 @@ export function MarkdownEditor({
     {
       id: 'h1',
       group: 'basic',
-      title: '一级标题',
-      keywords: ['h1', 'heading', '标题', '一级'],
+      title: t('slash.h1'),
+      keywords: ['h1', 'heading', 'heading 1', '标题', '一级'],
       icon: Heading1,
-      run: (v, f, t) => applySlashSnippet(v, f, t, '# '),
+      run: (v, f, tPos) => applySlashSnippet(v, f, tPos, '# '),
     },
     {
       id: 'h2',
       group: 'basic',
-      title: '二级标题',
-      keywords: ['h2', 'heading', '标题', '二级'],
+      title: t('slash.h2'),
+      keywords: ['h2', 'heading', 'heading 2', '标题', '二级'],
       icon: Heading2,
-      run: (v, f, t) => applySlashSnippet(v, f, t, '## '),
+      run: (v, f, tPos) => applySlashSnippet(v, f, tPos, '## '),
     },
     {
       id: 'h3',
       group: 'basic',
-      title: '三级标题',
-      keywords: ['h3', 'heading', '标题', '三级'],
+      title: t('slash.h3'),
+      keywords: ['h3', 'heading', 'heading 3', '标题', '三级'],
       icon: Heading3,
-      run: (v, f, t) => applySlashSnippet(v, f, t, '### '),
+      run: (v, f, tPos) => applySlashSnippet(v, f, tPos, '### '),
     },
     {
       id: 'h4',
       group: 'basic',
-      title: '四级标题',
-      keywords: ['h4', 'heading', '标题', '四级'],
+      title: t('slash.h4'),
+      keywords: ['h4', 'heading', 'heading 4', '标题', '四级'],
       icon: Heading4,
-      run: (v, f, t) => applySlashSnippet(v, f, t, '#### '),
+      run: (v, f, tPos) => applySlashSnippet(v, f, tPos, '#### '),
     },
     {
       id: 'h5',
       group: 'basic',
-      title: '五级标题',
-      keywords: ['h5', 'heading', '标题', '五级'],
+      title: t('slash.h5'),
+      keywords: ['h5', 'heading', 'heading 5', '标题', '五级'],
       icon: Heading5,
-      run: (v, f, t) => applySlashSnippet(v, f, t, '##### '),
+      run: (v, f, tPos) => applySlashSnippet(v, f, tPos, '##### '),
     },
     {
       id: 'bullet',
       group: 'basic',
-      title: '无序列表',
+      title: t('slash.bulletList'),
       keywords: ['ul', 'bullet', 'list', '列表', '无序'],
       icon: List,
-      run: (v, f, t) => applySlashSnippet(v, f, t, '- '),
+      run: (v, f, tPos) => applySlashSnippet(v, f, tPos, '- '),
     },
     {
       id: 'ordered',
       group: 'basic',
-      title: '有序列表',
-      keywords: ['ol', 'ordered', 'list', '有序', '编号'],
+      title: t('slash.orderedList'),
+      keywords: ['ol', 'ordered', 'numbered', 'list', '有序', '编号'],
       icon: ListOrdered,
-      run: (v, f, t) => applySlashSnippet(v, f, t, '1. '),
+      run: (v, f, tPos) => applySlashSnippet(v, f, tPos, '1. '),
     },
     {
       id: 'task',
       group: 'basic',
-      title: '待办清单',
+      title: t('slash.taskList'),
       keywords: ['todo', 'task', 'checkbox', '待办', '任务', '清单'],
       icon: CheckSquare,
-      run: (v, f, t) => applySlashSnippet(v, f, t, '- [ ] '),
+      run: (v, f, tPos) => applySlashSnippet(v, f, tPos, '- [ ] '),
     },
     {
       id: 'quote',
       group: 'basic',
-      title: '引用块',
+      title: t('slash.blockquote'),
       keywords: ['quote', 'blockquote', '引用'],
       icon: Quote,
-      run: (v, f, t) => applySlashSnippet(v, f, t, '> '),
+      run: (v, f, tPos) => applySlashSnippet(v, f, tPos, '> '),
     },
     {
       id: 'divider',
       group: 'basic',
-      title: '分割线',
+      title: t('slash.divider'),
       keywords: ['hr', 'divider', '分割线'],
       icon: Minus,
-      run: (v, f, t) => applySlashSnippet(v, f, t, '---\n'),
+      run: (v, f, tPos) => applySlashSnippet(v, f, tPos, '---\n'),
     },
     {
       id: 'link',
       group: 'basic',
-      title: '超链接',
+      title: t('slash.link'),
       keywords: ['link', 'url', 'href', '链接', '超链接'],
       icon: Link2,
-      run: (v, f, t) => {
-        v.dispatch({ changes: { from: f, to: t, insert: '' }, selection: { anchor: f } });
+      run: (v, f, tPos) => {
+        v.dispatch({ changes: { from: f, to: tPos, insert: '' }, selection: { anchor: f } });
         setSlashPopup(null);
         openLinkDialogForRange(v, f, f);
       },
@@ -980,35 +1041,30 @@ export function MarkdownEditor({
     {
       id: 'code',
       group: 'common',
-      title: '代码块',
+      title: t('slash.codeBlock'),
       keywords: ['code', 'codeblock', '代码', '代码块'],
       icon: Code2,
-      run: (v, f, t) => applySlashSnippet(v, f, t, '```\n\n```', 4),
+      run: (v, f, tPos) => applySlashSnippet(v, f, tPos, '```\n\n```', 4),
     },
     {
       id: 'table',
       group: 'common',
-      title: '表格',
+      title: t('slash.table'),
       keywords: ['table', '表格'],
       icon: TableIcon,
-      run: (v, f, t) =>
-        applySlashSnippet(
-          v,
-          f,
-          t,
-          '| 列 1 | 列 2 | 列 3 |\n| --- | --- | --- |\n| 内容 | 内容 | 内容 |\n'
-        ),
+      run: (v, f, tPos) =>
+        applySlashSnippet(v, f, tPos, tRef.current('snippets.tableTemplate')),
     },
     ...(onOpenAssetPicker
       ? [
           {
             id: 'image',
             group: 'common' as const,
-            title: '图片',
+            title: t('slash.image'),
             keywords: ['image', 'img', 'pic', '图片', '插图'],
             icon: ImagePlus,
-            run: (v: EditorView, f: number, t: number) => {
-              v.dispatch({ changes: { from: f, to: t, insert: '' }, selection: { anchor: f } });
+            run: (v: EditorView, f: number, tPos: number) => {
+              v.dispatch({ changes: { from: f, to: tPos, insert: '' }, selection: { anchor: f } });
               setSlashPopup(null);
               callbacksRef.current.onOpenAssetPicker?.((assetSubPath, fileName) => {
                 insertImageMarkdownAtCursor(assetSubPath, fileName);
@@ -1020,11 +1076,11 @@ export function MarkdownEditor({
     {
       id: 'video',
       group: 'common',
-      title: '视频',
+      title: t('slash.video'),
       keywords: ['video', 'mp4', 'movie', 'media', '视频'],
       icon: FileVideo,
-      run: (v, f, t) => {
-        v.dispatch({ changes: { from: f, to: t, insert: '' }, selection: { anchor: f } });
+      run: (v, f, tPos) => {
+        v.dispatch({ changes: { from: f, to: tPos, insert: '' }, selection: { anchor: f } });
         setSlashPopup(null);
         videoInputRef.current?.click();
       },
@@ -1032,11 +1088,11 @@ export function MarkdownEditor({
     {
       id: 'file',
       group: 'common',
-      title: '文件',
+      title: t('slash.file'),
       keywords: ['file', 'attachment', 'pdf', 'zip', '文件', '附件'],
       icon: Paperclip,
-      run: (v, f, t) => {
-        v.dispatch({ changes: { from: f, to: t, insert: '' }, selection: { anchor: f } });
+      run: (v, f, tPos) => {
+        v.dispatch({ changes: { from: f, to: tPos, insert: '' }, selection: { anchor: f } });
         setSlashPopup(null);
         fileInputRef.current?.click();
       },
@@ -1044,26 +1100,26 @@ export function MarkdownEditor({
     {
       id: 'callout',
       group: 'common',
-      title: '提示块',
+      title: t('slash.callout'),
       keywords: ['callout', 'note', 'info', '提示', '提示框'],
       icon: Info,
-      run: (v, f, t) => applySlashSnippet(v, f, t, '> [!NOTE]\n> '),
+      run: (v, f, tPos) => applySlashSnippet(v, f, tPos, '> [!NOTE]\n> '),
     },
     {
       id: 'math',
       group: 'common',
-      title: '数学公式',
+      title: t('slash.math'),
       keywords: ['math', 'latex', 'formula', '数学', '公式'],
       icon: Sigma,
-      run: (v, f, t) => applySlashSnippet(v, f, t, '$$\nE = mc^2\n$$', 3),
+      run: (v, f, tPos) => applySlashSnippet(v, f, tPos, '$$\nE = mc^2\n$$', 3),
     },
     {
       id: 'wikilink',
       group: 'common',
-      title: '双向链接',
+      title: t('slash.wikilink'),
       keywords: ['link', 'wikilink', '双链', '链接', '引用'],
       icon: Link2,
-      run: (v, f, t) => applySlashSnippet(v, f, t, '[['),
+      run: (v, f, tPos) => applySlashSnippet(v, f, tPos, '[['),
     },
   ];
 
@@ -1093,7 +1149,8 @@ export function MarkdownEditor({
     }
     const view = viewRef.current;
     if (!view) return;
-    const snippet = `![](${relImgPath})`;
+    const safeAlt = (altName || '').replace(/[\[\]\r\n]/g, '');
+    const snippet = `![${safeAlt}](${relImgPath})`;
     const { from, to } = view.state.selection.main;
     view.dispatch({
       changes: { from, to, insert: snippet },
@@ -1140,7 +1197,7 @@ export function MarkdownEditor({
   }, [linkDialog]);
 
   const updateBubbleToolbar = (view: EditorView) => {
-    if (lockedRef.current || activeModeRef.current !== 'live' || !view.hasFocus) {
+    if (lockedRef.current || activeModeRef.current !== 'source' || !view.hasFocus) {
       setBubbleState(null);
       return;
     }
@@ -1215,15 +1272,16 @@ export function MarkdownEditor({
             ? 'video'
             : 'file');
         if (kind === 'image') {
-          insertImageMarkdownAtCursor(assetSubPath, file.name || '图片');
+          insertImageMarkdownAtCursor(assetSubPath, file.name || tRef.current('media.defaultImageName'));
         } else if (kind === 'video') {
           const relPath = computeAssetRelativePath(originPath, assetSubPath);
+          const videoTitle = file.name || tRef.current('media.defaultVideoName');
           if (activeModeRef.current === 'live') {
-            wysiwygRef.current?.insertVideo(relPath, file.name || '视频');
+            wysiwygRef.current?.insertVideo(relPath, videoTitle);
           } else {
             const view = viewRef.current;
             if (view) {
-              const snippet = `\n${formatVideoTag(relPath, file.name || '视频')}\n`;
+              const snippet = `\n${formatVideoTag(relPath, videoTitle)}\n`;
               const { from, to } = view.state.selection.main;
               view.dispatch({
                 changes: { from, to, insert: snippet },
@@ -1234,7 +1292,7 @@ export function MarkdownEditor({
           }
         } else {
           const relPath = computeAssetRelativePath(originPath, assetSubPath);
-          const cleanName = (file.name || '附件').replace(/[\[\]]/g, '');
+          const cleanName = (file.name || tRef.current('media.defaultAttachmentName')).replace(/[\[\]]/g, '');
           if (activeModeRef.current === 'live') {
             wysiwygRef.current?.insertLink(relPath, `📎 ${cleanName}`);
           } else {
@@ -1252,7 +1310,11 @@ export function MarkdownEditor({
         }
       }
     } catch (err) {
-      setUploadError(`附件上传失败：${err instanceof Error ? err.message : String(err)}`);
+      setUploadError(
+        tRef.current('upload.failed', {
+          message: err instanceof Error ? err.message : String(err),
+        })
+      );
     } finally {
       setUploading(false);
       setUploadProgress(null);
@@ -1285,6 +1347,20 @@ export function MarkdownEditor({
     });
   }, [colorScheme]);
 
+  // 动态响应界面语言切换（同步 CodeMirror 占位符与内置短语）
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    view.dispatch({
+      effects: [
+        placeholderCompartmentRef.current.reconfigure(cmPlaceholder(t('editor.placeholder'))),
+        phrasesCompartmentRef.current.reconfigure(
+          EditorState.phrases.of(buildCodeMirrorPhrases(t))
+        ),
+      ],
+    });
+  }, [resolvedLocale, t]);
+
   // 预览模式（WYSIWYG）与源码模式（CodeMirror 6）双向同步 + 跨模式统一历史 + 光标/滚动映射
   useEffect(() => {
     const prevMode = prevModeRef.current;
@@ -1296,7 +1372,12 @@ export function MarkdownEditor({
     const view = viewRef.current;
     const currentScrollRatio = getViewportScrollRatio();
     if (activeMode === 'source') {
+      if (!sourceEngineMounted) {
+        setSourceEngineMounted(true);
+      }
       const previewHandle = unifiedPreviewRef.current;
+      // 取消挂起的 180ms 预览防抖序列化，避免切入源码模式后滞后定时器覆盖新编辑
+      previewHandle?.cancelPendingSerialize();
       const switched = sessionRef.current.switchMode('source', {
         doc: previewHandle?.getDocJson() ?? undefined,
         cursorAnchor: previewHandle?.getCursorAnchor(),
@@ -1325,8 +1406,15 @@ export function MarkdownEditor({
           restoreViewportScrollRatio(switched.scrollRatio);
           view.focus();
         });
+      } else {
+        pendingSourceSwitchRef.current = {
+          markdown: switched.markdown,
+          cursorOffset: switched.cursorOffset,
+          scrollRatio: switched.scrollRatio,
+        };
       }
     } else {
+      flushPendingSourceChangeRef.current();
       const latestMd = view ? view.state.doc.toString() : content;
       const cursorOffset = view ? view.state.selection.main.head : 0;
       const switched = sessionRef.current.switchMode('live', {
@@ -1494,10 +1582,11 @@ export function MarkdownEditor({
     };
   }, [smoothCaret, embedded, locked]);
 
-  // 外部触发全文格式化（首行缩进 / 英文段落首字母大写）
+  // 外部触发全文格式化（首行缩进 / 英文段落首字母大写）：仅源码模式在此处理，预览模式交由 UnifiedMarkdownPreviewEditor 处理
   const lastFormatActionTokenRef = useRef<number>(0);
   useEffect(() => {
     if (!formatActionRequest || locked) return;
+    if (activeModeRef.current !== 'source') return;
     if (formatActionRequest.token === lastFormatActionTokenRef.current) return;
     lastFormatActionTokenRef.current = formatActionRequest.token;
     const view = viewRef.current;
@@ -1700,10 +1789,12 @@ export function MarkdownEditor({
     setFindMatchIndex(0);
   };
 
-  // 构建 / 切换每个标签页独立的 CodeMirror 6 边输边显实例
+  // 构建 / 切换每个标签页独立的 CodeMirror 6 源码实例（默认预览态惰性跳过，首次切入源码态再挂载）
   useEffect(() => {
+    if (!sourceEngineMounted) return;
     const host = editorHostRef.current;
     if (!host) return;
+    let disposed = false;
 
     const cached = markdownEditorStateCache.get(relativePath);
 
@@ -1748,6 +1839,9 @@ export function MarkdownEditor({
                 }
               }
               buildDecorations(view: EditorView): DecorationSet {
+                if (document.documentElement.dataset.focusParagraphMode !== 'true') {
+                  return Decoration.none;
+                }
                 const { doc, selection } = view.state;
                 const activeLineNo = doc.lineAt(selection.main.head).number;
                 let startLine = activeLineNo;
@@ -1775,8 +1869,11 @@ export function MarkdownEditor({
           drawSelection(),
           bracketMatching(),
           EditorView.lineWrapping,
-          cmPlaceholder('输入“/”快速插入内容'),
-          markdown({ base: markdownLanguage, codeLanguages: languages }),
+          placeholderCompartmentRef.current.of(cmPlaceholder(tRef.current('editor.placeholder'))),
+          phrasesCompartmentRef.current.of(
+            EditorState.phrases.of(buildCodeMirrorPhrases(tRef.current))
+          ),
+          markdownLangCompartmentRef.current.of(markdown({ base: markdownLanguage })),
           highlightCompartmentRef.current.of(
             syntaxHighlighting(
               colorScheme === 'dark' ? darkMarkdownHighlightStyle : lightMarkdownHighlightStyle,
@@ -1930,28 +2027,28 @@ export function MarkdownEditor({
             {
               key: 'Mod-b',
               run: (v) => {
-                toggleWrapSelection(v, '**', '**', '加粗文本');
+                toggleWrapSelection(v, '**', '**', tRef.current('snippets.boldText'));
                 return true;
               },
             },
             {
               key: 'Mod-i',
               run: (v) => {
-                toggleWrapSelection(v, '*', '*', '斜体文本');
+                toggleWrapSelection(v, '*', '*', tRef.current('snippets.italicText'));
                 return true;
               },
             },
             {
               key: 'Mod-Shift-x',
               run: (v) => {
-                toggleWrapSelection(v, '~~', '~~', '删除文本');
+                toggleWrapSelection(v, '~~', '~~', tRef.current('snippets.strikeText'));
                 return true;
               },
             },
             {
               key: 'Mod-e',
               run: (v) => {
-                toggleWrapSelection(v, '`', '`', 'code');
+                toggleWrapSelection(v, '`', '`', tRef.current('snippets.inlineCode'));
                 return true;
               },
             },
@@ -2061,21 +2158,31 @@ export function MarkdownEditor({
           }),
           EditorView.updateListener.of((update) => {
             if (update.docChanged) {
-              const nextDoc = update.state.doc.toString();
               const entry = markdownEditorStateCache.get(callbacksRef.current.relativePath);
               if (entry) {
                 entry.state = update.state;
-                entry.lastSyncedText = nextDoc;
               }
               if (!applyingSessionHistoryRef.current) {
-                sessionRef.current.commitFromSource(nextDoc, {
-                  cursorOffset: update.state.selection.main.head,
-                  scrollRatio: getViewportScrollRatio(),
-                });
-                emitHistoryState();
-              }
-              if (!applyingSessionHistoryRef.current) {
-                callbacksRef.current.onChange(nextDoc);
+                if (sourceChangeTimerRef.current !== null) {
+                  window.clearTimeout(sourceChangeTimerRef.current);
+                }
+                sourceChangeTimerRef.current = window.setTimeout(() => {
+                  sourceChangeTimerRef.current = null;
+                  const activeView = viewRef.current;
+                  if (!activeView || applyingSessionHistoryRef.current) return;
+                  const nextDoc = activeView.state.doc.toString();
+                  const curEntry = markdownEditorStateCache.get(callbacksRef.current.relativePath);
+                  if (curEntry) {
+                    curEntry.state = activeView.state;
+                    curEntry.lastSyncedText = nextDoc;
+                  }
+                  sessionRef.current.commitFromSource(nextDoc, {
+                    cursorOffset: activeView.state.selection.main.head,
+                    scrollRatio: getViewportScrollRatio(),
+                  });
+                  emitHistoryState();
+                  callbacksRef.current.onChange(nextDoc);
+                }, 150);
               }
             } else {
               const entry = markdownEditorStateCache.get(callbacksRef.current.relativePath);
@@ -2089,7 +2196,7 @@ export function MarkdownEditor({
             }
 
             if (update.docChanged || update.selectionSet) {
-              if (lockedRef.current || activeModeRef.current === 'source') {
+              if (lockedRef.current || activeModeRef.current !== 'source') {
                 setSlashPopup(null);
                 return;
               }
@@ -2153,15 +2260,19 @@ export function MarkdownEditor({
         ],
       });
 
+    const pendingSwitch = pendingSourceSwitchRef.current;
+    pendingSourceSwitchRef.current = null;
+    const targetInitialContent = pendingSwitch?.markdown ?? sessionRef.current.getMarkdown() ?? content;
+
     let initialState: EditorState;
-    if (cached && cached.lastSyncedText === content) {
+    if (cached && cached.lastSyncedText === targetInitialContent) {
       initialState = cached.state;
       setMarkdownStateCache(relativePath, cached);
     } else {
-      initialState = createFreshState(content);
+      initialState = createFreshState(targetInitialContent);
       setMarkdownStateCache(relativePath, {
         state: initialState,
-        lastSyncedText: content,
+        lastSyncedText: targetInitialContent,
       });
     }
 
@@ -2170,6 +2281,48 @@ export function MarkdownEditor({
       parent: host,
     });
     viewRef.current = view;
+
+    flushPendingSourceChangeRef.current = () => {
+      if (sourceChangeTimerRef.current === null) return;
+      window.clearTimeout(sourceChangeTimerRef.current);
+      sourceChangeTimerRef.current = null;
+      const activeView = viewRef.current;
+      if (!activeView || applyingSessionHistoryRef.current) return;
+      const nextDoc = activeView.state.doc.toString();
+      const curEntry = markdownEditorStateCache.get(callbacksRef.current.relativePath);
+      if (curEntry) {
+        curEntry.state = activeView.state;
+        curEntry.lastSyncedText = nextDoc;
+      }
+      sessionRef.current.commitFromSource(nextDoc, {
+        cursorOffset: activeView.state.selection.main.head,
+        scrollRatio: getViewportScrollRatio(),
+      });
+      emitHistoryState();
+      callbacksRef.current.onChange(nextDoc);
+    };
+
+    void loadCodeMirrorLanguages().then((codeLanguages) => {
+      if (disposed || viewRef.current !== view || codeLanguages.length === 0) return;
+      view.dispatch({
+        effects: markdownLangCompartmentRef.current.reconfigure(
+          markdown({ base: markdownLanguage, codeLanguages })
+        ),
+      });
+    });
+
+    if (pendingSwitch) {
+      const safeOffset = Math.max(0, Math.min(pendingSwitch.cursorOffset, view.state.doc.length));
+      requestAnimationFrame(() => {
+        if (disposed || viewRef.current !== view) return;
+        view.dispatch({
+          selection: { anchor: safeOffset },
+          effects: EditorView.scrollIntoView(safeOffset, { y: 'center' }),
+        });
+        restoreViewportScrollRatio(pendingSwitch.scrollRatio);
+        view.focus();
+      });
+    }
 
     if (pendingBodyFocusRef.current) {
       pendingBodyFocusRef.current = false;
@@ -2195,6 +2348,9 @@ export function MarkdownEditor({
     }
 
     return () => {
+      disposed = true;
+      flushPendingSourceChangeRef.current();
+      flushPendingSourceChangeRef.current = () => {};
       if (view.hasFocus || wysiwygRef.current?.hasFocus()) {
         pendingBodyFocusRef.current = true;
         restoreSelectionPosRef.current = view.state.selection.main.head;
@@ -2206,7 +2362,7 @@ export function MarkdownEditor({
       view.destroy();
       viewRef.current = null;
     };
-  }, [relativePath, contentRevision]);
+  }, [relativePath, contentRevision, sourceEngineMounted]);
 
   // 响应外部异步 content 同步（同时同步源码内核与预览内核）
   useEffect(() => {
@@ -2589,7 +2745,7 @@ export function MarkdownEditor({
             <div ref={headerPickerRef} className="relative">
               {activeMode === 'live' && !locked && (!frontmatterState.icon || showDocProperties) && (
                 <div
-                  className={`mb-1.5 flex items-center gap-2 font-[family-name:var(--font-ui)] text-[13px] text-[var(--fg-muted)] transition-opacity duration-150 ${
+                  className={`mb-1.5 flex flex-wrap items-center gap-2 font-[family-name:var(--font-ui)] text-[13px] text-[var(--fg-muted)] transition-opacity duration-150 ${
                     iconPickerOpen
                       ? 'opacity-100'
                       : 'opacity-0 group-hover/doc-header:opacity-100 focus-within:opacity-100'
@@ -2599,10 +2755,10 @@ export function MarkdownEditor({
                     <button
                       type="button"
                       onClick={() => setIconPickerOpen((v) => !v)}
-                      className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
+                      className="inline-flex min-w-0 items-center gap-1.5 whitespace-nowrap rounded-md px-1.5 py-1 transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
                     >
-                      <SmilePlus className="h-4 w-4" />
-                      <span>添加图标</span>
+                      <SmilePlus className="h-4 w-4 shrink-0" />
+                      <span className="truncate">{t('header.addIcon')}</span>
                     </button>
                   )}
                   {showDocProperties &&
@@ -2612,21 +2768,23 @@ export function MarkdownEditor({
                         onClick={() => {
                           handleFrontmatterPropertiesChange([]);
                         }}
-                        className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--danger)] cursor-pointer"
+                        className="inline-flex min-w-0 items-center gap-1.5 whitespace-nowrap rounded-md px-1.5 py-1 transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--danger)] cursor-pointer"
                       >
-                        <SlidersHorizontal className="h-4 w-4" />
-                        <span>移除属性</span>
+                        <SlidersHorizontal className="h-4 w-4 shrink-0" />
+                        <span className="truncate">{t('header.removeProperties')}</span>
                       </button>
                     ) : (
                       <button
                         type="button"
                         onClick={() => {
-                          handleFrontmatterPropertiesChange([{ key: '属性', type: 'text', value: '' }]);
+                          handleFrontmatterPropertiesChange([
+                            { key: t('header.defaultPropertyKey'), type: 'text', value: '' },
+                          ]);
                         }}
-                        className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
+                        className="inline-flex min-w-0 items-center gap-1.5 whitespace-nowrap rounded-md px-1.5 py-1 transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
                       >
-                        <SlidersHorizontal className="h-4 w-4" />
-                        <span>添加属性</span>
+                        <SlidersHorizontal className="h-4 w-4 shrink-0" />
+                        <span className="truncate">{t('header.addProperties')}</span>
                       </button>
                     ))}
                 </div>
@@ -2660,7 +2818,7 @@ export function MarkdownEditor({
                       if (locked) return;
                       setIconPickerOpen((v) => !v);
                     }}
-                    title="点击更换或移除文档图标"
+                    title={t('header.iconButtonTitle')}
                     style={{ border: 'none', boxShadow: 'none' }}
                     className={`inline-flex shrink-0 appearance-none items-center justify-center rounded-lg border-none bg-transparent p-0 shadow-none ring-0 outline-none focus:outline-none focus-visible:outline-none transition-colors hover:bg-[var(--bg-hover)] cursor-pointer ${
                       effectiveTitleStyle === 'small' ? 'h-8 w-8' : 'h-10 w-10'
@@ -2690,7 +2848,7 @@ export function MarkdownEditor({
                       focusBodyFromTitle();
                     }
                   }}
-                  placeholder="请输入标题"
+                  placeholder={t('header.titlePlaceholder')}
                   data-title-style={effectiveTitleStyle === 'small' ? 'small' : 'default'}
                   className="sedge-doc-title-input min-w-0 flex-1 bg-transparent font-bold tracking-tight text-[var(--doc-heading-color,var(--fg-primary))] placeholder:text-[var(--fg-muted)]/60 outline-none"
                 />
@@ -2698,33 +2856,35 @@ export function MarkdownEditor({
             </div>
             {showDocInfo && (
               <div className="w-full font-[family-name:var(--font-ui)]">
-                <div ref={docInfoMenuRef} className="relative mt-2 inline-flex flex-col items-start">
+                <div ref={docInfoMenuRef} className="relative mt-2 inline-flex max-w-full flex-col items-start">
                   <button
                     type="button"
                     onClick={() => setDocInfoMenuOpen((v) => !v)}
-                    title="点击设置显示的文档信息"
-                    className="inline-flex flex-wrap items-center gap-4 rounded-md px-1.5 py-0.5 -ml-1.5 text-[12px] text-[var(--fg-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-secondary)] cursor-pointer"
+                    title={t('docInfo.configureTitle')}
+                    className="inline-flex max-w-full flex-wrap items-center gap-x-4 gap-y-1 rounded-md px-1.5 py-0.5 -ml-1.5 text-[12px] text-[var(--fg-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-secondary)] cursor-pointer"
                   >
                     {docInfoShowCreated && (
-                      <span className="inline-flex items-center gap-1">
-                        <Clock className="h-3 w-3" />
-                        {formatMdTimestamp(createdAtMs || updatedAtMs)}创建
+                      <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                        <Clock className="h-3 w-3 shrink-0" />
+                        {t('docInfo.createdAt', { time: formatMdTimestamp(createdAtMs || updatedAtMs) })}
                       </span>
                     )}
                     {docInfoShowUpdated && (
-                      <span>{formatMdTimestamp(updatedAtMs)}修改</span>
+                      <span className="whitespace-nowrap">
+                        {t('docInfo.updatedAt', { time: formatMdTimestamp(updatedAtMs) })}
+                      </span>
                     )}
                     {!docInfoShowCreated && !docInfoShowUpdated && (
-                      <span className="inline-flex items-center gap-1">
-                        <Clock className="h-3 w-3" />
-                        文档信息（点击选择显示项）
+                      <span className="inline-flex min-w-0 items-center gap-1">
+                        <Clock className="h-3 w-3 shrink-0" />
+                        <span className="truncate">{t('docInfo.emptyHint')}</span>
                       </span>
                     )}
                   </button>
                   {docInfoMenuOpen && (
-                    <div className="absolute left-0 top-full z-40 mt-1.5 w-48 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 font-[family-name:var(--font-ui)] text-[12.5px] text-[var(--fg-primary)] shadow-[var(--shadow-xl)]">
-                      <div className="px-2 py-1 text-[11px] font-medium text-[var(--fg-muted)]">
-                        显示文档信息
+                    <div className="absolute left-0 top-full z-40 mt-1.5 min-w-[12rem] max-w-[16rem] rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 font-[family-name:var(--font-ui)] text-[12.5px] text-[var(--fg-primary)] shadow-[var(--shadow-xl)]">
+                      <div className="truncate px-2 py-1 text-[11px] font-medium text-[var(--fg-muted)]">
+                        {t('docInfo.menuTitle')}
                       </div>
                       <button
                         type="button"
@@ -2735,10 +2895,10 @@ export function MarkdownEditor({
                             showDocInfo: next || docInfoShowUpdated,
                           });
                         }}
-                        className="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                        className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
                       >
-                        <span>创建时间</span>
-                        {docInfoShowCreated && <Check className="h-3.5 w-3.5 text-[var(--accent)]" />}
+                        <span className="min-w-0 flex-1 truncate">{t('docInfo.showCreated')}</span>
+                        {docInfoShowCreated && <Check className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />}
                       </button>
                       <button
                         type="button"
@@ -2749,10 +2909,10 @@ export function MarkdownEditor({
                             showDocInfo: docInfoShowCreated || next,
                           });
                         }}
-                        className="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                        className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
                       >
-                        <span>最近修改时间</span>
-                        {docInfoShowUpdated && <Check className="h-3.5 w-3.5 text-[var(--accent)]" />}
+                        <span className="min-w-0 flex-1 truncate">{t('docInfo.showUpdated')}</span>
+                        {docInfoShowUpdated && <Check className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />}
                       </button>
                       <div className="my-1 h-px bg-[var(--border-subtle)]" />
                       <button
@@ -2767,8 +2927,8 @@ export function MarkdownEditor({
                         }}
                         className="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-[var(--danger)] transition-colors hover:bg-[var(--danger-soft)] cursor-pointer"
                       >
-                        <X className="h-3.5 w-3.5" />
-                        <span>关闭文档信息</span>
+                        <X className="h-3.5 w-3.5 shrink-0" />
+                        <span className="min-w-0 flex-1 truncate">{t('docInfo.hideDocInfo')}</span>
                       </button>
                     </div>
                   )}
@@ -2804,9 +2964,12 @@ export function MarkdownEditor({
               contentRevision={contentRevision}
               locked={locked}
               embedded={embedded}
+              isActive={activeMode === 'live'}
               pageWidthOverride={pageWidthOverride}
               findReplaceRequest={activeMode === 'live' ? findReplaceRequest : null}
               findBarContainerRef={editorAreaRef}
+              formatActionRequest={activeMode === 'live' ? formatActionRequest : null}
+              onFormatActionResult={activeMode === 'live' ? onFormatActionResult : undefined}
               session={session}
               onChange={(nextMd) => {
                 const entry = markdownEditorStateCache.get(callbacksRef.current.relativePath);
@@ -2858,19 +3021,19 @@ export function MarkdownEditor({
           state={!locked && activeMode === 'source' ? bubbleState : null}
           onToggleBold={() => {
             const view = viewRef.current;
-            if (view) toggleWrapSelection(view, '**', '**', '加粗文本');
+            if (view) toggleWrapSelection(view, '**', '**', t('snippets.boldText'));
           }}
           onToggleItalic={() => {
             const view = viewRef.current;
-            if (view) toggleWrapSelection(view, '*', '*', '斜体文本');
+            if (view) toggleWrapSelection(view, '*', '*', t('snippets.italicText'));
           }}
           onToggleStrike={() => {
             const view = viewRef.current;
-            if (view) toggleWrapSelection(view, '~~', '~~', '删除文本');
+            if (view) toggleWrapSelection(view, '~~', '~~', t('snippets.strikeText'));
           }}
           onToggleCode={() => {
             const view = viewRef.current;
-            if (view) toggleWrapSelection(view, '`', '`', 'code');
+            if (view) toggleWrapSelection(view, '`', '`', t('snippets.inlineCode'));
           }}
           onToggleMath={() => {
             const view = viewRef.current;
@@ -2936,7 +3099,7 @@ export function MarkdownEditor({
           open={Boolean(lightboxImage)}
           kind="image"
           srcUrl={lightboxImage?.src ?? null}
-          fileName={lightboxImage?.title || '图片预览'}
+          fileName={lightboxImage?.title || t('media.imagePreviewTitle')}
           onClose={() => setLightboxImage(null)}
         />
 
@@ -2958,20 +3121,20 @@ export function MarkdownEditor({
                 ...(slashPopup.placement === 'top' ? { transform: 'translateY(-100%)' } : {}),
               }}
               onMouseDown={(e) => e.preventDefault()}
-              className="absolute z-30 w-[280px] overflow-hidden rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 font-[family-name:var(--font-ui)] text-xs text-[var(--fg-primary)] shadow-[var(--shadow-xl)]"
+              className="absolute z-30 w-[280px] max-w-[calc(100%-24px)] overflow-hidden rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 font-[family-name:var(--font-ui)] text-xs text-[var(--fg-primary)] shadow-[var(--shadow-xl)]"
             >
               <div
                 style={{ maxHeight: `${slashPopup.maxHeight}px` }}
                 className="sedge-scroll overflow-y-auto"
               >
                 {filtered.length === 0 ? (
-                  <div className="px-2 py-3 text-center text-[var(--fg-muted)]">无匹配的块命令</div>
+                  <div className="px-2 py-3 text-center text-[var(--fg-muted)]">{t('slash.noMatches')}</div>
                 ) : (
                   <>
                     {basicItems.length > 0 && (
                       <div>
-                        <div className="px-1.5 pb-1 pt-0.5 text-[11px] font-medium text-[var(--fg-muted)]">
-                          基础
+                        <div className="truncate px-1.5 pb-1 pt-0.5 text-[11px] font-medium text-[var(--fg-muted)]">
+                          {t('slash.groupBasic')}
                         </div>
                         <div className="grid grid-cols-6 gap-1">
                           {basicItems.map(({ cmd, flatIdx }) => {
@@ -3013,8 +3176,8 @@ export function MarkdownEditor({
 
                     {commonItems.length > 0 && (
                       <div>
-                        <div className="px-1.5 pb-1 pt-0.5 text-[11px] font-medium text-[var(--fg-muted)]">
-                          常用
+                        <div className="truncate px-1.5 pb-1 pt-0.5 text-[11px] font-medium text-[var(--fg-muted)]">
+                          {t('slash.groupCommon')}
                         </div>
                         <div className="space-y-0.5">
                           {commonItems.map(({ cmd, flatIdx }) => {
@@ -3035,14 +3198,14 @@ export function MarkdownEditor({
                                   const view = viewRef.current;
                                   if (view) cmd.run(view, slashPopup.from, slashPopup.to);
                                 }}
-                                className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors cursor-pointer ${
+                                className={`flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors cursor-pointer ${
                                   flatIdx === activeIdx
                                     ? 'bg-[var(--accent-soft)] text-[var(--fg-primary)]'
                                     : 'text-[var(--fg-primary)] hover:bg-[var(--bg-hover)]'
                                 }`}
                               >
                                 <Icon className="h-4 w-4 shrink-0 text-[var(--fg-secondary)]" />
-                                <span className="truncate text-[13px]">{cmd.title}</span>
+                                <span className="min-w-0 flex-1 truncate text-[13px]">{cmd.title}</span>
                               </button>
                             );
                           })}
@@ -3061,32 +3224,32 @@ export function MarkdownEditor({
           <div
             style={{
               top: `${typeof window !== 'undefined' ? Math.max(8, Math.min(ctxMenu.y, window.innerHeight - 260)) : ctxMenu.y}px`,
-              left: `${typeof window !== 'undefined' ? Math.max(8, Math.min(ctxMenu.x, window.innerWidth - 204)) : ctxMenu.x}px`,
+              left: `${typeof window !== 'undefined' ? Math.max(8, Math.min(ctxMenu.x, window.innerWidth - 220)) : ctxMenu.x}px`,
             }}
             onMouseDown={(e) => e.stopPropagation()}
             onContextMenu={(e) => e.preventDefault()}
-            className="fixed z-[var(--z-context-menu)] w-48 rounded-[var(--radius-lg)] border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1 font-[family-name:var(--font-ui)] text-[length:var(--text-sm)] leading-normal text-[var(--fg-primary)] shadow-[var(--shadow-lg)] select-none"
+            className="fixed z-[var(--z-context-menu)] min-w-[12rem] max-w-[15rem] rounded-[var(--radius-lg)] border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1 font-[family-name:var(--font-ui)] text-[length:var(--text-sm)] leading-normal text-[var(--fg-primary)] shadow-[var(--shadow-lg)] select-none"
           >
             {ctxMenu.hasSelection && (
               <>
                 <button
                   type="button"
                   onClick={handleCopy}
-                  className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                  className="flex w-full min-w-0 items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                 >
-                  <Copy className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                  <span className="flex-1">复制</span>
-                  <span className="text-[0.8125em] text-[var(--fg-muted)]">Ctrl+C</span>
+                  <Copy className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                  <span className="min-w-0 flex-1 truncate">{t('contextMenu.copy')}</span>
+                  <span className="shrink-0 whitespace-nowrap text-[0.8125em] text-[var(--fg-muted)]">Ctrl+C</span>
                 </button>
                 {!locked && (
                   <button
                     type="button"
                     onClick={handleCut}
-                    className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                    className="flex w-full min-w-0 items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                   >
-                    <Scissors className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                    <span className="flex-1">剪切</span>
-                    <span className="text-[0.8125em] text-[var(--fg-muted)]">Ctrl+X</span>
+                    <Scissors className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                    <span className="min-w-0 flex-1 truncate">{t('contextMenu.cut')}</span>
+                    <span className="shrink-0 whitespace-nowrap text-[0.8125em] text-[var(--fg-muted)]">Ctrl+X</span>
                   </button>
                 )}
               </>
@@ -3096,22 +3259,22 @@ export function MarkdownEditor({
               <button
                 type="button"
                 onClick={() => void handlePaste()}
-                className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                className="flex w-full min-w-0 items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
               >
-                <ClipboardPaste className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                <span className="flex-1">粘贴</span>
-                <span className="text-[0.8125em] text-[var(--fg-muted)]">Ctrl+V</span>
+                <ClipboardPaste className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                <span className="min-w-0 flex-1 truncate">{t('contextMenu.paste')}</span>
+                <span className="shrink-0 whitespace-nowrap text-[0.8125em] text-[var(--fg-muted)]">Ctrl+V</span>
               </button>
             )}
 
             <button
               type="button"
               onClick={handleSelectAll}
-              className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+              className="flex w-full min-w-0 items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
             >
-              <TextSelect className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-              <span className="flex-1">全选</span>
-              <span className="text-[0.8125em] text-[var(--fg-muted)]">Ctrl+A</span>
+              <TextSelect className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+              <span className="min-w-0 flex-1 truncate">{t('contextMenu.selectAll')}</span>
+              <span className="shrink-0 whitespace-nowrap text-[0.8125em] text-[var(--fg-muted)]">Ctrl+A</span>
             </button>
 
             {!locked && (
@@ -3126,15 +3289,15 @@ export function MarkdownEditor({
               <button
                 type="button"
                 onClick={() => setActiveSubmenu((v) => (v === 'insert' ? null : 'insert'))}
-                className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                className="flex w-full min-w-0 items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
               >
-                <PlusSquare className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                <span className="flex-1">插入</span>
-                <ChevronRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                <PlusSquare className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                <span className="min-w-0 flex-1 truncate">{t('contextMenu.insert')}</span>
+                <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--fg-muted)]" />
               </button>
               {activeSubmenu === 'insert' && (
                 <div
-                  className={`absolute top-0 z-50 w-44 rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1 shadow-[var(--shadow-xl)] ${submenuLeftClass}`}
+                  className={`absolute top-0 z-50 min-w-[11rem] max-w-[14rem] rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1 shadow-[var(--shadow-xl)] ${submenuLeftClass}`}
                 >
                   {onOpenAssetPicker && (
                     <button
@@ -3145,10 +3308,10 @@ export function MarkdownEditor({
                           insertImageMarkdownAtCursor(assetSubPath, fileName)
                         );
                       }}
-                      className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                      className="flex w-full min-w-0 items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                     >
-                      <ImagePlus className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                      图片
+                      <ImagePlus className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                      <span className="min-w-0 flex-1 truncate">{t('slash.image')}</span>
                     </button>
                   )}
                   <button
@@ -3157,10 +3320,10 @@ export function MarkdownEditor({
                       closeCtxMenu();
                       videoInputRef.current?.click();
                     }}
-                    className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                    className="flex w-full min-w-0 items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                   >
-                    <FileVideo className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                    视频
+                    <FileVideo className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                    <span className="min-w-0 flex-1 truncate">{t('slash.video')}</span>
                   </button>
                   <button
                     type="button"
@@ -3168,62 +3331,62 @@ export function MarkdownEditor({
                       closeCtxMenu();
                       fileInputRef.current?.click();
                     }}
-                    className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                    className="flex w-full min-w-0 items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                   >
-                    <Paperclip className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                    文件
+                    <Paperclip className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                    <span className="min-w-0 flex-1 truncate">{t('slash.file')}</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => insertSnippet('[[', 2)}
-                    className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                    className="flex w-full min-w-0 items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                   >
-                    <Link2 className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                    双向链接
+                    <Link2 className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                    <span className="min-w-0 flex-1 truncate">{t('slash.wikilink')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => insertSnippet(`\n${t('snippets.tableTemplate')}`)}
+                    className="flex w-full min-w-0 items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                  >
+                    <TableIcon className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                    <span className="min-w-0 flex-1 truncate">{t('slash.table')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => insertSnippet('\n```\n\n```\n', 5)}
+                    className="flex w-full min-w-0 items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                  >
+                    <Code2 className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                    <span className="min-w-0 flex-1 truncate">{t('slash.codeBlock')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => insertSnippet('\n---\n')}
+                    className="flex w-full min-w-0 items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                  >
+                    <Minus className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                    <span className="min-w-0 flex-1 truncate">{t('slash.divider')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => insertSnippet('$E = mc^2$', 9)}
+                    className="flex w-full min-w-0 items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                  >
+                    <Sigma className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                    <span className="min-w-0 flex-1 truncate">{t('slash.math')}</span>
                   </button>
                   <button
                     type="button"
                     onClick={() =>
                       insertSnippet(
-                        '\n| 列 1 | 列 2 | 列 3 |\n| --- | --- | --- |\n| 内容 | 内容 | 内容 |\n'
+                        `\n> [!NOTE] ${t('snippets.calloutTitle')}\n> ${t('snippets.calloutBody')}\n`
                       )
                     }
-                    className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                    className="flex w-full min-w-0 items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                   >
-                    <TableIcon className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                    表格
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => insertSnippet('\n```\n\n```\n', 5)}
-                    className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
-                  >
-                    <Code2 className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                    代码块
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => insertSnippet('\n---\n')}
-                    className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
-                  >
-                    <Minus className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                    分割线
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => insertSnippet('$E = mc^2$', 9)}
-                    className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
-                  >
-                    <Sigma className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                    数学公式
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => insertSnippet('\n> [!NOTE] 提示\n> 在此输入提示内容\n')}
-                    className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
-                  >
-                    <Info className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                    提示框
+                    <Info className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                    <span className="min-w-0 flex-1 truncate">{t('contextMenu.callout')}</span>
                   </button>
                 </div>
               )}
@@ -3237,88 +3400,88 @@ export function MarkdownEditor({
               <button
                 type="button"
                 onClick={() => setActiveSubmenu((v) => (v === 'convert' ? null : 'convert'))}
-                className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                className="flex w-full min-w-0 items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
               >
-                <Repeat2 className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                <span className="flex-1">转换为</span>
-                <ChevronRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                <Repeat2 className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                <span className="min-w-0 flex-1 truncate">{t('contextMenu.convertTo')}</span>
+                <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--fg-muted)]" />
               </button>
               {activeSubmenu === 'convert' && (
                 <div
-                  className={`absolute top-0 z-50 w-44 rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1 shadow-[var(--shadow-xl)] ${submenuLeftClass}`}
+                  className={`absolute top-0 z-50 min-w-[11rem] max-w-[14rem] rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1 shadow-[var(--shadow-xl)] ${submenuLeftClass}`}
                 >
                   <button
                     type="button"
                     onClick={() => convertCurrentBlock('paragraph')}
-                    className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                    className="flex w-full min-w-0 items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                   >
-                    <Pilcrow className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                    正文段落
+                    <Pilcrow className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                    <span className="min-w-0 flex-1 truncate">{t('contextMenu.paragraph')}</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => convertCurrentBlock('h1')}
-                    className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                    className="flex w-full min-w-0 items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                   >
-                    <Heading1 className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                    一级标题
+                    <Heading1 className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                    <span className="min-w-0 flex-1 truncate">{t('slash.h1')}</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => convertCurrentBlock('h2')}
-                    className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                    className="flex w-full min-w-0 items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                   >
-                    <Heading2 className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                    二级标题
+                    <Heading2 className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                    <span className="min-w-0 flex-1 truncate">{t('slash.h2')}</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => convertCurrentBlock('h3')}
-                    className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                    className="flex w-full min-w-0 items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                   >
-                    <Heading3 className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                    三级标题
+                    <Heading3 className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                    <span className="min-w-0 flex-1 truncate">{t('slash.h3')}</span>
                   </button>
                   <div className="my-1 h-px bg-[var(--border-subtle)]" />
                   <button
                     type="button"
                     onClick={() => convertCurrentBlock('bullet')}
-                    className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                    className="flex w-full min-w-0 items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                   >
-                    <List className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                    无序列表
+                    <List className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                    <span className="min-w-0 flex-1 truncate">{t('slash.bulletList')}</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => convertCurrentBlock('ordered')}
-                    className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                    className="flex w-full min-w-0 items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                   >
-                    <ListOrdered className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                    有序列表
+                    <ListOrdered className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                    <span className="min-w-0 flex-1 truncate">{t('slash.orderedList')}</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => convertCurrentBlock('task')}
-                    className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                    className="flex w-full min-w-0 items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                   >
-                    <CheckSquare className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                    待办清单
+                    <CheckSquare className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                    <span className="min-w-0 flex-1 truncate">{t('slash.taskList')}</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => convertCurrentBlock('quote')}
-                    className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                    className="flex w-full min-w-0 items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                   >
-                    <Quote className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                    引用块
+                    <Quote className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                    <span className="min-w-0 flex-1 truncate">{t('slash.blockquote')}</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => convertCurrentBlock('code')}
-                    className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                    className="flex w-full min-w-0 items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                   >
-                    <Code2 className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                    代码块
+                    <Code2 className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                    <span className="min-w-0 flex-1 truncate">{t('slash.codeBlock')}</span>
                   </button>
                 </div>
               )}
@@ -3332,47 +3495,47 @@ export function MarkdownEditor({
               <button
                 type="button"
                 onClick={() => setActiveSubmenu((v) => (v === 'align' ? null : 'align'))}
-                className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                className="flex w-full min-w-0 items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
               >
-                <AlignLeft className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                <span className="flex-1">对齐</span>
-                <ChevronRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                <AlignLeft className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                <span className="min-w-0 flex-1 truncate">{t('contextMenu.align')}</span>
+                <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--fg-muted)]" />
               </button>
               {activeSubmenu === 'align' && (
                 <div
-                  className={`absolute top-0 z-50 w-36 rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1 shadow-[var(--shadow-xl)] ${submenuLeftClass}`}
+                  className={`absolute top-0 z-50 min-w-[9.5rem] max-w-[13rem] rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1 shadow-[var(--shadow-xl)] ${submenuLeftClass}`}
                 >
                   <button
                     type="button"
                     onClick={() => alignCurrentBlock('left')}
-                    className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                    className="flex w-full min-w-0 items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                   >
-                    <AlignLeft className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                    左对齐
+                    <AlignLeft className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                    <span className="min-w-0 flex-1 truncate">{t('contextMenu.alignLeft')}</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => alignCurrentBlock('center')}
-                    className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                    className="flex w-full min-w-0 items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                   >
-                    <AlignCenter className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                    居中对齐
+                    <AlignCenter className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                    <span className="min-w-0 flex-1 truncate">{t('contextMenu.alignCenter')}</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => alignCurrentBlock('right')}
-                    className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                    className="flex w-full min-w-0 items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                   >
-                    <AlignRight className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                    右对齐
+                    <AlignRight className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                    <span className="min-w-0 flex-1 truncate">{t('contextMenu.alignRight')}</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => alignCurrentBlock('justify')}
-                    className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                    className="flex w-full min-w-0 items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                   >
-                    <AlignJustify className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                    两端对齐
+                    <AlignJustify className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                    <span className="min-w-0 flex-1 truncate">{t('contextMenu.alignJustify')}</span>
                   </button>
                 </div>
               )}
@@ -3384,19 +3547,19 @@ export function MarkdownEditor({
               type="button"
               disabled={!ctxMenu.canMoveUp}
               onClick={() => moveCurrentLine(-1)}
-              className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] disabled:opacity-40 cursor-pointer"
+              className="flex w-full min-w-0 items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] disabled:opacity-40 cursor-pointer"
             >
-              <ArrowUp className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-              上移块
+              <ArrowUp className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+              <span className="min-w-0 flex-1 truncate">{t('contextMenu.moveBlockUp')}</span>
             </button>
             <button
               type="button"
               disabled={!ctxMenu.canMoveDown}
               onClick={() => moveCurrentLine(1)}
-              className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] disabled:opacity-40 cursor-pointer"
+              className="flex w-full min-w-0 items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] disabled:opacity-40 cursor-pointer"
             >
-              <ArrowDown className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-              下移块
+              <ArrowDown className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+              <span className="min-w-0 flex-1 truncate">{t('contextMenu.moveBlockDown')}</span>
             </button>
               </>
             )}

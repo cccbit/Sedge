@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import { ChevronDown, ChevronUp, Replace, X } from 'lucide-react';
+import { useTranslation } from '@sedge/i18n';
 
 export interface MindmapSearchBarProps {
   readonly query: string;
@@ -30,6 +31,7 @@ export const MindmapSearchBar: React.FC<MindmapSearchBarProps> = ({
   onReplaceAll,
   onClose,
 }) => {
+  const { t } = useTranslation('mindmap');
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -38,12 +40,12 @@ export const MindmapSearchBar: React.FC<MindmapSearchBarProps> = ({
   }, []);
 
   return (
-    <div className="absolute top-3 right-3 z-30 w-76 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-2.5 text-xs shadow-[var(--shadow-lg)]">
+    <div className="absolute top-3 right-3 z-30 w-80 max-w-[calc(100%-24px)] rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-2.5 text-xs shadow-[var(--shadow-lg)]">
       <div className="flex items-center gap-1.5">
         <input
           ref={inputRef}
           value={query}
-          placeholder="搜索节点文本、备注或标签…"
+          placeholder={t('search.placeholder')}
           onChange={(e) => onQueryChange(e.target.value)}
           onKeyDown={(e) => {
             e.stopPropagation();
@@ -63,7 +65,7 @@ export const MindmapSearchBar: React.FC<MindmapSearchBarProps> = ({
           type="button"
           disabled={matchCount === 0}
           onClick={onPrev}
-          title="上一个 (Shift+Enter)"
+          title={t('search.prev')}
           className="rounded p-1 text-[var(--fg-secondary)] hover:bg-[var(--bg-muted)] disabled:opacity-35"
         >
           <ChevronUp className="h-3.5 w-3.5" />
@@ -72,7 +74,7 @@ export const MindmapSearchBar: React.FC<MindmapSearchBarProps> = ({
           type="button"
           disabled={matchCount === 0}
           onClick={onNext}
-          title="下一个 (Enter)"
+          title={t('search.next')}
           className="rounded p-1 text-[var(--fg-secondary)] hover:bg-[var(--bg-muted)] disabled:opacity-35"
         >
           <ChevronDown className="h-3.5 w-3.5" />
@@ -80,7 +82,7 @@ export const MindmapSearchBar: React.FC<MindmapSearchBarProps> = ({
         <button
           type="button"
           onClick={onClose}
-          title="关闭 (Esc)"
+          title={t('search.close')}
           className="rounded p-1 text-[var(--fg-muted)] hover:bg-[var(--bg-muted)]"
         >
           <X className="h-3.5 w-3.5" />
@@ -92,7 +94,7 @@ export const MindmapSearchBar: React.FC<MindmapSearchBarProps> = ({
           <Replace className="h-3.5 w-3.5 shrink-0 text-[var(--fg-muted)]" />
           <input
             value={replaceText}
-            placeholder="替换为…"
+            placeholder={t('search.replacePlaceholder')}
             onChange={(e) => onReplaceTextChange(e.target.value)}
             onKeyDown={(e) => {
               e.stopPropagation();
@@ -104,17 +106,17 @@ export const MindmapSearchBar: React.FC<MindmapSearchBarProps> = ({
             type="button"
             disabled={matchCount === 0 || !query}
             onClick={onReplaceCurrent}
-            className="shrink-0 rounded-md bg-[var(--bg-muted)] px-2 py-1 text-[11px] text-[var(--fg-primary)] hover:bg-[var(--accent)] hover:text-[var(--accent-fg)] disabled:opacity-35"
+            className="shrink-0 whitespace-nowrap rounded-md bg-[var(--bg-muted)] px-2 py-1 text-[11px] text-[var(--fg-primary)] hover:bg-[var(--accent)] hover:text-[var(--accent-fg)] disabled:opacity-35"
           >
-            替换
+            {t('search.replace')}
           </button>
           <button
             type="button"
             disabled={matchCount === 0 || !query}
             onClick={onReplaceAll}
-            className="shrink-0 rounded-md bg-[var(--bg-muted)] px-2 py-1 text-[11px] text-[var(--fg-primary)] hover:bg-[var(--accent)] hover:text-[var(--accent-fg)] disabled:opacity-35"
+            className="shrink-0 whitespace-nowrap rounded-md bg-[var(--bg-muted)] px-2 py-1 text-[11px] text-[var(--fg-primary)] hover:bg-[var(--accent)] hover:text-[var(--accent-fg)] disabled:opacity-35"
           >
-            全部
+            {t('search.replaceAll')}
           </button>
         </div>
       )}

@@ -1,3 +1,4 @@
+import { formatNumber, t } from '@sedge/i18n';
 import type {
   AutoNumberDateFormat,
   AutoNumberRule,
@@ -25,6 +26,10 @@ export const CURRENCY_OPTIONS: readonly CurrencyOption[] = [
   { code: 'SGD', symbol: 'S$', label: '新加坡元 (SGD S$)' },
 ];
 
+export function getCurrencyOptionLabel(code: CurrencyCode): string {
+  return t(`database:currencies.${code}`);
+}
+
 export function getCurrencySymbol(code: CurrencyCode = 'CNY'): string {
   return CURRENCY_OPTIONS.find((c) => c.code === code)?.symbol ?? '¥';
 }
@@ -37,7 +42,7 @@ export function formatCurrencyDisplay(
   if (!Number.isFinite(value)) return '';
   const digits = Math.max(0, Math.min(4, Math.round(decimalPlaces)));
   const symbol = getCurrencySymbol(currencyCode);
-  const absFormatted = Math.abs(value).toLocaleString('zh-CN', {
+  const absFormatted = formatNumber(Math.abs(value), {
     minimumFractionDigits: digits,
     maximumFractionDigits: digits,
   });
@@ -181,7 +186,7 @@ function tokenize(input: string): Token[] {
       const closeCh = ch === '[' ? ']' : '}';
       const end = src.indexOf(closeCh, i + 1);
       if (end === -1) {
-        throw new Error(`缺少右括号 ${closeCh}`);
+        throw new Error(t('database:formulaErrors.missingClosingBracket', { char: closeCh }));
       }
       tokens.push({ type: 'colref', value: src.slice(i + 1, end).trim() });
       i = end + 1;
@@ -200,7 +205,7 @@ function tokenize(input: string): Token[] {
           i++;
         }
       }
-      if (i >= src.length) throw new Error('字符串缺少闭合引号');
+      if (i >= src.length) throw new Error(t('database:formulaErrors.unterminatedString'));
       i++;
       tokens.push({ type: 'string', value: str });
       continue;
@@ -241,7 +246,7 @@ function tokenize(input: string): Token[] {
       tokens.push({ type: 'ident', value: ident });
       continue;
     }
-    throw new Error(`无法识别的字符: ${ch}`);
+    throw new Error(t('database:formulaErrors.unrecognizedChar', { char: ch }));
   }
   tokens.push({ type: 'eof', value: '' });
   return tokens;
@@ -290,16 +295,19 @@ function resolveColumnValue(
   refName: string,
   record: DatabaseRecord,
   columns: readonly DatabaseColumn[],
-  visited: Set<string>
+  visited: Set<string>,
+  colLookup?: Map<string, DatabaseColumn>
 ): FormulaValue {
-  const col = columns.find((c) => c.name === refName || c.id === refName);
-  if (!col) throw new Error(`未找到字段: ${refName}`);
+  const col = colLookup
+    ? colLookup.get(refName)
+    : columns.find((c) => c.name === refName || c.id === refName);
+  if (!col) throw new Error(t('database:formulaErrors.columnNotFound', { name: refName }));
   if (col.type === 'created_time') return record.createdAt ? new Date(record.createdAt).toISOString() : '';
   if (col.type === 'updated_time') return record.updatedAt ? new Date(record.updatedAt).toISOString() : '';
   if (col.type === 'formula') {
-    if (visited.has(col.id)) throw new Error('公式存在循环引用');
+    if (visited.has(col.id)) throw new Error(t('database:formulaErrors.circularReference'));
     visited.add(col.id);
-    const sub = evaluateFormulaInternal(col.formulaExpression ?? '', record, columns, visited);
+    const sub = evaluateFormulaInternal(col.formulaExpression ?? '', record, columns, visited, colLookup);
     visited.delete(col.id);
     if (!sub.ok) throw new Error(sub.error);
     return sub.value;
@@ -377,7 +385,7 @@ function callExcelFunction(nameRaw: string, args: FormulaValue[]): FormulaValue 
     }
     case 'MOD': {
       const d = toNum(args[1] ?? 1);
-      if (d === 0) throw new Error('除数不能为 0');
+      if (d === 0) throw new Error(t('database:formulaErrors.divideByZero'));
       return toNum(args[0] ?? 0) % d;
     }
     case 'POWER':
@@ -506,7 +514,7 @@ function callExcelFunction(nameRaw: string, args: FormulaValue[]): FormulaValue 
         const decMatch = /\.([0#]+)/.exec(fmt);
         const dec = decMatch ? decMatch[1]!.length : 2;
         return fmt.includes(',')
-          ? val.toLocaleString('zh-CN', { minimumFractionDigits: dec, maximumFractionDigits: dec })
+          ? formatNumber(val, { minimumFractionDigits: dec, maximumFractionDigits: dec })
           : val.toFixed(dec);
       }
       return toStr(val ?? '');
@@ -580,7 +588,362 @@ function callExcelFunction(nameRaw: string, args: FormulaValue[]): FormulaValue 
     }
 
     default:
-      throw new Error(`不支持的函数: ${name}`);
+      throw new Error(t('database:formulaErrors.unsupportedFunction', { name }));
+  }
+}
+
+type FormulaAstNode =
+  | { readonly kind: 'number'; readonly value: number }
+  | { readonly kind: 'string'; readonly value: string }
+  | { readonly kind: 'boolean'; readonly value: boolean }
+  | { readonly kind: 'colref'; readonly name: string }
+  | { readonly kind: 'unary'; readonly op: '-' | '+' | '!'; readonly arg: FormulaAstNode }
+  | {
+      readonly kind: 'binary';
+      readonly op: string;
+      readonly left: FormulaAstNode;
+      readonly right: FormulaAstNode;
+    }
+  | {
+      readonly kind: 'iferror';
+      readonly primary: FormulaAstNode | null;
+      readonly primaryCompileError: string | null;
+      readonly fallback: FormulaAstNode | null;
+    }
+  | { readonly kind: 'call'; readonly name: string; readonly args: readonly FormulaAstNode[] };
+
+const AST_CACHE_MAX = 256;
+type CompiledFormulaEntry =
+  | { readonly ok: true; readonly ast: FormulaAstNode }
+  | { readonly ok: false; readonly error: string };
+
+const formulaAstCache = new Map<string, CompiledFormulaEntry>();
+const columnLookupCache = new WeakMap<readonly DatabaseColumn[], Map<string, DatabaseColumn>>();
+
+function getColumnLookup(columns: readonly DatabaseColumn[]): Map<string, DatabaseColumn> {
+  let map = columnLookupCache.get(columns);
+  if (!map) {
+    map = new Map<string, DatabaseColumn>();
+    // 保持与 columns.find(c => c.name === refName || c.id === refName) 一致的先匹配优先顺序
+    for (let i = columns.length - 1; i >= 0; i -= 1) {
+      const col = columns[i]!;
+      map.set(col.id, col);
+      map.set(col.name, col);
+    }
+    columnLookupCache.set(columns, map);
+  }
+  return map;
+}
+
+function parseFormulaToAst(expression: string): FormulaAstNode {
+  const tokens = tokenize(expression);
+  let pos = 0;
+
+  const peek = () => tokens[pos]!;
+  const consume = () => tokens[pos++]!;
+
+  const parseExpression = (): FormulaAstNode => parseOr();
+
+  const parseOr = (): FormulaAstNode => {
+    let left = parseAnd();
+    while (peek().type === 'op' && peek().value === '||') {
+      consume();
+      const right = parseAnd();
+      left = { kind: 'binary', op: '||', left, right };
+    }
+    return left;
+  };
+
+  const parseAnd = (): FormulaAstNode => {
+    let left = parseComparison();
+    while (peek().type === 'op' && peek().value === '&&') {
+      consume();
+      const right = parseComparison();
+      left = { kind: 'binary', op: '&&', left, right };
+    }
+    return left;
+  };
+
+  const parseComparison = (): FormulaAstNode => {
+    let left = parseConcat();
+    while (
+      peek().type === 'op' &&
+      (peek().value === '=' ||
+        peek().value === '==' ||
+        peek().value === '!=' ||
+        peek().value === '<>' ||
+        peek().value === '<' ||
+        peek().value === '<=' ||
+        peek().value === '>' ||
+        peek().value === '>=')
+    ) {
+      const op = consume().value;
+      const right = parseConcat();
+      left = { kind: 'binary', op, left, right };
+    }
+    return left;
+  };
+
+  const parseConcat = (): FormulaAstNode => {
+    let left = parseAdditive();
+    while (peek().type === 'op' && peek().value === '&') {
+      consume();
+      const right = parseAdditive();
+      left = { kind: 'binary', op: '&', left, right };
+    }
+    return left;
+  };
+
+  const parseAdditive = (): FormulaAstNode => {
+    let left = parseMultiplicative();
+    while (peek().type === 'op' && (peek().value === '+' || peek().value === '-')) {
+      const op = consume().value;
+      const right = parseMultiplicative();
+      left = { kind: 'binary', op, left, right };
+    }
+    return left;
+  };
+
+  const parseMultiplicative = (): FormulaAstNode => {
+    let left = parsePower();
+    while (
+      peek().type === 'op' &&
+      (peek().value === '*' || peek().value === '/' || peek().value === '%')
+    ) {
+      const op = consume().value;
+      const right = parsePower();
+      left = { kind: 'binary', op, left, right };
+    }
+    return left;
+  };
+
+  const parsePower = (): FormulaAstNode => {
+    let left = parseUnary();
+    while (peek().type === 'op' && peek().value === '^') {
+      consume();
+      const right = parseUnary();
+      left = { kind: 'binary', op: '^', left, right };
+    }
+    return left;
+  };
+
+  const parseUnary = (): FormulaAstNode => {
+    if (
+      peek().type === 'op' &&
+      (peek().value === '-' || peek().value === '+' || peek().value === '!')
+    ) {
+      const op = consume().value as '-' | '+' | '!';
+      const arg = parseUnary();
+      return { kind: 'unary', op, arg };
+    }
+    return parsePrimary();
+  };
+
+  const parsePrimary = (): FormulaAstNode => {
+    const tok = peek();
+    if (tok.type === 'number') {
+      consume();
+      return { kind: 'number', value: Number(tok.value) };
+    }
+    if (tok.type === 'string') {
+      consume();
+      return { kind: 'string', value: tok.value };
+    }
+    if (tok.type === 'colref') {
+      consume();
+      return { kind: 'colref', name: tok.value };
+    }
+    if (tok.type === 'lparen') {
+      consume();
+      const node = parseExpression();
+      if (peek().type !== 'rparen') throw new Error(t('database:formulaErrors.missingRightParen'));
+      consume();
+      return node;
+    }
+    if (tok.type === 'ident') {
+      consume();
+      const upper = tok.value.toUpperCase();
+      if (peek().type === 'lparen') {
+        consume();
+        if (upper === 'IFERROR') {
+          const savedPos = pos;
+          let primary: FormulaAstNode | null = null;
+          let primaryCompileError: string | null = null;
+          try {
+            primary = parseExpression();
+          } catch (err) {
+            primaryCompileError = err instanceof Error ? err.message : t('database:formulaErrors.generic');
+            pos = savedPos;
+            let depth = 0;
+            while (peek().type !== 'eof') {
+              if (peek().type === 'lparen') depth++;
+              else if (peek().type === 'rparen') {
+                if (depth === 0) break;
+                depth--;
+              } else if (peek().type === 'comma' && depth === 0) {
+                break;
+              }
+              consume();
+            }
+          }
+          let fallback: FormulaAstNode | null = null;
+          if (peek().type === 'comma') {
+            consume();
+            fallback = parseExpression();
+          }
+          if (peek().type !== 'rparen') throw new Error(t('database:formulaErrors.iferrorMissingRightParen'));
+          consume();
+          return { kind: 'iferror', primary, primaryCompileError, fallback };
+        }
+
+        const args: FormulaAstNode[] = [];
+        if (peek().type !== 'rparen') {
+          args.push(parseExpression());
+          while (peek().type === 'comma') {
+            consume();
+            args.push(parseExpression());
+          }
+        }
+        if (peek().type !== 'rparen') {
+          throw new Error(t('database:formulaErrors.functionMissingRightParen', { name: tok.value }));
+        }
+        consume();
+        return { kind: 'call', name: tok.value, args };
+      }
+      if (upper === 'TRUE') return { kind: 'boolean', value: true };
+      if (upper === 'FALSE') return { kind: 'boolean', value: false };
+      return { kind: 'colref', name: tok.value };
+    }
+    throw new Error(t('database:formulaErrors.unexpectedToken', { token: tok.value }));
+  };
+
+  const ast = parseExpression();
+  if (peek().type !== 'eof') {
+    throw new Error(t('database:formulaErrors.extraToken', { token: peek().value }));
+  }
+  return ast;
+}
+
+function compileFormulaCached(expression: string): CompiledFormulaEntry {
+  const cached = formulaAstCache.get(expression);
+  if (cached) {
+    // LRU 刷新
+    formulaAstCache.delete(expression);
+    formulaAstCache.set(expression, cached);
+    return cached;
+  }
+  let entry: CompiledFormulaEntry;
+  try {
+    entry = { ok: true, ast: parseFormulaToAst(expression) };
+  } catch (err) {
+    entry = {
+      ok: false,
+      error: err instanceof Error ? err.message : t('database:formulaErrors.generic'),
+    };
+  }
+  formulaAstCache.set(expression, entry);
+  if (formulaAstCache.size > AST_CACHE_MAX) {
+    const oldestKey = formulaAstCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      formulaAstCache.delete(oldestKey);
+    }
+  }
+  return entry;
+}
+
+function evalFormulaAst(
+  node: FormulaAstNode,
+  record: DatabaseRecord,
+  columns: readonly DatabaseColumn[],
+  visited: Set<string>,
+  colLookup: Map<string, DatabaseColumn>
+): FormulaValue {
+  switch (node.kind) {
+    case 'number':
+      return node.value;
+    case 'string':
+      return node.value;
+    case 'boolean':
+      return node.value;
+    case 'colref':
+      return resolveColumnValue(node.name, record, columns, visited, colLookup);
+    case 'unary': {
+      const val = evalFormulaAst(node.arg, record, columns, visited, colLookup);
+      if (node.op === '-') return -toNum(val);
+      if (node.op === '+') return toNum(val);
+      return !toBool(val);
+    }
+    case 'binary': {
+      const left = evalFormulaAst(node.left, record, columns, visited, colLookup);
+      const right = evalFormulaAst(node.right, record, columns, visited, colLookup);
+      switch (node.op) {
+        case '||':
+          return toBool(left) || toBool(right);
+        case '&&':
+          return toBool(left) && toBool(right);
+        case '=':
+        case '==':
+          return typeof left === 'number' || typeof right === 'number'
+            ? toNum(left) === toNum(right)
+            : toStr(left) === toStr(right);
+        case '!=':
+        case '<>':
+          return typeof left === 'number' || typeof right === 'number'
+            ? toNum(left) !== toNum(right)
+            : toStr(left) !== toStr(right);
+        case '<':
+          return toNum(left) < toNum(right);
+        case '<=':
+          return toNum(left) <= toNum(right);
+        case '>':
+          return toNum(left) > toNum(right);
+        case '>=':
+          return toNum(left) >= toNum(right);
+        case '&':
+          return toStr(left) + toStr(right);
+        case '+':
+          return toNum(left) + toNum(right);
+        case '-':
+          return toNum(left) - toNum(right);
+        case '*':
+          return toNum(left) * toNum(right);
+        case '/': {
+          const denom = toNum(right);
+          if (denom === 0) throw new Error('#DIV/0!');
+          return toNum(left) / denom;
+        }
+        case '%': {
+          const denom = toNum(right);
+          if (denom === 0) throw new Error('#DIV/0!');
+          return toNum(left) % denom;
+        }
+        case '^':
+          return Math.pow(toNum(left), toNum(right));
+        default:
+          throw new Error(t('database:formulaErrors.unsupportedOperator', { op: node.op }));
+      }
+    }
+    case 'iferror': {
+      if (node.primary === null || node.primaryCompileError !== null) {
+        return node.fallback
+          ? evalFormulaAst(node.fallback, record, columns, visited, colLookup)
+          : '';
+      }
+      try {
+        return evalFormulaAst(node.primary, record, columns, visited, colLookup);
+      } catch {
+        return node.fallback
+          ? evalFormulaAst(node.fallback, record, columns, visited, colLookup)
+          : '';
+      }
+    }
+    case 'call': {
+      const args: FormulaValue[] = new Array(node.args.length);
+      for (let i = 0; i < node.args.length; i += 1) {
+        args[i] = evalFormulaAst(node.args[i]!, record, columns, visited, colLookup);
+      }
+      return callExcelFunction(node.name, args);
+    }
   }
 }
 
@@ -588,223 +951,25 @@ function evaluateFormulaInternal(
   expression: string,
   record: DatabaseRecord,
   columns: readonly DatabaseColumn[],
-  visited: Set<string>
+  visited: Set<string>,
+  colLookup?: Map<string, DatabaseColumn>
 ): FormulaResult {
   const trimmed = expression.trim();
   if (!trimmed) return { ok: true, value: null };
 
+  const compiled = compileFormulaCached(trimmed);
+  if (!compiled.ok) {
+    return { ok: false, error: compiled.error };
+  }
+
   try {
-    const tokens = tokenize(trimmed);
-    let pos = 0;
-
-    const peek = () => tokens[pos]!;
-    const consume = () => tokens[pos++]!;
-
-    const parseExpression = (): FormulaValue => parseOr();
-
-    const parseOr = (): FormulaValue => {
-      let left = parseAnd();
-      while (peek().type === 'op' && peek().value === '||') {
-        consume();
-        const right = parseAnd();
-        left = toBool(left) || toBool(right);
-      }
-      return left;
-    };
-
-    const parseAnd = (): FormulaValue => {
-      let left = parseComparison();
-      while (peek().type === 'op' && peek().value === '&&') {
-        consume();
-        const right = parseComparison();
-        left = toBool(left) && toBool(right);
-      }
-      return left;
-    };
-
-    const parseComparison = (): FormulaValue => {
-      let left = parseConcat();
-      while (
-        peek().type === 'op' &&
-        ['=', '==', '!=', '<>', '<', '<=', '>', '>='].includes(peek().value)
-      ) {
-        const op = consume().value;
-        const right = parseConcat();
-        if (op === '=' || op === '==') {
-          left =
-            typeof left === 'number' || typeof right === 'number'
-              ? toNum(left) === toNum(right)
-              : toStr(left) === toStr(right);
-        } else if (op === '!=' || op === '<>') {
-          left =
-            typeof left === 'number' || typeof right === 'number'
-              ? toNum(left) !== toNum(right)
-              : toStr(left) !== toStr(right);
-        } else if (op === '<') {
-          left = toNum(left) < toNum(right);
-        } else if (op === '<=') {
-          left = toNum(left) <= toNum(right);
-        } else if (op === '>') {
-          left = toNum(left) > toNum(right);
-        } else if (op === '>=') {
-          left = toNum(left) >= toNum(right);
-        }
-      }
-      return left;
-    };
-
-    const parseConcat = (): FormulaValue => {
-      let left = parseAdditive();
-      while (peek().type === 'op' && peek().value === '&') {
-        consume();
-        const right = parseAdditive();
-        left = toStr(left) + toStr(right);
-      }
-      return left;
-    };
-
-    const parseAdditive = (): FormulaValue => {
-      let left = parseMultiplicative();
-      while (peek().type === 'op' && (peek().value === '+' || peek().value === '-')) {
-        const op = consume().value;
-        const right = parseMultiplicative();
-        left = op === '+' ? toNum(left) + toNum(right) : toNum(left) - toNum(right);
-      }
-      return left;
-    };
-
-    const parseMultiplicative = (): FormulaValue => {
-      let left = parsePower();
-      while (
-        peek().type === 'op' &&
-        (peek().value === '*' || peek().value === '/' || peek().value === '%')
-      ) {
-        const op = consume().value;
-        const right = parsePower();
-        if (op === '*') {
-          left = toNum(left) * toNum(right);
-        } else if (op === '/') {
-          const denom = toNum(right);
-          if (denom === 0) throw new Error('#DIV/0!');
-          left = toNum(left) / denom;
-        } else {
-          const denom = toNum(right);
-          if (denom === 0) throw new Error('#DIV/0!');
-          left = toNum(left) % denom;
-        }
-      }
-      return left;
-    };
-
-    const parsePower = (): FormulaValue => {
-      let left = parseUnary();
-      while (peek().type === 'op' && peek().value === '^') {
-        consume();
-        const right = parseUnary();
-        left = Math.pow(toNum(left), toNum(right));
-      }
-      return left;
-    };
-
-    const parseUnary = (): FormulaValue => {
-      if (peek().type === 'op' && (peek().value === '-' || peek().value === '+' || peek().value === '!')) {
-        const op = consume().value;
-        const val = parseUnary();
-        if (op === '-') return -toNum(val);
-        if (op === '+') return toNum(val);
-        return !toBool(val);
-      }
-      return parsePrimary();
-    };
-
-    const parsePrimary = (): FormulaValue => {
-      const tok = peek();
-      if (tok.type === 'number') {
-        consume();
-        return Number(tok.value);
-      }
-      if (tok.type === 'string') {
-        consume();
-        return tok.value;
-      }
-      if (tok.type === 'colref') {
-        consume();
-        return resolveColumnValue(tok.value, record, columns, visited);
-      }
-      if (tok.type === 'lparen') {
-        consume();
-        const val = parseExpression();
-        if (peek().type !== 'rparen') throw new Error('缺少右括号 )');
-        consume();
-        return val;
-      }
-      if (tok.type === 'ident') {
-        consume();
-        const upper = tok.value.toUpperCase();
-        if (peek().type === 'lparen') {
-          consume();
-          // IFERROR 特殊短路求值
-          if (upper === 'IFERROR') {
-            const savedPos = pos;
-            let firstVal: FormulaValue = null;
-            let failed = false;
-            try {
-              firstVal = parseExpression();
-            } catch {
-              failed = true;
-              // 跳过第一个参数直到顶层逗号
-              pos = savedPos;
-              let depth = 0;
-              while (peek().type !== 'eof') {
-                if (peek().type === 'lparen') depth++;
-                else if (peek().type === 'rparen') {
-                  if (depth === 0) break;
-                  depth--;
-                } else if (peek().type === 'comma' && depth === 0) {
-                  break;
-                }
-                consume();
-              }
-            }
-            let fallback: FormulaValue = '';
-            if (peek().type === 'comma') {
-              consume();
-              fallback = parseExpression();
-            }
-            if (peek().type !== 'rparen') throw new Error('IFERROR 缺少右括号 )');
-            consume();
-            return failed ? fallback : firstVal;
-          }
-
-          const args: FormulaValue[] = [];
-          if (peek().type !== 'rparen') {
-            args.push(parseExpression());
-            while (peek().type === 'comma') {
-              consume();
-              args.push(parseExpression());
-            }
-          }
-          if (peek().type !== 'rparen') throw new Error(`函数 ${tok.value} 缺少右括号 )`);
-          consume();
-          return callExcelFunction(tok.value, args);
-        }
-        if (upper === 'TRUE') return true;
-        if (upper === 'FALSE') return false;
-        // 允许直接通过字段名引用（无括号）
-        return resolveColumnValue(tok.value, record, columns, visited);
-      }
-      throw new Error(`语法错误: 意外的符号 "${tok.value}"`);
-    };
-
-    const value = parseExpression();
-    if (peek().type !== 'eof') {
-      throw new Error(`语法错误: 多余的符号 "${peek().value}"`);
-    }
+    const lookup = colLookup ?? getColumnLookup(columns);
+    const value = evalFormulaAst(compiled.ast, record, columns, visited, lookup);
     return { ok: true, value };
   } catch (err) {
     return {
       ok: false,
-      error: err instanceof Error ? err.message : '公式错误',
+      error: err instanceof Error ? err.message : t('database:formulaErrors.generic'),
     };
   }
 }
@@ -817,7 +982,7 @@ export function evaluateFormula(
 ): FormulaResult {
   if (!expression || !expression.trim()) return { ok: true, value: null };
   const visited = new Set<string>(selfColId ? [selfColId] : []);
-  return evaluateFormulaInternal(expression, record, columns, visited);
+  return evaluateFormulaInternal(expression, record, columns, visited, getColumnLookup(columns));
 }
 
 export function formatFormulaDisplay(result: FormulaResult): string {

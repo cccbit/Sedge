@@ -6,6 +6,7 @@ import type {
   SemanticOutlineNode,
   SemanticRelationTriple,
 } from '@sedge/shared-types';
+import { t } from '@sedge/i18n';
 import { normalizeRelativePath, stripContentExtension } from '../workspace/paths';
 import { resolveRelativeDocLink } from '../workspace/links';
 
@@ -24,14 +25,63 @@ export const DEFAULT_DATA_ACCESS_POLICY: DataAccessScopePolicy = {
  * - 黑名单（deniedPathPrefixes）绝对优先于白名单；
  * - 严格隔离本地调用与外部云端传输边界，并记录访问审计日志。
  */
+interface CompiledDeniedPrefix {
+  readonly raw: string;
+  readonly clean: string;
+  readonly folded: string;
+  readonly slashPrefix: string;
+}
+
+interface CompiledAllowedPrefix {
+  readonly clean: string;
+  readonly folded: string;
+  readonly slashPrefix: string;
+}
+
 export class DataAccessGuard {
+  private compiledDenied: CompiledDeniedPrefix[] = [];
+  private compiledAllowed: CompiledAllowedPrefix[] = [];
+
   constructor(
     private policy: DataAccessScopePolicy = DEFAULT_DATA_ACCESS_POLICY,
     private readonly onAudit?: (entry: DataAccessAuditEntry) => void
-  ) {}
+  ) {
+    this.compilePrefixes(policy);
+  }
+
+  private compilePrefixes(policy: DataAccessScopePolicy): void {
+    const denied: CompiledDeniedPrefix[] = [];
+    for (const raw of policy.deniedPathPrefixes) {
+      if (!raw.trim()) continue;
+      const clean = normalizeRelativePath(raw).normalize('NFC');
+      const folded = clean.toLowerCase();
+      denied.push({
+        raw,
+        clean,
+        folded,
+        slashPrefix: folded ? `${folded}/` : '',
+      });
+    }
+    this.compiledDenied = denied;
+
+    const allowed: CompiledAllowedPrefix[] = [];
+    for (const raw of policy.allowedPathPrefixes) {
+      const trimmed = raw.trim();
+      if (!trimmed) continue;
+      const clean = normalizeRelativePath(trimmed).normalize('NFC');
+      const folded = clean.toLowerCase();
+      allowed.push({
+        clean,
+        folded,
+        slashPrefix: folded ? `${folded}/` : '',
+      });
+    }
+    this.compiledAllowed = allowed;
+  }
 
   updatePolicy(next: DataAccessScopePolicy): void {
     this.policy = next;
+    this.compilePrefixes(next);
   }
 
   getPolicy(): DataAccessScopePolicy {
@@ -43,46 +93,38 @@ export class DataAccessGuard {
     channel: 'local' | 'mcp' | 'cloud-ai'
   ): { allowed: boolean; reason?: string } {
     if (!this.policy.enabled) {
-      return { allowed: false, reason: '工作空间 AI / 外部数据访问开关尚未开启' };
+      return { allowed: false, reason: t('core:dataApi.errors.disabled') };
     }
     if (channel === 'cloud-ai' && !this.policy.allowExternalCloudTransmission) {
-      return { allowed: false, reason: '尚未授权将本地笔记内容发送至外部云端 AI 服务' };
+      return { allowed: false, reason: t('core:dataApi.errors.cloudNotAllowed') };
     }
 
     let normalized: string;
     try {
       normalized = normalizeRelativePath(relativePath).normalize('NFC');
     } catch {
-      return { allowed: false, reason: `非法路径格式 (${relativePath})` };
+      return { allowed: false, reason: t('core:dataApi.errors.invalidPath', { path: relativePath }) };
     }
     const normalizedFolded = normalized.toLowerCase();
 
-    for (const denied of this.policy.deniedPathPrefixes) {
-      if (!denied.trim()) continue;
-      const cleanDenied = normalizeRelativePath(denied).normalize('NFC');
-      if (!cleanDenied) {
-        return { allowed: false, reason: `路径位于禁止访问范围 (${denied})` };
+    for (const denied of this.compiledDenied) {
+      if (!denied.clean) {
+        return { allowed: false, reason: t('core:dataApi.errors.pathDenied', { prefix: denied.raw }) };
       }
-      const deniedFolded = cleanDenied.toLowerCase();
-      if (normalizedFolded === deniedFolded || normalizedFolded.startsWith(`${deniedFolded}/`)) {
-        return { allowed: false, reason: `路径位于禁止访问范围 (${cleanDenied})` };
+      if (normalizedFolded === denied.folded || normalizedFolded.startsWith(denied.slashPrefix)) {
+        return { allowed: false, reason: t('core:dataApi.errors.pathDenied', { prefix: denied.clean }) };
       }
     }
 
-    const effectiveAllowed = this.policy.allowedPathPrefixes
-      .map((a) => a.trim())
-      .filter(Boolean);
-    if (effectiveAllowed.length > 0) {
-      const matched = effectiveAllowed.some((allowed) => {
-        const cleanAllowed = normalizeRelativePath(allowed).normalize('NFC');
-        if (!cleanAllowed) return true;
-        const allowedFolded = cleanAllowed.toLowerCase();
+    if (this.compiledAllowed.length > 0) {
+      const matched = this.compiledAllowed.some((allowed) => {
+        if (!allowed.clean) return true;
         return (
-          normalizedFolded === allowedFolded || normalizedFolded.startsWith(`${allowedFolded}/`)
+          normalizedFolded === allowed.folded || normalizedFolded.startsWith(allowed.slashPrefix)
         );
       });
       if (!matched) {
-        return { allowed: false, reason: '路径不在已授权的访问白名单内' };
+        return { allowed: false, reason: t('core:dataApi.errors.notInAllowlist') };
       }
     }
 
@@ -105,20 +147,20 @@ export class DataAccessGuard {
         granted: false,
         reason,
       });
-      throw new Error(`数据访问被安全网关拒绝: ${reason}`);
+      throw new Error(t('core:dataApi.errors.accessDenied', { reason }));
     };
 
     if (!this.policy.enabled) {
-      deny('工作空间 AI / 外部数据访问开关尚未开启');
+      deny(t('core:dataApi.errors.disabled'));
     }
     if (params.channel === 'cloud-ai' && !this.policy.allowExternalCloudTransmission) {
-      deny('尚未授权将本地笔记内容发送至外部云端 AI 服务');
+      deny(t('core:dataApi.errors.cloudNotAllowed'));
     }
 
     for (const p of params.relativePaths) {
       const verdict = this.canAccessPath(p, params.channel);
       if (!verdict.allowed) {
-        deny(verdict.reason ?? '路径访问被策略拒绝');
+        deny(verdict.reason ?? t('core:dataApi.errors.policyDeniedFallback'));
       }
     }
 
@@ -387,13 +429,13 @@ export function extractSemanticDocumentView(
       for (const el of Object.values(elements)) {
         if (el.type === 'section' && typeof el.title === 'string' && el.title.trim()) {
           outline.push({ level: 1, text: el.title.trim(), anchorId: String(el.id ?? '') });
-          textParts.push(`[分区] ${el.title.trim()}`);
+          textParts.push(t('core:dataApi.semantic.sectionPrefix', { title: el.title.trim() }));
         } else if (el.type === 'doc-ref') {
           if (typeof el.targetPath === 'string' && el.targetPath.trim()) {
             links.add(el.targetPath.trim());
           }
           if (typeof el.title === 'string' && el.title.trim()) {
-            textParts.push(`[文档引用] ${el.title.trim()}`);
+            textParts.push(t('core:dataApi.semantic.docRefPrefix', { title: el.title.trim() }));
           }
         } else if (el.type === 'connector') {
           const startId = (el.startBinding as Record<string, unknown> | undefined)?.elementId as string | undefined;
@@ -446,7 +488,9 @@ export function extractSemanticDocumentView(
           textParts.push(`${'  '.repeat(Math.max(0, level - 1))}- ${text}`);
         }
         if (typeof node.note === 'string' && node.note.trim()) {
-          textParts.push(`${'  '.repeat(level)}备注: ${node.note.trim()}`);
+          textParts.push(
+            `${'  '.repeat(level)}${t('core:dataApi.semantic.notePrefix', { note: node.note.trim() })}`
+          );
         }
         if (typeof node.docLink === 'string' && node.docLink.trim()) {
           links.add(node.docLink.trim());

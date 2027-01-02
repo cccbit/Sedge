@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { AlertTriangle, Check, CopyPlus, RotateCcw } from 'lucide-react';
 import { computeLineDiff } from '@sedge/core';
+import { useTranslation } from '@sedge/i18n';
 import { Button } from '../primitives/Button';
 import { Dialog, DialogContent } from '../primitives/Overlay';
 import { SegmentedControl } from '../primitives/SegmentedControl';
@@ -30,7 +31,19 @@ function collectInlineText(node?: TipTapLikeNode): string {
   return node.content.map(collectInlineText).join('');
 }
 
-function extractTipTapBlocks(nodes: TipTapLikeNode[] | undefined, lines: string[], indent = ''): void {
+interface ReadableBlockLabels {
+  readonly titlePrefix: string;
+  readonly codeBlock: string;
+  readonly math: string;
+  readonly image: string;
+}
+
+function extractTipTapBlocks(
+  nodes: TipTapLikeNode[] | undefined,
+  lines: string[],
+  labels: ReadableBlockLabels,
+  indent = ''
+): void {
   if (!Array.isArray(nodes)) return;
   for (const node of nodes) {
     switch (node.type) {
@@ -45,41 +58,45 @@ function extractTipTapBlocks(nodes: TipTapLikeNode[] | undefined, lines: string[
         break;
       }
       case 'blockquote':
-        extractTipTapBlocks(node.content, lines, `${indent}> `);
+        extractTipTapBlocks(node.content, lines, labels, `${indent}> `);
         break;
       case 'bulletList':
         for (const item of node.content ?? []) {
-          extractTipTapBlocks(item.content, lines, `${indent}• `);
+          extractTipTapBlocks(item.content, lines, labels, `${indent}• `);
         }
         break;
       case 'orderedList':
         (node.content ?? []).forEach((item, idx) => {
-          extractTipTapBlocks(item.content, lines, `${indent}${idx + 1}. `);
+          extractTipTapBlocks(item.content, lines, labels, `${indent}${idx + 1}. `);
         });
         break;
       case 'taskList':
         for (const item of node.content ?? []) {
           const checked = Boolean(item.attrs?.checked);
-          extractTipTapBlocks(item.content, lines, `${indent}${checked ? '☑ ' : '☐ '}`);
+          extractTipTapBlocks(item.content, lines, labels, `${indent}${checked ? '☑ ' : '☐ '}`);
         }
         break;
       case 'codeBlock':
-        lines.push(`${indent}[代码块${node.attrs?.language ? `: ${String(node.attrs.language)}` : ''}]`);
+        lines.push(
+          `${indent}[${labels.codeBlock}${node.attrs?.language ? `: ${String(node.attrs.language)}` : ''}]`
+        );
         lines.push(`${indent}${collectInlineText(node)}`);
         break;
       case 'mathBlock':
       case 'displayMathBlock':
-        lines.push(`${indent}[公式] ${String(node.attrs?.latex ?? '').trim()}`);
+        lines.push(`${indent}[${labels.math}] ${String(node.attrs?.latex ?? '').trim()}`);
         break;
       case 'sedgeImage':
-        lines.push(`${indent}[图片] ${String(node.attrs?.caption ?? node.attrs?.alt ?? '').trim()}`);
+        lines.push(
+          `${indent}[${labels.image}] ${String(node.attrs?.caption ?? node.attrs?.alt ?? '').trim()}`
+        );
         break;
       case 'horizontalRule':
         lines.push(`${indent}───`);
         break;
       default:
         if (Array.isArray(node.content)) {
-          extractTipTapBlocks(node.content, lines, indent);
+          extractTipTapBlocks(node.content, lines, labels, indent);
         } else {
           const t = collectInlineText(node);
           if (t.trim()) lines.push(`${indent}${t}`);
@@ -88,14 +105,18 @@ function extractTipTapBlocks(nodes: TipTapLikeNode[] | undefined, lines: string[
   }
 }
 
-function formatReadableContent(raw: string, relativePath: string): { text: string; isStructured: boolean } {
+function formatReadableContent(
+  raw: string,
+  relativePath: string,
+  labels: ReadableBlockLabels
+): { text: string; isStructured: boolean } {
   const lower = relativePath.toLowerCase();
   if (lower.endsWith('.doc.json')) {
     try {
       const parsed = JSON.parse(raw) as { title?: string; doc?: TipTapLikeNode };
       const lines: string[] = [];
-      if (parsed.title) lines.push(`标题：${parsed.title}`);
-      extractTipTapBlocks(parsed.doc?.content, lines);
+      if (parsed.title) lines.push(`${labels.titlePrefix}${parsed.title}`);
+      extractTipTapBlocks(parsed.doc?.content, lines, labels);
       return { text: lines.join('\n'), isStructured: true };
     } catch {
       return { text: raw, isStructured: false };
@@ -109,11 +130,11 @@ function formatReadableContent(raw: string, relativePath: string): { text: strin
         nodes?: Record<string, { text?: string; note?: string; childrenIds?: string[] }>;
       };
       const lines: string[] = [];
-      if (parsed.title) lines.push(`标题：${parsed.title}`);
+      if (parsed.title) lines.push(`${labels.titlePrefix}${parsed.title}`);
       const walk = (id: string, depth: number) => {
         const n = parsed.nodes?.[id];
         if (!n) return;
-        lines.push(`${'  '.repeat(depth)}• ${n.text ?? ''}${n.note ? `（${n.note}）` : ''}`);
+        lines.push(`${'  '.repeat(depth)}• ${n.text ?? ''}${n.note ? ` (${n.note})` : ''}`);
         for (const cid of n.childrenIds ?? []) walk(cid, depth + 1);
       };
       if (parsed.rootId) walk(parsed.rootId, 0);
@@ -150,16 +171,27 @@ export function ExternalConflictDiffDialog({
   onSaveLocalAsCopy,
   onKeepLocal,
 }: ExternalConflictDiffDialogProps) {
+  const { t } = useTranslation('ui');
   const isJsonDoc = /\.(doc|mindmap|board)\.json$/i.test(relativePath);
   const [viewMode, setViewMode] = useState<'readable' | 'source'>('readable');
 
   const displayPath = relativePath.replace(/\.(doc\.json|board\.json|mindmap\.json|table|md)$/i, '');
 
+  const blockLabels = useMemo<ReadableBlockLabels>(
+    () => ({
+      titlePrefix: t('externalConflict.blockLabels.titlePrefix'),
+      codeBlock: t('externalConflict.blockLabels.codeBlock'),
+      math: t('externalConflict.blockLabels.math'),
+      image: t('externalConflict.blockLabels.image'),
+    }),
+    [t]
+  );
+
   const diffData = useMemo(() => {
     if (!open) return { lines: [], isReadableStructured: false };
     if (viewMode === 'readable' && isJsonDoc) {
-      const localReadable = formatReadableContent(localContent, relativePath);
-      const extReadable = formatReadableContent(externalContent, relativePath);
+      const localReadable = formatReadableContent(localContent, relativePath, blockLabels);
+      const extReadable = formatReadableContent(externalContent, relativePath, blockLabels);
       return {
         lines: computeLineDiff(localReadable.text, extReadable.text),
         isReadableStructured: localReadable.isStructured || extReadable.isStructured,
@@ -171,7 +203,7 @@ export function ExternalConflictDiffDialog({
       lines: computeLineDiff(left, right),
       isReadableStructured: false,
     };
-  }, [open, viewMode, isJsonDoc, localContent, externalContent, relativePath]);
+  }, [open, viewMode, isJsonDoc, localContent, externalContent, relativePath, blockLabels]);
 
   const diffLines = diffData.lines;
 
@@ -190,8 +222,8 @@ export function ExternalConflictDiffDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
-        title="检测到外部修改"
-        description={`「${displayPath}」已被外部程序修改，同时你还有未保存的本地内容。请选择处理方式，不会静默覆盖任何一方。`}
+        title={t('externalConflict.title')}
+        description={t('externalConflict.description', { path: displayPath })}
         className="max-w-3xl"
       >
         <div className="space-y-3">
@@ -199,14 +231,18 @@ export function ExternalConflictDiffDialog({
             <div className="flex flex-wrap items-center gap-2 text-[var(--fg-primary)]">
               <AlertTriangle className="h-4 w-4 shrink-0 text-[var(--warning)]" />
               <span>
-                <span className="font-medium text-[var(--danger)]">红色 = 当前编辑</span>
+                <span className="font-medium text-[var(--danger)]">
+                  {t('externalConflict.legendLocal')}
+                </span>
                 <span className="mx-1.5 text-[var(--fg-muted)]">·</span>
-                <span className="font-medium text-[var(--success)]">绿色 = 外部最新</span>
+                <span className="font-medium text-[var(--success)]">
+                  {t('externalConflict.legendExternal')}
+                </span>
               </span>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <span className="text-[length:var(--text-2xs)] tabular-nums text-[var(--fg-muted)]">
-                +{stats.added} / -{stats.removed} 处
+                {t('externalConflict.diffStats', { added: stats.added, removed: stats.removed })}
               </span>
               {isJsonDoc && (
                 <SegmentedControl
@@ -214,8 +250,8 @@ export function ExternalConflictDiffDialog({
                   value={viewMode}
                   onChange={setViewMode}
                   options={[
-                    { value: 'readable', label: '正文对比' },
-                    { value: 'source', label: '原始源码' },
+                    { value: 'readable', label: t('externalConflict.viewReadable') },
+                    { value: 'source', label: t('externalConflict.viewSource') },
                   ]}
                 />
               )}
@@ -232,8 +268,8 @@ export function ExternalConflictDiffDialog({
             {!hasVisibleChanges ? (
               <div className="px-4 py-10 text-center text-xs text-[var(--fg-muted)]">
                 {viewMode === 'readable' && isJsonDoc
-                  ? '正文内容完全一致，仅排版格式或内部属性存在细微差异。可切换到「原始源码」查看详情。'
-                  : '两份文件内容一致。'}
+                  ? t('externalConflict.noDiffReadable')
+                  : t('externalConflict.noDiffSource')}
               </div>
             ) : (
               diffLines.map((item, idx) => (
@@ -277,15 +313,15 @@ export function ExternalConflictDiffDialog({
           <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
             <Button variant="secondary" size="sm" onClick={onKeepLocal}>
               <Check className="h-3.5 w-3.5" />
-              保留当前编辑
+              {t('externalConflict.keepLocal')}
             </Button>
             <Button variant="secondary" size="sm" onClick={onAdoptExternal}>
               <RotateCcw className="h-3.5 w-3.5" />
-              采纳外部版本
+              {t('externalConflict.adoptExternal')}
             </Button>
             <Button variant="primary" size="sm" onClick={onSaveLocalAsCopy}>
               <CopyPlus className="h-3.5 w-3.5" />
-              另存当前修改为副本
+              {t('externalConflict.saveLocalAsCopy')}
             </Button>
           </div>
         </div>

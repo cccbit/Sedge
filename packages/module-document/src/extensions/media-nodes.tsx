@@ -1,4 +1,5 @@
 ﻿import React, { useEffect, useRef, useState } from 'react';
+import { useTranslation } from '@sedge/i18n';
 import { Node, mergeAttributes } from '@tiptap/core';
 import {
   NodeViewWrapper,
@@ -132,6 +133,7 @@ function MediaCaptionField({
   onCommit: () => void;
   onCancel: () => void;
 }) {
+  const { t } = useTranslation('document');
   if (editing && editable) {
     return (
       <input
@@ -174,7 +176,7 @@ function MediaCaptionField({
         e.stopPropagation();
         onStartEdit();
       }}
-      title={editable ? '点击编辑描述（也可拖选复制）' : undefined}
+      title={editable ? t('media.clickToEditCaption') : undefined}
       className={`mt-1.5 w-full select-text break-words text-[12.5px] leading-relaxed text-[var(--fg-muted)] selection:bg-blue-500/25 selection:text-[var(--fg-primary)] ${
         align === 'left' ? 'text-left px-1' : 'text-center'
       } ${editable ? 'cursor-text hover:text-[var(--fg-secondary)]' : ''}`}
@@ -193,6 +195,7 @@ function SedgeImageNodeView({
   deleteNode,
   getPos,
 }: NodeViewProps) {
+  const { t } = useTranslation('document');
   const assetPath = String(node.attrs.assetPath ?? '');
   const caption = String(node.attrs.caption ?? '');
   const widthPercent = Number(node.attrs.widthPercent ?? 100);
@@ -201,6 +204,7 @@ function SedgeImageNodeView({
   const hasCrop = !isFullCrop(savedCrop);
   const [resolvedSrc, setResolvedSrc] = useState<string | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
+  const [retryTick, setRetryTick] = useState(0);
   const [naturalSize, setNaturalSize] = useState<{ w: number; h: number } | null>(null);
   const [draggingWidth, setDraggingWidth] = useState<number | null>(null);
   const [active, setActive] = useState(false);
@@ -211,10 +215,31 @@ function SedgeImageNodeView({
   const [cropAspect, setCropAspect] = useState<'free' | '1:1' | '4:3' | '16:9'>('free');
   const [cropDragging, setCropDragging] = useState(false);
   const [fullscreenOpen, setFullscreenOpen] = useState(false);
+  const [inViewport, setInViewport] = useState(() => typeof IntersectionObserver === 'undefined');
   const figureRef = React.useRef<HTMLDivElement | null>(null);
   const imgBoxRef = React.useRef<HTMLDivElement | null>(null);
   const captionInputRef = React.useRef<HTMLInputElement | null>(null);
   const imgPointerDownRef = React.useRef<{ x: number; y: number; wasSelected: boolean } | null>(null);
+
+  useEffect(() => {
+    if (inViewport) return;
+    const el = figureRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') {
+      setInViewport(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          setInViewport(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: '400px 0px' }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [inViewport]);
 
   useEffect(() => {
     setNaturalSize(null);
@@ -251,22 +276,27 @@ function SedgeImageNodeView({
     setCropping(false);
   };
 
+  const applyCropRef = useRef(applyCrop);
+  applyCropRef.current = applyCrop;
+  const cancelCropRef = useRef(cancelCrop);
+  cancelCropRef.current = cancelCrop;
+
   useEffect(() => {
     if (!cropping) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
-        cancelCrop();
+        cancelCropRef.current();
       } else if (e.key === 'Enter' && !e.isComposing) {
         e.preventDefault();
         e.stopPropagation();
-        applyCrop();
+        applyCropRef.current();
       }
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  });
+  }, [cropping]);
 
   const openCaptionEditor = () => {
     if (!editor.isEditable) return;
@@ -296,6 +326,7 @@ function SedgeImageNodeView({
       setResolvedSrc(null);
       return;
     }
+    if (!inViewport) return;
     if (/^https?:\/\//i.test(assetPath)) {
       setResolvedSrc(assetPath);
       return;
@@ -318,7 +349,7 @@ function SedgeImageNodeView({
     return () => {
       cancelled = true;
     };
-  }, [assetPath, resolver]);
+  }, [assetPath, resolver, retryTick, inViewport]);
 
   const selectThisNode = () => {
     setActive(true);
@@ -557,7 +588,7 @@ function SedgeImageNodeView({
             <div className="flex items-center gap-1 whitespace-nowrap rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] px-2 py-1.5 text-[12.5px] text-[var(--fg-primary)] shadow-[var(--shadow-lg)]">
             <button
               type="button"
-              title="左对齐"
+              title={t('media.alignLeft')}
               onClick={() => updateAttributes({ align: 'left' })}
               className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors cursor-pointer ${
                 align === 'left' ? 'bg-[var(--bg-hover)] text-[var(--fg-primary)]' : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)]'
@@ -567,7 +598,7 @@ function SedgeImageNodeView({
             </button>
             <button
               type="button"
-              title="居中"
+              title={t('media.alignCenter')}
               onClick={() => updateAttributes({ align: 'center' })}
               className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors cursor-pointer ${
                 align === 'center' ? 'bg-[var(--bg-hover)] text-[var(--fg-primary)]' : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)]'
@@ -577,7 +608,7 @@ function SedgeImageNodeView({
             </button>
             <button
               type="button"
-              title="右对齐"
+              title={t('media.alignRight')}
               onClick={() => updateAttributes({ align: 'right' })}
               className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors cursor-pointer ${
                 align === 'right' ? 'bg-[var(--bg-hover)] text-[var(--fg-primary)]' : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)]'
@@ -607,7 +638,7 @@ function SedgeImageNodeView({
 
             <button
               type="button"
-              title={caption.trim() ? '编辑图片描述' : '增加图片描述'}
+              title={caption.trim() ? t('media.editCaption') : t('media.addCaption')}
               onClick={() => {
                 if (editingCaption && !captionDraft.trim() && !caption.trim()) {
                   setEditingCaption(false);
@@ -625,7 +656,7 @@ function SedgeImageNodeView({
             </button>
             <button
               type="button"
-              title={hasCrop ? '调整裁剪范围（可恢复完整图片）' : '裁剪显示范围'}
+              title={hasCrop ? t('media.adjustCrop') : t('media.cropImage')}
               onClick={enterCropMode}
               className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors cursor-pointer ${
                 hasCrop
@@ -637,7 +668,7 @@ function SedgeImageNodeView({
             </button>
             <button
               type="button"
-              title="复制图片路径"
+              title={t('media.copyImagePath')}
               onClick={() => {
                 void navigator.clipboard?.writeText(assetPath);
               }}
@@ -647,7 +678,7 @@ function SedgeImageNodeView({
             </button>
             <button
               type="button"
-              title="删除图片"
+              title={t('media.deleteImage')}
               onClick={() => deleteNode()}
               className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--fg-secondary)] transition-colors hover:bg-red-500/10 hover:text-red-500 cursor-pointer"
             >
@@ -677,7 +708,7 @@ function SedgeImageNodeView({
                     : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)]'
                 }`}
               >
-                {ratioKey === 'free' ? '自由' : ratioKey}
+                {ratioKey === 'free' ? t('media.cropFree') : ratioKey}
               </button>
             ))}
 
@@ -685,7 +716,7 @@ function SedgeImageNodeView({
 
             <button
               type="button"
-              title="恢复完整图片范围"
+              title={t('media.restoreFullImage')}
               onClick={() => {
                 setCropAspect('free');
                 setCropDraft(FULL_CROP);
@@ -693,25 +724,25 @@ function SedgeImageNodeView({
               className="flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[12.5px] text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
             >
               <RotateCcw className="h-3.5 w-3.5" />
-              <span>还原</span>
+              <span>{t('common.restore')}</span>
             </button>
             <button
               type="button"
-              title="取消裁剪 (Esc)"
+              title={t('media.cancelCrop')}
               onClick={cancelCrop}
               className="flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[12.5px] text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
             >
               <X className="h-3.5 w-3.5" />
-              <span>取消</span>
+              <span>{t('common.cancel')}</span>
             </button>
             <button
               type="button"
-              title="完成裁剪 (Enter)"
+              title={t('media.applyCrop')}
               onClick={applyCrop}
               className="flex h-8 items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 text-[12.5px] font-medium text-[var(--accent-fg)] transition-colors hover:bg-[var(--accent-hover)] cursor-pointer"
             >
               <Check className="h-3.5 w-3.5" />
-              <span>完成</span>
+              <span>{t('common.done')}</span>
             </button>
             </div>
           </div>
@@ -763,13 +794,19 @@ function SedgeImageNodeView({
           {resolvedSrc ? (
             <img
               src={resolvedSrc}
-              alt=""
+              alt={caption || ''}
+              loading="lazy"
+              decoding="async"
               draggable={false}
               onLoad={(e) => {
                 const el = e.currentTarget;
                 if (el.naturalWidth > 0 && el.naturalHeight > 0) {
                   setNaturalSize({ w: el.naturalWidth, h: el.naturalHeight });
                 }
+              }}
+              onError={() => {
+                setResolvedSrc(null);
+                setLoadFailed(true);
               }}
               className="block select-none"
               style={
@@ -786,8 +823,40 @@ function SedgeImageNodeView({
               }
             />
           ) : (
-            <div className="flex w-full items-center justify-center rounded-lg border border-dashed border-[var(--border-default)] bg-[var(--bg-muted)]/40 px-4 py-8 text-xs text-[var(--fg-muted)]">
-              {loadFailed ? '无法加载图片附件' : '正在读取本地附件…'}
+            <div className="flex w-full flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-[var(--border-default)] bg-[var(--bg-muted)]/40 px-4 py-7 text-xs text-[var(--fg-muted)]">
+              <span>{loadFailed ? t('media.imageLoadFailed') : t('media.loadingLocalAsset')}</span>
+              {loadFailed && assetPath && (
+                <span className="max-w-full truncate font-mono text-[11px] opacity-75">
+                  {assetPath}
+                </span>
+              )}
+              {loadFailed && (
+                <div className="mt-1 flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setLoadFailed(false);
+                      setRetryTick((t) => t + 1);
+                    }}
+                    className="rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 py-1 text-[11px] text-[var(--fg-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                  >
+                    {t('common.retry')}
+                  </button>
+                  {editor.isEditable && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        deleteNode();
+                      }}
+                      className="rounded-md border border-[var(--danger)]/30 bg-[var(--danger-soft)] px-2.5 py-1 text-[11px] text-[var(--danger)] hover:opacity-90 cursor-pointer"
+                    >
+                      {t('media.deleteImage')}
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
           )}
 
@@ -887,7 +956,7 @@ function SedgeImageNodeView({
                 data-no-block-drag="true"
                 data-drag-ghost-omit="true"
                 onMouseDown={(e) => startCornerResize('nw', e)}
-                title="拖动左上角缩放图片"
+                title={t('media.dragResizeNW')}
                 className={`absolute -left-1.5 -top-1.5 z-10 h-3 w-3 rounded-full border-[1.5px] border-[#2563eb] bg-white shadow-sm transition-opacity cursor-nwse-resize ${
                   isSelected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
                 }`}
@@ -896,7 +965,7 @@ function SedgeImageNodeView({
                 data-no-block-drag="true"
                 data-drag-ghost-omit="true"
                 onMouseDown={(e) => startCornerResize('ne', e)}
-                title="拖动右上角缩放图片"
+                title={t('media.dragResizeNE')}
                 className={`absolute -right-1.5 -top-1.5 z-10 h-3 w-3 rounded-full border-[1.5px] border-[#2563eb] bg-white shadow-sm transition-opacity cursor-nesw-resize ${
                   isSelected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
                 }`}
@@ -905,7 +974,7 @@ function SedgeImageNodeView({
                 data-no-block-drag="true"
                 data-drag-ghost-omit="true"
                 onMouseDown={(e) => startCornerResize('sw', e)}
-                title="拖动左下角缩放图片"
+                title={t('media.dragResizeSW')}
                 className={`absolute -bottom-1.5 -left-1.5 z-10 h-3 w-3 rounded-full border-[1.5px] border-[#2563eb] bg-white shadow-sm transition-opacity cursor-nesw-resize ${
                   isSelected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
                 }`}
@@ -914,7 +983,7 @@ function SedgeImageNodeView({
                 data-no-block-drag="true"
                 data-drag-ghost-omit="true"
                 onMouseDown={(e) => startCornerResize('se', e)}
-                title="拖动右下角缩放图片"
+                title={t('media.dragResizeSE')}
                 className={`absolute -bottom-1.5 -right-1.5 z-10 h-3 w-3 rounded-full border-[1.5px] border-[#2563eb] bg-white shadow-sm transition-opacity cursor-nwse-resize ${
                   isSelected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
                 }`}
@@ -935,7 +1004,7 @@ function SedgeImageNodeView({
           caption={caption}
           editing={editingCaption}
           draft={captionDraft}
-          placeholder="输入图片描述…"
+          placeholder={t('media.captionPlaceholder')}
           editable={editor.isEditable}
           inputRef={captionInputRef}
           onDraftChange={setCaptionDraft}
@@ -953,7 +1022,7 @@ function SedgeImageNodeView({
           open={fullscreenOpen}
           kind="image"
           srcUrl={resolvedSrc}
-          fileName={caption.trim() || assetPath.split('/').pop() || '图片预览'}
+          fileName={caption.trim() || assetPath.split('/').pop() || t('media.imagePreview')}
           icon={<ImageFileBadgeIcon className="h-4 w-3.5 shrink-0" />}
           onDownload={() => {
             const a = document.createElement('a');
@@ -1371,6 +1440,66 @@ function pickFileIcon(fileName: string, mimeType: string) {
   return Paperclip;
 }
 
+/**
+ * 模块级单例附件存在性批量校验调度器：
+ * 避免文档内数十个 SedgeFileNodeView 各自注册 window.focus 导致切窗瞬间触发 IPC 风暴。
+ */
+const assetVerifySubscribers = new Set<() => void>();
+let assetVerifyGlobalBound = false;
+let assetVerifyFocusTimer: number | null = null;
+let lastAssetVerifyFocusAt = 0;
+
+function runAssetVerifyBatch(): void {
+  const callbacks = Array.from(assetVerifySubscribers);
+  for (const cb of callbacks) {
+    cb();
+  }
+}
+
+function handleAssetVerifyWindowFocus(): void {
+  const now = Date.now();
+  if (now - lastAssetVerifyFocusAt < 2500) return;
+  lastAssetVerifyFocusAt = now;
+  if (assetVerifyFocusTimer !== null) return;
+  assetVerifyFocusTimer = window.setTimeout(() => {
+    assetVerifyFocusTimer = null;
+    runAssetVerifyBatch();
+  }, 180);
+}
+
+function handleAssetVerifyAssetsChanged(): void {
+  if (assetVerifyFocusTimer !== null) {
+    window.clearTimeout(assetVerifyFocusTimer);
+    assetVerifyFocusTimer = null;
+  }
+  runAssetVerifyBatch();
+}
+
+function subscribeAssetVerify(callback: () => void): () => void {
+  assetVerifySubscribers.add(callback);
+  if (typeof window !== 'undefined' && !assetVerifyGlobalBound) {
+    assetVerifyGlobalBound = true;
+    window.addEventListener('sedge:assets-changed', handleAssetVerifyAssetsChanged);
+    window.addEventListener('focus', handleAssetVerifyWindowFocus);
+  }
+  return () => {
+    assetVerifySubscribers.delete(callback);
+    if (
+      typeof window !== 'undefined' &&
+      assetVerifyGlobalBound &&
+      assetVerifySubscribers.size === 0
+    ) {
+      assetVerifyGlobalBound = false;
+      window.removeEventListener('sedge:assets-changed', handleAssetVerifyAssetsChanged);
+      window.removeEventListener('focus', handleAssetVerifyWindowFocus);
+      if (assetVerifyFocusTimer !== null) {
+        window.clearTimeout(assetVerifyFocusTimer);
+        assetVerifyFocusTimer = null;
+      }
+    }
+  };
+}
+
 function SedgeFileNodeView({
   node,
   updateAttributes,
@@ -1380,8 +1509,9 @@ function SedgeFileNodeView({
   getPos,
   selected,
 }: NodeViewProps) {
+  const { t } = useTranslation('document');
   const assetPath = String(node.attrs.assetPath ?? '');
-  const fileName = String(node.attrs.fileName ?? '') || assetPath.split('/').pop() || '附件文件';
+  const fileName = String(node.attrs.fileName ?? '') || assetPath.split('/').pop() || t('media.defaultAttachment');
   const sizeBytes = Number(node.attrs.sizeBytes ?? 0);
   const [downloading, setDownloading] = useState(false);
   const [active, setActive] = useState(false);
@@ -1530,12 +1660,10 @@ function SedgeFileNodeView({
         });
     };
     verify();
-    window.addEventListener('sedge:assets-changed', verify);
-    window.addEventListener('focus', verify);
+    const unsubscribe = subscribeAssetVerify(verify);
     return () => {
       cancelled = true;
-      window.removeEventListener('sedge:assets-changed', verify);
-      window.removeEventListener('focus', verify);
+      unsubscribe();
     };
   }, [assetPath, checkAssetExists]);
 
@@ -1556,7 +1684,7 @@ function SedgeFileNodeView({
       }
       if (!url) {
         setMissing(true);
-        setErrorMsg('文件不存在');
+        setErrorMsg(t('media.fileNotFound'));
         return;
       }
       setMissing(false);
@@ -1565,7 +1693,7 @@ function SedgeFileNodeView({
       a.download = fileName;
       a.click();
     } catch {
-      setErrorMsg('下载失败');
+      setErrorMsg(t('media.downloadFailed'));
     } finally {
       setDownloading(false);
     }
@@ -1623,8 +1751,8 @@ function SedgeFileNodeView({
             {canPreview && (
               <button
                 type="button"
-                title="预览视图"
-                aria-label="预览视图"
+                title={t('htmlPreview.viewPreview')}
+                aria-label={t('htmlPreview.viewPreview')}
                 onClick={() => updateAttributes({ viewMode: 'preview' })}
                 className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors cursor-pointer ${
                   viewMode === 'preview'
@@ -1637,8 +1765,8 @@ function SedgeFileNodeView({
             )}
             <button
               type="button"
-              title="卡片视图"
-              aria-label="卡片视图"
+              title={t('htmlPreview.viewCard')}
+              aria-label={t('htmlPreview.viewCard')}
               onClick={() => updateAttributes({ viewMode: 'card' })}
               className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors cursor-pointer ${
                 viewMode === 'card'
@@ -1650,8 +1778,8 @@ function SedgeFileNodeView({
             </button>
             <button
               type="button"
-              title="文字视图"
-              aria-label="文字视图"
+              title={t('htmlPreview.viewText')}
+              aria-label={t('htmlPreview.viewText')}
               onClick={() => {
                 const pos = typeof getPos === 'function' ? getPos() : null;
                 if (typeof pos === 'number') {
@@ -1701,7 +1829,7 @@ function SedgeFileNodeView({
             <button
               type="button"
               disabled={downloading}
-              title="下载附件"
+              title={t('media.downloadAttachment')}
               onClick={() => void handleDownload()}
               className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--sidebar-icon)] transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-50 cursor-pointer"
             >
@@ -1710,7 +1838,7 @@ function SedgeFileNodeView({
             <span className="mx-1 h-5 w-px bg-[var(--border-subtle)]" />
             <button
               type="button"
-              title="复制附件路径"
+              title={t('media.copyAttachmentPath')}
               onClick={() => void navigator.clipboard?.writeText(assetPath)}
               className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--sidebar-icon)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
             >
@@ -1718,7 +1846,7 @@ function SedgeFileNodeView({
             </button>
             <button
               type="button"
-              title="删除附件"
+              title={t('media.deleteAttachment')}
               onClick={() => {
                 const sub = extractAssetSubPathFromRef(assetPath);
                 deleteNode();
@@ -1766,7 +1894,7 @@ function SedgeFileNodeView({
                 )}
                 <button
                   type="button"
-                  title="点击全屏查看"
+                  title={t('media.clickFullscreen')}
                   onClick={(e) => {
                     e.stopPropagation();
                     setFullscreenOpen(true);
@@ -1783,8 +1911,8 @@ function SedgeFileNodeView({
               </div>
               <button
                 type="button"
-                title="全屏查看"
-                aria-label="全屏查看"
+                title={t('media.fullscreenView')}
+                aria-label={t('media.fullscreenView')}
                 onClick={(e) => {
                   e.stopPropagation();
                   setFullscreenOpen(true);
@@ -1825,7 +1953,7 @@ function SedgeFileNodeView({
               <div
                 data-no-block-drag="true"
                 onMouseDown={handlePreviewResizeMouseDown}
-                title="拖拽调整预览高度"
+                title={t('media.resizePreviewHeight')}
                 className="flex h-2.5 w-full cursor-ns-resize items-center justify-center border-t border-[var(--border-subtle)] bg-[var(--bg-elevated)]/70 transition-colors hover:bg-[var(--bg-hover)]"
               >
                 <span className="h-0.5 w-8 rounded-full bg-[var(--border-strong,var(--border-default))]" />
@@ -1846,7 +1974,11 @@ function SedgeFileNodeView({
               isSelected ? 'ring-[1.5px] ring-[#2563eb]' : ''
             }`}
             title={`${fileName}${sizeLabel ? ` (${sizeLabel})` : ''} · ${
-              isVideo ? '双击使用系统播放器播放' : openWithSystem ? '双击使用系统软件打开' : '双击打开位置'
+              isVideo
+                ? t('media.doubleClickPlayVideo')
+                : openWithSystem
+                  ? t('media.doubleClickOpenSystem')
+                  : t('media.doubleClickReveal')
             }`}
           >
             {isVideo ? (
@@ -1953,7 +2085,7 @@ function SedgeFileNodeView({
                 </div>
                 <div className="mt-0.5 flex items-center gap-2 text-[12px] leading-none text-[var(--fg-muted)]">
                   {missing ? (
-                    <span className="text-[var(--danger)]">文件不存在</span>
+                    <span className="text-[var(--danger)]">{t('media.fileNotFound')}</span>
                   ) : (
                     <>
                       {sizeLabel && <span>{sizeLabel}</span>}
@@ -1967,8 +2099,8 @@ function SedgeFileNodeView({
             {isVideo ? (
               <button
                 type="button"
-                title="使用系统播放器播放"
-                aria-label="使用系统播放器播放"
+                title={t('media.playWithSystem')}
+                aria-label={t('media.playWithSystem')}
                 onClick={(e) => {
                   e.stopPropagation();
                   handlePlay();
@@ -1992,8 +2124,20 @@ function SedgeFileNodeView({
             ) : (
               <button
                 type="button"
-                title={canPreview ? '全屏查看' : openWithSystem ? '使用系统软件打开' : getRevealInFileManagerLabel()}
-                aria-label={canPreview ? '全屏查看' : openWithSystem ? '使用系统软件打开' : getRevealInFileManagerLabel()}
+                title={
+                  canPreview
+                    ? t('media.fullscreenView')
+                    : openWithSystem
+                      ? t('media.openWithSystem')
+                      : getRevealInFileManagerLabel()
+                }
+                aria-label={
+                  canPreview
+                    ? t('media.fullscreenView')
+                    : openWithSystem
+                      ? t('media.openWithSystem')
+                      : getRevealInFileManagerLabel()
+                }
                 onClick={(e) => {
                   e.stopPropagation();
                   if (canPreview) {
@@ -2102,8 +2246,9 @@ function SedgeFileInlineNodeView({
   getPos,
   selected,
 }: NodeViewProps) {
+  const { t } = useTranslation('document');
   const assetPath = String(node.attrs.assetPath ?? '');
-  const fileName = String(node.attrs.fileName ?? '') || assetPath.split('/').pop() || '附件文件';
+  const fileName = String(node.attrs.fileName ?? '') || assetPath.split('/').pop() || t('media.defaultAttachment');
   const sizeBytes = Number(node.attrs.sizeBytes ?? 0);
   const options = extension.options as SedgeFileNodeOptions;
   const onRevealAsset = options.onRevealAsset;
@@ -2218,7 +2363,11 @@ function SedgeFileInlineNodeView({
           else handleReveal();
         }}
         title={`${fileName}${sizeLabel ? ` (${sizeLabel})` : ''} · ${
-          isVideo ? '双击使用系统播放器播放' : openWithSystem ? '双击使用系统软件打开' : '双击打开位置'
+          isVideo
+            ? t('media.doubleClickPlayVideo')
+            : openWithSystem
+              ? t('media.doubleClickOpenSystem')
+              : t('media.doubleClickReveal')
         }`}
         className={`inline-flex max-w-full cursor-pointer items-center gap-2 rounded-md px-1.5 py-0.5 align-middle font-normal text-[var(--doc-accent,var(--accent))] transition-colors hover:bg-[var(--bg-hover)] hover:underline ${
           selected ? 'ring-[1.5px] ring-[#2563eb]' : ''
@@ -2289,8 +2438,8 @@ function SedgeFileInlineNodeView({
             {canPreview && (
               <button
                 type="button"
-                title="预览视图"
-                aria-label="预览视图"
+                title={t('htmlPreview.viewPreview')}
+                aria-label={t('htmlPreview.viewPreview')}
                 onClick={(e) => {
                   e.preventDefault();
                   e.stopPropagation();
@@ -2303,8 +2452,8 @@ function SedgeFileInlineNodeView({
             )}
             <button
               type="button"
-              title="卡片视图"
-              aria-label="卡片视图"
+              title={t('htmlPreview.viewCard')}
+              aria-label={t('htmlPreview.viewCard')}
               onClick={(e) => {
                 e.preventDefault();
                 e.stopPropagation();
@@ -2316,8 +2465,8 @@ function SedgeFileInlineNodeView({
             </button>
             <button
               type="button"
-              title="文字视图"
-              aria-label="文字视图"
+              title={t('htmlPreview.viewText')}
+              aria-label={t('htmlPreview.viewText')}
               aria-pressed="true"
               onClick={(e) => {
                 e.preventDefault();
@@ -2343,8 +2492,8 @@ function SedgeFileInlineNodeView({
             </button>
             <button
               type="button"
-              title="删除附件"
-              aria-label="删除附件"
+              title={t('media.deleteAttachment')}
+              aria-label={t('media.deleteAttachment')}
               onClick={(e) => {
                 e.preventDefault();
                 e.stopPropagation();

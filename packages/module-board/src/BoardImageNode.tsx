@@ -6,6 +6,7 @@ import {
   Text as KonvaText,
 } from 'react-konva';
 import { extractAssetSubPathFromRef } from '@sedge/core';
+import { useTranslation } from '@sedge/i18n';
 import type { BoardElement } from './types';
 const MAX_IMAGE_CACHE_SIZE = 64;
 const loadedImageCache = new Map<string, HTMLImageElement>();
@@ -95,11 +96,23 @@ interface BoardImageNodeProps {
   element: Extract<BoardElement, { type: 'image' }>;
   resolveAssetUrl?: (assetSubPath: string) => Promise<string | null>;
   isDark: boolean;
+  onNaturalSizeLoaded?: (elementId: string, naturalWidth: number, naturalHeight: number) => void;
 }
 
 export const BoardImageNode: React.FC<BoardImageNodeProps> = React.memo(
-  ({ element, resolveAssetUrl, isDark }) => {
+  ({ element, resolveAssetUrl, isDark, onNaturalSizeLoaded }) => {
+    const { t } = useTranslation('board');
     const { image: img, failed } = useBoardAssetImage(element.assetPath, resolveAssetUrl);
+
+    useEffect(() => {
+      if (!img || !onNaturalSizeLoaded) return;
+      const nw = img.naturalWidth || img.width;
+      const nh = img.naturalHeight || img.height;
+      if (nw > 0 && nh > 0 && (element.naturalWidth !== nw || element.naturalHeight !== nh)) {
+        onNaturalSizeLoaded(element.id, nw, nh);
+      }
+    }, [img, element.id, element.naturalWidth, element.naturalHeight, onNaturalSizeLoaded]);
+
     if (img) {
       return (
         <KonvaImage
@@ -112,11 +125,11 @@ export const BoardImageNode: React.FC<BoardImageNodeProps> = React.memo(
     }
     const placeholderText = failed
       ? element.fileName
-        ? `图片加载失败：${element.fileName}`
-        : '图片加载失败'
+        ? t('notices.imageLoadFailedWithName', { name: element.fileName })
+        : t('notices.imageLoadFailed')
       : element.fileName
-        ? `图片：${element.fileName}`
-        : '正在加载附件图片…';
+        ? t('notices.imageLabel', { name: element.fileName })
+        : t('notices.loadingAttachmentImage');
     return (
       <Group>
         <Rect

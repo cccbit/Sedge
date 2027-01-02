@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
+import { useTranslation } from '@sedge/i18n';
 import { Node, mergeAttributes } from '@tiptap/core';
 import { NodeViewWrapper, ReactNodeViewRenderer, type NodeViewProps } from '@tiptap/react';
 import DOMPurify from 'dompurify';
@@ -33,15 +34,25 @@ const FORBIDDEN_HTML_ATTRS = [
   'srcdoc',
 ];
 
+const SANITIZE_HTML_CACHE_MAX = 256;
+const sanitizeHtmlLruCache = new Map<string, string>();
+
 /**
  * 严格净化未知原始 Markdown HTML，禁止任何脚本、表单、嵌入帧与事件属性执行。
  * 预览态仅可渲染净化后的安全 HTML，原始文本始终无损保存在节点 raw 属性中。
+ * 内置模块级 LRU 缓存避免重复 DOMPurify 解析。
  */
 export function sanitizeRawMarkdownHtml(raw: string): string {
   const input = raw.trim();
   if (!input) return '';
   // 纯 HTML 注释在 DOMPurify 净化后为空，不渲染任何可执行节点
   if (/^<!--[\s\S]*-->$/.test(input)) return '';
+  const cached = sanitizeHtmlLruCache.get(input);
+  if (cached !== undefined) {
+    sanitizeHtmlLruCache.delete(input);
+    sanitizeHtmlLruCache.set(input, cached);
+    return cached;
+  }
   if (typeof DOMPurify?.sanitize !== 'function') {
     return '';
   }
@@ -49,8 +60,17 @@ export function sanitizeRawMarkdownHtml(raw: string): string {
     FORBID_TAGS: FORBIDDEN_HTML_TAGS,
     FORBID_ATTR: FORBIDDEN_HTML_ATTRS,
     ALLOW_UNKNOWN_PROTOCOLS: false,
-  });
-  return cleaned.trim();
+  }).trim();
+  if (input.length <= 16384) {
+    if (sanitizeHtmlLruCache.size >= SANITIZE_HTML_CACHE_MAX) {
+      const oldestKey = sanitizeHtmlLruCache.keys().next().value;
+      if (oldestKey !== undefined) {
+        sanitizeHtmlLruCache.delete(oldestKey);
+      }
+    }
+    sanitizeHtmlLruCache.set(input, cleaned);
+  }
+  return cleaned;
 }
 
 export interface MarkdownPassthroughNodeOptions {
@@ -63,6 +83,7 @@ export interface MarkdownPassthroughNodeOptions {
    1. FrontmatterBlockNode：YAML Front Matter 折叠卡片（无损保留 raw）
    ============================================================================ */
 function FrontmatterBlockView({ node, extension }: NodeViewProps) {
+  const { t } = useTranslation('document');
   const raw = String(node.attrs.raw ?? '');
   const [expanded, setExpanded] = useState(false);
   const opts = extension.options as MarkdownPassthroughNodeOptions;
@@ -90,18 +111,18 @@ function FrontmatterBlockView({ node, extension }: NodeViewProps) {
           onClick={() => setExpanded((v) => !v)}
           className="inline-flex items-center gap-1.5 font-medium text-[var(--fg-primary)] hover:text-[var(--accent)] cursor-pointer"
         >
-          <span>YAML 元信息</span>
+          <span>{t('passthrough.yamlMeta')}</span>
           <span className="text-[11px] font-normal text-[var(--fg-muted)]">
-            {expanded ? '收起' : '展开'}
+            {expanded ? t('passthrough.collapse') : t('passthrough.expand')}
           </span>
         </button>
         {opts.onSwitchToSource && (
           <button
             type="button"
             onClick={() => opts.onSwitchToSource?.()}
-            className="rounded px-1.5 py-0.5 text-[11px] text-[var(--fg-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
+            className="shrink-0 whitespace-nowrap rounded px-1.5 py-0.5 text-[11px] text-[var(--fg-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
           >
-            源码编辑
+            {t('passthrough.sourceEdit')}
           </button>
         )}
       </div>
@@ -147,8 +168,9 @@ export const FrontmatterBlockNode = Node.create<MarkdownPassthroughNodeOptions>(
    2. RawMarkdownBlockNode：未知 HTML 块 / 脚注定义 / 引用定义 / HTML 注释安全透传
    ============================================================================ */
 function RawMarkdownBlockView({ node, extension }: NodeViewProps) {
+  const { t } = useTranslation('document');
   const raw = String(node.attrs.raw ?? '');
-  const safeHtml = sanitizeRawMarkdownHtml(raw);
+  const safeHtml = useMemo(() => sanitizeRawMarkdownHtml(raw), [raw]);
   const opts = extension.options as MarkdownPassthroughNodeOptions;
 
   return (
@@ -158,14 +180,14 @@ function RawMarkdownBlockView({ node, extension }: NodeViewProps) {
       contentEditable={false}
     >
       <div className="mb-1 flex items-center justify-between gap-2 text-[11px] text-[var(--fg-muted)] select-none">
-        <span>原始 Markdown 扩展块</span>
+        <span className="truncate">{t('passthrough.rawMarkdownBlock')}</span>
         {opts.onSwitchToSource && (
           <button
             type="button"
             onClick={() => opts.onSwitchToSource?.()}
-            className="rounded px-1.5 py-0.5 hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
+            className="shrink-0 whitespace-nowrap rounded px-1.5 py-0.5 hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
           >
-            源码编辑
+            {t('passthrough.sourceEdit')}
           </button>
         )}
       </div>
@@ -217,7 +239,7 @@ export const RawMarkdownBlockNode = Node.create<MarkdownPassthroughNodeOptions>(
    ============================================================================ */
 function RawMarkdownInlineView({ node }: NodeViewProps) {
   const raw = String(node.attrs.raw ?? '');
-  const safeHtml = sanitizeRawMarkdownHtml(raw);
+  const safeHtml = useMemo(() => sanitizeRawMarkdownHtml(raw), [raw]);
 
   if (safeHtml) {
     return (

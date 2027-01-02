@@ -1,3 +1,4 @@
+import { t } from '@sedge/i18n';
 import { getElementAnchorPoint, pickBestAnchorSide } from './connector';
 import { createBoardId, getNextZIndex } from './model';
 import type {
@@ -230,14 +231,14 @@ function base64ToBytes(b64: string): Uint8Array {
   if (buf) {
     return new Uint8Array(buf.from(cleaned, 'base64'));
   }
-  throw new Error('当前环境不支持 Base64 解码');
+  throw new Error(t('board:importDrawio.noBase64'));
 }
 
 const MAX_INFLATED_BYTES = 20 * 1024 * 1024;
 
 async function inflateRawBytes(bytes: Uint8Array): Promise<string> {
   if (typeof DecompressionStream === 'undefined') {
-    throw new Error('当前运行环境不支持解压压缩格式的 Draw.io 文件，请在 Draw.io 中关闭压缩后重新导出');
+    throw new Error(t('board:importDrawio.noDecompress'));
   }
   const stream = new DecompressionStream('deflate-raw');
   const writer = stream.writable.getWriter();
@@ -266,7 +267,7 @@ async function inflateRawBytes(bytes: Uint8Array): Promise<string> {
         total += value.byteLength;
         if (total > MAX_INFLATED_BYTES) {
           await reader.cancel('inflated size limit exceeded');
-          throw new Error('Draw.io 压缩内容解压后超过安全体积上限 (20MB)，已中止导入');
+          throw new Error(t('board:importDrawio.exceedsLimit'));
         }
         chunks.push(value);
       }
@@ -844,7 +845,7 @@ function convertSinglePage(
         width: Math.max(160, width),
         height: Math.max(120, height),
         zIndex: nextZ,
-        title: text || '分区',
+        title: text || t('board:common.section'),
         fill: withAlphaIfSolid(fillRaw, 0.35),
         stroke,
         strokeWidth: stroke === 'transparent' ? 0 : strokeWidth,
@@ -897,8 +898,8 @@ function convertSinglePage(
     // 图片节点：按当前白板规范不内联 Base64，降级为带标注的矩形占位框
     let shapeText = text;
     if (cell.style.get('shape') === 'image' || cell.style.has('image')) {
-      warnings.push('部分 Draw.io 图片节点已转换为占位矩形（当前暂不内联外部/Base64 图片）');
-      if (!shapeText) shapeText = '[图片]';
+      warnings.push(t('board:importDrawio.imagePlaceholderWarning'));
+      if (!shapeText) shapeText = t('board:importDrawio.imagePlaceholderText');
     }
 
     const shape = detectShapeVariant(cell);
@@ -1130,12 +1131,12 @@ export async function parseDrawioToBoardElements(
 ): Promise<DrawioImportResult> {
   const trimmed = rawContent.trim();
   if (!trimmed) {
-    throw new Error('导入的文件内容为空');
+    throw new Error(t('board:importDrawio.emptyFile'));
   }
 
   const rootDoc = parseXmlDocument(trimmed);
   if (!rootDoc) {
-    throw new Error('无法解析 XML 内容，请确认文件是有效的 Draw.io (.drawio / .xml) 文件');
+    throw new Error(t('board:importDrawio.invalidXml'));
   }
 
   // 支持 .drawio.svg（从根 <svg content="..."> 提取内嵌 mxfile）
@@ -1161,27 +1162,27 @@ export async function parseDrawioToBoardElements(
       try {
         model = await decodeDiagramXml(diag);
       } catch (err) {
-        const reason = err instanceof Error ? err.message : '解压或解析异常';
-        warningsSet.add(`第 ${i + 1} 页解析失败（${reason}），已跳过`);
+        const reason = err instanceof Error ? err.message : t('board:importDrawio.decompressOrParseError');
+        warningsSet.add(t('board:importDrawio.pageParseFailed', { page: i + 1, reason }));
         continue;
       }
       if (!model) {
-        warningsSet.add(`第 ${i + 1} 页内容为空或无法解析，已跳过`);
+        warningsSet.add(t('board:importDrawio.pageEmptySkipped', { page: i + 1 }));
         continue;
       }
-      pages.push({ name: diag.attrs.name?.trim() || `页面 ${i + 1}`, model });
+      pages.push({ name: diag.attrs.name?.trim() || t('board:importDrawio.pageName', { page: i + 1 }), model });
     }
   } else {
     const directModel =
       findFirstChild(sourceDoc, 'mxGraphModel') ??
       findDescendants(sourceDoc, 'mxGraphModel')[0];
     if (directModel) {
-      pages.push({ name: '导入内容', model: directModel });
+      pages.push({ name: t('board:importDrawio.importedContent'), model: directModel });
     }
   }
 
   if (pages.length === 0) {
-    throw new Error('未在文件中找到 Draw.io 图表数据 (<mxfile> 或 <mxGraphModel>)');
+    throw new Error(t('board:importDrawio.noGraphData'));
   }
 
   const isDark = options.isDark ?? false;
@@ -1258,7 +1259,7 @@ export async function parseDrawioToBoardElements(
   }
 
   if (allElements.length === 0) {
-    throw new Error('文件中没有可导入的图形或连线元素');
+    throw new Error(t('board:importDrawio.noElements'));
   }
 
   // 计算导入内容总边界

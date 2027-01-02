@@ -7,6 +7,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { t as i18nT, useTranslation } from '@sedge/i18n';
 import type { ContentKind } from '@sedge/shared-types';
 import { Button, Drawer, EmptyState, Spinner } from '@sedge/ui';
 import {
@@ -41,14 +42,14 @@ function formatVersionTime(ms: number): string {
     d.getFullYear() === now.getFullYear() &&
     d.getMonth() === now.getMonth() &&
     d.getDate() === now.getDate();
-  if (isSameDay) return `今天 ${hhmm}`;
+  if (isSameDay) return i18nT('shell:versionHistory.todayTime', { time: hhmm });
   return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${hhmm}`;
 }
 
 function sourceLabel(source: string): string {
-  if (source === 'manual') return '手动';
-  if (source === 'restore') return '恢复前';
-  return '自动';
+  if (source === 'manual') return i18nT('shell:versionHistory.sourceManual');
+  if (source === 'restore') return i18nT('shell:versionHistory.sourceRestore');
+  return i18nT('shell:versionHistory.sourceAuto');
 }
 
 export function VersionHistoryDrawer({
@@ -63,6 +64,7 @@ export function VersionHistoryDrawer({
   onRestoreVersion,
   onSaveCopy,
 }: VersionHistoryDrawerProps) {
+  const { t } = useTranslation(['shell', 'common']);
   const [versions, setVersions] = useState<DocVersionEntry[]>([]);
   const [loading, setLoading] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -82,7 +84,7 @@ export function VersionHistoryDrawer({
           : list[0]?.id ?? null;
       setSelectedId(nextSelected);
     } catch (err) {
-      toast.error(`读取版本历史失败：${String(err)}`);
+      toast.error(t('shell:versionHistory.loadListFailed', { error: String(err) }));
     } finally {
       setLoading(false);
     }
@@ -108,7 +110,7 @@ export function VersionHistoryDrawer({
       .catch((err) => {
         if (!cancelled) {
           setSelectedContent('');
-          toast.error(`读取历史版本失败：${String(err)}`);
+          toast.error(t('shell:versionHistory.readVersionFailed', { error: String(err) }));
         }
       })
       .finally(() => {
@@ -150,21 +152,21 @@ export function VersionHistoryDrawer({
         rootPath,
         relativePath,
         content: currentContent,
-        reason: '手动保存版本',
+        reason: t('shell:versionHistory.manualReason'),
         source: 'manual',
         force: false,
         maxVersions: loadUiTypographySettings().docHistoryMaxCount ?? 20,
       });
       if (entry) {
         if (latestIdBefore && entry.id === latestIdBefore) {
-          toast.info('当前内容与最新版本一致，无需重复保存');
+          toast.info(t('shell:versionHistory.sameAsLatest'));
         } else {
-          toast.success('已保存当前版本');
+          toast.success(t('shell:versionHistory.versionSaved'));
         }
         await loadList(entry.id);
       }
     } catch (err) {
-      toast.error(`保存版本失败：${String(err)}`);
+      toast.error(t('shell:versionHistory.saveVersionFailed', { error: String(err) }));
     } finally {
       setBusyAction(null);
     }
@@ -178,16 +180,16 @@ export function VersionHistoryDrawer({
         rootPath,
         relativePath,
         content: currentContent,
-        reason: '恢复前备份',
+        reason: t('shell:versionHistory.backupBeforeRestore'),
         source: 'restore',
         force: false,
         maxVersions: loadUiTypographySettings().docHistoryMaxCount ?? 20,
       });
       await onRestoreVersion(selectedContent);
-      toast.success(`已恢复至 ${formatVersionTime(selectedEntry.createdAtMs)}`);
+      toast.success(t('shell:versionHistory.restoredTo', { time: formatVersionTime(selectedEntry.createdAtMs) }));
       await loadList(selectedEntry.id);
     } catch (err) {
-      toast.error(`恢复版本失败：${String(err)}`);
+      toast.error(t('shell:versionHistory.restoreFailed', { error: String(err) }));
     } finally {
       setBusyAction(null);
     }
@@ -200,7 +202,7 @@ export function VersionHistoryDrawer({
       const label = formatVersionTime(selectedEntry.createdAtMs).replace(/[:\s]+/g, '-');
       await onSaveCopy(selectedContent, label);
     } catch (err) {
-      toast.error(`留存副本失败：${String(err)}`);
+      toast.error(t('shell:versionHistory.saveCopyFailed', { error: String(err) }));
     } finally {
       setBusyAction(null);
     }
@@ -211,10 +213,10 @@ export function VersionHistoryDrawer({
     setBusyAction('delete');
     try {
       await deleteDocVersion(rootPath, relativePath, entry.id);
-      toast.success('已删除该版本');
+      toast.success(t('shell:versionHistory.versionDeleted'));
       await loadList(selectedId === entry.id ? null : selectedId);
     } catch (err) {
-      toast.error(`删除版本失败：${String(err)}`);
+      toast.error(t('shell:versionHistory.deleteVersionFailed', { error: String(err) }));
     } finally {
       setBusyAction(null);
     }
@@ -224,7 +226,7 @@ export function VersionHistoryDrawer({
     <Drawer
       open={open}
       onClose={onClose}
-      title="版本历史"
+      title={t('shell:versionHistory.title')}
       icon={<History className="h-4 w-4" strokeWidth={1.75} />}
     >
       {/* 保存当前版本 */}
@@ -238,7 +240,7 @@ export function VersionHistoryDrawer({
           className="w-full"
         >
           {busyAction !== 'create' && <Plus className="h-3.5 w-3.5" />}
-          <span>保存当前版本</span>
+          <span>{t('shell:versionHistory.saveCurrentVersion')}</span>
         </Button>
       </div>
 
@@ -253,8 +255,8 @@ export function VersionHistoryDrawer({
             <EmptyState
               size="sm"
               icon={<History className="h-4 w-4" />}
-              title="暂无历史版本"
-              description="编辑保存或点击上方按钮即可生成快照"
+              title={t('shell:versionHistory.emptyTitle')}
+              description={t('shell:versionHistory.emptyDesc')}
             />
           </div>
         ) : (
@@ -281,8 +283,8 @@ export function VersionHistoryDrawer({
                       </span>
                       <button
                         type="button"
-                        aria-label="删除此版本"
-                        title="删除此版本"
+                        aria-label={t('shell:versionHistory.deleteVersionAria')}
+                        title={t('shell:versionHistory.deleteVersionAria')}
                         onClick={(e) => {
                           e.stopPropagation();
                           void handleDelete(entry);
@@ -324,10 +326,10 @@ export function VersionHistoryDrawer({
                             <>
                               <div className="flex items-center gap-2 text-[length:var(--text-2xs)] font-medium tabular-nums">
                                 <span className="text-[var(--success)]">
-                                  +{diffResult.added} 行
+                                  {t('shell:versionHistory.addedLines', { count: diffResult.added })}
                                 </span>
                                 <span className="text-[var(--danger)]">
-                                  −{diffResult.removed} 行
+                                  {t('shell:versionHistory.removedLines', { count: diffResult.removed })}
                                 </span>
                               </div>
                               <div className="sedge-scroll max-h-[140px] space-y-0.5 overflow-y-auto rounded-[var(--radius-sm)] bg-[var(--bg-muted)]/45 p-1.5 font-mono text-[length:var(--text-2xs)] leading-[1.6]">
@@ -348,14 +350,18 @@ export function VersionHistoryDrawer({
                                 ))}
                                 {changedLines.length > 20 && (
                                   <div className="px-1.5 pt-0.5 font-sans text-[length:var(--text-2xs)] text-[var(--fg-muted)]">
-                                    另有 {changedLines.length - 20} 行改动…
+                                    {t('shell:versionHistory.moreChangedLines', {
+                                      count: changedLines.length - 20,
+                                    })}
                                   </div>
                                 )}
                               </div>
                             </>
                           ) : (
                             <div className="text-[length:var(--text-xs)] text-[var(--fg-muted)]">
-                              {versions[0]?.id === entry.id ? '与当前文档一致（最新快照）' : '与当前文档内容一致'}
+                              {versions[0]?.id === entry.id
+                                ? t('shell:versionHistory.sameAsCurrentLatest')
+                                : t('shell:versionHistory.sameAsCurrent')}
                             </div>
                           )}
                         </>
@@ -368,10 +374,10 @@ export function VersionHistoryDrawer({
                           disabled={loadingContent || busyAction !== null}
                           loading={busyAction === 'copy'}
                           onClick={() => void handleSaveCopy()}
-                          className="flex-1 text-[length:var(--text-xs)]"
+                          className="min-w-0 flex-1 text-[length:var(--text-xs)]"
                         >
-                          {busyAction !== 'copy' && <CopyPlus className="h-3 w-3" />}
-                          <span>留存副本</span>
+                          {busyAction !== 'copy' && <CopyPlus className="h-3 w-3 shrink-0" />}
+                          <span className="truncate">{t('shell:versionHistory.saveCopy')}</span>
                         </Button>
                         <Button
                           variant="primary"
@@ -383,12 +389,16 @@ export function VersionHistoryDrawer({
                             (diffResult ? !diffResult.changed : false)
                           }
                           loading={busyAction === 'restore'}
-                          title={locked ? '页面已锁定，无法恢复' : '恢复前会自动备份当前版本'}
+                          title={
+                            locked
+                              ? t('shell:versionHistory.lockedCannotRestore')
+                              : t('shell:versionHistory.restoreTooltip')
+                          }
                           onClick={() => void handleRestore()}
-                          className="flex-1 text-[length:var(--text-xs)]"
+                          className="min-w-0 flex-1 text-[length:var(--text-xs)]"
                         >
-                          {busyAction !== 'restore' && <RotateCcw className="h-3 w-3" />}
-                          <span>恢复版本</span>
+                          {busyAction !== 'restore' && <RotateCcw className="h-3 w-3 shrink-0" />}
+                          <span className="truncate">{t('shell:versionHistory.restoreVersion')}</span>
                         </Button>
                       </div>
                     </div>

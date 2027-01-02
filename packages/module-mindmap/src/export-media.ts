@@ -1,3 +1,4 @@
+import { getIntlLocale, t } from '@sedge/i18n';
 import {
   computeDefaultRelationControls,
   intersectRayWithRect,
@@ -131,7 +132,7 @@ export function buildMindmapSvg(
     .map((b) => {
       const x = b.x + ox;
       const y = b.y + oy;
-      const labelText = escapeXml(b.label || '外框');
+      const labelText = escapeXml(b.label || t('mindmap:defaults.boundaryLabel'));
       return [
         `  <g>`,
         `    <rect x="${x}" y="${y}" width="${b.width}" height="${b.height}" rx="16" fill="${escapeXml(b.color)}" fill-opacity="0.08" stroke="${escapeXml(b.color)}" stroke-width="2" stroke-dasharray="6 4" />`,
@@ -369,7 +370,7 @@ export function buildMindmapSvg(
         }
       }
       const prefix = prefixParts.length > 0 ? `${prefixParts.join(' ')} ` : '';
-      const rawLines = `${prefix}${n.node.text || '空节点'}`.split('\n');
+      const rawLines = `${prefix}${n.node.text || t('mindmap:defaults.emptyNode')}`.split('\n');
       const lineHeight = Math.ceil(fontSize * 1.38);
       const startY = y + n.height / 2 - ((rawLines.length - 1) * lineHeight) / 2 + fontSize * 0.35;
 
@@ -421,22 +422,40 @@ export async function svgToPngBlob(svgString: string, scale = 2): Promise<Blob> 
     const img = await new Promise<HTMLImageElement>((resolve, reject) => {
       const el = new Image();
       el.onload = () => resolve(el);
-      el.onerror = () => reject(new Error('SVG 渲染为图片失败'));
+      el.onerror = () => reject(new Error(t('mindmap:exportMedia.svgRenderFailed')));
       el.src = url;
     });
 
+    // 限制单边最大 16000px 且总像素不超过 1 亿，避免超大型思维导图超出 Chromium Canvas 上限导致导出静默失败
+    const MAX_DIM = 16000;
+    const MAX_AREA = 100_000_000;
+    let effectiveScale = scale;
+    if (width * effectiveScale > MAX_DIM) {
+      effectiveScale = Math.min(effectiveScale, MAX_DIM / Math.max(1, width));
+    }
+    if (height * effectiveScale > MAX_DIM) {
+      effectiveScale = Math.min(effectiveScale, MAX_DIM / Math.max(1, height));
+    }
+    if (width * height * effectiveScale * effectiveScale > MAX_AREA) {
+      effectiveScale = Math.min(
+        effectiveScale,
+        Math.sqrt(MAX_AREA / Math.max(1, width * height))
+      );
+    }
+    effectiveScale = Math.max(0.25, effectiveScale);
+
     const canvas = document.createElement('canvas');
-    canvas.width = Math.max(1, Math.round(width * scale));
-    canvas.height = Math.max(1, Math.round(height * scale));
+    canvas.width = Math.max(1, Math.round(width * effectiveScale));
+    canvas.height = Math.max(1, Math.round(height * effectiveScale));
     const ctx = canvas.getContext('2d');
-    if (!ctx) throw new Error('无法创建 2D Canvas 上下文');
-    ctx.scale(scale, scale);
+    if (!ctx) throw new Error(t('mindmap:exportMedia.canvasContextFailed'));
+    ctx.scale(effectiveScale, effectiveScale);
     ctx.drawImage(img, 0, 0, width, height);
 
     const pngBlob = await new Promise<Blob | null>((resolve) =>
       canvas.toBlob((b) => resolve(b), 'image/png')
     );
-    if (!pngBlob) throw new Error('生成 PNG 图片失败');
+    if (!pngBlob) throw new Error(t('mindmap:exportMedia.pngGenerateFailed'));
     return pngBlob;
   } finally {
     URL.revokeObjectURL(url);
@@ -449,7 +468,7 @@ export async function svgToPngBlob(svgString: string, scale = 2): Promise<Blob> 
 export async function copySvgAsPngToClipboard(svgString: string, scale = 2): Promise<void> {
   const blob = await svgToPngBlob(svgString, scale);
   if (typeof ClipboardItem === 'undefined' || !navigator.clipboard?.write) {
-    throw new Error('当前环境不支持剪贴板图片写入');
+    throw new Error(t('mindmap:exportMedia.clipboardImageUnsupported'));
   }
   await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
 }
@@ -458,7 +477,7 @@ export async function copySvgAsPngToClipboard(svgString: string, scale = 2): Pro
  * 打开打印预览（桌面端优先唤起统一 PrintPreviewDialog，浏览器环境回退到新窗口打印）
  */
 export function printMindmapSvgAsPdf(svgString: string, title: string): void {
-  const safeTitle = title?.trim() || '思维导图';
+  const safeTitle = title?.trim() || t('mindmap:defaults.mindmapTitle');
   if (typeof window !== 'undefined') {
     const dataUrl = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgString)}`;
     const previewEvent = new CustomEvent('sedge:open-print-preview', {
@@ -479,7 +498,7 @@ export function printMindmapSvgAsPdf(svgString: string, title: string): void {
   const escapedTitle = escapeXml(safeTitle);
   win.document.open();
   win.document.write(`<!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="${getIntlLocale()}">
 <head>
   <meta charset="utf-8" />
   <title>${escapedTitle}</title>

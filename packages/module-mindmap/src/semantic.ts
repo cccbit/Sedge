@@ -1,3 +1,4 @@
+import { t } from '@sedge/i18n';
 import type {
   SemanticDocumentView,
   SemanticOutlineNode,
@@ -12,7 +13,7 @@ import { parseMindmapDocument } from './model';
 export function extractMindmapSemanticView(
   relativePath: string,
   rawContent: string,
-  fallbackTitle = '未命名思维导图',
+  fallbackTitle = t('mindmap:defaults.untitledMindmap'),
   options?: { maxDepth?: number }
 ): SemanticDocumentView {
   const { document: doc } = parseMindmapDocument(rawContent, fallbackTitle);
@@ -41,7 +42,9 @@ export function extractMindmapSemanticView(
       }
     }
     if (node.note?.trim()) {
-      textParts.push(`${'  '.repeat(level)}备注: ${node.note.trim()}`);
+      textParts.push(
+        `${'  '.repeat(level)}${t('mindmap:semantic.notePrefix', { note: node.note.trim() })}`
+      );
     }
     if (node.docLink?.trim()) {
       links.add(node.docLink.trim());

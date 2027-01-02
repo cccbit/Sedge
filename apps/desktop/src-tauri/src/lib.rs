@@ -2,6 +2,7 @@ pub mod assets;
 pub mod backup;
 pub mod clipboard;
 pub mod fs_vault;
+pub mod i18n;
 pub mod index_db;
 pub mod models;
 pub mod print;
@@ -21,16 +22,22 @@ use std::sync::{Arc, Mutex, RwLock};
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Manager, State, WindowEvent,
+    AppHandle, Emitter, Manager, State, WindowEvent,
 };
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_notification::NotificationExt;
+
+fn default_locale_pref() -> String {
+    "system".to_string()
+}
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppBehaviorSettings {
     pub close_behavior: String,
     pub start_minimized_to_tray: bool,
+    #[serde(default = "default_locale_pref")]
+    pub locale: String,
 }
 
 impl Default for AppBehaviorSettings {
@@ -38,6 +45,7 @@ impl Default for AppBehaviorSettings {
         Self {
             close_behavior: "tray".to_string(),
             start_minimized_to_tray: false,
+            locale: default_locale_pref(),
         }
     }
 }
@@ -45,6 +53,24 @@ impl Default for AppBehaviorSettings {
 /// 工作空间级 I/O 读写锁：普通文件/索引命令持读锁，根目录重命名持写锁，彻底消除并发句柄冲突
 #[derive(Clone, Default)]
 struct WorkspaceIoLock(Arc<RwLock<()>>);
+
+/// 已授权工作空间白名单（`vault_id -> vault_root`），供自定义 `sedge-asset://` 流式协议安全访问
+#[derive(Clone, Default)]
+struct RegisteredVaultsState(Arc<Mutex<std::collections::HashMap<String, PathBuf>>>);
+
+impl RegisteredVaultsState {
+    fn register(&self, vault_root: &Path) -> String {
+        let id = assets::vault_protocol_id(vault_root);
+        if let Ok(mut map) = self.0.lock() {
+            map.insert(id.clone(), vault_root.to_path_buf());
+        }
+        id
+    }
+
+    fn resolve(&self, vault_id: &str) -> Option<PathBuf> {
+        self.0.lock().ok().and_then(|m| m.get(vault_id).cloned())
+    }
+}
 
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -97,6 +123,7 @@ impl ExportedFilesState {
 struct AppBehaviorState {
     settings: Mutex<AppBehaviorSettings>,
     is_quitting: AtomicBool,
+    tray_available: AtomicBool,
 }
 
 impl Default for AppBehaviorState {
@@ -104,8 +131,16 @@ impl Default for AppBehaviorState {
         Self {
             settings: Mutex::new(AppBehaviorSettings::default()),
             is_quitting: AtomicBool::new(false),
+            tray_available: AtomicBool::new(false),
         }
     }
+}
+
+fn cleanup_background_resources_before_exit(app: &AppHandle) {
+    if let Some(print_win) = app.get_webview_window("sedge-print-worker") {
+        let _ = print_win.destroy();
+    }
+    app.state::<VaultWatcherState>().stop();
 }
 
 fn behavior_config_path(app: &AppHandle) -> Result<PathBuf, String> {
@@ -129,11 +164,18 @@ fn load_app_behavior_from_disk(app: &AppHandle) -> AppBehaviorSettings {
                 return AppBehaviorSettings {
                     close_behavior,
                     start_minimized_to_tray: parsed.start_minimized_to_tray,
+                    locale: i18n::normalize_locale_pref(&parsed.locale),
                 };
             }
         }
     }
     AppBehaviorSettings::default()
+}
+
+fn build_tray_menu(app: &AppHandle, locale: i18n::AppLocale) -> tauri::Result<Menu<tauri::Wry>> {
+    let show_item = MenuItem::with_id(app, "show", i18n::tray_show(locale), true, None::<&str>)?;
+    let quit_item = MenuItem::with_id(app, "quit", i18n::tray_quit(locale), true, None::<&str>)?;
+    Menu::with_items(app, &[&show_item, &quit_item])
 }
 
 #[cfg(target_os = "windows")]
@@ -176,6 +218,9 @@ fn apply_windows_acrylic(win: &tauri::WebviewWindow, is_dark: bool) {
     type SetWindowCompositionAttributeFn =
         unsafe extern "system" fn(isize, *mut WindowCompositionAttribData) -> i32;
 
+    const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
+    const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
+    const DWMWCP_ROUND: u32 = 2;
     const DWMWA_SYSTEMBACKDROP_TYPE: u32 = 38;
     const DWMSBT_DISABLE: u32 = 1;
     const WCA_ACCENT_POLICY: u32 = 0x13;
@@ -185,15 +230,32 @@ fn apply_windows_acrylic(win: &tauri::WebviewWindow, is_dark: bool) {
         return;
     };
     let hwnd_raw = hwnd.0 as isize;
+    // 平衡通透度与极端黑白背景下的抗发灰/抗发亮能力：与前端轻薄润色层复合至 ~80%（浅）/ ~83%（深）
     let (r, g, b, a): (u8, u8, u8, u8) = if is_dark {
-        (18, 19, 22, 215)
+        (18, 20, 24, 185)
     } else {
-        (244, 245, 247, 210)
+        (250, 251, 253, 175)
     };
     let gradient_color =
         (r as u32) | ((g as u32) << 8) | ((b as u32) << 16) | ((a as u32) << 24);
 
     unsafe {
+        // 同步系统暗色窗口属性与 Windows 11 原生圆角（Windows 10 上会安全忽略）
+        let dark_flag: u32 = if is_dark { 1 } else { 0 };
+        let _ = DwmSetWindowAttribute(
+            hwnd_raw,
+            DWMWA_USE_IMMERSIVE_DARK_MODE,
+            &dark_flag as *const _ as *const c_void,
+            std::mem::size_of::<u32>() as u32,
+        );
+        let corner_pref: u32 = DWMWCP_ROUND;
+        let _ = DwmSetWindowAttribute(
+            hwnd_raw,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            &corner_pref as *const _ as *const c_void,
+            std::mem::size_of::<u32>() as u32,
+        );
+
         // 关闭 Windows 11 默认失焦会退化为纯色的 DWMWA_SYSTEMBACKDROP_TYPE
         let disable: u32 = DWMSBT_DISABLE;
         let _ = DwmSetWindowAttribute(
@@ -232,144 +294,165 @@ fn set_window_vibrancy_theme(app: AppHandle, dark: bool) {
     if let Some(win) = app.get_webview_window("main") {
         apply_windows_acrylic(&win, dark);
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "macos")]
+    if let Some(win) = app.get_webview_window("main") {
+        use tauri::window::{Effect, EffectState, EffectsBuilder};
+        let target_theme = if dark {
+            tauri::Theme::Dark
+        } else {
+            tauri::Theme::Light
+        };
+        let _ = win.set_theme(Some(target_theme));
+        let _ = win.set_effects(
+            EffectsBuilder::new()
+                .effect(Effect::Sidebar)
+                .state(EffectState::Active)
+                .radius(12.0)
+                .build(),
+        );
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     let _ = (app, dark);
 }
 
 #[tauri::command]
-fn list_system_fonts() -> Vec<String> {
-    use std::collections::BTreeSet;
-    let mut families: BTreeSet<String> = BTreeSet::new();
+async fn list_system_fonts() -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        use std::collections::BTreeSet;
+        let mut families: BTreeSet<String> = BTreeSet::new();
 
-    #[cfg(target_os = "windows")]
-    {
-        #[repr(C)]
-        struct LogFontW {
-            lf_height: i32,
-            lf_width: i32,
-            lf_escapement: i32,
-            lf_orientation: i32,
-            lf_weight: i32,
-            lf_italic: u8,
-            lf_underline: u8,
-            lf_strike_out: u8,
-            lf_char_set: u8,
-            lf_out_precision: u8,
-            lf_clip_precision: u8,
-            lf_quality: u8,
-            lf_pitch_and_family: u8,
-            lf_face_name: [u16; 32],
-        }
-
-        #[repr(C)]
-        struct TextMetricW {
-            _buf: [u8; 60],
-        }
-
-        type FontEnumProcW = extern "system" fn(
-            lpelfe: *const LogFontW,
-            lpntme: *const TextMetricW,
-            font_type: u32,
-            lparam: isize,
-        ) -> i32;
-
-        #[link(name = "user32")]
-        extern "system" {
-            fn GetDC(hwnd: isize) -> isize;
-            fn ReleaseDC(hwnd: isize, hdc: isize) -> i32;
-        }
-
-        #[link(name = "gdi32")]
-        extern "system" {
-            fn EnumFontFamiliesExW(
-                hdc: isize,
-                lp_logfont: *const LogFontW,
-                lp_proc: FontEnumProcW,
-                lparam: isize,
-                dw_flags: u32,
-            ) -> i32;
-        }
-
-        extern "system" fn enum_proc(
-            lpelfe: *const LogFontW,
-            _lpntme: *const TextMetricW,
-            _font_type: u32,
-            lparam: isize,
-        ) -> i32 {
-            if lpelfe.is_null() || lparam == 0 {
-                return 1;
+        #[cfg(target_os = "windows")]
+        {
+            #[repr(C)]
+            struct LogFontW {
+                lf_height: i32,
+                lf_width: i32,
+                lf_escapement: i32,
+                lf_orientation: i32,
+                lf_weight: i32,
+                lf_italic: u8,
+                lf_underline: u8,
+                lf_strike_out: u8,
+                lf_char_set: u8,
+                lf_out_precision: u8,
+                lf_clip_precision: u8,
+                lf_quality: u8,
+                lf_pitch_and_family: u8,
+                lf_face_name: [u16; 32],
             }
+
+            #[repr(C)]
+            struct TextMetricW {
+                _buf: [u8; 60],
+            }
+
+            type FontEnumProcW = extern "system" fn(
+                lpelfe: *const LogFontW,
+                lpntme: *const TextMetricW,
+                font_type: u32,
+                lparam: isize,
+            ) -> i32;
+
+            #[link(name = "user32")]
+            extern "system" {
+                fn GetDC(hwnd: isize) -> isize;
+                fn ReleaseDC(hwnd: isize, hdc: isize) -> i32;
+            }
+
+            #[link(name = "gdi32")]
+            extern "system" {
+                fn EnumFontFamiliesExW(
+                    hdc: isize,
+                    lp_logfont: *const LogFontW,
+                    lp_proc: FontEnumProcW,
+                    lparam: isize,
+                    dw_flags: u32,
+                ) -> i32;
+            }
+
+            extern "system" fn enum_proc(
+                lpelfe: *const LogFontW,
+                _lpntme: *const TextMetricW,
+                _font_type: u32,
+                lparam: isize,
+            ) -> i32 {
+                if lpelfe.is_null() || lparam == 0 {
+                    return 1;
+                }
+                unsafe {
+                    let lf = &*lpelfe;
+                    let set = &mut *(lparam as *mut BTreeSet<String>);
+                    let len = lf
+                        .lf_face_name
+                        .iter()
+                        .position(|&c| c == 0)
+                        .unwrap_or(lf.lf_face_name.len());
+                    let name = String::from_utf16_lossy(&lf.lf_face_name[..len]);
+                    let trimmed = name.trim();
+                    // 跳过 @ 开头的竖排字体副本
+                    if !trimmed.is_empty() && !trimmed.starts_with('@') {
+                        set.insert(trimmed.to_string());
+                    }
+                }
+                1
+            }
+
+            let lf = LogFontW {
+                lf_height: 0,
+                lf_width: 0,
+                lf_escapement: 0,
+                lf_orientation: 0,
+                lf_weight: 0,
+                lf_italic: 0,
+                lf_underline: 0,
+                lf_strike_out: 0,
+                lf_char_set: 1, // DEFAULT_CHARSET
+                lf_out_precision: 0,
+                lf_clip_precision: 0,
+                lf_quality: 0,
+                lf_pitch_and_family: 0,
+                lf_face_name: [0u16; 32],
+            };
+
             unsafe {
-                let lf = &*lpelfe;
-                let set = &mut *(lparam as *mut BTreeSet<String>);
-                let len = lf
-                    .lf_face_name
-                    .iter()
-                    .position(|&c| c == 0)
-                    .unwrap_or(lf.lf_face_name.len());
-                let name = String::from_utf16_lossy(&lf.lf_face_name[..len]);
-                let trimmed = name.trim();
-                // 跳过 @ 开头的竖排字体副本
-                if !trimmed.is_empty() && !trimmed.starts_with('@') {
-                    set.insert(trimmed.to_string());
+                let hdc = GetDC(0);
+                if hdc != 0 {
+                    EnumFontFamiliesExW(
+                        hdc,
+                        &lf,
+                        enum_proc,
+                        (&mut families as *mut BTreeSet<String>) as isize,
+                        0,
+                    );
+                    ReleaseDC(0, hdc);
                 }
             }
-            1
         }
 
-        let lf = LogFontW {
-            lf_height: 0,
-            lf_width: 0,
-            lf_escapement: 0,
-            lf_orientation: 0,
-            lf_weight: 0,
-            lf_italic: 0,
-            lf_underline: 0,
-            lf_strike_out: 0,
-            lf_char_set: 1, // DEFAULT_CHARSET
-            lf_out_precision: 0,
-            lf_clip_precision: 0,
-            lf_quality: 0,
-            lf_pitch_and_family: 0,
-            lf_face_name: [0u16; 32],
-        };
-
-        unsafe {
-            let hdc = GetDC(0);
-            if hdc != 0 {
-                EnumFontFamiliesExW(
-                    hdc,
-                    &lf,
-                    enum_proc,
-                    (&mut families as *mut BTreeSet<String>) as isize,
-                    0,
-                );
-                ReleaseDC(0, hdc);
-            }
-        }
-    }
-
-    #[cfg(not(target_os = "windows"))]
-    {
-        if let Ok(output) = std::process::Command::new("fc-list")
-            .args([":", "family"])
-            .output()
+        #[cfg(not(target_os = "windows"))]
         {
-            if output.status.success() {
-                let text = String::from_utf8_lossy(&output.stdout);
-                for line in text.lines() {
-                    for part in line.split(',') {
-                        let trimmed = part.trim();
-                        if !trimmed.is_empty() && !trimmed.starts_with('.') {
-                            families.insert(trimmed.to_string());
+            if let Ok(output) = std::process::Command::new("fc-list")
+                .args([":", "family"])
+                .output()
+            {
+                if output.status.success() {
+                    let text = String::from_utf8_lossy(&output.stdout);
+                    for line in text.lines() {
+                        for part in line.split(',') {
+                            let trimmed = part.trim();
+                            if !trimmed.is_empty() && !trimmed.starts_with('.') {
+                                families.insert(trimmed.to_string());
+                            }
                         }
                     }
                 }
             }
         }
-    }
 
-    families.into_iter().collect()
+        families.into_iter().collect()
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -382,11 +465,16 @@ fn get_app_behavior_settings(state: State<'_, AppBehaviorState>) -> AppBehaviorS
 }
 
 #[tauri::command]
-fn set_app_behavior_settings(
+async fn set_app_behavior_settings(
     app: AppHandle,
     state: State<'_, AppBehaviorState>,
     settings: AppBehaviorSettings,
 ) -> Result<(), String> {
+    let existing_locale = state
+        .settings
+        .lock()
+        .map(|s| s.locale.clone())
+        .unwrap_or_else(|_| default_locale_pref());
     let normalized = AppBehaviorSettings {
         close_behavior: if settings.close_behavior == "quit" {
             "quit".to_string()
@@ -394,14 +482,53 @@ fn set_app_behavior_settings(
             "tray".to_string()
         },
         start_minimized_to_tray: settings.start_minimized_to_tray,
+        locale: existing_locale,
     };
-    let path = behavior_config_path(&app)?;
-    let raw = serde_json::to_string_pretty(&normalized).map_err(|e| e.to_string())?;
-    fs_vault::write_atomic(&path, raw.as_bytes())
-        .map_err(|e| format!("写入应用行为配置失败: {}", e))?;
+    let normalized_for_disk = normalized.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = behavior_config_path(&app)?;
+        let raw = serde_json::to_string_pretty(&normalized_for_disk).map_err(|e| e.to_string())?;
+        fs_vault::write_atomic(&path, raw.as_bytes())
+            .map_err(|e| i18n::err_code("CONFIG_WRITE_FAILED", e))
+    })
+    .await
+    .map_err(|e| e.to_string())??;
     if let Ok(mut guard) = state.settings.lock() {
         *guard = normalized;
     }
+    Ok(())
+}
+
+#[tauri::command]
+async fn set_app_locale(
+    app: AppHandle,
+    state: State<'_, AppBehaviorState>,
+    locale: String,
+) -> Result<(), String> {
+    let next_locale_pref = i18n::normalize_locale_pref(&locale);
+    let updated = {
+        let mut guard = state.settings.lock().map_err(|e| e.to_string())?;
+        guard.locale = next_locale_pref.clone();
+        guard.clone()
+    };
+
+    let app_for_disk = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = behavior_config_path(&app_for_disk)?;
+        let raw = serde_json::to_string_pretty(&updated).map_err(|e| e.to_string())?;
+        fs_vault::write_atomic(&path, raw.as_bytes())
+            .map_err(|e| i18n::err_code("CONFIG_WRITE_FAILED", e))
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+
+    if let Some(tray) = app.tray_by_id("sedge-tray") {
+        let resolved = i18n::resolve_locale(&next_locale_pref);
+        if let Ok(menu) = build_tray_menu(&app, resolved) {
+            let _ = tray.set_menu(Some(menu));
+        }
+    }
+
     Ok(())
 }
 
@@ -502,44 +629,67 @@ async fn open_or_init_workspace(
     app: AppHandle,
     watcher_state: State<'_, VaultWatcherState>,
     io_lock: State<'_, WorkspaceIoLock>,
+    vaults_state: State<'_, RegisteredVaultsState>,
     root_path: String,
 ) -> Result<WorkspaceInfo, String> {
     let root_for_task = PathBuf::from(&root_path);
     let lock = io_lock.0.clone();
-    let info = tauri::async_runtime::spawn_blocking(move || {
+    let mut info = tauri::async_runtime::spawn_blocking(move || {
         let _guard = lock.read().unwrap_or_else(|e| e.into_inner());
-        let info = fs_vault::open_or_init_vault(&root_for_task)?;
-        let _ = index_db::sync_workspace_index(&root_for_task);
-        Ok::<WorkspaceInfo, String>(info)
+        fs_vault::open_or_init_vault(&root_for_task)
     })
     .await
     .map_err(|e| e.to_string())??;
-    let _ = watcher_state.watch_vault(app, PathBuf::from(&root_path));
+
+    let vault_id = vaults_state.register(&PathBuf::from(&info.root_path));
+    info.vault_protocol_id = Some(vault_id);
+    let _ = watcher_state.watch_vault(app.clone(), PathBuf::from(&root_path));
+
+    // 冷启动索引完全后台异步执行，避免阻塞工作空间首屏打开；完成后通过事件通知前端刷新状态
+    let bg_root = PathBuf::from(&info.root_path);
+    let bg_lock = io_lock.0.clone();
+    let bg_app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = bg_lock.read().unwrap_or_else(|e| e.into_inner());
+        if let Ok(status) = index_db::sync_workspace_index(&bg_root) {
+            let _ = bg_app.emit("sedge://index-status", status);
+        }
+    });
+
     Ok(info)
 }
 
 #[tauri::command]
-fn save_workspace_config(
+async fn save_workspace_config(
     io_lock: State<'_, WorkspaceIoLock>,
     root_path: String,
     config: WorkspaceConfig,
 ) -> Result<(), String> {
-    let _guard = io_lock.0.read().unwrap_or_else(|e| e.into_inner());
-    fs_vault::save_workspace_config(&PathBuf::from(root_path), &config)
+    let lock = io_lock.0.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = lock.read().unwrap_or_else(|e| e.into_inner());
+        fs_vault::save_workspace_config(&PathBuf::from(root_path), &config)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-fn can_rename_workspace_folder(root_path: String) -> CanRenameWorkspaceResult {
-    match fs_vault::can_rename_workspace_dir(&PathBuf::from(&root_path)) {
-        Ok(()) => CanRenameWorkspaceResult {
-            can_rename: true,
-            reason: None,
-        },
-        Err(reason) => CanRenameWorkspaceResult {
-            can_rename: false,
-            reason: Some(reason),
-        },
-    }
+async fn can_rename_workspace_folder(root_path: String) -> Result<CanRenameWorkspaceResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        match fs_vault::can_rename_workspace_dir(&PathBuf::from(&root_path)) {
+            Ok(()) => CanRenameWorkspaceResult {
+                can_rename: true,
+                reason: None,
+            },
+            Err(reason) => CanRenameWorkspaceResult {
+                can_rename: false,
+                reason: Some(reason),
+            },
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -547,6 +697,7 @@ async fn rename_workspace_folder(
     app: AppHandle,
     watcher_state: State<'_, VaultWatcherState>,
     io_lock: State<'_, WorkspaceIoLock>,
+    vaults_state: State<'_, RegisteredVaultsState>,
     root_path: String,
     new_name: String,
 ) -> Result<String, String> {
@@ -570,6 +721,7 @@ async fn rename_workspace_folder(
 
     match rename_res {
         Ok(new_path) => {
+            vaults_state.register(&new_path);
             let _ = watcher_state.watch_vault(app, new_path.clone());
             Ok(new_path.to_string_lossy().to_string())
         }
@@ -630,15 +782,22 @@ async fn write_document_text(
 
 #[tauri::command]
 async fn create_folder(
+    watcher_state: State<'_, VaultWatcherState>,
+    io_lock: State<'_, WorkspaceIoLock>,
     root_path: String,
     parent_folder_path: String,
     folder_name: String,
 ) -> Result<WorkspaceNode, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    watcher_state.suppress_temporarily(1000);
+    let lock = io_lock.0.clone();
+    let node = tauri::async_runtime::spawn_blocking(move || {
+        let _guard = lock.read().unwrap_or_else(|e| e.into_inner());
         fs_vault::create_folder(&PathBuf::from(root_path), &parent_folder_path, &folder_name)
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())??;
+    watcher_state.mark_self_write(&node.relative_path);
+    Ok(node)
 }
 
 #[tauri::command]
@@ -664,6 +823,7 @@ async fn create_document(
 #[tauri::command]
 async fn rename_or_move_node(
     watcher_state: State<'_, VaultWatcherState>,
+    io_lock: State<'_, WorkspaceIoLock>,
     root_path: String,
     old_relative_path: String,
     new_relative_path: String,
@@ -671,10 +831,23 @@ async fn rename_or_move_node(
     watcher_state.mark_self_write(&old_relative_path);
     watcher_state.mark_self_write(&new_relative_path);
     watcher_state.suppress_temporarily(2000);
+    let lock = io_lock.0.clone();
     let res = tauri::async_runtime::spawn_blocking(move || {
+        let _guard = lock.read().unwrap_or_else(|e| e.into_inner());
         let root = PathBuf::from(root_path);
-        let res = fs_vault::rename_or_move_node(&root, &old_relative_path, &new_relative_path)?;
-        let _ = index_db::sync_workspace_index(&root);
+        let (res, updated_docs) = fs_vault::rename_or_move_node_with_details(
+            &root,
+            &old_relative_path,
+            &new_relative_path,
+        )?;
+        let mut to_index = Vec::with_capacity(1 + updated_docs.len());
+        to_index.push(res.new_relative_path.clone());
+        to_index.extend(updated_docs);
+        let _ = index_db::apply_incremental_index_changes(
+            &root,
+            std::slice::from_ref(&res.old_relative_path),
+            &to_index,
+        );
         Ok::<RenameOrMoveResult, String>(res)
     })
     .await
@@ -685,15 +858,18 @@ async fn rename_or_move_node(
 #[tauri::command]
 async fn move_to_trash(
     watcher_state: State<'_, VaultWatcherState>,
+    io_lock: State<'_, WorkspaceIoLock>,
     root_path: String,
     relative_path: String,
 ) -> Result<TrashItem, String> {
     watcher_state.mark_self_write(&relative_path);
     watcher_state.suppress_temporarily(1500);
+    let lock = io_lock.0.clone();
     tauri::async_runtime::spawn_blocking(move || {
+        let _guard = lock.read().unwrap_or_else(|e| e.into_inner());
         let root = PathBuf::from(root_path);
         let item = fs_vault::move_to_trash(&root, &relative_path)?;
-        let _ = index_db::sync_workspace_index(&root);
+        let _ = index_db::remove_indexed_paths(&root, std::slice::from_ref(&item.original_relative_path));
         Ok::<TrashItem, String>(item)
     })
     .await
@@ -710,14 +886,17 @@ async fn list_trash(root_path: String) -> Result<Vec<TrashItem>, String> {
 #[tauri::command]
 async fn restore_from_trash(
     watcher_state: State<'_, VaultWatcherState>,
+    io_lock: State<'_, WorkspaceIoLock>,
     root_path: String,
     trash_id: String,
 ) -> Result<String, String> {
     watcher_state.suppress_temporarily(2000);
+    let lock = io_lock.0.clone();
     tauri::async_runtime::spawn_blocking(move || {
+        let _guard = lock.read().unwrap_or_else(|e| e.into_inner());
         let root = PathBuf::from(root_path);
         let restored = fs_vault::restore_from_trash(&root, &trash_id)?;
-        let _ = index_db::sync_workspace_index(&root);
+        let _ = index_db::index_specific_paths(&root, std::slice::from_ref(&restored));
         Ok::<String, String>(restored)
     })
     .await
@@ -734,34 +913,54 @@ async fn permanently_delete_trash_item(root_path: String, trash_id: String) -> R
 }
 
 #[tauri::command]
-fn read_document_metadata_store(root_path: String) -> Result<DocumentMetadataStore, String> {
-    fs_vault::read_document_metadata_store(&PathBuf::from(root_path))
+async fn read_document_metadata_store(root_path: String) -> Result<DocumentMetadataStore, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        fs_vault::read_document_metadata_store(&PathBuf::from(root_path))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-fn save_document_metadata_store(
+async fn save_document_metadata_store(
     root_path: String,
     store: DocumentMetadataStore,
 ) -> Result<(), String> {
-    fs_vault::save_document_metadata_store(&PathBuf::from(root_path), &store)
+    tauri::async_runtime::spawn_blocking(move || {
+        fs_vault::save_document_metadata_store(&PathBuf::from(root_path), &store)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-fn list_custom_document_themes(root_path: String) -> Result<Vec<serde_json::Value>, String> {
-    fs_vault::list_custom_themes(&PathBuf::from(root_path))
+async fn list_custom_document_themes(root_path: String) -> Result<Vec<serde_json::Value>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        fs_vault::list_custom_themes(&PathBuf::from(root_path))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-fn save_custom_document_theme(
+async fn save_custom_document_theme(
     root_path: String,
     theme: serde_json::Value,
 ) -> Result<(), String> {
-    fs_vault::save_custom_theme(&PathBuf::from(root_path), &theme)
+    tauri::async_runtime::spawn_blocking(move || {
+        fs_vault::save_custom_theme(&PathBuf::from(root_path), &theme)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-fn delete_custom_document_theme(root_path: String, theme_id: String) -> Result<(), String> {
-    fs_vault::delete_custom_theme(&PathBuf::from(root_path), &theme_id)
+async fn delete_custom_document_theme(root_path: String, theme_id: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        fs_vault::delete_custom_theme(&PathBuf::from(root_path), &theme_id)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -816,18 +1015,113 @@ async fn list_document_icons(root_path: String) -> Result<std::collections::Hash
 }
 
 #[tauri::command]
-fn save_asset(root_path: String, request: SaveAssetRequest) -> Result<SaveAssetResult, String> {
-    assets::save_asset(&PathBuf::from(root_path), &request)
+async fn get_document_previews(
+    root_path: String,
+    relative_paths: Vec<String>,
+) -> Result<std::collections::HashMap<String, String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        index_db::get_document_previews(&PathBuf::from(root_path), &relative_paths)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-fn read_asset_data_url(root_path: String, asset_path: String) -> Result<String, String> {
-    assets::read_asset_data_url(&PathBuf::from(root_path), &asset_path)
+async fn list_workspace_file_hashes(
+    root_path: String,
+) -> Result<std::collections::HashMap<String, String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        index_db::list_workspace_file_hashes(&PathBuf::from(root_path))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-fn check_asset_exists(root_path: String, asset_path: String) -> Result<bool, String> {
-    assets::asset_exists(&PathBuf::from(root_path), &asset_path)
+async fn save_asset(
+    root_path: String,
+    request: SaveAssetRequest,
+) -> Result<SaveAssetResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        assets::save_asset(&PathBuf::from(root_path), &request)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn resolve_asset_stream_token(
+    vaults_state: State<'_, RegisteredVaultsState>,
+    root_path: String,
+    asset_path: String,
+) -> Result<String, String> {
+    let vaults = vaults_state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let vault_root = PathBuf::from(&root_path);
+        let (_, clean_rel) = assets::resolve_asset_file_path(&vault_root, &asset_path)?;
+        let vault_id = vaults.register(&vault_root);
+        Ok(format!("{}/{}", vault_id, clean_rel))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn pick_and_import_local_assets(
+    app: AppHandle,
+    behavior_state: State<'_, AppBehaviorState>,
+    root_path: String,
+) -> Result<Vec<SaveAssetResult>, String> {
+    let locale = behavior_state
+        .settings
+        .lock()
+        .map(|s| i18n::resolve_locale(&s.locale))
+        .unwrap_or_else(|_| i18n::detect_system_locale());
+    tauri::async_runtime::spawn_blocking(move || {
+        let picked = app
+            .dialog()
+            .file()
+            .set_title(i18n::dialog_pick_assets_title(locale))
+            .add_filter(i18n::dialog_filter_all(locale), &["*"])
+            .add_filter(i18n::dialog_filter_images(locale), &["png", "jpg", "jpeg", "gif", "webp", "svg", "avif", "bmp"])
+            .add_filter(i18n::dialog_filter_videos(locale), &["mp4", "webm", "mov", "mkv", "m4v", "ogv", "avi"])
+            .add_filter(
+                i18n::dialog_filter_docs(locale),
+                &["pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "md", "csv", "zip", "7z", "rar"],
+            )
+            .blocking_pick_files();
+        let Some(files) = picked else {
+            return Ok(vec![]);
+        };
+        let vault_root = PathBuf::from(root_path);
+        let mut results = Vec::with_capacity(files.len());
+        for file_path in files {
+            if let Ok(path) = file_path.into_path() {
+                results.push(assets::import_local_file_as_asset(&vault_root, &path)?);
+            }
+        }
+        Ok(results)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn read_asset_data_url(root_path: String, asset_path: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        assets::read_asset_data_url(&PathBuf::from(root_path), &asset_path)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn check_asset_exists(root_path: String, asset_path: String) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        assets::asset_exists(&PathBuf::from(root_path), &asset_path)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -838,25 +1132,37 @@ async fn list_assets(root_path: String) -> Result<Vec<AssetEntry>, String> {
 }
 
 #[tauri::command]
-fn delete_assets(
+async fn delete_assets(
     root_path: String,
     asset_paths: Vec<String>,
 ) -> Result<DeleteAssetsResult, String> {
-    assets::delete_assets(&PathBuf::from(root_path), &asset_paths)
+    tauri::async_runtime::spawn_blocking(move || {
+        assets::delete_assets(&PathBuf::from(root_path), &asset_paths)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-async fn pick_and_read_asset_files(app: AppHandle) -> Result<Vec<PickedLocalAsset>, String> {
+async fn pick_and_read_asset_files(
+    app: AppHandle,
+    behavior_state: State<'_, AppBehaviorState>,
+) -> Result<Vec<PickedLocalAsset>, String> {
+    let locale = behavior_state
+        .settings
+        .lock()
+        .map(|s| i18n::resolve_locale(&s.locale))
+        .unwrap_or_else(|_| i18n::detect_system_locale());
     tauri::async_runtime::spawn_blocking(move || {
         let picked = app
             .dialog()
             .file()
-            .set_title("选择要导入工作空间的图片、视频或文件")
-            .add_filter("所有文件", &["*"])
-            .add_filter("图片", &["png", "jpg", "jpeg", "gif", "webp", "svg", "avif", "bmp"])
-            .add_filter("视频", &["mp4", "webm", "mov", "mkv", "m4v", "ogv", "avi"])
+            .set_title(i18n::dialog_pick_assets_title(locale))
+            .add_filter(i18n::dialog_filter_all(locale), &["*"])
+            .add_filter(i18n::dialog_filter_images(locale), &["png", "jpg", "jpeg", "gif", "webp", "svg", "avif", "bmp"])
+            .add_filter(i18n::dialog_filter_videos(locale), &["mp4", "webm", "mov", "mkv", "m4v", "ogv", "avi"])
             .add_filter(
-                "文档与压缩包",
+                i18n::dialog_filter_docs(locale),
                 &["pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "md", "csv", "zip", "7z", "rar"],
             )
             .blocking_pick_files();
@@ -962,17 +1268,16 @@ async fn write_exported_binary_file(
     target_path: String,
     bytes_base64: String,
 ) -> Result<String, String> {
-    use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};
-    let clean_b64 = bytes_base64
-        .split_once(',')
-        .map(|(_, rest)| rest)
-        .unwrap_or(&bytes_base64)
-        .trim()
-        .to_string();
-    let bytes = BASE64_STANDARD
-        .decode(clean_b64.as_bytes())
-        .map_err(|e| format!("导出数据解码失败: {e}"))?;
     let written = tauri::async_runtime::spawn_blocking(move || {
+        use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};
+        let clean_b64 = bytes_base64
+            .split_once(',')
+            .map(|(_, rest)| rest)
+            .unwrap_or(&bytes_base64)
+            .trim();
+        let bytes = BASE64_STANDARD
+            .decode(clean_b64.as_bytes())
+            .map_err(|e| format!("导出数据解码失败: {e}"))?;
         let path = PathBuf::from(&target_path);
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).map_err(|e| format!("创建目标目录失败: {e}"))?;
@@ -1119,97 +1424,105 @@ async fn export_vault_zip(
 }
 
 #[tauri::command]
-fn open_exported_file(
+async fn open_exported_file(
     exported_state: State<'_, ExportedFilesState>,
     file_path: String,
 ) -> Result<(), String> {
     let target = PathBuf::from(&file_path);
     if !exported_state.contains(&target) {
-        return Err("仅允许打开本次导出生成的文件".to_string());
+        return Err(i18n::err_code_only("EXPORT_OPEN_NOT_ALLOWED"));
     }
-    if !target.exists() {
-        return Err("文件不存在，可能已被移动或删除".to_string());
-    }
+    tauri::async_runtime::spawn_blocking(move || {
+        if !target.exists() {
+            return Err(i18n::err_code_only("NOT_FOUND"));
+        }
 
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        let canonical = std::fs::canonicalize(&target).unwrap_or_else(|_| target.clone());
-        let win_path = canonical
-            .to_string_lossy()
-            .trim_start_matches(r"\\?\")
-            .replace('/', r"\");
-        std::process::Command::new("explorer.exe")
-            .raw_arg(format!("\"{}\"", win_path))
-            .spawn()
-            .map_err(|e| format!("打开文件失败: {}", e))?;
-    }
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            let canonical = std::fs::canonicalize(&target).unwrap_or_else(|_| target.clone());
+            let win_path = canonical
+                .to_string_lossy()
+                .trim_start_matches(r"\\?\")
+                .replace('/', r"\");
+            std::process::Command::new("explorer.exe")
+                .raw_arg(format!("\"{}\"", win_path))
+                .spawn()
+                .map_err(|e| i18n::map_io_err("OPEN_FILE_FAILED", e))?;
+        }
 
-    #[cfg(target_os = "macos")]
-    {
-        std::process::Command::new("open")
-            .arg(&target)
-            .spawn()
-            .map_err(|e| format!("打开文件失败: {}", e))?;
-    }
+        #[cfg(target_os = "macos")]
+        {
+            std::process::Command::new("open")
+                .arg(&target)
+                .spawn()
+                .map_err(|e| i18n::map_io_err("OPEN_FILE_FAILED", e))?;
+        }
 
-    #[cfg(all(unix, not(target_os = "macos")))]
-    {
-        std::process::Command::new("xdg-open")
-            .arg(&target)
-            .spawn()
-            .map_err(|e| format!("打开文件失败: {}", e))?;
-    }
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            std::process::Command::new("xdg-open")
+                .arg(&target)
+                .spawn()
+                .map_err(|e| i18n::map_io_err("OPEN_FILE_FAILED", e))?;
+        }
 
-    Ok(())
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-fn reveal_exported_file(
+async fn reveal_exported_file(
     exported_state: State<'_, ExportedFilesState>,
     file_path: String,
 ) -> Result<(), String> {
     let target = PathBuf::from(&file_path);
     if !exported_state.contains(&target) {
-        return Err("仅允许定位本次导出生成的文件".to_string());
+        return Err(i18n::err_code_only("EXPORT_OPEN_NOT_ALLOWED"));
     }
-    if !target.exists() {
-        return Err("文件不存在，可能已被移动或删除".to_string());
-    }
+    tauri::async_runtime::spawn_blocking(move || {
+        if !target.exists() {
+            return Err(i18n::err_code_only("NOT_FOUND"));
+        }
 
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        let canonical = std::fs::canonicalize(&target).unwrap_or_else(|_| target.clone());
-        let win_path = canonical
-            .to_string_lossy()
-            .trim_start_matches(r"\\?\")
-            .replace('/', r"\");
-        std::process::Command::new("explorer.exe")
-            .raw_arg(format!("/select,\"{}\"", win_path))
-            .spawn()
-            .map_err(|e| format!("打开文件夹失败: {}", e))?;
-    }
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            let canonical = std::fs::canonicalize(&target).unwrap_or_else(|_| target.clone());
+            let win_path = canonical
+                .to_string_lossy()
+                .trim_start_matches(r"\\?\")
+                .replace('/', r"\");
+            std::process::Command::new("explorer.exe")
+                .raw_arg(format!("/select,\"{}\"", win_path))
+                .spawn()
+                .map_err(|e| i18n::map_io_err("REVEAL_FILE_FAILED", e))?;
+        }
 
-    #[cfg(target_os = "macos")]
-    {
-        std::process::Command::new("open")
-            .arg("-R")
-            .arg(&target)
-            .spawn()
-            .map_err(|e| format!("打开访达失败: {}", e))?;
-    }
+        #[cfg(target_os = "macos")]
+        {
+            std::process::Command::new("open")
+                .arg("-R")
+                .arg(&target)
+                .spawn()
+                .map_err(|e| i18n::map_io_err("REVEAL_FILE_FAILED", e))?;
+        }
 
-    #[cfg(all(unix, not(target_os = "macos")))]
-    {
-        let open_dir = target.parent().unwrap_or(Path::new("/")).to_path_buf();
-        std::process::Command::new("xdg-open")
-            .arg(open_dir)
-            .spawn()
-            .map_err(|e| format!("打开文件夹失败: {}", e))?;
-    }
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            let open_dir = target.parent().unwrap_or(Path::new("/")).to_path_buf();
+            std::process::Command::new("xdg-open")
+                .arg(open_dir)
+                .spawn()
+                .map_err(|e| i18n::map_io_err("REVEAL_FILE_FAILED", e))?;
+        }
 
-    Ok(())
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -1317,126 +1630,138 @@ async fn export_current_page_to_pdf(
 }
 
 #[tauri::command]
-fn reveal_in_explorer(root_path: String, relative_path: String) -> Result<(), String> {
-    let clean = fs_vault::normalize_rel_path(&relative_path)?;
-    let vault_root = PathBuf::from(&root_path);
-    let notes_dir = fs_vault::notes_root(&vault_root);
-    let target = if clean.is_empty() {
-        notes_dir.clone()
-    } else if clean.starts_with(".assets/") {
-        fs_vault::safe_resolve_under(&vault_root, &clean)?
-    } else {
-        fs_vault::safe_resolve_under(&notes_dir, &clean)?
-    };
-    if !target.exists() {
-        return Err(format!("目标文件或目录不存在: {}", target.display()));
-    }
-
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        let canonical = std::fs::canonicalize(&target).unwrap_or_else(|_| target.clone());
-        let win_path = canonical
-            .to_string_lossy()
-            .trim_start_matches(r"\\?\")
-            .replace('/', r"\");
-        let mut cmd = std::process::Command::new("explorer.exe");
-        if clean.is_empty() {
-            cmd.raw_arg(format!("\"{}\"", win_path));
+async fn reveal_in_explorer(root_path: String, relative_path: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let clean = fs_vault::normalize_rel_path(&relative_path)?;
+        let vault_root = PathBuf::from(&root_path);
+        let notes_dir = fs_vault::notes_root(&vault_root);
+        let target = if clean.is_empty() {
+            notes_dir.clone()
+        } else if clean.starts_with(".assets/") {
+            fs_vault::safe_resolve_under(&vault_root, &clean)?
         } else {
-            cmd.raw_arg(format!("/select,\"{}\"", win_path));
-        }
-        cmd.spawn().map_err(|e| format!("打开资源管理器失败: {}", e))?;
-    }
-
-    #[cfg(target_os = "macos")]
-    {
-        let mut cmd = std::process::Command::new("open");
-        if !clean.is_empty() {
-            cmd.arg("-R");
-        }
-        cmd.arg(&target);
-        cmd.spawn().map_err(|e| format!("打开访达失败: {}", e))?;
-    }
-
-    #[cfg(all(unix, not(target_os = "macos")))]
-    {
-        let open_dir = if target.is_dir() {
-            target
-        } else {
-            target.parent().unwrap_or(&notes_dir).to_path_buf()
+            fs_vault::safe_resolve_under(&notes_dir, &clean)?
         };
-        std::process::Command::new("xdg-open")
-            .arg(open_dir)
-            .spawn()
-            .map_err(|e| format!("打开文件管理器失败: {}", e))?;
-    }
+        if !target.exists() {
+            return Err(format!("目标文件或目录不存在: {}", target.display()));
+        }
 
-    Ok(())
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            let canonical = std::fs::canonicalize(&target).unwrap_or_else(|_| target.clone());
+            let win_path = canonical
+                .to_string_lossy()
+                .trim_start_matches(r"\\?\")
+                .replace('/', r"\");
+            let mut cmd = std::process::Command::new("explorer.exe");
+            if clean.is_empty() {
+                cmd.raw_arg(format!("\"{}\"", win_path));
+            } else {
+                cmd.raw_arg(format!("/select,\"{}\"", win_path));
+            }
+            cmd.spawn()
+                .map_err(|e| format!("打开资源管理器失败: {}", e))?;
+        }
+
+        #[cfg(target_os = "macos")]
+        {
+            let mut cmd = std::process::Command::new("open");
+            if !clean.is_empty() {
+                cmd.arg("-R");
+            }
+            cmd.arg(&target);
+            cmd.spawn().map_err(|e| format!("打开访达失败: {}", e))?;
+        }
+
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            let open_dir = if target.is_dir() {
+                target
+            } else {
+                target.parent().unwrap_or(&notes_dir).to_path_buf()
+            };
+            std::process::Command::new("xdg-open")
+                .arg(open_dir)
+                .spawn()
+                .map_err(|e| format!("打开文件管理器失败: {}", e))?;
+        }
+
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-fn open_asset_with_default_app(root_path: String, relative_path: String) -> Result<(), String> {
-    let clean = fs_vault::normalize_rel_path(&relative_path)?;
-    if clean.is_empty() {
-        return Err("附件路径不能为空".to_string());
-    }
-    let vault_root = PathBuf::from(&root_path);
-    let target = if clean.starts_with(".assets/") {
-        fs_vault::safe_resolve_under(&vault_root, &clean)?
-    } else {
-        let notes_dir = fs_vault::notes_root(&vault_root);
-        fs_vault::safe_resolve_under(&notes_dir, &clean)?
-    };
-    if !target.exists() {
-        return Err(format!("目标文件不存在: {}", target.display()));
-    }
+async fn open_asset_with_default_app(
+    root_path: String,
+    relative_path: String,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let clean = fs_vault::normalize_rel_path(&relative_path)?;
+        if clean.is_empty() {
+            return Err("附件路径不能为空".to_string());
+        }
+        let vault_root = PathBuf::from(&root_path);
+        let target = if clean.starts_with(".assets/") {
+            fs_vault::safe_resolve_under(&vault_root, &clean)?
+        } else {
+            let notes_dir = fs_vault::notes_root(&vault_root);
+            fs_vault::safe_resolve_under(&notes_dir, &clean)?
+        };
+        if !target.exists() {
+            return Err(format!("目标文件不存在: {}", target.display()));
+        }
 
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        let canonical = std::fs::canonicalize(&target).unwrap_or_else(|_| target.clone());
-        let win_path = canonical
-            .to_string_lossy()
-            .trim_start_matches(r"\\?\")
-            .replace('/', r"\");
-        std::process::Command::new("explorer.exe")
-            .raw_arg(format!("\"{}\"", win_path))
-            .spawn()
-            .map_err(|e| format!("调用系统默认程序打开失败: {}", e))?;
-    }
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            let canonical = std::fs::canonicalize(&target).unwrap_or_else(|_| target.clone());
+            let win_path = canonical
+                .to_string_lossy()
+                .trim_start_matches(r"\\?\")
+                .replace('/', r"\");
+            std::process::Command::new("explorer.exe")
+                .raw_arg(format!("\"{}\"", win_path))
+                .spawn()
+                .map_err(|e| format!("调用系统默认程序打开失败: {}", e))?;
+        }
 
-    #[cfg(target_os = "macos")]
-    {
-        std::process::Command::new("open")
-            .arg(&target)
-            .spawn()
-            .map_err(|e| format!("调用系统默认程序打开失败: {}", e))?;
-    }
+        #[cfg(target_os = "macos")]
+        {
+            std::process::Command::new("open")
+                .arg(&target)
+                .spawn()
+                .map_err(|e| format!("调用系统默认程序打开失败: {}", e))?;
+        }
 
-    #[cfg(all(unix, not(target_os = "macos")))]
-    {
-        std::process::Command::new("xdg-open")
-            .arg(&target)
-            .spawn()
-            .map_err(|e| format!("调用系统默认程序打开失败: {}", e))?;
-    }
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            std::process::Command::new("xdg-open")
+                .arg(&target)
+                .spawn()
+                .map_err(|e| format!("调用系统默认程序打开失败: {}", e))?;
+        }
 
-    Ok(())
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
 fn open_external_url(url: String) -> Result<(), String> {
     let clean = url.trim();
     if clean.is_empty() {
-        return Err("链接地址不能为空".to_string());
+        return Err(i18n::err_code_only("INVALID_EXTERNAL_URL"));
     }
     let lower = clean.to_ascii_lowercase();
     if !lower.starts_with("http://")
         && !lower.starts_with("https://")
         && !lower.starts_with("mailto:")
     {
-        return Err("仅支持打开 http://、https:// 或 mailto: 链接".to_string());
+        return Err(i18n::err_code_only("INVALID_EXTERNAL_URL"));
     }
 
     #[cfg(target_os = "windows")]
@@ -1444,7 +1769,7 @@ fn open_external_url(url: String) -> Result<(), String> {
         std::process::Command::new("rundll32")
             .args(["url.dll,FileProtocolHandler", clean])
             .spawn()
-            .map_err(|e| format!("打开系统浏览器失败: {}", e))?;
+            .map_err(|e| i18n::map_io_err("OPEN_EXTERNAL_FAILED", e))?;
     }
 
     #[cfg(target_os = "macos")]
@@ -1452,7 +1777,7 @@ fn open_external_url(url: String) -> Result<(), String> {
         std::process::Command::new("open")
             .arg(clean)
             .spawn()
-            .map_err(|e| format!("打开系统浏览器失败: {}", e))?;
+            .map_err(|e| i18n::map_io_err("OPEN_EXTERNAL_FAILED", e))?;
     }
 
     #[cfg(all(unix, not(target_os = "macos")))]
@@ -1460,7 +1785,7 @@ fn open_external_url(url: String) -> Result<(), String> {
         std::process::Command::new("xdg-open")
             .arg(clean)
             .spawn()
-            .map_err(|e| format!("打开系统浏览器失败: {}", e))?;
+            .map_err(|e| i18n::map_io_err("OPEN_EXTERNAL_FAILED", e))?;
     }
 
     Ok(())
@@ -1510,11 +1835,62 @@ pub fn run() {
         default_hook(info);
     }));
 
-    tauri::Builder::default()
+    let mut builder = tauri::Builder::default();
+    // 单实例插件必须作为首个插件注册：最小化到托盘后二次点击桌面图标自动唤起已有窗口，杜绝双进程并发锁库
+    #[cfg(desktop)]
+    {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            show_main_window(app);
+        }));
+    }
+
+    let registered_vaults = RegisteredVaultsState::default();
+    let vaults_for_protocol = registered_vaults.clone();
+
+    builder
+        .register_asynchronous_uri_scheme_protocol("sedge-asset", move |_ctx, request, responder| {
+            let vaults = vaults_for_protocol.clone();
+            let raw_path = request.uri().path().to_string();
+            let range_header = request
+                .headers()
+                .get("range")
+                .and_then(|v| v.to_str().ok())
+                .map(|s| s.to_string());
+            tauri::async_runtime::spawn_blocking(move || {
+                let decoded = assets::percent_decode_uri_path(&raw_path);
+                let trimmed = decoded.trim_start_matches('/');
+                let response = match trimmed.split_once('/') {
+                    Some((vault_id, rel_asset)) if !vault_id.is_empty() && !rel_asset.is_empty() => {
+                        if let Some(vault_root) = vaults.resolve(vault_id) {
+                            assets::build_sedge_asset_http_response(
+                                &vault_root,
+                                rel_asset,
+                                range_header.as_deref(),
+                            )
+                        } else {
+                            tauri::http::Response::builder()
+                                .status(403)
+                                .header("Content-Type", "text/plain; charset=utf-8")
+                                .header("Access-Control-Allow-Origin", "*")
+                                .body(b"Vault not registered".to_vec())
+                                .unwrap_or_else(|_| tauri::http::Response::new(Vec::new()))
+                        }
+                    }
+                    _ => tauri::http::Response::builder()
+                        .status(400)
+                        .header("Content-Type", "text/plain; charset=utf-8")
+                        .header("Access-Control-Allow-Origin", "*")
+                        .body(b"Invalid sedge-asset path".to_vec())
+                        .unwrap_or_else(|_| tauri::http::Response::new(Vec::new())),
+                };
+                responder.respond(response);
+            });
+        })
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .manage(VaultWatcherState::default())
         .manage(WorkspaceIoLock::default())
+        .manage(registered_vaults)
         .manage(AppBehaviorState::default())
         .manage(ExportedFilesState::default())
         .setup(|app| {
@@ -1523,9 +1899,8 @@ pub fn run() {
                 *guard = initial_behavior.clone();
             }
 
-            let show_item = MenuItem::with_id(app, "show", "显示主窗口", true, None::<&str>)?;
-            let quit_item = MenuItem::with_id(app, "quit", "退出 Sedge", true, None::<&str>)?;
-            let tray_menu = Menu::with_items(app, &[&show_item, &quit_item])?;
+            let initial_locale = i18n::resolve_locale(&initial_behavior.locale);
+            let tray_menu = build_tray_menu(app.handle(), initial_locale)?;
 
             let mut tray_builder = TrayIconBuilder::with_id("sedge-tray")
                 .tooltip("Sedge")
@@ -1537,6 +1912,7 @@ pub fn run() {
                         app.state::<AppBehaviorState>()
                             .is_quitting
                             .store(true, Ordering::SeqCst);
+                        cleanup_background_resources_before_exit(app);
                         app.exit(0);
                     }
                     _ => {}
@@ -1555,7 +1931,10 @@ pub fn run() {
             if let Some(icon) = app.default_window_icon() {
                 tray_builder = tray_builder.icon(icon.clone());
             }
-            let _ = tray_builder.build(app);
+            let tray_built = tray_builder.build(app).is_ok();
+            app.state::<AppBehaviorState>()
+                .tray_available
+                .store(tray_built, Ordering::SeqCst);
 
             if let Some(win) = app.get_webview_window("main") {
                 // Windows：使用 window-vibrancy apply_acrylic（SetWindowCompositionAttribute）
@@ -1582,16 +1961,22 @@ pub fn run() {
                     );
                 }
 
-                if initial_behavior.start_minimized_to_tray {
+                if initial_behavior.start_minimized_to_tray && tray_built {
                     let _ = win.hide();
+                } else {
+                    let _ = win.show();
                 }
             }
             Ok(())
         })
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
+                if window.label() != "main" {
+                    return;
+                }
                 let state = window.state::<AppBehaviorState>();
                 if state.is_quitting.load(Ordering::SeqCst) {
+                    cleanup_background_resources_before_exit(window.app_handle());
                     return;
                 }
                 let close_behavior = state
@@ -1599,9 +1984,12 @@ pub fn run() {
                     .lock()
                     .map(|s| s.close_behavior.clone())
                     .unwrap_or_else(|_| "tray".to_string());
-                if close_behavior == "tray" {
+                if close_behavior == "tray" && state.tray_available.load(Ordering::SeqCst) {
                     api.prevent_close();
                     let _ = window.hide();
+                } else {
+                    state.is_quitting.store(true, Ordering::SeqCst);
+                    cleanup_background_resources_before_exit(window.app_handle());
                 }
             }
         })
@@ -1609,6 +1997,7 @@ pub fn run() {
             get_default_workspace_path,
             get_app_behavior_settings,
             set_app_behavior_settings,
+            set_app_locale,
             set_window_vibrancy_theme,
             list_system_fonts,
             get_auto_launch_enabled,
@@ -1637,7 +2026,11 @@ pub fn run() {
             get_index_status,
             rebuild_search_index,
             list_document_icons,
+            get_document_previews,
+            list_workspace_file_hashes,
             save_asset,
+            resolve_asset_stream_token,
+            pick_and_import_local_assets,
             read_asset_data_url,
             check_asset_exists,
             list_assets,
@@ -2038,5 +2431,183 @@ mod tests {
                 assert!(fs_vault::can_rename_workspace_dir(&desktop).is_err());
             }
         }
+    }
+
+    #[test]
+    fn perf_doc_assets_incremental_mtime_previews_hashes_and_table_streaming() {
+        use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};
+
+        let dir = tempdir().expect("tempdir");
+        let root = dir.path();
+        let info = fs_vault::open_or_init_vault(root).expect("init vault");
+        assert!(
+            info.vault_protocol_id
+                .as_deref()
+                .map(|s| s.len() == 16)
+                .unwrap_or(false),
+            "open_or_init_vault 必须返回 16 位确定性 vault_protocol_id"
+        );
+
+        // 1. 验证 .table 流式读写往返（含紧凑/美化格式、非法 JSON 拒绝）与组合指纹
+        let table_payload = serde_json::json!({
+            "schema": {
+                "format": "sedge-database-schema",
+                "schemaVersion": 1,
+                "title": "项目台账",
+                "icon": "📊",
+                "columns": [{ "id": "col_title", "name": "标题", "type": "title" }],
+                "views": [{ "id": "view_table", "name": "表格", "type": "table" }]
+            },
+            "records": [
+                { "id": "r1", "values": { "col_title": "第一条记录" } },
+                { "id": "r2", "values": { "col_title": "第二条记录" } }
+            ]
+        });
+        fs_vault::write_document_text(
+            root,
+            "项目台账.table",
+            &serde_json::to_string_pretty(&table_payload).unwrap(),
+        )
+        .expect("write pretty table");
+        let read_back = fs_vault::read_document_text(root, "项目台账.table").expect("read table");
+        let parsed_back: serde_json::Value =
+            serde_json::from_str(&read_back).expect("valid compact table json");
+        assert_eq!(parsed_back["schema"]["title"], "项目台账");
+        assert_eq!(parsed_back["records"].as_array().unwrap().len(), 2);
+        assert!(fs_vault::write_document_text(root, "项目台账.table", "{invalid-json").is_err());
+
+        // 2. 验证超过 16 篇文档的多线程并行索引预处理 + 真实 mtime 快速跳过 + get_document_previews / list_workspace_file_hashes
+        let fake_png = BASE64_STANDARD.encode(b"\x89PNG\r\n\x1a\npng-data");
+        let asset = assets::save_asset(
+            root,
+            &SaveAssetRequest {
+                file_name: "cover.png".to_string(),
+                mime_type: "image/png".to_string(),
+                bytes_base64: fake_png,
+            },
+        )
+        .expect("save asset");
+
+        for i in 0..20 {
+            let body = if i == 0 {
+                format!("# 批量文档 {i}\n\n包含封面图 ![cover](.assets/{})", asset.asset_path)
+            } else {
+                format!("# 批量文档 {i}\n\n正文关键词 性能优化 第{i}篇")
+            };
+            fs_vault::create_document(
+                root,
+                &CreateDocumentRequest {
+                    parent_folder_path: "".to_string(),
+                    name: format!("批量文档_{i:02}"),
+                    content_kind: "markdown".to_string(),
+                    initial_content: Some(body),
+                },
+            )
+            .expect("create batch doc");
+        }
+
+        let status1 = index_db::sync_workspace_index(root).expect("initial parallel sync");
+        assert!(status1.indexed_document_count >= 22);
+
+        // 再次同步应完全命中 (mtime, size) 快速跳过，不会改写 last_indexed_at_ms
+        let status2 = index_db::sync_workspace_index(root).expect("fast-skip sync");
+        assert_eq!(status1.indexed_document_count, status2.indexed_document_count);
+        assert_eq!(status1.last_indexed_at_ms, status2.last_indexed_at_ms);
+
+        // index_single_document 写入真实磁盘 mtime 后，紧接着 sync_workspace_index 也应直接跳过
+        fs_vault::write_document_text(
+            root,
+            "批量文档_01.md",
+            "# 批量文档 1\n\n已更新的正文内容 性能优化",
+        )
+        .expect("update doc 01");
+        index_db::index_single_document(root, "批量文档_01.md").expect("index single");
+        let status_after_single = index_db::get_index_status(root).expect("status after single");
+        let status_after_resync = index_db::sync_workspace_index(root).expect("resync after single");
+        assert_eq!(
+            status_after_single.last_indexed_at_ms,
+            status_after_resync.last_indexed_at_ms,
+            "index_single_document 写入真实磁盘 mtime 后，后续 sync 必须直接跳过而非重复写库"
+        );
+
+        // 3. 验证 doc_assets 索引查询及旧库缺失 doc_assets_ready 时的平滑回填
+        let indexed_refs = index_db::query_asset_references(root)
+            .expect("query asset refs")
+            .expect("doc_assets should be ready");
+        assert_eq!(
+            indexed_refs.get(&asset.asset_path),
+            Some(&vec!["批量文档_00.md".to_string()])
+        );
+        let listed_assets = assets::list_assets(root).expect("list assets from index");
+        assert_eq!(listed_assets.len(), 1);
+        assert!(!listed_assets[0].is_orphan);
+        assert_eq!(listed_assets[0].referenced_by, vec!["批量文档_00.md".to_string()]);
+
+        // 模拟旧版 v4 索引库：删除 doc_assets 数据与 doc_assets_ready 标记，验证平滑回填
+        index_db::checkpoint_and_close(root);
+        {
+            let conn = rusqlite::Connection::open(index_db::index_db_path(root)).expect("open db");
+            conn.execute_batch(
+                "DELETE FROM doc_assets; DELETE FROM index_meta WHERE key = 'doc_assets_ready';",
+            )
+            .expect("simulate legacy db");
+        }
+        // 回填前 query_asset_references 返回 None，list_assets 仍能安全回退
+        assert!(index_db::query_asset_references(root).expect("legacy query").is_none());
+        let fallback_assets = assets::list_assets(root).expect("fallback list assets");
+        assert!(!fallback_assets[0].is_orphan);
+        // 触发一次 sync_workspace_index 自动平滑回填 doc_assets
+        index_db::sync_workspace_index(root).expect("backfill sync");
+        let backfilled_refs = index_db::query_asset_references(root)
+            .expect("backfilled query")
+            .expect("doc_assets ready after backfill");
+        assert_eq!(
+            backfilled_refs.get(&asset.asset_path),
+            Some(&vec!["批量文档_00.md".to_string()])
+        );
+
+        // 4. 验证 get_document_previews 与 list_workspace_file_hashes
+        let previews = index_db::get_document_previews(
+            root,
+            &["批量文档_01.md".to_string(), "项目台账.table".to_string()],
+        )
+        .expect("get previews");
+        assert!(previews
+            .get("批量文档_01.md")
+            .map(|s| s.contains("已更新的正文内容"))
+            .unwrap_or(false));
+        assert!(previews
+            .get("项目台账.table")
+            .map(|s| s.contains("第一条记录"))
+            .unwrap_or(false));
+
+        let hashes = index_db::list_workspace_file_hashes(root).expect("list hashes");
+        let raw_doc01 = fs_vault::read_document_text(root, "批量文档_01.md").expect("read doc01");
+        assert_eq!(
+            hashes.get("批量文档_01.md").map(String::as_str),
+            Some(fs_vault::compute_content_sha256(&raw_doc01).as_str())
+        );
+        let raw_table = fs_vault::read_document_text(root, "项目台账.table").expect("read table");
+        assert_eq!(
+            hashes.get("项目台账.table").map(String::as_str),
+            Some(fs_vault::compute_content_sha256(&raw_table).as_str())
+        );
+
+        // 5. 验证精准增量索引移除与新增（移入回收站 -> 移除索引；还原 -> 恢复索引）
+        index_db::remove_indexed_paths(root, &["批量文档_00.md".to_string()])
+            .expect("remove indexed path");
+        let refs_after_remove = index_db::query_asset_references(root)
+            .expect("query refs after remove")
+            .expect("ready");
+        assert!(!refs_after_remove.contains_key(&asset.asset_path));
+        index_db::index_specific_paths(root, &["批量文档_00.md".to_string()])
+            .expect("index specific path");
+        let refs_after_restore = index_db::query_asset_references(root)
+            .expect("query refs after restore")
+            .expect("ready");
+        assert_eq!(
+            refs_after_restore.get(&asset.asset_path),
+            Some(&vec!["批量文档_00.md".to_string()])
+        );
     }
 }

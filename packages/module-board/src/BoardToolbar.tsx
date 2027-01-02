@@ -1,4 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useTranslation } from '@sedge/i18n';
 import {
   AlignCenter,
   AlignCenterHorizontal,
@@ -260,6 +261,7 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
   onStartFormatPainter,
   onStopFormatPainter,
 }) => {
+  const { t } = useTranslation('board');
   const barRef = useRef<HTMLDivElement | null>(null);
   const closeTimerRef = useRef<number | null>(null);
   const isDraggingSliderRef = useRef(false);
@@ -714,8 +716,8 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
           <input
             type="text"
             inputMode="numeric"
-            aria-label="字号"
-            title="输入字号（8-200）或点击右侧选择"
+            aria-label={t('toolbar.fontSize')}
+            title={t('toolbar.fontSizeTitle')}
             value={fontSizeEditing ? fontSizeDraft : String(fontSize)}
             onFocus={(e) => {
               setFontSizeEditing(true);
@@ -741,7 +743,7 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
           />
           <button
             type="button"
-            title="选择预设字号"
+            title={t('toolbar.selectPresetFontSize')}
             onClick={() => toggleMenu('fontSize')}
             className="flex h-6 w-4 items-center justify-center rounded text-[var(--fg-muted)] hover:text-[var(--fg-primary)] cursor-pointer"
           >
@@ -844,7 +846,7 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
                       <button
                         key={`${rIdx}-${p.color}`}
                         type="button"
-                        title={isNone ? '无边框' : p.name}
+                        title={isNone ? t('toolbar.noBorder') : p.name}
                         onClick={() => {
                           if (isNone) {
                             opts.onSelectNone?.();
@@ -951,10 +953,10 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
               <div className="mb-2 grid grid-cols-4 gap-1 rounded-lg bg-[var(--bg-subtle)] p-1">
                 {(
                   [
-                    { id: 'straight', label: '直线' },
-                    { id: 'orthogonal-sharp', label: '直角折线' },
-                    { id: 'orthogonal', label: '圆角折线' },
-                    { id: 'curve', label: '曲线' },
+                    { id: 'straight', label: t('toolbar.routingStraight') },
+                    { id: 'orthogonal-sharp', label: t('toolbar.routingOrthogonalSharp') },
+                    { id: 'orthogonal', label: t('toolbar.routingOrthogonal') },
+                    { id: 'curve', label: t('toolbar.routingCurve') },
                   ] as const
                 ).map((item) => {
                   const active = opts.routing === item.id;
@@ -1004,7 +1006,7 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
               {allowNone && (
                 <button
                   type="button"
-                  title="无边框"
+                  title={t('toolbar.noBorder')}
                   onClick={() => opts.onSetNone?.()}
                   className={`flex h-8 items-center justify-center rounded-md transition-colors cursor-pointer ${
                     currentDashKey === 'none'
@@ -1020,7 +1022,7 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
               )}
               <button
                 type="button"
-                title="实线"
+                title={t('toolbar.solidLine')}
                 onClick={() => opts.onSetDash(undefined)}
                 className={`flex h-8 items-center justify-center rounded-md transition-colors cursor-pointer ${
                   currentDashKey === 'solid'
@@ -1034,7 +1036,7 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
               </button>
               <button
                 type="button"
-                title="虚线"
+                title={t('toolbar.dashedLine')}
                 onClick={() => opts.onSetDash([6, 4])}
                 className={`flex h-8 items-center justify-center rounded-md transition-colors cursor-pointer ${
                   currentDashKey === 'dashed'
@@ -1048,7 +1050,7 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
               </button>
               <button
                 type="button"
-                title="点线"
+                title={t('toolbar.dottedLine')}
                 onClick={() => opts.onSetDash([2, 3])}
                 className={`flex h-8 items-center justify-center rounded-md transition-colors cursor-pointer ${
                   currentDashKey === 'dotted'
@@ -1186,7 +1188,7 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
       >
         <button
           type="button"
-          title={showBackgroundSection ? '文字与背景颜色' : '文字颜色'}
+          title={showBackgroundSection ? t('toolbar.textAndBgColor') : t('toolbar.textColor')}
           onClick={() => toggleMenu('textColor')}
           className={getTriggerBtnCls(isOpen)}
         >
@@ -1209,7 +1211,7 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
         {isOpen && (
           <div className={`${popoverBaseCls} left-0 w-[286px] p-2.5`}>
             <div className="mb-1.5 px-0.5 text-[11px] font-medium text-[var(--fg-secondary)]">
-              文字颜色
+              {t('toolbar.textColor')}
             </div>
             <div className="grid grid-cols-9 gap-1.5">
               {TEXT_COLOR_PRESETS.map((p) => {
@@ -1223,7 +1225,7 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
                   <button
                     key={p.color}
                     type="button"
-                    title={isDefaultPreset ? (isDark ? '亮白' : '黑') : p.name}
+                    title={isDefaultPreset ? (isDark ? t('toolbar.brightWhite') : t('toolbar.black')) : p.name}
                     onClick={() => {
                       onPatch({ color: p.color });
                     }}
@@ -1247,7 +1249,7 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
             {showBackgroundSection ? (
               <>
                 <div className="mt-3 mb-1.5 px-0.5 text-[11px] font-medium text-[var(--fg-secondary)]">
-                  背景颜色
+                  {t('toolbar.bgColor')}
                 </div>
                 <div className="space-y-1.5">
                   {[TEXT_BG_LIGHT_PRESETS, TEXT_BG_DARK_PRESETS].map((row, rowIdx) => (
@@ -1473,7 +1475,7 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
       >
         <button
           type="button"
-          title="文本格式"
+          title={t('toolbar.textFormat')}
           onClick={() => toggleMenu('textFormat')}
           className={getTriggerBtnCls(formatOpen)}
         >
@@ -1501,7 +1503,7 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
             <div className="mb-1.5 grid grid-cols-4 gap-1 rounded-lg bg-[var(--bg-muted)]/70 p-1">
               <button
                 type="button"
-                title="普通文本"
+                title={t('toolbar.normalText')}
                 onClick={() => applyBlockMode('plain')}
                 className={`flex h-8 items-center justify-center rounded-md transition-colors cursor-pointer ${
                   isPlain
@@ -1513,7 +1515,7 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
               </button>
               <button
                 type="button"
-                title="有序列表"
+                title={t('toolbar.orderedList')}
                 onClick={() => applyBlockMode('ordered')}
                 className={`flex h-8 items-center justify-center rounded-md transition-colors cursor-pointer ${
                   isOrdered
@@ -1525,7 +1527,7 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
               </button>
               <button
                 type="button"
-                title="无序列表"
+                title={t('toolbar.unorderedList')}
                 onClick={() => applyBlockMode('unordered')}
                 className={`flex h-8 items-center justify-center rounded-md transition-colors cursor-pointer ${
                   isUnordered
@@ -1537,7 +1539,7 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
               </button>
               <button
                 type="button"
-                title="引用"
+                title={t('toolbar.quote')}
                 onClick={() => applyBlockMode('quote')}
                 className={`flex h-8 items-center justify-center rounded-md transition-colors cursor-pointer ${
                   isQuote
@@ -1553,7 +1555,7 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
             <div className="grid grid-cols-5 gap-1 rounded-lg bg-[var(--bg-muted)]/70 p-1">
               <button
                 type="button"
-                title="加粗"
+                title={t('toolbar.bold')}
                 onClick={() => {
                   if (hasPartialSelection && onToggleInlineTextStyle) {
                     onToggleInlineTextStyle('bold');
@@ -1574,7 +1576,7 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
               </button>
               <button
                 type="button"
-                title="删除线"
+                title={t('toolbar.strikethrough')}
                 onClick={() => {
                   if (hasPartialSelection && onToggleInlineTextStyle) {
                     onToggleInlineTextStyle('strikethrough');
@@ -1595,7 +1597,7 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
               </button>
               <button
                 type="button"
-                title="下划线"
+                title={t('toolbar.underline')}
                 onClick={() => {
                   if (hasPartialSelection && onToggleInlineTextStyle) {
                     onToggleInlineTextStyle('underline');
@@ -1616,7 +1618,7 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
               </button>
               <button
                 type="button"
-                title="斜体"
+                title={t('toolbar.italic')}
                 onClick={() => {
                   if (hasPartialSelection && onToggleInlineTextStyle) {
                     onToggleInlineTextStyle('italic');
@@ -1638,7 +1640,7 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
               <div className="group/linkbtn relative">
                 <button
                   type="button"
-                  aria-label="链接 (Ctrl+K)"
+                  aria-label={t('toolbar.linkShortcut')}
                   onClick={() => {
                     setLinkDraftUrl(target.linkUrl ?? '');
                     setLinkDraftOpen(true);
@@ -1653,7 +1655,7 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
                   <Link2 className="h-4 w-4" />
                 </button>
                 <div className="pointer-events-none invisible absolute bottom-full left-1/2 z-50 mb-2 -translate-x-1/2 whitespace-nowrap rounded-lg bg-[#1E2430] px-2.5 py-1.5 text-[11px] font-medium text-white opacity-0 shadow-lg transition-opacity duration-150 group-hover/linkbtn:visible group-hover/linkbtn:opacity-100">
-                  <span>链接</span>
+                  <span>{t('common.link')}</span>
                   <span className="ml-1.5 rounded bg-white/15 px-1.5 py-0.5 text-[10px] text-white/90">
                     Ctrl + K
                   </span>
@@ -1667,9 +1669,9 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
             <div className="grid grid-cols-3 gap-1 rounded-lg bg-[var(--bg-muted)]/70 p-1">
               {(
                 [
-                  { id: 'left', icon: AlignLeft, label: '左对齐' },
-                  { id: 'center', icon: AlignCenter, label: '居中对齐' },
-                  { id: 'right', icon: AlignRight, label: '右对齐' },
+                  { id: 'left', icon: AlignLeft, label: t('toolbar.alignLeft') },
+                  { id: 'center', icon: AlignCenter, label: t('toolbar.alignCenter') },
+                  { id: 'right', icon: AlignRight, label: t('toolbar.alignRight') },
                 ] as const
               ).map((item) => {
                 const Icon = item.icon;
@@ -1723,15 +1725,15 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
       >
         <button
           type="button"
-          title="更多操作"
-          aria-label="更多操作"
+          title={t('common.moreActions')}
+          aria-label={t('common.moreActions')}
           onClick={() => toggleMenu('more')}
           className={getTriggerBtnCls(isOpen)}
         >
           <MoreHorizontal className="h-4 w-4" />
         </button>
         {isOpen && (
-          <div className={`${popoverBaseCls} right-0 min-w-[168px]`}>
+          <div className={`${popoverBaseCls} right-0 min-w-[184px]`}>
             {canConvertToDoc && (
               <>
                 <button
@@ -1742,8 +1744,8 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
                   }}
                   className={selectionMenuItemCls}
                 >
-                  <FilePlus2 className="h-4 w-4 text-[var(--fg-muted)]" />
-                  <span>转为关联文档</span>
+                  <FilePlus2 className="h-4 w-4 shrink-0 text-[var(--fg-muted)]" />
+                  <span className="truncate">{t('toolbar.convertToLinkedDoc')}</span>
                 </button>
                 <div className="my-1 h-px bg-[var(--border-subtle)]" />
               </>
@@ -1760,14 +1762,14 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
                     }}
                     className={selectionMenuItemCls}
                   >
-                    <RotateCw className="h-4 w-4 text-[var(--fg-muted)]" />
-                    <span>旋转</span>
-                    <span className="ml-auto text-[11px] text-[var(--fg-muted)]">90°</span>
+                    <RotateCw className="h-4 w-4 shrink-0 text-[var(--fg-muted)]" />
+                    <span className="truncate">{t('toolbar.rotate')}</span>
+                    <span className="ml-auto shrink-0 text-[11px] text-[var(--fg-muted)]">90°</span>
                   </button>
                   <div
-                    className={`pointer-events-none invisible absolute ${rotateHintSideCls} top-1/2 z-50 w-[204px] -translate-y-1/2 rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] px-2.5 py-2 text-[11px] leading-[1.45] text-[var(--fg-secondary)] opacity-0 shadow-[var(--shadow-lg)] transition-opacity duration-150 group-hover/rotate:visible group-hover/rotate:opacity-100`}
+                    className={`pointer-events-none invisible absolute ${rotateHintSideCls} top-1/2 z-50 w-[216px] -translate-y-1/2 rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] px-2.5 py-2 text-[11px] leading-[1.45] text-[var(--fg-secondary)] opacity-0 shadow-[var(--shadow-lg)] transition-opacity duration-150 group-hover/rotate:visible group-hover/rotate:opacity-100`}
                   >
-                    顺时针旋转 90°，或拖拽元素角落外侧调整你想要的角度
+                    {t('toolbar.rotateHint')}
                   </div>
                 </div>
                 <div className="my-1 h-px bg-[var(--border-subtle)]" />
@@ -1782,8 +1784,8 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
               }}
               className={selectionMenuItemCls}
             >
-              <BringToFront className="h-4 w-4 text-[var(--fg-muted)]" />
-              <span>置于顶层</span>
+              <BringToFront className="h-4 w-4 shrink-0 text-[var(--fg-muted)]" />
+              <span className="truncate">{t('toolbar.bringToFront')}</span>
             </button>
             <button
               type="button"
@@ -1793,8 +1795,8 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
               }}
               className={selectionMenuItemCls}
             >
-              <ArrowUp className="h-4 w-4 text-[var(--fg-muted)]" />
-              <span>上移一层</span>
+              <ArrowUp className="h-4 w-4 shrink-0 text-[var(--fg-muted)]" />
+              <span className="truncate">{t('toolbar.bringForward')}</span>
             </button>
             <button
               type="button"
@@ -1804,8 +1806,8 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
               }}
               className={selectionMenuItemCls}
             >
-              <ArrowDown className="h-4 w-4 text-[var(--fg-muted)]" />
-              <span>下移一层</span>
+              <ArrowDown className="h-4 w-4 shrink-0 text-[var(--fg-muted)]" />
+              <span className="truncate">{t('toolbar.sendBackward')}</span>
             </button>
             <button
               type="button"
@@ -1815,8 +1817,8 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
               }}
               className={selectionMenuItemCls}
             >
-              <SendToBack className="h-4 w-4 text-[var(--fg-muted)]" />
-              <span>置于底层</span>
+              <SendToBack className="h-4 w-4 shrink-0 text-[var(--fg-muted)]" />
+              <span className="truncate">{t('toolbar.sendToBack')}</span>
             </button>
 
             <div className="my-1 h-px bg-[var(--border-subtle)]" />
@@ -1830,8 +1832,8 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
                 }}
                 className={selectionMenuItemCls}
               >
-                <GroupIcon className="h-4 w-4 text-[var(--fg-muted)]" />
-                <span>成组</span>
+                <GroupIcon className="h-4 w-4 shrink-0 text-[var(--fg-muted)]" />
+                <span className="truncate">{t('common.group')}</span>
               </button>
             )}
             {hasGroup && (
@@ -1843,8 +1845,8 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
                 }}
                 className={selectionMenuItemCls}
               >
-                <Ungroup className="h-4 w-4 text-[var(--fg-muted)]" />
-                <span>解组</span>
+                <Ungroup className="h-4 w-4 shrink-0 text-[var(--fg-muted)]" />
+                <span className="truncate">{t('common.ungroup')}</span>
               </button>
             )}
             <button
@@ -1855,9 +1857,9 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
               }}
               className={selectionMenuItemCls}
             >
-              <CopyPlus className="h-4 w-4 text-[var(--fg-muted)]" />
-              <span className="flex-1">创建副本</span>
-              <span className="text-[11px] text-[var(--fg-muted)]">Ctrl+D</span>
+              <CopyPlus className="h-4 w-4 shrink-0 text-[var(--fg-muted)]" />
+              <span className="min-w-0 flex-1 truncate">{t('common.duplicate')}</span>
+              <span className="shrink-0 whitespace-nowrap text-[11px] text-[var(--fg-muted)]">Ctrl+D</span>
             </button>
             <button
               type="button"
@@ -1867,8 +1869,8 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
               }}
               className={selectionMenuItemCls}
             >
-              <Lock className="h-4 w-4 text-[var(--fg-muted)]" />
-              <span>锁定</span>
+              <Lock className="h-4 w-4 shrink-0 text-[var(--fg-muted)]" />
+              <span className="truncate">{t('common.lock')}</span>
             </button>
 
             <div className="my-1 h-px bg-[var(--border-subtle)]" />
@@ -1881,9 +1883,9 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
               }}
               className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[length:var(--text-sm)] text-[var(--danger)] transition-colors hover:bg-[var(--danger-soft)] cursor-pointer whitespace-nowrap"
             >
-              <Trash2 className="h-4 w-4" />
-              <span className="flex-1">删除</span>
-              <span className="text-[11px] opacity-75">Del</span>
+              <Trash2 className="h-4 w-4 shrink-0" />
+              <span className="min-w-0 flex-1 truncate">{t('common.delete')}</span>
+              <span className="shrink-0 whitespace-nowrap text-[11px] opacity-75">Del</span>
             </button>
           </div>
         )}
@@ -1903,18 +1905,18 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
       }}
       onContextMenu={(e) => e.stopPropagation()}
       style={{ left: posLeft, top: posTop }}
-      className="absolute z-40 flex items-center gap-1 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 font-[family-name:var(--font-ui)] text-[var(--fg-primary)] shadow-[var(--shadow-lg)]"
+      className="absolute z-40 flex max-w-[calc(100%-16px)] flex-wrap items-center gap-1 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 font-[family-name:var(--font-ui)] text-[var(--fg-primary)] shadow-[var(--shadow-lg)]"
     >
       {/* 锁定态只显示解锁按钮，防止误编辑 */}
       {allLocked ? (
         <button
           type="button"
           onClick={onToggleLock}
-          title="解锁元素"
+          title={t('toolbar.unlockElement')}
           className="flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[length:var(--text-sm)] font-medium text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer whitespace-nowrap"
         >
-          <Unlock className="h-4 w-4 text-[var(--fg-secondary)]" />
-          <span>已锁定 · 点击解锁</span>
+          <Unlock className="h-4 w-4 shrink-0 text-[var(--fg-secondary)]" />
+          <span>{t('toolbar.lockedClickToUnlock')}</span>
         </button>
       ) : (
         <>
@@ -1942,7 +1944,7 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
                 >
                   <button
                     type="button"
-                    title="便签背景色"
+                    title={t('toolbar.stickyBgColor')}
                     onClick={() => toggleMenu('fill')}
                     className={getTriggerBtnCls(fillOpen)}
                   >
@@ -1955,7 +1957,7 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
                   {fillOpen && (
                     <div className={`${popoverBaseCls} left-0 w-[184px] p-2.5`}>
                       <div className="mb-1.5 px-0.5 text-[11px] font-medium text-[var(--fg-secondary)]">
-                        便签颜色
+                        {t('toolbar.stickyColor')}
                       </div>
                       <div className="grid grid-cols-6 gap-1.5">
                         {STICKY_PRESETS.map((p) => (
@@ -2021,7 +2023,7 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
                 >
                   <button
                     type="button"
-                    title={`形状：${activeShapeItem.label}`}
+                    title={t('toolbar.shapeLabel', { label: activeShapeItem.label })}
                     onClick={() => toggleMenu('shape')}
                     className={getTriggerBtnCls(shapeOpen)}
                   >
@@ -2034,7 +2036,7 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
                   {shapeOpen && (
                     <div className={`${popoverBaseCls} left-0 overflow-hidden p-0`}>
                       <div className="border-b border-[var(--border-subtle)] px-3 py-2 text-[11px] font-medium text-[var(--fg-muted)]">
-                        切换形状
+                        {t('toolbar.switchShape')}
                       </div>
                       <ShapeGridPicker
                         activeVariant={el.shape}
@@ -2057,7 +2059,7 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
                 >
                   <button
                     type="button"
-                    title="填充颜色"
+                    title={t('toolbar.fillColor')}
                     onClick={() => toggleMenu('fill')}
                     className={getTriggerBtnCls(fillOpen)}
                   >
@@ -2076,12 +2078,12 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
                   {fillOpen && (
                     <div className={`${popoverBaseCls} left-0 w-[196px] p-2.5`}>
                       <div className="mb-1.5 px-0.5 text-[11px] font-medium text-[var(--fg-secondary)]">
-                        填充颜色
+                        {t('toolbar.fillColor')}
                       </div>
                       <div className="grid grid-cols-7 gap-1.5">
                         {SHAPE_PRESETS.map((p) => (
                           <button
-                            key={p.name}
+                            key={`${p.fill}-${p.stroke}`}
                             type="button"
                             title={p.name}
                             onClick={() => {
@@ -2123,7 +2125,7 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
 
                 {/* 边框颜色 + 线条样式（拆分为两个独立菜单） */}
                 {renderBorderColorDropdown({
-                  title: '边框颜色',
+                  title: t('toolbar.borderColor'),
                   currentColor: el.stroke,
                   isNoBorder: el.strokeWidth <= 0,
                   onSelectColor: (color) =>
@@ -2134,14 +2136,14 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
                   onSelectNone: () => onUpdateElements({ strokeWidth: 0, dash: undefined }),
                 })}
                 {renderStrokeStyleDropdown({
-                  title: '线条样式',
+                  title: t('toolbar.lineStyle'),
                   currentWidth: el.strokeWidth,
                   currentDash: el.dash,
                   widths: [
-                    { width: 1, dotPx: 6, label: '细' },
-                    { width: 1.5, dotPx: 8, label: '常规' },
-                    { width: 2.5, dotPx: 10, label: '粗' },
-                    { width: 4, dotPx: 12, label: '特粗' },
+                    { width: 1, dotPx: 6, label: t('toolbar.strokeThin') },
+                    { width: 1.5, dotPx: 8, label: t('toolbar.strokeRegular') },
+                    { width: 2.5, dotPx: 10, label: t('toolbar.strokeThick') },
+                    { width: 4, dotPx: 12, label: t('toolbar.strokeExtraThick') },
                   ],
                   onSetNone: () => onUpdateElements({ strokeWidth: 0, dash: undefined }),
                   onSetDash: (dash) =>
@@ -2171,7 +2173,11 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
             const startArrowOpen = openMenu === 'startArrow';
             const endArrowOpen = openMenu === 'endArrow';
             const routingLabel =
-              el.routing === 'orthogonal' ? '折线' : el.routing === 'curve' ? '曲线' : '直线';
+              el.routing === 'orthogonal'
+                ? t('toolbar.routingOrthogonalShort')
+                : el.routing === 'curve'
+                  ? t('toolbar.routingCurve')
+                  : t('toolbar.routingStraight');
             const hasConnectorLabel = Boolean(el.label?.trim()) || isEditingText;
             const labelColor = el.labelColor ?? '#1E293B';
             const labelFontSize = el.labelFontSize ?? 12;
@@ -2186,7 +2192,7 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
                 >
                   <button
                     type="button"
-                    title="起点样式"
+                    title={t('toolbar.startHeadStyle')}
                     onClick={() => toggleMenu('startArrow')}
                     className={getTriggerBtnCls(startArrowOpen)}
                   >
@@ -2196,7 +2202,7 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
                   {startArrowOpen && (
                     <div className={`${popoverBaseCls} left-0 w-[184px] p-2`}>
                       <div className="mb-1.5 px-0.5 text-[11px] font-medium text-[var(--fg-secondary)]">
-                        起点样式
+                        {t('toolbar.startHeadStyle')}
                       </div>
                       <div className="grid grid-cols-3 gap-1">
                         {CONNECTOR_ARROW_HEAD_OPTIONS.map((opt) => {
@@ -2225,7 +2231,7 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
                 {/* 交换起点与终点样式 */}
                 <button
                   type="button"
-                  title="交换起点和终点"
+                  title={t('toolbar.swapEndpoints')}
                   onClick={() =>
                     onUpdateElements({
                       startArrow: el.endArrow,
@@ -2260,7 +2266,7 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
                 >
                   <button
                     type="button"
-                    title="终点样式"
+                    title={t('toolbar.endHeadStyle')}
                     onClick={() => toggleMenu('endArrow')}
                     className={getTriggerBtnCls(endArrowOpen)}
                   >
@@ -2270,7 +2276,7 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
                   {endArrowOpen && (
                     <div className={`${popoverBaseCls} left-0 w-[184px] p-2`}>
                       <div className="mb-1.5 px-0.5 text-[11px] font-medium text-[var(--fg-secondary)]">
-                        终点样式
+                        {t('toolbar.endHeadStyle')}
                       </div>
                       <div className="grid grid-cols-3 gap-1">
                         {CONNECTOR_ARROW_HEAD_OPTIONS.map((opt) => {
@@ -2300,24 +2306,24 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
 
                 {/* 线条颜色 + 线条样式（内含直线/折线/曲线类型、实线/虚线/点线、粗细） */}
                 {renderBorderColorDropdown({
-                  title: '线条颜色',
+                  title: t('toolbar.lineColor'),
                   currentColor: el.stroke,
                   isNoBorder: false,
                   allowNone: false,
                   onSelectColor: (color) => onUpdateElements({ stroke: color }),
                 })}
                 {renderStrokeStyleDropdown({
-                  title: '线条样式',
+                  title: t('toolbar.lineStyle'),
                   currentWidth: el.strokeWidth,
                   currentDash: el.dash,
                   allowNone: false,
                   routing: el.routing,
                   onSetRouting: (routing) => onUpdateElements({ routing }),
                   widths: [
-                    { width: 1.5, dotPx: 6, label: '细' },
-                    { width: 2, dotPx: 8, label: '常规' },
-                    { width: 3, dotPx: 10, label: '粗' },
-                    { width: 4, dotPx: 12, label: '特粗' },
+                    { width: 1.5, dotPx: 6, label: t('toolbar.strokeThin') },
+                    { width: 2, dotPx: 8, label: t('toolbar.strokeRegular') },
+                    { width: 3, dotPx: 10, label: t('toolbar.strokeThick') },
+                    { width: 4, dotPx: 12, label: t('toolbar.strokeExtraThick') },
                   ],
                   onSetDash: (dash) => onUpdateElements({ dash }),
                   onSetWidth: (width) => onUpdateElements({ strokeWidth: width }),
@@ -2329,7 +2335,7 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
                 {!hasConnectorLabel ? (
                   <button
                     type="button"
-                    title="添加连线说明"
+                    title={t('toolbar.addConnectorLabel')}
                     onClick={() => onEditConnectorLabel?.()}
                     className={iconBtnCls}
                   >
@@ -2355,8 +2361,8 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
                       type="button"
                       title={
                         el.labelOrientation === 'aligned'
-                          ? '文本方向：跟随线条（点击切换水平）'
-                          : '文本方向：水平（点击切换跟随线条）'
+                          ? t('toolbar.labelFollowLine')
+                          : t('toolbar.labelHorizontal')
                       }
                       onClick={() =>
                         onUpdateElements({
@@ -2450,10 +2456,10 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
                   ? 'dotted'
                   : 'dashed';
             const SECTION_STROKE_WIDTHS = [
-              { width: 1.25, dotPx: 6, label: '细' },
-              { width: 2, dotPx: 8, label: '常规' },
-              { width: 3, dotPx: 10, label: '粗' },
-              { width: 4, dotPx: 12, label: '特粗' },
+              { width: 1.25, dotPx: 6, label: t('toolbar.strokeThin') },
+              { width: 2, dotPx: 8, label: t('toolbar.strokeRegular') },
+              { width: 3, dotPx: 10, label: t('toolbar.strokeThick') },
+              { width: 4, dotPx: 12, label: t('toolbar.strokeExtraThick') },
             ] as const;
 
             return (
@@ -2466,7 +2472,7 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
                 >
                   <button
                     type="button"
-                    title="分区背景色"
+                    title={t('toolbar.sectionBgColor')}
                     onClick={() => toggleMenu('fill')}
                     className={getTriggerBtnCls(fillOpen)}
                   >
@@ -2479,12 +2485,12 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
                   {fillOpen && (
                     <div className={`${popoverBaseCls} left-0 w-[184px] p-2.5`}>
                       <div className="mb-1.5 px-0.5 text-[11px] font-medium text-[var(--fg-secondary)]">
-                        分区配色
+                        {t('toolbar.sectionPalette')}
                       </div>
                       <div className="grid grid-cols-6 gap-1.5">
                         {SECTION_PRESETS.map((p) => (
                           <button
-                            key={p.name}
+                            key={`${p.fill}-${p.stroke}`}
                             type="button"
                             title={p.name}
                             onClick={() => {
@@ -2519,7 +2525,7 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
 
                 {/* 分区边框颜色 + 线条样式（拆分为两个独立菜单） */}
                 {renderBorderColorDropdown({
-                  title: '边框颜色',
+                  title: t('toolbar.borderColor'),
                   currentColor: single.stroke,
                   isNoBorder,
                   onSelectColor: (color) =>
@@ -2530,7 +2536,7 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
                   onSelectNone: () => onUpdateElements({ strokeWidth: 0, dash: undefined }),
                 })}
                 {renderStrokeStyleDropdown({
-                  title: '线条样式',
+                  title: t('toolbar.lineStyle'),
                   currentWidth: currentStrokeWidth,
                   currentDash: single.dash,
                   widths: SECTION_STROKE_WIDTHS,
@@ -2571,7 +2577,7 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
                 >
                   <button
                     type="button"
-                    title={`笔触粗细 (${clampedWidth}px)`}
+                    title={t('toolbar.strokeWidthTitle', { width: clampedWidth })}
                     onClick={() => toggleMenu('strokeWidth')}
                     className={getTriggerBtnCls(widthOpen)}
                   >
@@ -2585,7 +2591,7 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
                   {widthOpen && (
                     <div className={`${popoverBaseCls} left-1/2 w-[216px] -translate-x-1/2 px-4 py-3.5`}>
                       <div className="mb-3 flex items-center justify-between text-[length:var(--text-sm)]">
-                        <span className="text-[var(--fg-secondary)]">粗细</span>
+                        <span className="text-[var(--fg-secondary)]">{t('toolbar.strokeWidth')}</span>
                         <span className="font-medium tabular-nums text-[var(--fg-primary)]">
                           {clampedWidth}px
                         </span>
@@ -2603,7 +2609,7 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
                         />
                         <input
                           type="range"
-                          aria-label="笔触粗细"
+                          aria-label={t('toolbar.strokeWidthAria')}
                           min={MIN_WIDTH}
                           max={MAX_WIDTH}
                           step={1}
@@ -2634,7 +2640,7 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
                 >
                   <button
                     type="button"
-                    title="笔触颜色"
+                    title={t('toolbar.strokeColor')}
                     onClick={() => toggleMenu('stroke')}
                     className={getTriggerBtnCls(colorOpen)}
                   >
@@ -2654,7 +2660,7 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
                   {colorOpen && (
                     <div className={`${popoverBaseCls} left-1/2 w-[236px] -translate-x-1/2 p-2.5`}>
                       <div className="mb-1.5 px-0.5 text-[11px] font-medium text-[var(--fg-secondary)]">
-                        笔触颜色
+                        {t('toolbar.strokeColor')}
                       </div>
                       <div className="grid grid-cols-7 gap-1.5">
                         {palette.map((p) => {
@@ -2670,7 +2676,7 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
                             <button
                               key={p.stroke}
                               type="button"
-                              title={isDefaultPreset ? (isDark ? '亮白' : '墨黑') : p.name}
+                              title={isDefaultPreset ? (isDark ? t('toolbar.brightWhite') : t('toolbar.inkBlack')) : p.name}
                               onClick={() => {
                                 onUpdateElements({ stroke: p.stroke });
                               }}
@@ -2715,35 +2721,35 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
               <button
                 type="button"
                 onClick={() => onEditMermaid?.()}
-                title="编辑 Mermaid 代码（双击图表也可编辑）"
-                className="flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[length:var(--text-xs)] font-medium text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                title={t('toolbar.editMermaidTitle')}
+                className="flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-[length:var(--text-xs)] font-medium text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
               >
-                <Code2 className="h-3.5 w-3.5 text-[var(--accent)]" />
-                <span>编辑代码</span>
+                <Code2 className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+                <span>{t('toolbar.editCode')}</span>
               </button>
               <div className={dividerCls} />
               <div className="flex items-center rounded-lg bg-[var(--bg-subtle)] p-0.5 text-[11px]">
                 <button
                   type="button"
                   onClick={() => onUpdateElements({ styleMode: 'board' })}
-                  className={`rounded-md px-2 py-1 font-medium transition-colors cursor-pointer ${
+                  className={`whitespace-nowrap rounded-md px-2 py-1 font-medium transition-colors cursor-pointer ${
                     single.styleMode === 'board'
                       ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
                       : 'text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]'
                   }`}
                 >
-                  画板样式
+                  {t('toolbar.boardStyle')}
                 </button>
                 <button
                   type="button"
                   onClick={() => onUpdateElements({ styleMode: 'classic' })}
-                  className={`rounded-md px-2 py-1 font-medium transition-colors cursor-pointer ${
+                  className={`whitespace-nowrap rounded-md px-2 py-1 font-medium transition-colors cursor-pointer ${
                     single.styleMode === 'classic'
                       ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
                       : 'text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]'
                   }`}
                 >
-                  经典样式
+                  {t('toolbar.classicStyle')}
                 </button>
               </div>
               <div className={dividerCls} />
@@ -2764,12 +2770,12 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
                 >
                   <button
                     type="button"
-                    title="切换思维导图布局"
+                    title={t('toolbar.switchMindmapLayout')}
                     onClick={() => toggleMenu('mindmapLayout')}
-                    className={`${getTriggerBtnCls(layoutOpen)} px-2 text-[length:var(--text-xs)] font-medium text-[var(--fg-primary)]`}
+                    className={`${getTriggerBtnCls(layoutOpen)} max-w-[160px] px-2 text-[length:var(--text-xs)] font-medium text-[var(--fg-primary)]`}
                   >
-                    <GitBranch className="h-3.5 w-3.5 text-[var(--accent)]" />
-                    <span>{getMindmapLayoutLabel(single.layout)}</span>
+                    <GitBranch className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+                    <span className="truncate">{getMindmapLayoutLabel(single.layout)}</span>
                     {renderChevron(layoutOpen)}
                   </button>
                   {layoutOpen && (
@@ -2788,27 +2794,27 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
                 <button
                   type="button"
                   onClick={() => onAddMindmapChild?.()}
-                  title="添加子节点 (Tab)"
+                  title={t('toolbar.addChildNode')}
                   className="flex h-8 items-center gap-1 rounded-lg px-2 text-[length:var(--text-xs)] font-medium text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer whitespace-nowrap"
                 >
-                  <Plus className="h-3.5 w-3.5 text-[var(--fg-secondary)]" />
-                  <span>子节点</span>
+                  <Plus className="h-3.5 w-3.5 shrink-0 text-[var(--fg-secondary)]" />
+                  <span>{t('toolbar.childNode')}</span>
                 </button>
                 {!isRootNode && (
                   <>
                     <button
                       type="button"
                       onClick={() => onAddMindmapSibling?.()}
-                      title="添加同级节点 (Enter)"
+                      title={t('toolbar.addSiblingNode')}
                       className="flex h-8 items-center gap-1 rounded-lg px-2 text-[length:var(--text-xs)] font-medium text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer whitespace-nowrap"
                     >
-                      <CornerDownRight className="h-3.5 w-3.5 text-[var(--fg-secondary)]" />
-                      <span>同级</span>
+                      <CornerDownRight className="h-3.5 w-3.5 shrink-0 text-[var(--fg-secondary)]" />
+                      <span>{t('toolbar.siblingNode')}</span>
                     </button>
                     <button
                       type="button"
                       onClick={() => onDeleteMindmapNode?.()}
-                      title="删除选中节点 (Delete)"
+                      title={t('toolbar.deleteSelectedNode')}
                       className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--fg-secondary)] transition-colors hover:bg-[var(--danger-soft)] hover:text-[var(--danger)] cursor-pointer"
                     >
                       <Trash2 className="h-4 w-4" />
@@ -2860,10 +2866,10 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
                   ? 'dotted'
                   : 'dashed';
             const TABLE_STROKE_WIDTHS = [
-              { width: 1, dotPx: 6, label: '细' },
-              { width: 1.5, dotPx: 8, label: '常规' },
-              { width: 2.5, dotPx: 10, label: '粗' },
-              { width: 3.5, dotPx: 12, label: '特粗' },
+              { width: 1, dotPx: 6, label: t('toolbar.strokeThin') },
+              { width: 1.5, dotPx: 8, label: t('toolbar.strokeRegular') },
+              { width: 2.5, dotPx: 10, label: t('toolbar.strokeThick') },
+              { width: 3.5, dotPx: 12, label: t('toolbar.strokeExtraThick') },
             ] as const;
 
             const canMerge = selectedTableRange ? canMergeTableRange(el, selectedTableRange) : false;
@@ -2877,7 +2883,7 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
                   <>
                     <button
                       type="button"
-                      title={el.showTitle ? '隐藏表格标题' : '显示表格标题'}
+                      title={el.showTitle ? t('toolbar.hideTableTitle') : t('toolbar.showTableTitle')}
                       onClick={() => onToggleTableTitle?.()}
                       className={`flex h-8 items-center gap-1 rounded-lg px-2 text-[length:var(--text-xs)] font-medium transition-colors cursor-pointer whitespace-nowrap ${
                         el.showTitle
@@ -2885,13 +2891,13 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
                           : 'text-[var(--fg-primary)] hover:bg-[var(--bg-hover)]'
                       }`}
                     >
-                      <Type className="h-3.5 w-3.5" />
-                      <span>标题</span>
+                      <Type className="h-3.5 w-3.5 shrink-0" />
+                      <span>{t('common.title')}</span>
                     </button>
 
                     {/* 表格边框颜色 + 线条样式（拆分为两个独立菜单） */}
                     {renderBorderColorDropdown({
-                      title: '边框颜色',
+                      title: t('toolbar.borderColor'),
                       currentColor: currentBorderColor,
                       isNoBorder,
                       onSelectColor: (color) =>
@@ -2903,7 +2909,7 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
                         onUpdateElements({ borderWidth: 0, borderDash: undefined }),
                     })}
                     {renderStrokeStyleDropdown({
-                      title: '线条样式',
+                      title: t('toolbar.lineStyle'),
                       currentWidth: currentBorderW,
                       currentDash: el.borderDash,
                       widths: TABLE_STROKE_WIDTHS,
@@ -2928,7 +2934,7 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
                 >
                   <button
                     type="button"
-                    title="单元格填充色"
+                    title={t('toolbar.cellFillColor')}
                     onClick={() => toggleMenu('fill')}
                     className={getTriggerBtnCls(fillOpen)}
                   >
@@ -2951,7 +2957,7 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
                   {fillOpen && (
                     <div className={`${popoverBaseCls} left-0 w-[236px] p-2.5`}>
                       <div className="mb-1.5 px-0.5 text-[11px] font-medium text-[var(--fg-secondary)]">
-                        单元格填充色
+                        {t('toolbar.cellFillColor')}
                       </div>
                       <div className="space-y-1.5">
                         {[TEXT_BG_LIGHT_PRESETS, TEXT_BG_DARK_PRESETS].map((presetRow, rIdx) => (
@@ -3019,7 +3025,7 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
                   >
                     <button
                       type="button"
-                      title="合并 / 拆分单元格"
+                      title={t('toolbar.mergeSplitCells')}
                       onClick={() => toggleMenu('tableMerge')}
                       className={getTriggerBtnCls(mergeOpen)}
                     >
@@ -3031,7 +3037,7 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
                       {renderChevron(mergeOpen)}
                     </button>
                     {mergeOpen && (
-                      <div className={`${popoverBaseCls} left-0 w-[156px] p-1.5`}>
+                      <div className={`${popoverBaseCls} left-0 min-w-[168px] p-1.5`}>
                         <button
                           type="button"
                           disabled={!canMerge}
@@ -3041,8 +3047,8 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
                           }}
                           className={`${selectionMenuItemCls} disabled:cursor-not-allowed disabled:opacity-40`}
                         >
-                          <TableCellsMerge className="h-4 w-4 text-[var(--fg-secondary)]" />
-                          <span>合并单元格</span>
+                          <TableCellsMerge className="h-4 w-4 shrink-0 text-[var(--fg-secondary)]" />
+                          <span className="truncate">{t('toolbar.mergeCells')}</span>
                         </button>
                         <button
                           type="button"
@@ -3053,8 +3059,8 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
                           }}
                           className={`${selectionMenuItemCls} disabled:cursor-not-allowed disabled:opacity-40`}
                         >
-                          <TableCellsSplit className="h-4 w-4 text-[var(--fg-secondary)]" />
-                          <span>拆分单元格</span>
+                          <TableCellsSplit className="h-4 w-4 shrink-0 text-[var(--fg-secondary)]" />
+                          <span className="truncate">{t('toolbar.splitCells')}</span>
                         </button>
                       </div>
                     )}
@@ -3071,7 +3077,7 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
                     >
                   <button
                     type="button"
-                    title="行 / 列操作"
+                    title={t('toolbar.rowColActions')}
                     onClick={() => toggleMenu('tableStructure')}
                     className={`${getTriggerBtnCls(structOpen)} px-2 text-[length:var(--text-xs)] font-medium text-[var(--fg-primary)]`}
                   >
@@ -3082,7 +3088,7 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
                     {renderChevron(structOpen)}
                   </button>
                   {structOpen && (
-                    <div className={`${popoverBaseCls} left-0 w-[164px] p-1.5`}>
+                    <div className={`${popoverBaseCls} left-0 min-w-[184px] p-1.5`}>
                       <button
                         type="button"
                         onClick={() => {
@@ -3091,8 +3097,8 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
                         }}
                         className={selectionMenuItemCls}
                       >
-                        <Plus className="h-3.5 w-3.5 text-[var(--fg-secondary)]" />
-                        <span>上方插入行</span>
+                        <Plus className="h-3.5 w-3.5 shrink-0 text-[var(--fg-secondary)]" />
+                        <span className="truncate">{t('toolbar.insertRowAbove')}</span>
                       </button>
                       <button
                         type="button"
@@ -3102,8 +3108,8 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
                         }}
                         className={selectionMenuItemCls}
                       >
-                        <Plus className="h-3.5 w-3.5 text-[var(--fg-secondary)]" />
-                        <span>下方插入行</span>
+                        <Plus className="h-3.5 w-3.5 shrink-0 text-[var(--fg-secondary)]" />
+                        <span className="truncate">{t('toolbar.insertRowBelow')}</span>
                       </button>
                       <button
                         type="button"
@@ -3114,8 +3120,8 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
                         }}
                         className={`${selectionMenuItemCls} text-[var(--danger)] disabled:opacity-40`}
                       >
-                        <Trash2 className="h-3.5 w-3.5" />
-                        <span>删除当前行</span>
+                        <Trash2 className="h-3.5 w-3.5 shrink-0" />
+                        <span className="truncate">{t('toolbar.deleteCurrentRow')}</span>
                       </button>
                       <div className="my-1 h-px bg-[var(--border-subtle)]" />
                       <button
@@ -3126,8 +3132,8 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
                         }}
                         className={selectionMenuItemCls}
                       >
-                        <Plus className="h-3.5 w-3.5 text-[var(--fg-secondary)]" />
-                        <span>左侧插入列</span>
+                        <Plus className="h-3.5 w-3.5 shrink-0 text-[var(--fg-secondary)]" />
+                        <span className="truncate">{t('toolbar.insertColLeft')}</span>
                       </button>
                       <button
                         type="button"
@@ -3137,8 +3143,8 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
                         }}
                         className={selectionMenuItemCls}
                       >
-                        <Plus className="h-3.5 w-3.5 text-[var(--fg-secondary)]" />
-                        <span>右侧插入列</span>
+                        <Plus className="h-3.5 w-3.5 shrink-0 text-[var(--fg-secondary)]" />
+                        <span className="truncate">{t('toolbar.insertColRight')}</span>
                       </button>
                       <button
                         type="button"
@@ -3149,8 +3155,8 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
                         }}
                         className={`${selectionMenuItemCls} text-[var(--danger)] disabled:opacity-40`}
                       >
-                        <Trash2 className="h-3.5 w-3.5" />
-                        <span>删除当前列</span>
+                        <Trash2 className="h-3.5 w-3.5 shrink-0" />
+                        <span className="truncate">{t('toolbar.deleteCurrentCol')}</span>
                       </button>
                     </div>
                   )}
@@ -3181,12 +3187,12 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
               <button
                 type="button"
                 onClick={onDuplicate}
-                title="创建副本 (Ctrl+D)"
+                title={t('toolbar.duplicateShortcut')}
                 className={iconBtnCls}
               >
                 <CopyPlus className="h-4 w-4" />
               </button>
-              <button type="button" onClick={onToggleLock} title="锁定" className={iconBtnCls}>
+              <button type="button" onClick={onToggleLock} title={t('common.lock')} className={iconBtnCls}>
                 <Lock className="h-4 w-4" />
               </button>
               <div className={dividerCls} />
@@ -3197,7 +3203,7 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
           {isMulti && (
             <>
               <span className="px-2 text-[length:var(--text-xs)] font-medium text-[var(--fg-muted)] whitespace-nowrap">
-                已选 {selectedElements.length} 项
+                {t('toolbar.selectedCount', { count: selectedElements.length })}
               </span>
               {movableCount >= 2 && (() => {
                 const multiAlignOpen = openMenu === 'multiAlign';
@@ -3211,7 +3217,7 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
                     >
                       <button
                         type="button"
-                        title="对齐与分布"
+                        title={t('toolbar.alignAndDistribute')}
                         onClick={() => toggleMenu('multiAlign')}
                         className={getTriggerBtnCls(multiAlignOpen)}
                       >
@@ -3219,14 +3225,14 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
                         {renderChevron(multiAlignOpen)}
                       </button>
                       {multiAlignOpen && (
-                        <div className={`${popoverBaseCls} left-0 w-[184px] p-2`}>
+                        <div className={`${popoverBaseCls} left-0 w-[204px] p-2`}>
                           <div className="mb-1.5 px-1 text-[11px] font-medium text-[var(--fg-muted)]">
-                            对齐方式
+                            {t('toolbar.alignment')}
                           </div>
                           <div className="grid grid-cols-3 gap-1">
                             <button
                               type="button"
-                              title="左对齐"
+                              title={t('toolbar.alignLeft')}
                               onClick={() => {
                                 onAlign('left');
                                 setOpenMenu(null);
@@ -3237,7 +3243,7 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
                             </button>
                             <button
                               type="button"
-                              title="水平居中对齐"
+                              title={t('toolbar.alignCenterH')}
                               onClick={() => {
                                 onAlign('center-x');
                                 setOpenMenu(null);
@@ -3248,7 +3254,7 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
                             </button>
                             <button
                               type="button"
-                              title="右对齐"
+                              title={t('toolbar.alignRight')}
                               onClick={() => {
                                 onAlign('right');
                                 setOpenMenu(null);
@@ -3259,7 +3265,7 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
                             </button>
                             <button
                               type="button"
-                              title="顶对齐"
+                              title={t('toolbar.alignTop')}
                               onClick={() => {
                                 onAlign('top');
                                 setOpenMenu(null);
@@ -3270,7 +3276,7 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
                             </button>
                             <button
                               type="button"
-                              title="垂直居中对齐"
+                              title={t('toolbar.alignCenterV')}
                               onClick={() => {
                                 onAlign('center-y');
                                 setOpenMenu(null);
@@ -3281,7 +3287,7 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
                             </button>
                             <button
                               type="button"
-                              title="底对齐"
+                              title={t('toolbar.alignBottom')}
                               onClick={() => {
                                 onAlign('bottom');
                                 setOpenMenu(null);
@@ -3295,32 +3301,32 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
                             <>
                               <div className="my-2 h-px bg-[var(--border-subtle)]" />
                               <div className="mb-1.5 px-1 text-[11px] font-medium text-[var(--fg-muted)]">
-                                等距分布
+                                {t('toolbar.distribute')}
                               </div>
                               <div className="grid grid-cols-2 gap-1">
                                 <button
                                   type="button"
-                                  title="水平等距分布"
+                                  title={t('toolbar.distributeH')}
                                   onClick={() => {
                                     onDistribute('horizontal');
                                     setOpenMenu(null);
                                   }}
-                                  className="flex h-8 items-center justify-center gap-1 rounded-lg text-[length:var(--text-xs)] text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
+                                  className="flex h-8 min-w-0 items-center justify-center gap-1 rounded-lg px-1.5 text-[length:var(--text-xs)] text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
                                 >
-                                  <AlignHorizontalDistributeCenter className="h-4 w-4" />
-                                  <span>水平</span>
+                                  <AlignHorizontalDistributeCenter className="h-4 w-4 shrink-0" />
+                                  <span className="truncate">{t('toolbar.horizontal')}</span>
                                 </button>
                                 <button
                                   type="button"
-                                  title="垂直等距分布"
+                                  title={t('toolbar.distributeV')}
                                   onClick={() => {
                                     onDistribute('vertical');
                                     setOpenMenu(null);
                                   }}
-                                  className="flex h-8 items-center justify-center gap-1 rounded-lg text-[length:var(--text-xs)] text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
+                                  className="flex h-8 min-w-0 items-center justify-center gap-1 rounded-lg px-1.5 text-[length:var(--text-xs)] text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
                                 >
-                                  <AlignVerticalDistributeCenter className="h-4 w-4" />
-                                  <span>垂直</span>
+                                  <AlignVerticalDistributeCenter className="h-4 w-4 shrink-0" />
+                                  <span className="truncate">{t('toolbar.vertical')}</span>
                                 </button>
                               </div>
                             </>
@@ -3332,11 +3338,11 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
                 );
               })()}
               <div className={dividerCls} />
-              <button type="button" onClick={onGroup} title="成组" className={iconBtnCls}>
+              <button type="button" onClick={onGroup} title={t('common.group')} className={iconBtnCls}>
                 <GroupIcon className="h-4 w-4" />
               </button>
               {hasGroup && (
-                <button type="button" onClick={onUngroup} title="解组" className={iconBtnCls}>
+                <button type="button" onClick={onUngroup} title={t('common.ungroup')} className={iconBtnCls}>
                   <Ungroup className="h-4 w-4" />
                 </button>
               )}
@@ -3349,13 +3355,13 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
             <>
               <button
                 type="button"
-                aria-label="格式刷"
+                aria-label={t('toolbar.formatPainter')}
                 title={
                   formatPainterMode === 'continuous'
-                    ? '连续格式刷已启用（点击或按 Esc 退出）'
+                    ? t('toolbar.formatPainterContinuousActive')
                     : formatPainterMode === 'once'
-                      ? '格式刷已启用（双击可切换连续刷取，Esc 退出）'
-                      : '格式刷（单击单次应用，双击连续应用）'
+                      ? t('toolbar.formatPainterActive')
+                      : t('toolbar.formatPainterHint')
                 }
                 onClick={(e) => {
                   if (e.detail >= 2) return;
@@ -3421,7 +3427,7 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
         >
           <button
             type="button"
-            title={`打开链接：${url}`}
+            title={t('toolbar.openLink', { url })}
             onClick={() => openBoardLinkUrl(url)}
             className="flex min-w-0 max-w-[200px] items-center gap-1.5 rounded-lg px-2 py-1 text-[12px] text-[var(--accent)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
           >
@@ -3431,8 +3437,8 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
           <div className="mx-0.5 h-4 w-px shrink-0 bg-[var(--border-subtle)]" />
           <button
             type="button"
-            title={linkCopied ? '已复制' : '复制链接'}
-            aria-label="复制链接"
+            title={linkCopied ? t('common.copied') : t('toolbar.copyLink')}
+            aria-label={t('toolbar.copyLink')}
             onClick={() => void handleCopyLink()}
             className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
           >
@@ -3446,8 +3452,8 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
             <>
               <button
                 type="button"
-                title="编辑链接"
-                aria-label="编辑链接"
+                title={t('toolbar.editLink')}
+                aria-label={t('toolbar.editLink')}
                 onClick={() => {
                   setLinkDraftUrl(url);
                   setLinkDraftOpen(true);
@@ -3459,8 +3465,8 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
               </button>
               <button
                 type="button"
-                title="取消链接"
-                aria-label="取消链接"
+                title={t('toolbar.unlink')}
+                aria-label={t('toolbar.unlink')}
                 onClick={() => {
                   richTextTarget.onPatch({ linkUrl: undefined });
                   setLinkDraftUrl('');
@@ -3503,10 +3509,12 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
           className="absolute z-50 flex flex-col gap-1.5 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] px-3.5 py-2.5 font-[family-name:var(--font-ui)] shadow-[var(--shadow-lg)]"
         >
           <div className="flex items-center gap-2.5">
-            <span className="shrink-0 text-[13px] text-[var(--fg-primary)]">链接</span>
+            <span className="shrink-0 whitespace-nowrap text-[13px] text-[var(--fg-primary)]">
+              {t('common.link')}
+            </span>
             <input
               type="url"
-              placeholder="粘贴或输入链接（如 https://example.com）"
+              placeholder={t('toolbar.linkPlaceholder')}
               value={linkDraftUrl}
               onChange={(e) => setLinkDraftUrl(e.target.value)}
               onKeyDown={(e) => {
@@ -3530,8 +3538,8 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
             {hasExistingLink && (
               <button
                 type="button"
-                title="取消链接"
-                aria-label="取消链接"
+                title={t('toolbar.unlink')}
+                aria-label={t('toolbar.unlink')}
                 onClick={() => {
                   richTextTarget.onPatch({ linkUrl: undefined });
                   setLinkDraftUrl('');
@@ -3546,9 +3554,9 @@ export const BoardSelectionBar: React.FC<BoardSelectionBarProps> = React.memo(({
               type="button"
               disabled={!linkValidation.valid}
               onClick={submitLink}
-              className="flex h-9 shrink-0 items-center justify-center rounded-lg bg-[var(--accent)] px-4 text-[13px] font-medium text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
+              className="flex h-9 shrink-0 whitespace-nowrap items-center justify-center rounded-lg bg-[var(--accent)] px-4 text-[13px] font-medium text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
             >
-              确定
+              {t('common.confirm')}
             </button>
           </div>
           {showLinkError && linkValidation.error && (
@@ -3594,10 +3602,12 @@ export interface BoardContextMenuProps {
   readonly onDelete: () => void;
   readonly onFitView: () => void;
   readonly onCycleGrid: () => void;
+  readonly canResetImageRatio?: boolean;
+  readonly onResetImageRatio?: () => void;
 }
 
 const menuItemCls =
-  'flex w-full items-center justify-between gap-4 rounded-md px-2.5 py-1.5 text-left text-[length:var(--text-sm)] text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer disabled:opacity-40 disabled:pointer-events-none';
+  'flex w-full min-w-0 items-center justify-between gap-3 rounded-md px-2.5 py-1.5 text-left text-[length:var(--text-sm)] text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer disabled:opacity-40 disabled:pointer-events-none';
 
 export const BoardContextMenu: React.FC<BoardContextMenuProps> = React.memo(({
   menu,
@@ -3624,7 +3634,10 @@ export const BoardContextMenu: React.FC<BoardContextMenuProps> = React.memo(({
   onDelete,
   onFitView,
   onCycleGrid,
+  canResetImageRatio = false,
+  onResetImageRatio,
 }) => {
+  const { t } = useTranslation('board');
   const ref = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -3647,7 +3660,7 @@ export const BoardContextMenu: React.FC<BoardContextMenuProps> = React.memo(({
 
   if (!menu) return null;
 
-  const menuW = 224;
+  const menuW = 240;
   const menuH = menu.hasSelection ? 452 : 180;
   const left = Math.max(8, Math.min(menu.x, containerWidth - menuW - 8));
   const top = Math.max(8, Math.min(menu.y, containerHeight - menuH - 8));
@@ -3667,44 +3680,44 @@ export const BoardContextMenu: React.FC<BoardContextMenuProps> = React.memo(({
       {menu.hasSelection ? (
         <>
           <button type="button" onClick={() => run(onCopy)} className={menuItemCls}>
-            <span className="flex items-center gap-2">
+            <span className="flex min-w-0 items-center gap-2">
               <Copy className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
-              复制
+              <span className="truncate">{t('common.copy')}</span>
             </span>
-            <span className="text-[length:var(--text-2xs)] text-[var(--fg-muted)]">Ctrl+C</span>
+            <span className="shrink-0 whitespace-nowrap text-[length:var(--text-2xs)] text-[var(--fg-muted)]">Ctrl+C</span>
           </button>
           <button type="button" disabled={!canPaste} onClick={() => run(onPaste)} className={menuItemCls}>
-            <span className="flex items-center gap-2">
+            <span className="flex min-w-0 items-center gap-2">
               <Clipboard className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
-              粘贴
+              <span className="truncate">{t('common.paste')}</span>
             </span>
-            <span className="text-[length:var(--text-2xs)] text-[var(--fg-muted)]">Ctrl+V</span>
+            <span className="shrink-0 whitespace-nowrap text-[length:var(--text-2xs)] text-[var(--fg-muted)]">Ctrl+V</span>
           </button>
           <button type="button" disabled={allLocked} onClick={() => run(onDuplicate)} className={menuItemCls}>
-            <span className="flex items-center gap-2">
+            <span className="flex min-w-0 items-center gap-2">
               <CopyPlus className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
-              创建副本
+              <span className="truncate">{t('common.duplicate')}</span>
             </span>
-            <span className="text-[length:var(--text-2xs)] text-[var(--fg-muted)]">Ctrl+D</span>
+            <span className="shrink-0 whitespace-nowrap text-[length:var(--text-2xs)] text-[var(--fg-muted)]">Ctrl+D</span>
           </button>
           {(canFormatPaint || canPasteStyle) && (
             <>
               <div className="my-1 h-px bg-[var(--border-subtle)]" />
               {canFormatPaint && onFormatPaint && (
                 <button type="button" disabled={allLocked} onClick={() => run(onFormatPaint)} className={menuItemCls}>
-                  <span className="flex items-center gap-2">
+                  <span className="flex min-w-0 items-center gap-2">
                     <Paintbrush className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
-                    格式刷
+                    <span className="truncate">{t('toolbar.formatPainter')}</span>
                   </span>
                 </button>
               )}
               {canFormatPaint && onCopyStyle && (
                 <button type="button" onClick={() => run(onCopyStyle)} className={menuItemCls}>
-                  <span className="flex items-center gap-2">
+                  <span className="flex min-w-0 items-center gap-2">
                     <Copy className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
-                    复制样式
+                    <span className="truncate">{t('toolbar.copyStyle')}</span>
                   </span>
-                  <span className="text-[length:var(--text-2xs)] text-[var(--fg-muted)]">Ctrl+Alt+C</span>
+                  <span className="shrink-0 whitespace-nowrap text-[length:var(--text-2xs)] text-[var(--fg-muted)]">Ctrl+Alt+C</span>
                 </button>
               )}
               {onPasteStyle && (
@@ -3714,38 +3727,38 @@ export const BoardContextMenu: React.FC<BoardContextMenuProps> = React.memo(({
                   onClick={() => run(onPasteStyle)}
                   className={menuItemCls}
                 >
-                  <span className="flex items-center gap-2">
+                  <span className="flex min-w-0 items-center gap-2">
                     <Clipboard className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
-                    粘贴样式
+                    <span className="truncate">{t('toolbar.pasteStyle')}</span>
                   </span>
-                  <span className="text-[length:var(--text-2xs)] text-[var(--fg-muted)]">Ctrl+Alt+V</span>
+                  <span className="shrink-0 whitespace-nowrap text-[length:var(--text-2xs)] text-[var(--fg-muted)]">Ctrl+Alt+V</span>
                 </button>
               )}
             </>
           )}
           <div className="my-1 h-px bg-[var(--border-subtle)]" />
           <button type="button" disabled={allLocked} onClick={() => run(() => onReorderZ('forward'))} className={menuItemCls}>
-            <span className="flex items-center gap-2">
+            <span className="flex min-w-0 items-center gap-2">
               <ArrowUp className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
-              上移一层
+              <span className="truncate">{t('toolbar.bringForward')}</span>
             </span>
           </button>
           <button type="button" disabled={allLocked} onClick={() => run(() => onReorderZ('backward'))} className={menuItemCls}>
-            <span className="flex items-center gap-2">
+            <span className="flex min-w-0 items-center gap-2">
               <ArrowDown className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
-              下移一层
+              <span className="truncate">{t('toolbar.sendBackward')}</span>
             </span>
           </button>
           <button type="button" disabled={allLocked} onClick={() => run(() => onReorderZ('front'))} className={menuItemCls}>
-            <span className="flex items-center gap-2">
+            <span className="flex min-w-0 items-center gap-2">
               <BringToFront className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
-              置于顶层
+              <span className="truncate">{t('toolbar.bringToFront')}</span>
             </span>
           </button>
           <button type="button" disabled={allLocked} onClick={() => run(() => onReorderZ('back'))} className={menuItemCls}>
-            <span className="flex items-center gap-2">
+            <span className="flex min-w-0 items-center gap-2">
               <SendToBack className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
-              置于底层
+              <span className="truncate">{t('toolbar.sendToBack')}</span>
             </span>
           </button>
           {(selectedCount >= 2 || hasGroup) && (
@@ -3753,73 +3766,89 @@ export const BoardContextMenu: React.FC<BoardContextMenuProps> = React.memo(({
               <div className="my-1 h-px bg-[var(--border-subtle)]" />
               {selectedCount >= 2 && (
                 <button type="button" onClick={() => run(onGroup)} className={menuItemCls}>
-                  <span className="flex items-center gap-2">
+                  <span className="flex min-w-0 items-center gap-2">
                     <GroupIcon className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
-                    成组
+                    <span className="truncate">{t('common.group')}</span>
                   </span>
                 </button>
               )}
               {hasGroup && (
                 <button type="button" onClick={() => run(onUngroup)} className={menuItemCls}>
-                  <span className="flex items-center gap-2">
+                  <span className="flex min-w-0 items-center gap-2">
                     <Ungroup className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
-                    解组
+                    <span className="truncate">{t('common.ungroup')}</span>
                   </span>
                 </button>
               )}
             </>
           )}
+          {canResetImageRatio && onResetImageRatio && (
+            <>
+              <div className="my-1 h-px bg-[var(--border-subtle)]" />
+              <button
+                type="button"
+                disabled={allLocked}
+                onClick={() => run(onResetImageRatio)}
+                className={menuItemCls}
+              >
+                <span className="flex min-w-0 items-center gap-2">
+                  <Maximize2 className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
+                  <span className="truncate">{t('toolbar.restoreAspectRatio')}</span>
+                </span>
+              </button>
+            </>
+          )}
           <div className="my-1 h-px bg-[var(--border-subtle)]" />
           <button type="button" onClick={() => run(onToggleLock)} className={menuItemCls}>
-            <span className="flex items-center gap-2">
+            <span className="flex min-w-0 items-center gap-2">
               {allLocked ? (
                 <Unlock className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
               ) : (
                 <Lock className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
               )}
-              {allLocked ? '解锁' : '锁定'}
+              <span className="truncate">{allLocked ? t('common.unlock') : t('common.lock')}</span>
             </span>
           </button>
           <button
             type="button"
             disabled={allLocked}
             onClick={() => run(onDelete)}
-            className="flex w-full items-center justify-between gap-4 rounded-md px-2.5 py-1.5 text-left text-[length:var(--text-sm)] text-[var(--danger)] transition-colors hover:bg-[var(--danger-soft)] cursor-pointer disabled:opacity-40 disabled:pointer-events-none"
+            className="flex w-full min-w-0 items-center justify-between gap-3 rounded-md px-2.5 py-1.5 text-left text-[length:var(--text-sm)] text-[var(--danger)] transition-colors hover:bg-[var(--danger-soft)] cursor-pointer disabled:opacity-40 disabled:pointer-events-none"
           >
-            <span className="flex items-center gap-2">
+            <span className="flex min-w-0 items-center gap-2">
               <Trash2 className="h-4 w-4 shrink-0" />
-              删除
+              <span className="truncate">{t('common.delete')}</span>
             </span>
-            <span className="text-[length:var(--text-2xs)] opacity-75">Del</span>
+            <span className="shrink-0 whitespace-nowrap text-[length:var(--text-2xs)] opacity-75">Del</span>
           </button>
         </>
       ) : (
         <>
           <button type="button" disabled={!canPaste} onClick={() => run(onPaste)} className={menuItemCls}>
-            <span className="flex items-center gap-2">
+            <span className="flex min-w-0 items-center gap-2">
               <Clipboard className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
-              粘贴
+              <span className="truncate">{t('common.paste')}</span>
             </span>
-            <span className="text-[length:var(--text-2xs)] text-[var(--fg-muted)]">Ctrl+V</span>
+            <span className="shrink-0 whitespace-nowrap text-[length:var(--text-2xs)] text-[var(--fg-muted)]">Ctrl+V</span>
           </button>
           <button type="button" onClick={() => run(onSelectAll)} className={menuItemCls}>
-            <span className="flex items-center gap-2">
+            <span className="flex min-w-0 items-center gap-2">
               <Square className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
-              全选
+              <span className="truncate">{t('common.selectAll')}</span>
             </span>
-            <span className="text-[length:var(--text-2xs)] text-[var(--fg-muted)]">Ctrl+A</span>
+            <span className="shrink-0 whitespace-nowrap text-[length:var(--text-2xs)] text-[var(--fg-muted)]">Ctrl+A</span>
           </button>
           <div className="my-1 h-px bg-[var(--border-subtle)]" />
           <button type="button" onClick={() => run(onFitView)} className={menuItemCls}>
-            <span className="flex items-center gap-2">
+            <span className="flex min-w-0 items-center gap-2">
               <Maximize2 className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
-              适应内容
+              <span className="truncate">{t('zoom.fitContent')}</span>
             </span>
           </button>
           <button type="button" onClick={() => run(onCycleGrid)} className={menuItemCls}>
-            <span className="flex items-center gap-2">
+            <span className="flex min-w-0 items-center gap-2">
               <Grid3x3 className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
-              切换背景网格
+              <span className="truncate">{t('zoom.toggleGrid')}</span>
             </span>
           </button>
         </>
@@ -3856,6 +3885,7 @@ export const BoardBrushDock: React.FC<BoardBrushDockProps> = React.memo(({
   onChangeWidth,
   onClose,
 }) => {
+  const { t } = useTranslation('board');
   const dockRef = useRef<HTMLDivElement | null>(null);
   const closeTimerRef = useRef<number | null>(null);
   const isDraggingSliderRef = useRef(false);
@@ -3989,8 +4019,8 @@ export const BoardBrushDock: React.FC<BoardBrushDockProps> = React.memo(({
         {/* 自由画笔 */}
         <button
           type="button"
-          title="自由画笔 (P)"
-          aria-label="自由画笔"
+          title={t('tools.penShortcut')}
+          aria-label={t('tools.pen')}
           onClick={() => onSelectTool('pen')}
           style={{ clipPath: 'inset(-32px 0px 0px 0px)' }}
           className="group relative flex h-[52px] w-9 cursor-pointer items-end justify-center focus:outline-none"
@@ -4044,8 +4074,8 @@ export const BoardBrushDock: React.FC<BoardBrushDockProps> = React.memo(({
         {/* 荧光笔 */}
         <button
           type="button"
-          title="荧光笔 (M)"
-          aria-label="荧光笔"
+          title={t('tools.highlighterShortcut')}
+          aria-label={t('tools.highlighter')}
           onClick={() => onSelectTool('highlighter')}
           style={{ clipPath: 'inset(-32px 0px 0px 0px)' }}
           className="group relative flex h-[52px] w-9 cursor-pointer items-end justify-center focus:outline-none"
@@ -4089,8 +4119,8 @@ export const BoardBrushDock: React.FC<BoardBrushDockProps> = React.memo(({
         {/* 橡皮擦 */}
         <button
           type="button"
-          title="局部橡皮擦 (E)"
-          aria-label="局部橡皮擦"
+          title={t('tools.eraserShortcut')}
+          aria-label={t('tools.eraser')}
           onClick={() => onSelectTool('eraser')}
           style={{ clipPath: 'inset(-32px 0px 0px 0px)' }}
           className="group relative flex h-[52px] w-9 cursor-pointer items-end justify-center focus:outline-none"
@@ -4152,7 +4182,7 @@ export const BoardBrushDock: React.FC<BoardBrushDockProps> = React.memo(({
       >
         <button
           type="button"
-          title={`笔触粗细 (${penWidth}px)`}
+          title={t('toolbar.strokeWidthTitle', { width: penWidth })}
           disabled={isEraser}
           onClick={() => {
             cancelClose();
@@ -4176,7 +4206,7 @@ export const BoardBrushDock: React.FC<BoardBrushDockProps> = React.memo(({
           return (
             <div className="absolute bottom-full left-1/2 z-40 mb-3 w-[216px] -translate-x-1/2 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] px-4 py-3.5 shadow-[var(--shadow-lg)] before:content-[''] before:absolute before:inset-x-0 before:-bottom-3 before:h-3">
               <div className="mb-3 flex items-center justify-between text-[length:var(--text-sm)]">
-                <span className="text-[var(--fg-secondary)]">粗细</span>
+                <span className="text-[var(--fg-secondary)]">{t('toolbar.strokeWidth')}</span>
                 <span className="font-medium tabular-nums text-[var(--fg-primary)]">
                   {clampedWidth}px
                 </span>
@@ -4197,7 +4227,7 @@ export const BoardBrushDock: React.FC<BoardBrushDockProps> = React.memo(({
                 {/* 透明原生范围输入，支持平滑拖拽与键盘微调 */}
                 <input
                   type="range"
-                  aria-label="笔触粗细"
+                  aria-label={t('toolbar.strokeWidthAria')}
                   min={MIN_WIDTH}
                   max={MAX_WIDTH}
                   step={1}
@@ -4223,7 +4253,7 @@ export const BoardBrushDock: React.FC<BoardBrushDockProps> = React.memo(({
       >
         <button
           type="button"
-          title="笔触颜色"
+          title={t('toolbar.strokeColor')}
           disabled={isEraser}
           onClick={() => {
             cancelClose();
@@ -4242,7 +4272,7 @@ export const BoardBrushDock: React.FC<BoardBrushDockProps> = React.memo(({
         {openMenu === 'color' && (
           <div className="absolute bottom-full left-1/2 z-40 mb-3 w-[236px] -translate-x-1/2 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-2.5 shadow-[var(--shadow-lg)] before:content-[''] before:absolute before:inset-x-0 before:-bottom-3 before:h-3">
             <div className="mb-1.5 px-0.5 text-[11px] font-medium text-[var(--fg-secondary)]">
-              笔触颜色
+              {t('toolbar.strokeColor')}
             </div>
             <div className="grid grid-cols-7 gap-1.5">
               {colorPresets.map((preset) => {
@@ -4262,8 +4292,8 @@ export const BoardBrushDock: React.FC<BoardBrushDockProps> = React.memo(({
                     title={
                       isDefaultPreset
                         ? isDark
-                          ? '亮白'
-                          : '墨黑'
+                          ? t('toolbar.brightWhite')
+                          : t('toolbar.inkBlack')
                         : preset.name
                     }
                     onClick={() => {
@@ -4315,8 +4345,8 @@ export const BoardBrushDock: React.FC<BoardBrushDockProps> = React.memo(({
       {/* 关闭退出画笔模式 */}
       <button
         type="button"
-        title="退出画笔模式 (V / Esc)"
-        aria-label="退出画笔模式"
+        title={t('toolbar.exitPenMode')}
+        aria-label={t('toolbar.exitPenModeAria')}
         onClick={onClose}
         className="ml-0.5 flex h-8 w-8 items-center justify-center rounded-full text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
       >

@@ -15,6 +15,7 @@
     "@dnd-kit/sortable": "^10.0.0",
     "@dnd-kit/utilities": "^3.2.2",
     "@sedge/core": "workspace:*",
+    "@sedge/i18n": "workspace:*",
     "@sedge/shared-types": "workspace:*",
     "@sedge/ui": "workspace:*",
     "@tanstack/react-table": "^8.21.2",

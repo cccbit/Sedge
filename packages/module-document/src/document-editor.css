@@ -499,6 +499,18 @@
   font-family: var(--font-ui);
 }
 
+.sedge-rt-codeblock-control {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.sedge-rt-codeblock:hover .sedge-rt-codeblock-control,
+.sedge-rt-codeblock:focus-within .sedge-rt-codeblock-control,
+.sedge-rt-codeblock[data-controls-open="true"] .sedge-rt-codeblock-control {
+  opacity: 1;
+  pointer-events: auto;
+}
+
 .sedge-rt-codeblock-body {
   display: flex;
   align-items: flex-start;

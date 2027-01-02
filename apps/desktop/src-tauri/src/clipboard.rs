@@ -19,6 +19,7 @@ fn encode_rgba_to_png_base64(width: usize, height: usize, rgba: &[u8]) -> Option
         let mut encoder = png::Encoder::new(&mut png_bytes, width as u32, height as u32);
         encoder.set_color(png::ColorType::Rgba);
         encoder.set_depth(png::BitDepth::Eight);
+        encoder.set_compression(png::Compression::Fast);
         let mut writer = encoder.write_header().ok()?;
         writer.write_image_data(rgba).ok()?;
     }
@@ -26,48 +27,63 @@ fn encode_rgba_to_png_base64(width: usize, height: usize, rgba: &[u8]) -> Option
 }
 
 #[tauri::command]
-pub fn clipboard_read_text() -> Result<String, String> {
-    let mut cb = arboard::Clipboard::new().map_err(|e| format!("初始化系统剪贴板失败: {e}"))?;
-    match cb.get_text() {
-        Ok(text) => Ok(text),
-        Err(arboard::Error::ContentNotAvailable) => Ok(String::new()),
-        Err(e) => Err(format!("读取系统剪贴板文本失败: {e}")),
-    }
-}
-
-#[tauri::command]
-pub fn clipboard_read_rich() -> Result<ClipboardRichPayload, String> {
-    let mut cb = arboard::Clipboard::new().map_err(|e| format!("初始化系统剪贴板失败: {e}"))?;
-    let text = cb.get_text().ok().filter(|s| !s.is_empty());
-    let html = cb.get().html().ok().filter(|s| !s.is_empty());
-    let file_paths = cb.get().file_list().ok().and_then(|paths| {
-        let valid: Vec<String> = paths
-            .into_iter()
-            .filter(|p| p.is_file())
-            .filter_map(|p| p.to_str().map(|s| s.to_string()))
-            .collect();
-        if valid.is_empty() {
-            None
-        } else {
-            Some(valid)
+pub async fn clipboard_read_text() -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let mut cb =
+            arboard::Clipboard::new().map_err(|e| crate::i18n::err_code("CLIPBOARD_INIT_FAILED", e))?;
+        match cb.get_text() {
+            Ok(text) => Ok(text),
+            Err(arboard::Error::ContentNotAvailable) => Ok(String::new()),
+            Err(e) => Err(crate::i18n::err_code("CLIPBOARD_READ_FAILED", e)),
         }
-    });
-    let image_png_base64 = cb
-        .get_image()
-        .ok()
-        .and_then(|img| encode_rgba_to_png_base64(img.width, img.height, &img.bytes));
-
-    Ok(ClipboardRichPayload {
-        text,
-        html,
-        image_png_base64,
-        file_paths,
     })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub fn clipboard_write_text(text: String) -> Result<(), String> {
-    let mut cb = arboard::Clipboard::new().map_err(|e| format!("初始化系统剪贴板失败: {e}"))?;
-    cb.set_text(text)
-        .map_err(|e| format!("写入系统剪贴板失败: {e}"))
+pub async fn clipboard_read_rich() -> Result<ClipboardRichPayload, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let mut cb =
+            arboard::Clipboard::new().map_err(|e| crate::i18n::err_code("CLIPBOARD_INIT_FAILED", e))?;
+        let text = cb.get_text().ok().filter(|s| !s.is_empty());
+        let html = cb.get().html().ok().filter(|s| !s.is_empty());
+        let file_paths = cb.get().file_list().ok().and_then(|paths| {
+            let valid: Vec<String> = paths
+                .into_iter()
+                .filter(|p| p.is_file())
+                .filter_map(|p| p.to_str().map(|s| s.to_string()))
+                .collect();
+            if valid.is_empty() {
+                None
+            } else {
+                Some(valid)
+            }
+        });
+        let image_png_base64 = cb
+            .get_image()
+            .ok()
+            .and_then(|img| encode_rgba_to_png_base64(img.width, img.height, &img.bytes));
+
+        Ok(ClipboardRichPayload {
+            text,
+            html,
+            image_png_base64,
+            file_paths,
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn clipboard_write_text(text: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut cb =
+            arboard::Clipboard::new().map_err(|e| crate::i18n::err_code("CLIPBOARD_INIT_FAILED", e))?;
+        cb.set_text(text)
+            .map_err(|e| crate::i18n::err_code("CLIPBOARD_WRITE_FAILED", e))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }

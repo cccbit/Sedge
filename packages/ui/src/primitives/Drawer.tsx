@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import { X } from 'lucide-react';
+import { useTranslation } from '@sedge/i18n';
 import { cn } from './cn';
 import { isComposingEvent } from './Kbd';
 
@@ -34,6 +35,7 @@ export function Drawer({
   ariaLabel,
   children,
 }: DrawerProps) {
+  const { t } = useTranslation('ui');
   const previousFocusRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
@@ -78,9 +80,18 @@ export function Drawer({
     >
       <div
         role="dialog"
-        aria-label={ariaLabel ?? (typeof title === 'string' ? title : '侧边面板')}
+        aria-modal="true"
+        tabIndex={-1}
+        ref={(el) => {
+          if (el && !el.contains(document.activeElement)) {
+            el.focus({ preventScroll: true });
+          }
+        }}
+        aria-label={
+          ariaLabel ?? (typeof title === 'string' ? title : t('drawer.defaultAriaLabel'))
+        }
         className={cn(
-          'flex h-full flex-col overflow-hidden rounded-[var(--radius-xl)] border border-[var(--border-default)] bg-[var(--bg-elevated)] font-[family-name:var(--font-ui)] text-[var(--fg-primary)] shadow-[var(--shadow-xl)]',
+          'flex h-full flex-col overflow-hidden rounded-[var(--radius-xl)] border border-[var(--border-default)] bg-[var(--bg-elevated)] font-[family-name:var(--font-ui)] text-[var(--fg-primary)] shadow-[var(--shadow-xl)] outline-none',
           widthClassName,
           className
         )}
@@ -96,8 +107,8 @@ export function Drawer({
             {headerExtra}
             <button
               type="button"
-              aria-label="关闭"
-              title="关闭 (Esc)"
+              aria-label={t('drawer.close')}
+              title={t('drawer.closeWithShortcut')}
               onClick={onClose}
               className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[var(--radius-sm)] text-[var(--fg-muted)] transition-colors duration-[var(--duration-fast)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]"
             >

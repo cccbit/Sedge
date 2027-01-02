@@ -49,8 +49,10 @@ export {
   sniffMarkdownStyle,
   serializeBlockToMarkdown,
   serializeUnifiedDocLossless,
+  computeOffsetInBlockText,
   mapBlockAnchorToMarkdownOffset,
   mapMarkdownOffsetToBlockAnchor,
+  mapMarkdownOffsetToBlockAnchorFromSnapshot,
   detectRichDocToMarkdownLoss,
   FRONTMATTER_ICON_KEY,
   extractFrontmatterSection,
@@ -67,6 +69,7 @@ export type {
   MarkdownStyleProfile,
   ParsedFrontmatterResult,
   ParsedMarkdownDocument,
+  SerializeLosslessOptions,
   SerializeLosslessResult,
   SourceBlockRecord,
 } from './markdown-codec';

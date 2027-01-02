@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { ChevronLeft, ChevronRight, Plus } from 'lucide-react';
+import { formatDate, useTranslation } from '@sedge/i18n';
 import { PILL_COLOR_CLASSES, formatCellToString } from './repository';
 import type { DatabaseColumn, DatabaseRecord } from './types';
 
@@ -7,7 +8,7 @@ function formatIsoDate(y: number, m: number, d: number): string {
   return `${y}-${String(m + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
 }
 
-const WEEKDAYS = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
+const WEEKDAY_KEYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as const;
 
 export const DatabaseListView: React.FC<{
   records: readonly DatabaseRecord[];
@@ -17,6 +18,7 @@ export const DatabaseListView: React.FC<{
   onOpenDetail: (recordId: string) => void;
   onAddRecord: () => void;
 }> = ({ records, titleColumn, visibleColumns, readOnly, onOpenDetail, onAddRecord }) => {
+  const { t } = useTranslation('database');
   const metaColumns = visibleColumns.filter((c) => c.id !== titleColumn.id).slice(0, 4);
 
   return (
@@ -24,7 +26,8 @@ export const DatabaseListView: React.FC<{
       <div className="mx-auto max-w-4xl divide-y divide-[var(--border-subtle)] rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
         {records.map((rec) => {
           const title =
-            formatCellToString(titleColumn, rec.values[titleColumn.id]) || '未命名记录';
+            formatCellToString(titleColumn, rec.values[titleColumn.id]) ||
+            t('defaults.untitledRecord');
           return (
             <button
               key={rec.id}
@@ -32,7 +35,10 @@ export const DatabaseListView: React.FC<{
               onClick={() => onOpenDetail(rec.id)}
               className="flex w-full items-center justify-between gap-4 px-4 py-2.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
             >
-              <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-[var(--fg-primary)]">
+              <span
+                title={title}
+                className="min-w-0 flex-1 truncate text-[13px] font-medium text-[var(--fg-primary)]"
+              >
                 {title}
               </span>
               <div className="flex shrink-0 items-center gap-2">
@@ -42,18 +48,21 @@ export const DatabaseListView: React.FC<{
                   if (!txt) return null;
                   if (col.type === 'select' || col.type === 'status') {
                     const opt = col.options?.find((o) => o.id === raw);
+                    const optLabel = opt?.label ?? txt;
                     return (
                       <span
                         key={col.id}
-                        className={`inline-flex rounded-md border px-1.5 py-0.5 text-[11px] ${PILL_COLOR_CLASSES[opt?.color ?? 'gray_1']}`}
+                        title={optLabel}
+                        className={`inline-flex max-w-[140px] rounded-md border px-1.5 py-0.5 text-[11px] ${PILL_COLOR_CLASSES[opt?.color ?? 'gray_1']}`}
                       >
-                        {opt?.label ?? txt}
+                        <span className="truncate">{optLabel}</span>
                       </span>
                     );
                   }
                   return (
                     <span
                       key={col.id}
+                      title={txt}
                       className="max-w-[140px] truncate text-[11.5px] tabular-nums text-[var(--fg-muted)]"
                     >
                       {txt}
@@ -72,7 +81,7 @@ export const DatabaseListView: React.FC<{
             className="flex w-full items-center gap-1.5 px-4 py-2.5 text-xs text-[var(--fg-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]"
           >
             <Plus className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-            <span>新建</span>
+            <span>{t('list.newRecord')}</span>
           </button>
         )}
       </div>
@@ -97,6 +106,7 @@ export const DatabaseCalendarView: React.FC<{
   onOpenDetail,
   onAddRecordWithDate,
 }) => {
+  const { t } = useTranslation('database');
   const now = useMemo(() => new Date(), []);
   const [viewYear, setViewYear] = useState(now.getFullYear());
   const [viewMonth, setViewMonth] = useState(now.getMonth());
@@ -137,7 +147,7 @@ export const DatabaseCalendarView: React.FC<{
   if (!dateColumn) {
     return (
       <div className="flex flex-1 items-center justify-center p-6 text-xs text-[var(--fg-muted)]">
-        当前数据库缺少「日期」字段，请先添加一个日期列以启用日历视图。
+        {t('calendar.missingDateColumn')}
       </div>
     );
   }
@@ -148,23 +158,31 @@ export const DatabaseCalendarView: React.FC<{
     setViewMonth(next.getMonth());
   };
 
+  const monthHeading = formatDate(new Date(viewYear, viewMonth, 1), {
+    year: 'numeric',
+    month: 'long',
+  });
+
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden px-5 py-3">
-      <div className="mb-2.5 flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <span className="text-sm font-semibold tabular-nums text-[var(--fg-primary)]">
-            {viewYear} 年 {viewMonth + 1} 月
+      <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="truncate text-sm font-semibold tabular-nums text-[var(--fg-primary)]">
+            {monthHeading}
           </span>
-          <span className="rounded-md bg-[var(--bg-muted)] px-1.5 py-0.5 text-[10.5px] text-[var(--fg-muted)]">
-            按「{dateColumn.name}」
+          <span
+            title={t('calendar.byColumn', { name: dateColumn.name })}
+            className="max-w-[180px] truncate rounded-md bg-[var(--bg-muted)] px-1.5 py-0.5 text-[10.5px] text-[var(--fg-muted)]"
+          >
+            {t('calendar.byColumn', { name: dateColumn.name })}
           </span>
         </div>
-        <div className="flex items-center gap-1">
+        <div className="flex shrink-0 items-center gap-1">
           <button
             type="button"
             onClick={() => shiftMonth(-1)}
             className="rounded-md border border-[var(--border-subtle)] p-1 text-[var(--sidebar-icon)] hover:bg-[var(--bg-hover)]"
-            aria-label="上个月"
+            aria-label={t('calendar.prevMonth')}
           >
             <ChevronLeft className="h-3.5 w-3.5" />
           </button>
@@ -176,13 +194,13 @@ export const DatabaseCalendarView: React.FC<{
             }}
             className="rounded-md border border-[var(--border-subtle)] px-2.5 py-1 text-xs text-[var(--fg-primary)] hover:bg-[var(--bg-hover)]"
           >
-            今天
+            {t('calendar.today')}
           </button>
           <button
             type="button"
             onClick={() => shiftMonth(1)}
             className="rounded-md border border-[var(--border-subtle)] p-1 text-[var(--sidebar-icon)] hover:bg-[var(--bg-hover)]"
-            aria-label="下个月"
+            aria-label={t('calendar.nextMonth')}
           >
             <ChevronRight className="h-3.5 w-3.5" />
           </button>
@@ -190,9 +208,12 @@ export const DatabaseCalendarView: React.FC<{
       </div>
 
       <div className="grid grid-cols-7 border-x border-t border-[var(--border-subtle)] bg-[var(--bg-app)] text-center text-[11px] font-medium text-[var(--fg-muted)] rounded-t-xl">
-        {WEEKDAYS.map((w) => (
-          <div key={w} className="border-r border-[var(--border-subtle)] py-1.5 last:border-r-0">
-            {w}
+        {WEEKDAY_KEYS.map((key) => (
+          <div
+            key={key}
+            className="truncate border-r border-[var(--border-subtle)] px-1 py-1.5 last:border-r-0"
+          >
+            {t(`calendar.weekdays.${key}`)}
           </div>
         ))}
       </div>
@@ -223,7 +244,7 @@ export const DatabaseCalendarView: React.FC<{
                 {!readOnly && (
                   <button
                     type="button"
-                    title="在此日期新建记录"
+                    title={t('calendar.addRecordOnDate')}
                     onClick={() => onAddRecordWithDate(cell.iso)}
                     className="rounded p-0.5 text-[var(--sidebar-icon)] opacity-0 transition-opacity hover:bg-[var(--bg-hover)] group-hover/day:opacity-100"
                   >
@@ -235,7 +256,8 @@ export const DatabaseCalendarView: React.FC<{
               <div className="space-y-0.5 overflow-hidden">
                 {items.slice(0, 3).map((rec) => {
                   const title =
-                    formatCellToString(titleColumn, rec.values[titleColumn.id]) || '未命名记录';
+                    formatCellToString(titleColumn, rec.values[titleColumn.id]) ||
+                    t('defaults.untitledRecord');
                   const statusOpt =
                     statusColumn && typeof rec.values[statusColumn.id] === 'string'
                       ? statusColumn.options?.find((o) => o.id === rec.values[statusColumn.id])
@@ -244,6 +266,7 @@ export const DatabaseCalendarView: React.FC<{
                     <button
                       key={rec.id}
                       type="button"
+                      title={title}
                       onClick={() => onOpenDetail(rec.id)}
                       className={`block w-full truncate rounded border px-1.5 py-0.5 text-left text-[11px] transition-opacity hover:opacity-85 ${
                         statusOpt
@@ -256,8 +279,8 @@ export const DatabaseCalendarView: React.FC<{
                   );
                 })}
                 {items.length > 3 && (
-                  <div className="px-1 text-[10px] text-[var(--fg-muted)]">
-                    +{items.length - 3} 条
+                  <div className="truncate px-1 text-[10px] text-[var(--fg-muted)]">
+                    {t('calendar.moreCount', { count: items.length - 3 })}
                   </div>
                 )}
               </div>

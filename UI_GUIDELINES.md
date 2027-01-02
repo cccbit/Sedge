@@ -30,7 +30,8 @@ Sedge 整体视觉基调为 **「低噪微暖云母灰（浅色）/ 深邃石墨
 
 | 类别 | 设计变量 | 用途说明 |
 | --- | --- | --- |
-| **背景分层** | `--bg-app` / `--bg-sidebar` / `--bg-surface` / `--bg-elevated` / `--bg-muted` | 底层画布 → 侧栏 → 主表面 → 浮层/弹窗 → 弱底色/禁用槽 |
+| **背景分层** | `--bg-app` / `--bg-sidebar` / `--bg-surface` / `--bg-elevated` / `--bg-settings-card` / `--bg-muted` | 底层画布 → 侧栏 → 主表面 → 浮层/弹窗 → 设置分组卡（配 `--border-settings-card`） → 弱底色/禁用槽 |
+| **侧栏毛玻璃** | `--bg-sidebar-glass` / `--sidebar-backdrop` / `--sidebar-glass-highlight` / `--sidebar-glass-border` / `--sidebar-item-hover` / `--sidebar-item-active` / `--sidebar-stage-shadow` | 按 `data-platform`（`macos` / `windows` / `web`）分级配比的毛玻璃侧栏润色、交互态与主画布融合边界（`linux`、`data-opaque-window="true"` 及 `prefers-reduced-transparency` 自动回退纯色） |
 | **交互底色** | `--bg-hover` / `--bg-active` / `--backdrop-overlay` | 悬停态、按压/选中态、模态遮罩层 |
 | **文字层级** | `--fg-primary` / `--fg-secondary` / `--fg-muted` / `--fg-disabled` | 主文案、次级文案、占位/元信息、禁用态 |
 | **边框层级** | `--border-subtle` / `--border-default` / `--border-strong` | 区域分隔线、控件常规边框、强调/开关关闭态轨道 |
@@ -173,3 +174,19 @@ Sedge 支持「设置 → 外观 → 界面字号（小 `15px` / 标准 `16px` /
 - [ ] **交互细节完整**：纯图标按钮是否有 `label`/Tooltip？输入框回车是否做了 `isComposingEvent` 中文输入法保护？异步按钮是否有 `loading` 防连点？弹窗/浮层 `Esc` 是否只关闭最顶层？
 - [ ] **危险操作与错误提示**：是否消灭了 `window.confirm`？报错文案是否人类可读？统计数字是否加了 `tabular-nums`？
 - [ ] **文档同步**：若新增或改动了公共变量/组件，是否已同步更新本 `UI_GUIDELINES.md`？
+
+---
+
+## 7. 国际化（i18n）与防长文本破坏排版规范
+
+Sedge 桌面端及其公共包统一通过 `@sedge/i18n`（基于 `i18next` + `react-i18next`）提供多语言支持，首批支持 `zh-CN`、`en-US`、`system`（跟随系统）与开发期 `pseudo`（分档伪本地化：短词 2～2.5×、长句约 1.5×）。
+
+1. **禁止本地化的边界红线**：文件路径、系统目录（`.sedge` / `.assets` / `.trash`）、`localStorage` 键名、IPC 命令名、内部节点/字段 ID 与用户笔记正文**严禁本地化**。
+2. **错误码与业务判断**：Rust 后端与前端的错误分类判断**严禁依赖中文子串匹配**（如 `includes('不存在')`），必须统一使用稳定错误码映射。
+3. **弹性布局防溢出**：
+   - 含文本容器禁止写死固定宽 `w-[...]`，改用 `min-w` / `max-w` 或 `flex-wrap`；
+   - `Button` 与 `SegmentedControl` 使用 `min-h-*` 替代死高度，单行高密区（侧栏导航、标签页、菜单项）必须带 `min-w-0 truncate` 并配置 `title` 悬浮全显；
+   - 左文右控行（如 `SettingsRow`）允许 `flex-wrap` 自动折行，3 个及以上长选项优先使用 `Select` 而非横向分段器；
+   - 工具栏坚持「纯图标 `IconButton` + Tooltip」承接文案，天然免疫词长膨胀；
+   - 非中文语言（`:root[lang]:not([lang^="zh"])`）自动启用 `overflow-wrap: break-word; hyphens: auto;`。
+4. **排版验收基准**：任何新 UI 必须在 **最小窗口（900×620）+ 18px 大字号 + `pseudo` 伪本地化模式** 下验收，确认无裁切（`]` 完整可见）、无重叠、无横向滚动条溢出。

@@ -12,6 +12,7 @@ import {
   Underline,
   X,
 } from 'lucide-react';
+import { useTranslation } from '@sedge/i18n';
 import {
   getMindmapColorPreset,
   loadMindmapDefaultStyle,
@@ -126,47 +127,60 @@ type SubPanelKey =
   | 'nodeBorder'
   | null;
 
-const LINE_DASH_OPTIONS: readonly { id: MindmapLineDash; label: string; dash?: string }[] = [
-  { id: 'solid', label: '实线' },
-  { id: 'dashed', label: '虚线', dash: '5 3' },
-  { id: 'dotted', label: '点线', dash: '1.5 3' },
+const LINE_DASH_OPTIONS: readonly { id: MindmapLineDash; dash?: string }[] = [
+  { id: 'solid' },
+  { id: 'dashed', dash: '5 3' },
+  { id: 'dotted', dash: '1.5 3' },
 ];
 
-const LINE_WIDTH_OPTIONS: readonly { id: MindmapLineWidth; label: string; px: number }[] = [
-  { id: 'thin', label: '细', px: 1.5 },
-  { id: 'medium', label: '中', px: 2.25 },
-  { id: 'thick', label: '粗', px: 3.25 },
+const LINE_WIDTH_OPTIONS: readonly { id: MindmapLineWidth; px: number }[] = [
+  { id: 'thin', px: 1.5 },
+  { id: 'medium', px: 2.25 },
+  { id: 'thick', px: 3.25 },
 ];
 
-const DENSITY_OPTIONS: readonly { id: MindmapLayoutDensity; label: string }[] = [
-  { id: 'compact', label: '紧凑' },
-  { id: 'default', label: '默认' },
-  { id: 'relaxed', label: '宽松' },
+const DENSITY_OPTIONS: readonly { id: MindmapLayoutDensity }[] = [
+  { id: 'compact' },
+  { id: 'default' },
+  { id: 'relaxed' },
 ];
 
-const CANVAS_BG_SWATCHES: readonly { color: string; label: string }[] = [
-  { color: '#FFFFFF', label: '纯白' },
-  { color: '#F8FAFC', label: '浅灰' },
-  { color: '#FAF5EC', label: '暖米' },
-  { color: '#F3F9FF', label: '晴空' },
-  { color: '#F4FBF6', label: '薄荷' },
-  { color: '#FAF6FF', label: '淡紫' },
-  { color: '#FFF7F2', label: '浅桃' },
-  { color: '#FEFCE8', label: '暖黄' },
-  { color: '#1E293B', label: '深蓝灰' },
-  { color: '#121316', label: '极夜黑' },
-  { color: '#0B1120', label: '午夜蓝' },
-  { color: '#140E1F', label: '暗夜紫' },
+const CANVAS_BG_SWATCHES: readonly {
+  color: string;
+  key:
+    | 'white'
+    | 'lightGray'
+    | 'warmCream'
+    | 'sky'
+    | 'mint'
+    | 'lavender'
+    | 'peach'
+    | 'warmYellow'
+    | 'slate'
+    | 'obsidian'
+    | 'midnight'
+    | 'amethyst';
+}[] = [
+  { color: '#FFFFFF', key: 'white' },
+  { color: '#F8FAFC', key: 'lightGray' },
+  { color: '#FAF5EC', key: 'warmCream' },
+  { color: '#F3F9FF', key: 'sky' },
+  { color: '#F4FBF6', key: 'mint' },
+  { color: '#FAF6FF', key: 'lavender' },
+  { color: '#FFF7F2', key: 'peach' },
+  { color: '#FEFCE8', key: 'warmYellow' },
+  { color: '#1E293B', key: 'slate' },
+  { color: '#121316', key: 'obsidian' },
+  { color: '#0B1120', key: 'midnight' },
+  { color: '#140E1F', key: 'amethyst' },
 ];
 
 const LAYOUT_OPTIONS: readonly {
   id: MindmapLayoutType;
-  label: string;
   preview: React.ReactNode;
 }[] = [
   {
     id: 'logic-right',
-    label: '向右逻辑图',
     preview: (
       <svg width="64" height="36" viewBox="0 0 68 38" fill="none">
         <path d="M 24 19 C 31 19, 31 7, 42 7" stroke="#64748B" strokeWidth="1.5" strokeLinecap="round" />
@@ -181,7 +195,6 @@ const LAYOUT_OPTIONS: readonly {
   },
   {
     id: 'balanced',
-    label: '左右平衡图',
     preview: (
       <svg width="64" height="36" viewBox="0 0 68 38" fill="none">
         <path d="M 43 19 C 47 19, 47 10, 52 10" stroke="#64748B" strokeWidth="1.5" strokeLinecap="round" />
@@ -198,7 +211,6 @@ const LAYOUT_OPTIONS: readonly {
   },
   {
     id: 'logic-left',
-    label: '向左逻辑图',
     preview: (
       <svg width="64" height="36" viewBox="0 0 68 38" fill="none">
         <path d="M 44 19 C 37 19, 37 7, 26 7" stroke="#64748B" strokeWidth="1.5" strokeLinecap="round" />
@@ -213,7 +225,6 @@ const LAYOUT_OPTIONS: readonly {
   },
   {
     id: 'org-down',
-    label: '组织架构图',
     preview: (
       <svg width="64" height="36" viewBox="0 0 68 38" fill="none">
         <path d="M 34 13 V 19 M 13 19 H 55 M 13 19 V 25 M 34 19 V 25 M 55 19 V 25" stroke="#64748B" strokeWidth="1.5" strokeLinecap="round" />
@@ -226,7 +237,6 @@ const LAYOUT_OPTIONS: readonly {
   },
   {
     id: 'tree-right',
-    label: '目录树图',
     preview: (
       <svg width="64" height="36" viewBox="0 0 68 38" fill="none">
         <path d="M 16 12 V 29 Q 16 31 18 31 H 28 M 16 20 Q 16 21 18 21 H 28" stroke="#64748B" strokeWidth="1.5" strokeLinecap="round" />
@@ -240,12 +250,10 @@ const LAYOUT_OPTIONS: readonly {
 
 const EDGE_STYLE_OPTIONS: readonly {
   id: MindmapEdgeStyle;
-  label: string;
   preview: React.ReactNode;
 }[] = [
   {
     id: 'sharp-step',
-    label: '直角折线',
     preview: (
       <svg width="26" height="18" viewBox="0 0 28 20" fill="none" stroke="currentColor" strokeWidth="1.7">
         <path d="M3 10H13M13 4V16M13 4H24M13 16H24" strokeLinecap="square" strokeLinejoin="miter" />
@@ -254,7 +262,6 @@ const EDGE_STYLE_OPTIONS: readonly {
   },
   {
     id: 'step',
-    label: '圆角折线',
     preview: (
       <svg width="26" height="18" viewBox="0 0 28 20" fill="none" stroke="currentColor" strokeWidth="1.7">
         <path d="M3 10H12M12 10V7Q12 4 15 4H24M12 10V13Q12 16 15 16H24" strokeLinecap="round" />
@@ -263,7 +270,6 @@ const EDGE_STYLE_OPTIONS: readonly {
   },
   {
     id: 'bevel-step',
-    label: '斜角折线',
     preview: (
       <svg width="26" height="18" viewBox="0 0 28 20" fill="none" stroke="currentColor" strokeWidth="1.7">
         <path d="M3 10H11L16 4H24M11 10L16 16H24" strokeLinecap="round" strokeLinejoin="round" />
@@ -272,7 +278,6 @@ const EDGE_STYLE_OPTIONS: readonly {
   },
   {
     id: 'bezier',
-    label: '曲线',
     preview: (
       <svg width="26" height="18" viewBox="0 0 28 20" fill="none" stroke="currentColor" strokeWidth="1.7">
         <path d="M3 10C12 10 14 4 24 4M3 10C12 10 14 16 24 16" strokeLinecap="round" />
@@ -281,7 +286,6 @@ const EDGE_STYLE_OPTIONS: readonly {
   },
   {
     id: 'arc',
-    label: '弧线',
     preview: (
       <svg width="26" height="18" viewBox="0 0 28 20" fill="none" stroke="currentColor" strokeWidth="1.7">
         <path d="M5 10Q8 4 24 4M5 10Q8 16 24 16" strokeLinecap="round" />
@@ -290,7 +294,6 @@ const EDGE_STYLE_OPTIONS: readonly {
   },
   {
     id: 'straight',
-    label: '直线',
     preview: (
       <svg width="26" height="18" viewBox="0 0 28 20" fill="none" stroke="currentColor" strokeWidth="1.7">
         <path d="M3 10H11L24 4M11 10L24 16" strokeLinecap="round" strokeLinejoin="round" />
@@ -299,22 +302,14 @@ const EDGE_STYLE_OPTIONS: readonly {
   },
 ];
 
-const PRESET_CATEGORIES: readonly {
-  id: 'minimal' | 'rainbow' | 'light' | 'dark';
-  label: string;
-}[] = [
-  { id: 'minimal', label: '简约' },
-  { id: 'rainbow', label: '彩虹色' },
-  { id: 'light', label: '浅色' },
-  { id: 'dark', label: '深色' },
+const PRESET_CATEGORIES: readonly ('minimal' | 'rainbow' | 'light' | 'dark')[] = [
+  'minimal',
+  'rainbow',
+  'light',
+  'dark',
 ];
 
-const SHAPE_OPTIONS: readonly { id: MindmapNodeShape; label: string }[] = [
-  { id: 'rounded', label: '圆角' },
-  { id: 'pill', label: '胶囊' },
-  { id: 'underline', label: '下划线' },
-  { id: 'rectangle', label: '直角' },
-];
+const SHAPE_OPTIONS: readonly MindmapNodeShape[] = ['rounded', 'pill', 'underline', 'rectangle'];
 
 const RELATION_COLORS = [
   '#94A3B8',
@@ -353,16 +348,12 @@ const NODE_BORDER_SWATCHES = [
   '#64748B',
 ];
 
-const MARKER_OPTIONS: readonly { id: MindmapRelationMarker; label: string }[] = [
-  { id: 'none', label: '无' },
-  { id: 'dot', label: '圆点' },
-  { id: 'arrow', label: '箭头' },
-];
+const MARKER_OPTIONS: readonly MindmapRelationMarker[] = ['none', 'dot', 'arrow'];
 
-const STROKE_WIDTH_OPTIONS: readonly { value: number; label: string }[] = [
-  { value: 1.5, label: '细' },
-  { value: 2, label: '中' },
-  { value: 3, label: '粗' },
+const STROKE_WIDTH_OPTIONS: readonly { value: number; key: MindmapLineWidth }[] = [
+  { value: 1.5, key: 'thin' },
+  { value: 2, key: 'medium' },
+  { value: 3, key: 'thick' },
 ];
 
 export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
@@ -402,6 +393,7 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
   onDeleteSummary,
   onClose,
 }) => {
+  const { t } = useTranslation('mindmap');
   const hasContext = Boolean(selectedRelation || selectedSummary || selectedNode);
   const contextKind: 'relation' | 'summary' | 'node' | 'none' = selectedRelation
     ? 'relation'
@@ -412,10 +404,10 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
         : 'none';
   const contextTabLabel =
     contextKind === 'relation'
-      ? '连接线样式'
+      ? t('themePanel.tabs.relation')
       : contextKind === 'summary'
-        ? '概要样式'
-        : '主题样式';
+        ? t('themePanel.tabs.summary')
+        : t('themePanel.tabs.node');
 
   const [activeTab, setActiveTab] = useState<'global' | 'context'>(() =>
     selectedRelation || selectedSummary ? 'context' : 'global'
@@ -576,13 +568,12 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
     </svg>
   );
   const availableShapeOptions = isSelectedNodeRoot
-    ? SHAPE_OPTIONS.filter((s) => s.id !== 'underline')
+    ? SHAPE_OPTIONS.filter((s) => s !== 'underline')
     : SHAPE_OPTIONS;
-  const curShapeOpt =
-    SHAPE_OPTIONS.find((s) => s.id === (curNodeStyle.shape ?? 'rounded')) ?? SHAPE_OPTIONS[0]!;
+  const curShapeId: MindmapNodeShape = curNodeStyle.shape ?? 'rounded';
 
   const rowBtnCls = (active: boolean) =>
-    `flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-[12.5px] transition-colors cursor-pointer disabled:opacity-50 ${
+    `flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-[12.5px] transition-colors cursor-pointer disabled:opacity-50 ${
       active
         ? 'bg-[var(--bg-hover)] text-[var(--fg-primary)]'
         : 'text-[var(--fg-primary)] hover:bg-[var(--bg-hover)]'
@@ -612,17 +603,18 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
             {openSub === 'layout' && (
               <div className="w-[288px]">
                 <div className="mb-1.5 text-[11px] font-medium text-[var(--fg-muted)]">
-                  导图结构
+                  {t('themePanel.rows.layout')}
                 </div>
                 <div className="grid grid-cols-3 gap-2">
                   {LAYOUT_OPTIONS.map((opt) => {
                     const active = layout === opt.id;
+                    const label = t(`themePanel.layouts.${opt.id}`);
                     return (
                       <button
                         key={opt.id}
                         type="button"
-                        title={opt.label}
-                        aria-label={opt.label}
+                        title={label}
+                        aria-label={label}
                         disabled={readOnly}
                         onClick={() => onLayoutChange(opt.id)}
                         className={`relative flex flex-col items-center justify-center gap-1 rounded-xl border bg-[var(--bg-app)]/70 px-1.5 py-2 transition-all cursor-pointer ${
@@ -632,7 +624,9 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
                         }`}
                       >
                         {opt.preview}
-                        <span className="text-[10px] text-[var(--fg-secondary)]">{opt.label}</span>
+                        <span className="max-w-full truncate text-[10px] text-[var(--fg-secondary)]">
+                          {label}
+                        </span>
                         {active && (
                           <span className="absolute top-1 right-1 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-[var(--accent)] text-white shadow-2xs">
                             <Check className="h-2.5 w-2.5 stroke-[3]" />
@@ -655,14 +649,14 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
                       type="button"
                       disabled={readOnly}
                       onClick={() => onLayoutDensityChange(opt.id)}
-                      className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[11.5px] transition-colors cursor-pointer ${
+                      className={`flex w-full items-center justify-between gap-1 rounded-lg px-2.5 py-1.5 text-[11.5px] transition-colors cursor-pointer ${
                         active
                           ? 'bg-[var(--accent)]/12 font-medium text-[var(--accent)]'
                           : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
                       }`}
                     >
-                      <span>{opt.label}</span>
-                      {active && <Check className="h-3 w-3" />}
+                      <span className="truncate">{t(`themePanel.densities.${opt.id}`)}</span>
+                      {active && <Check className="h-3 w-3 shrink-0" />}
                     </button>
                   );
                 })}
@@ -678,7 +672,7 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
                       <button
                         key={sw.color}
                         type="button"
-                        title={sw.label}
+                        title={t(`themePanel.canvasBgSwatches.${sw.key}`)}
                         disabled={readOnly}
                         onClick={() => onCanvasBgChange(sw.color)}
                         style={{ backgroundColor: sw.color }}
@@ -710,10 +704,10 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
                     type="button"
                     disabled={readOnly}
                     onClick={() => onCanvasBgChange(undefined)}
-                    className="flex w-full items-center justify-center gap-1 rounded-lg border border-[var(--border-subtle)] py-1 text-[11px] text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                    className="flex w-full items-center justify-center gap-1 rounded-lg border border-[var(--border-subtle)] px-2 py-1 text-[11px] text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] cursor-pointer"
                   >
-                    <RotateCcw className="h-3 w-3" />
-                    跟随配色方案
+                    <RotateCcw className="h-3 w-3 shrink-0" />
+                    <span className="truncate">{t('themePanel.followPreset')}</span>
                   </button>
                 )}
               </div>
@@ -721,16 +715,17 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
 
             {openSub === 'preset' && (
               <div className="sedge-scroll max-h-[430px] w-[308px] space-y-3.5 overflow-y-auto p-3">
-                {PRESET_CATEGORIES.map((cat) => {
-                  const items = MINDMAP_COLOR_PRESETS.filter((p) => p.category === cat.id);
+                {PRESET_CATEGORIES.map((catId) => {
+                  const items = MINDMAP_COLOR_PRESETS.filter((p) => p.category === catId);
                   return (
-                    <div key={cat.id}>
+                    <div key={catId}>
                       <div className="mb-1.5 text-[11px] font-medium text-[var(--fg-muted)]">
-                        {cat.label}
+                        {t(`themePanel.presetCategories.${catId}`)}
                       </div>
                       <div className="grid grid-cols-3 gap-2">
                         {items.map((preset) => {
                           const active = colorPresetId === preset.id;
+                          const presetName = t(`presets.${preset.id}`, { defaultValue: preset.name });
                           const bg = preset.canvasBg ?? '#FFFFFF';
                           const b0 = preset.branches[0] ?? '#64748B';
                           const b1 = preset.branches[1] ?? b0;
@@ -756,8 +751,8 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
                             <button
                               key={preset.id}
                               type="button"
-                              title={preset.name}
-                              aria-label={preset.name}
+                              title={presetName}
+                              aria-label={presetName}
                               disabled={readOnly}
                               onClick={() => onColorPresetChange(preset.id)}
                               style={{ backgroundColor: bg }}
@@ -850,25 +845,26 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
                 {EDGE_STYLE_OPTIONS.map((opt) => {
                   const isNodeScope = openSub === 'nodeEdgeStyle';
                   const active = (isNodeScope ? nodeEdgeStyle : edgeStyle) === opt.id;
+                  const label = t(`themePanel.edgeStyles.${opt.id}`);
                   return (
                     <button
                       key={opt.id}
                       type="button"
-                      title={opt.label}
+                      title={label}
                       disabled={readOnly}
                       onClick={() =>
                         isNodeScope
                           ? onUpdateNodeBranchLine({ edgeStyle: opt.id })
                           : onEdgeStyleChange(opt.id)
                       }
-                      className={`flex flex-col items-center gap-1 rounded-xl border py-2.5 text-[10.5px] transition-colors cursor-pointer ${
+                      className={`flex flex-col items-center gap-1 rounded-xl border px-1 py-2.5 text-[10.5px] transition-colors cursor-pointer ${
                         active
                           ? 'border-[var(--accent)] bg-[var(--accent)]/10 font-medium text-[var(--accent)]'
                           : 'border-[var(--border-subtle)] text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)]'
                       }`}
                     >
                       {opt.preview}
-                      <span>{opt.label}</span>
+                      <span className="max-w-full truncate">{label}</span>
                     </button>
                   );
                 })}
@@ -890,13 +886,13 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
                           ? onUpdateNodeBranchLine({ lineDash: opt.id })
                           : onBranchLineStyleChange({ lineDash: opt.id })
                       }
-                      className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[11.5px] cursor-pointer ${
+                      className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-[11.5px] cursor-pointer ${
                         active
                           ? 'bg-[var(--accent)]/12 font-medium text-[var(--accent)]'
                           : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)]'
                       }`}
                     >
-                      <span>{opt.label}</span>
+                      <span className="truncate">{t(`themePanel.lineDash.${opt.id}`)}</span>
                       {renderDashPreview(opt.id)}
                     </button>
                   );
@@ -909,7 +905,7 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
               openSub === 'nodeBranchStartMarker' ||
               openSub === 'nodeBranchEndMarker') && (
               <div className="w-36 space-y-1">
-                {MARKER_OPTIONS.map((opt) => {
+                {MARKER_OPTIONS.map((markerId) => {
                   const isNodeScope =
                     openSub === 'nodeBranchStartMarker' || openSub === 'nodeBranchEndMarker';
                   const isStart =
@@ -921,27 +917,27 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
                     : isStart
                       ? globalStartMarker
                       : globalEndMarker;
-                  const active = currentVal === opt.id;
+                  const active = currentVal === markerId;
                   return (
                     <button
-                      key={opt.id}
+                      key={markerId}
                       type="button"
                       disabled={readOnly}
                       onClick={() => {
                         const patch = isStart
-                          ? { startMarker: opt.id }
-                          : { endMarker: opt.id };
+                          ? { startMarker: markerId }
+                          : { endMarker: markerId };
                         if (isNodeScope) onUpdateNodeBranchLine(patch);
                         else onBranchLineStyleChange(patch);
                       }}
-                      className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[11.5px] cursor-pointer ${
+                      className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-[11.5px] cursor-pointer ${
                         active
                           ? 'bg-[var(--accent)]/12 font-medium text-[var(--accent)]'
                           : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)]'
                       }`}
                     >
-                      <span>{opt.label}</span>
-                      {renderMarkerPreview(opt.id, isStart)}
+                      <span className="truncate">{t(`themePanel.markers.${markerId}`)}</span>
+                      {renderMarkerPreview(markerId, isStart)}
                     </button>
                   );
                 })}
@@ -963,16 +959,16 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
                           ? onUpdateNodeBranchLine({ lineWidth: opt.id })
                           : onBranchLineStyleChange({ lineWidth: opt.id })
                       }
-                      className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[11.5px] cursor-pointer ${
+                      className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-[11.5px] cursor-pointer ${
                         active
                           ? 'bg-[var(--accent)]/12 font-medium text-[var(--accent)]'
                           : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)]'
                       }`}
                     >
-                      <span>{opt.label}</span>
+                      <span className="truncate">{t(`themePanel.lineWidth.${opt.id}`)}</span>
                       <span
                         style={{ height: `${opt.px}px` }}
-                        className="w-7 rounded-full bg-current"
+                        className="w-7 shrink-0 rounded-full bg-current"
                       />
                     </button>
                   );
@@ -1029,10 +1025,12 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
                           type="button"
                           disabled={readOnly}
                           onClick={() => onPick(undefined)}
-                          className="flex w-full items-center justify-center gap-1 rounded-lg border border-[var(--border-subtle)] py-1 text-[11px] text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                          className="flex w-full items-center justify-center gap-1 rounded-lg border border-[var(--border-subtle)] px-2 py-1 text-[11px] text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
-                          <RotateCcw className="h-3 w-3" />
-                          {isNodeScope ? '跟随全局' : '跟随配色方案'}
+                          <RotateCcw className="h-3 w-3 shrink-0" />
+                          <span className="truncate">
+                            {isNodeScope ? t('themePanel.followGlobal') : t('themePanel.followPreset')}
+                          </span>
                         </button>
                       )}
                     </>
@@ -1042,33 +1040,28 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
             )}
 
             {openSub === 'relLabelOrientation' && selectedRelation && (
-              <div className="w-32 space-y-1">
-                {(
-                  [
-                    { value: 'horizontal', label: '水平' },
-                    { value: 'aligned', label: '跟随线条' },
-                  ] as const
-                ).map((opt) => {
+              <div className="w-36 space-y-1">
+                {(['horizontal', 'aligned'] as const).map((value) => {
                   const active =
-                    (selectedRelation.labelOrientation ?? 'horizontal') === opt.value;
+                    (selectedRelation.labelOrientation ?? 'horizontal') === value;
                   return (
                     <button
-                      key={opt.value}
+                      key={value}
                       type="button"
                       disabled={readOnly}
                       onClick={() =>
                         onUpdateRelation(selectedRelation.id, {
-                          labelOrientation: opt.value,
+                          labelOrientation: value,
                         })
                       }
-                      className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[11.5px] cursor-pointer ${
+                      className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-[11.5px] cursor-pointer ${
                         active
                           ? 'bg-[var(--accent)]/12 font-medium text-[var(--accent)]'
                           : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)]'
                       }`}
                     >
-                      <span>{opt.label}</span>
-                      {active && <Check className="h-3.5 w-3.5" />}
+                      <span className="truncate">{t(`themePanel.orientation.${value}`)}</span>
+                      {active && <Check className="h-3.5 w-3.5 shrink-0" />}
                     </button>
                   );
                 })}
@@ -1079,26 +1072,26 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
               <div className="w-36 space-y-1">
                 {(
                   [
-                    { dashed: false, dashId: 'solid' as const, label: '实线' },
-                    { dashed: true, dashId: 'dashed' as const, label: '虚线' },
+                    { dashed: false, dashId: 'solid' as const },
+                    { dashed: true, dashId: 'dashed' as const },
                   ] as const
                 ).map((opt) => {
                   const active = (selectedRelation.dashed !== false) === opt.dashed;
                   return (
                     <button
-                      key={opt.label}
+                      key={opt.dashId}
                       type="button"
                       disabled={readOnly}
                       onClick={() =>
                         onUpdateRelation(selectedRelation.id, { dashed: opt.dashed })
                       }
-                      className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[11.5px] cursor-pointer ${
+                      className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-[11.5px] cursor-pointer ${
                         active
                           ? 'bg-[var(--accent)]/12 font-medium text-[var(--accent)]'
                           : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)]'
                       }`}
                     >
-                      <span>{opt.label}</span>
+                      <span className="truncate">{t(`themePanel.lineDash.${opt.dashId}`)}</span>
                       {renderDashPreview(opt.dashId)}
                     </button>
                   );
@@ -1108,31 +1101,31 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
 
             {(openSub === 'relStartMarker' || openSub === 'relEndMarker') && selectedRelation && (
               <div className="w-36 space-y-1">
-                {MARKER_OPTIONS.map((opt) => {
+                {MARKER_OPTIONS.map((markerId) => {
                   const isStart = openSub === 'relStartMarker';
                   const currentVal = isStart
                     ? (selectedRelation.startMarker ?? 'none')
                     : (selectedRelation.endMarker ?? 'arrow');
-                  const active = currentVal === opt.id;
+                  const active = currentVal === markerId;
                   return (
                     <button
-                      key={opt.id}
+                      key={markerId}
                       type="button"
                       disabled={readOnly}
                       onClick={() =>
                         onUpdateRelation(
                           selectedRelation.id,
-                          isStart ? { startMarker: opt.id } : { endMarker: opt.id }
+                          isStart ? { startMarker: markerId } : { endMarker: markerId }
                         )
                       }
-                      className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[11.5px] cursor-pointer ${
+                      className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-[11.5px] cursor-pointer ${
                         active
                           ? 'bg-[var(--accent)]/12 font-medium text-[var(--accent)]'
                           : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)]'
                       }`}
                     >
-                      <span>{opt.label}</span>
-                      {renderMarkerPreview(opt.id, isStart)}
+                      <span className="truncate">{t(`themePanel.markers.${markerId}`)}</span>
+                      {renderMarkerPreview(markerId, isStart)}
                     </button>
                   );
                 })}
@@ -1145,22 +1138,22 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
                   const active = (selectedRelation.strokeWidth ?? 2) === opt.value;
                   return (
                     <button
-                      key={opt.label}
+                      key={opt.key}
                       type="button"
                       disabled={readOnly}
                       onClick={() =>
                         onUpdateRelation(selectedRelation.id, { strokeWidth: opt.value })
                       }
-                      className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[11.5px] cursor-pointer ${
+                      className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-[11.5px] cursor-pointer ${
                         active
                           ? 'bg-[var(--accent)]/12 font-medium text-[var(--accent)]'
                           : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)]'
                       }`}
                     >
-                      <span>{opt.label}</span>
+                      <span className="truncate">{t(`themePanel.lineWidth.${opt.key}`)}</span>
                       <span
                         style={{ height: `${opt.value}px` }}
-                        className="w-7 rounded-full bg-current"
+                        className="w-7 shrink-0 rounded-full bg-current"
                       />
                     </button>
                   );
@@ -1211,19 +1204,19 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
 
             {openSub === 'summaryShape' && selectedSummary && onUpdateSummaryStyle && (
               <div className="grid w-40 grid-cols-2 gap-1">
-                {SHAPE_OPTIONS.map((opt) => (
+                {SHAPE_OPTIONS.map((shapeId) => (
                   <button
-                    key={opt.id}
+                    key={shapeId}
                     type="button"
                     disabled={readOnly}
-                    onClick={() => onUpdateSummaryStyle(selectedSummary.id, { shape: opt.id })}
-                    className={`rounded-lg border py-1.5 text-center text-[11px] transition-colors cursor-pointer ${
-                      (selectedSummary.style?.shape ?? 'rounded') === opt.id
+                    onClick={() => onUpdateSummaryStyle(selectedSummary.id, { shape: shapeId })}
+                    className={`truncate rounded-lg border px-1.5 py-1.5 text-center text-[11px] transition-colors cursor-pointer ${
+                      (selectedSummary.style?.shape ?? 'rounded') === shapeId
                         ? 'border-[var(--accent)] bg-[var(--accent)]/12 font-medium text-[var(--accent)]'
                         : 'border-[var(--border-subtle)] text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)]'
                     }`}
                   >
-                    {opt.label}
+                    {t(`shapes.${shapeId}`)}
                   </button>
                 ))}
               </div>
@@ -1231,34 +1224,28 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
 
             {openSub === 'summaryBorderStyle' && selectedSummary && onUpdateSummaryStyle && (
               <div className="w-36 space-y-1">
-                {(
-                  [
-                    { id: 'none' as MindmapSummaryBorderStyle, label: '无边框' },
-                    { id: 'solid' as MindmapSummaryBorderStyle, label: '实线' },
-                    { id: 'dashed' as MindmapSummaryBorderStyle, label: '虚线' },
-                  ] as const
-                ).map((opt) => {
-                  const active = (selectedSummary.style?.borderStyle ?? 'solid') === opt.id;
+                {(['none', 'solid', 'dashed'] as readonly MindmapSummaryBorderStyle[]).map((id) => {
+                  const active = (selectedSummary.style?.borderStyle ?? 'solid') === id;
                   return (
                     <button
-                      key={opt.id}
+                      key={id}
                       type="button"
                       disabled={readOnly}
                       onClick={() =>
-                        onUpdateSummaryStyle(selectedSummary.id, { borderStyle: opt.id })
+                        onUpdateSummaryStyle(selectedSummary.id, { borderStyle: id })
                       }
-                      className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[11.5px] cursor-pointer ${
+                      className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-[11.5px] cursor-pointer ${
                         active
                           ? 'bg-[var(--accent)]/12 font-medium text-[var(--accent)]'
                           : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)]'
                       }`}
                     >
-                      <span>{opt.label}</span>
+                      <span className="truncate">{t(`themePanel.borderStyles.${id}`)}</span>
                       <span
-                        className={`h-3.5 w-6 rounded-[3px] ${
-                          opt.id === 'none'
+                        className={`h-3.5 w-6 shrink-0 rounded-[3px] ${
+                          id === 'none'
                             ? 'border border-dashed border-[var(--border-subtle)] opacity-40'
-                            : opt.id === 'dashed'
+                            : id === 'dashed'
                               ? 'border border-dashed border-current'
                               : 'border border-current'
                         }`}
@@ -1316,10 +1303,10 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
                     onClick={() =>
                       onUpdateSummaryStyle(selectedSummary.id, { borderColor: undefined })
                     }
-                    className="flex w-full items-center justify-center gap-1 rounded-lg border border-[var(--border-subtle)] py-1 text-[11px] text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                    className="flex w-full items-center justify-center gap-1 rounded-lg border border-[var(--border-subtle)] px-2 py-1 text-[11px] text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] cursor-pointer"
                   >
-                    <RotateCcw className="h-3 w-3" />
-                    跟随分支色
+                    <RotateCcw className="h-3 w-3 shrink-0" />
+                    <span className="truncate">{t('themePanel.followBranchColor')}</span>
                   </button>
                 )}
               </div>
@@ -1331,7 +1318,7 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
                   <button
                     type="button"
                     disabled={readOnly}
-                    title="无背景"
+                    title={t('themePanel.noBackground')}
                     onClick={() =>
                       onUpdateSummaryStyle(selectedSummary.id, { fillColor: 'transparent' })
                     }
@@ -1437,10 +1424,10 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
                     onClick={() =>
                       onUpdateSummaryStyle(selectedSummary.id, { textColor: undefined })
                     }
-                    className="flex w-full items-center justify-center gap-1 rounded-lg border border-[var(--border-subtle)] py-1 text-[11px] text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                    className="flex w-full items-center justify-center gap-1 rounded-lg border border-[var(--border-subtle)] px-2 py-1 text-[11px] text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] cursor-pointer"
                   >
-                    <RotateCcw className="h-3 w-3" />
-                    恢复默认
+                    <RotateCcw className="h-3 w-3 shrink-0" />
+                    <span className="truncate">{t('themePanel.resetDefault')}</span>
                   </button>
                 )}
               </div>
@@ -1458,13 +1445,13 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
                       onClick={() =>
                         onUpdateSummaryStyle(selectedSummary.id, { bracketDash: opt.id })
                       }
-                      className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[11.5px] cursor-pointer ${
+                      className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-[11.5px] cursor-pointer ${
                         active
                           ? 'bg-[var(--accent)]/12 font-medium text-[var(--accent)]'
                           : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)]'
                       }`}
                     >
-                      <span>{opt.label}</span>
+                      <span className="truncate">{t(`themePanel.lineDash.${opt.id}`)}</span>
                       {renderDashPreview(opt.id)}
                     </button>
                   );
@@ -1474,24 +1461,24 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
 
             {openSub === 'summaryBracketMarker' && selectedSummary && onUpdateSummaryStyle && (
               <div className="w-36 space-y-1">
-                {MARKER_OPTIONS.map((opt) => {
-                  const active = (selectedSummary.style?.bracketMarker ?? 'none') === opt.id;
+                {MARKER_OPTIONS.map((markerId) => {
+                  const active = (selectedSummary.style?.bracketMarker ?? 'none') === markerId;
                   return (
                     <button
-                      key={opt.id}
+                      key={markerId}
                       type="button"
                       disabled={readOnly}
                       onClick={() =>
-                        onUpdateSummaryStyle(selectedSummary.id, { bracketMarker: opt.id })
+                        onUpdateSummaryStyle(selectedSummary.id, { bracketMarker: markerId })
                       }
-                      className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[11.5px] cursor-pointer ${
+                      className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-[11.5px] cursor-pointer ${
                         active
                           ? 'bg-[var(--accent)]/12 font-medium text-[var(--accent)]'
                           : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)]'
                       }`}
                     >
-                      <span>{opt.label}</span>
-                      {renderMarkerPreview(opt.id, false)}
+                      <span className="truncate">{t(`themePanel.markers.${markerId}`)}</span>
+                      {renderMarkerPreview(markerId, false)}
                     </button>
                   );
                 })}
@@ -1545,10 +1532,10 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
                     onClick={() =>
                       onUpdateSummaryStyle(selectedSummary.id, { bracketColor: undefined })
                     }
-                    className="flex w-full items-center justify-center gap-1 rounded-lg border border-[var(--border-subtle)] py-1 text-[11px] text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                    className="flex w-full items-center justify-center gap-1 rounded-lg border border-[var(--border-subtle)] px-2 py-1 text-[11px] text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] cursor-pointer"
                   >
-                    <RotateCcw className="h-3 w-3" />
-                    跟随分支色
+                    <RotateCcw className="h-3 w-3 shrink-0" />
+                    <span className="truncate">{t('themePanel.followBranchColor')}</span>
                   </button>
                 )}
               </div>
@@ -1556,19 +1543,19 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
 
             {openSub === 'nodeShape' && selectedNode && (
               <div className="grid w-40 grid-cols-2 gap-1">
-                {availableShapeOptions.map((opt) => (
+                {availableShapeOptions.map((shapeId) => (
                   <button
-                    key={opt.id}
+                    key={shapeId}
                     type="button"
                     disabled={readOnly}
-                    onClick={() => onUpdateNodeStyle({ shape: opt.id })}
-                    className={`rounded-lg border py-1.5 text-center text-[11px] transition-colors cursor-pointer ${
-                      (curNodeStyle.shape ?? 'rounded') === opt.id
+                    onClick={() => onUpdateNodeStyle({ shape: shapeId })}
+                    className={`truncate rounded-lg border px-1.5 py-1.5 text-center text-[11px] transition-colors cursor-pointer ${
+                      (curNodeStyle.shape ?? 'rounded') === shapeId
                         ? 'border-[var(--accent)] bg-[var(--accent)]/12 font-medium text-[var(--accent)]'
                         : 'border-[var(--border-subtle)] text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)]'
                     }`}
                   >
-                    {opt.label}
+                    {t(`shapes.${shapeId}`)}
                   </button>
                 ))}
               </div>
@@ -1617,20 +1604,20 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
 
       {/* 顶部双 Tab 胶囊 */}
       <div className="flex shrink-0 items-center gap-1.5 border-b border-[var(--border-subtle)] px-2.5 py-2">
-        <div className="grid flex-1 grid-cols-2 rounded-full bg-[var(--bg-muted)]/80 p-0.5">
+        <div className="grid min-w-0 flex-1 grid-cols-2 rounded-full bg-[var(--bg-muted)]/80 p-0.5">
           <button
             type="button"
             onClick={() => {
               setActiveTab('global');
               setOpenSub(null);
             }}
-            className={`rounded-full py-1 text-center text-[11.5px] font-medium transition-all cursor-pointer ${
+            className={`truncate rounded-full px-2 py-1 text-center text-[11.5px] font-medium transition-all cursor-pointer ${
               effectiveTab === 'global'
                 ? 'bg-[var(--bg-elevated)] text-[var(--fg-primary)] shadow-xs'
                 : 'text-[var(--fg-muted)] hover:text-[var(--fg-primary)]'
             }`}
           >
-            全局样式
+            {t('themePanel.tabs.global')}
           </button>
           <button
             type="button"
@@ -1641,7 +1628,7 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
                 setOpenSub(null);
               }
             }}
-            className={`rounded-full py-1 text-center text-[11.5px] font-medium transition-all ${
+            className={`truncate rounded-full px-2 py-1 text-center text-[11.5px] font-medium transition-all ${
               !hasContext
                 ? 'cursor-not-allowed text-[var(--fg-muted)]/45'
                 : effectiveTab === 'context'
@@ -1654,8 +1641,8 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
         </div>
         <button
           type="button"
-          title="关闭"
-          aria-label="关闭样式面板"
+          title={t('themePanel.close')}
+          aria-label={t('themePanel.closeAria')}
           onClick={onClose}
           className="shrink-0 rounded-lg p-1 text-[var(--fg-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
         >
@@ -1670,7 +1657,7 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
             {/* 结构 */}
             <div className="space-y-0.5">
               <div className="px-2.5 pb-0.5 text-[11px] font-medium text-[var(--fg-muted)]">
-                结构
+                {t('themePanel.sections.structure')}
               </div>
               <button
                 type="button"
@@ -1680,10 +1667,10 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
                 onClick={(e) => openSubPanel('layout', e.currentTarget)}
                 className={rowBtnCls(openSub === 'layout')}
               >
-                <span>导图结构</span>
-                <span className="flex items-center gap-1.5 text-[11.5px] text-[var(--fg-muted)]">
-                  <span>{curLayoutOpt.label}</span>
-                  <ChevronRight className="h-3.5 w-3.5" />
+                <span className="min-w-0 truncate">{t('themePanel.rows.layout')}</span>
+                <span className="flex shrink-0 items-center gap-1.5 text-[11.5px] text-[var(--fg-muted)]">
+                  <span className="max-w-[100px] truncate">{t(`themePanel.layouts.${curLayoutOpt.id}`)}</span>
+                  <ChevronRight className="h-3.5 w-3.5 shrink-0" />
                 </span>
               </button>
               <button
@@ -1694,10 +1681,10 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
                 onClick={(e) => openSubPanel('density', e.currentTarget)}
                 className={rowBtnCls(openSub === 'density')}
               >
-                <span>布局紧凑度</span>
-                <span className="flex items-center gap-1.5 text-[11.5px] text-[var(--fg-muted)]">
-                  <span>{curDensityOpt.label}</span>
-                  <ChevronRight className="h-3.5 w-3.5" />
+                <span className="min-w-0 truncate">{t('themePanel.rows.density')}</span>
+                <span className="flex shrink-0 items-center gap-1.5 text-[11.5px] text-[var(--fg-muted)]">
+                  <span className="max-w-[100px] truncate">{t(`themePanel.densities.${curDensityOpt.id}`)}</span>
+                  <ChevronRight className="h-3.5 w-3.5 shrink-0" />
                 </span>
               </button>
             </div>
@@ -1707,7 +1694,7 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
             {/* 配色 */}
             <div className="space-y-0.5">
               <div className="px-2.5 pb-0.5 text-[11px] font-medium text-[var(--fg-muted)]">
-                配色
+                {t('themePanel.sections.palette')}
               </div>
               <button
                 type="button"
@@ -1717,8 +1704,8 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
                 onClick={(e) => openSubPanel('preset', e.currentTarget)}
                 className={rowBtnCls(openSub === 'preset')}
               >
-                <span>配色方案</span>
-                <span className="flex items-center gap-1.5">
+                <span className="min-w-0 truncate">{t('themePanel.rows.colorPreset')}</span>
+                <span className="flex shrink-0 items-center gap-1.5">
                   <span className="inline-flex overflow-hidden rounded border border-black/10">
                     <span style={{ backgroundColor: curPreset.rootBg }} className="h-4 w-4" />
                     <span
@@ -1730,7 +1717,7 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
                       className="h-4 w-4"
                     />
                   </span>
-                  <ChevronRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                  <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--fg-muted)]" />
                 </span>
               </button>
               <button
@@ -1741,13 +1728,13 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
                 onClick={(e) => openSubPanel('canvasBg', e.currentTarget)}
                 className={rowBtnCls(openSub === 'canvasBg')}
               >
-                <span>画布背景色</span>
-                <span className="flex items-center gap-1.5">
+                <span className="min-w-0 truncate">{t('themePanel.rows.canvasBg')}</span>
+                <span className="flex shrink-0 items-center gap-1.5">
                   <span
                     style={{ backgroundColor: effectiveCanvasBg }}
                     className="h-4 w-7 rounded border border-black/15"
                   />
-                  <ChevronRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                  <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--fg-muted)]" />
                 </span>
               </button>
             </div>
@@ -1757,7 +1744,7 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
             {/* 分支线 */}
             <div className="space-y-0.5">
               <div className="px-2.5 pb-0.5 text-[11px] font-medium text-[var(--fg-muted)]">
-                分支线
+                {t('themePanel.sections.branchLine')}
               </div>
               <button
                 type="button"
@@ -1767,10 +1754,10 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
                 onClick={(e) => openSubPanel('edgeStyle', e.currentTarget)}
                 className={rowBtnCls(openSub === 'edgeStyle')}
               >
-                <span>线条形状</span>
-                <span className="flex items-center gap-1.5 text-[11.5px] text-[var(--fg-muted)]">
+                <span className="min-w-0 truncate">{t('themePanel.rows.lineShape')}</span>
+                <span className="flex shrink-0 items-center gap-1.5 text-[11.5px] text-[var(--fg-muted)]">
                   {curEdgeOpt.preview}
-                  <ChevronRight className="h-3.5 w-3.5" />
+                  <ChevronRight className="h-3.5 w-3.5 shrink-0" />
                 </span>
               </button>
               <button
@@ -1781,10 +1768,10 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
                 onClick={(e) => openSubPanel('branchLineDash', e.currentTarget)}
                 className={rowBtnCls(openSub === 'branchLineDash')}
               >
-                <span>线条虚实</span>
-                <span className="flex items-center gap-1.5 text-[var(--fg-muted)]">
+                <span className="min-w-0 truncate">{t('themePanel.rows.lineDash')}</span>
+                <span className="flex shrink-0 items-center gap-1.5 text-[var(--fg-muted)]">
                   {renderDashPreview(globalDash)}
-                  <ChevronRight className="h-3.5 w-3.5" />
+                  <ChevronRight className="h-3.5 w-3.5 shrink-0" />
                 </span>
               </button>
               <button
@@ -1795,10 +1782,10 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
                 onClick={(e) => openSubPanel('branchStartMarker', e.currentTarget)}
                 className={rowBtnCls(openSub === 'branchStartMarker')}
               >
-                <span>起点形状</span>
-                <span className="flex items-center gap-1.5 text-[var(--fg-muted)]">
+                <span className="min-w-0 truncate">{t('themePanel.rows.startMarker')}</span>
+                <span className="flex shrink-0 items-center gap-1.5 text-[var(--fg-muted)]">
                   {renderMarkerPreview(globalStartMarker, true)}
-                  <ChevronRight className="h-3.5 w-3.5" />
+                  <ChevronRight className="h-3.5 w-3.5 shrink-0" />
                 </span>
               </button>
               <button
@@ -1809,10 +1796,10 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
                 onClick={(e) => openSubPanel('branchEndMarker', e.currentTarget)}
                 className={rowBtnCls(openSub === 'branchEndMarker')}
               >
-                <span>终点形状</span>
-                <span className="flex items-center gap-1.5 text-[var(--fg-muted)]">
+                <span className="min-w-0 truncate">{t('themePanel.rows.endMarker')}</span>
+                <span className="flex shrink-0 items-center gap-1.5 text-[var(--fg-muted)]">
                   {renderMarkerPreview(globalEndMarker, false)}
-                  <ChevronRight className="h-3.5 w-3.5" />
+                  <ChevronRight className="h-3.5 w-3.5 shrink-0" />
                 </span>
               </button>
               <button
@@ -1823,10 +1810,10 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
                 onClick={(e) => openSubPanel('branchLineWidth', e.currentTarget)}
                 className={rowBtnCls(openSub === 'branchLineWidth')}
               >
-                <span>线条粗细</span>
-                <span className="flex items-center gap-1.5 text-[11.5px] text-[var(--fg-muted)]">
-                  <span>{LINE_WIDTH_OPTIONS.find((w) => w.id === globalWidth)?.label ?? '细'}</span>
-                  <ChevronRight className="h-3.5 w-3.5" />
+                <span className="min-w-0 truncate">{t('themePanel.rows.lineWidth')}</span>
+                <span className="flex shrink-0 items-center gap-1.5 text-[11.5px] text-[var(--fg-muted)]">
+                  <span>{t(`themePanel.lineWidth.${globalWidth}`)}</span>
+                  <ChevronRight className="h-3.5 w-3.5 shrink-0" />
                 </span>
               </button>
               <button
@@ -1837,26 +1824,28 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
                 onClick={(e) => openSubPanel('branchLineColor', e.currentTarget)}
                 className={rowBtnCls(openSub === 'branchLineColor')}
               >
-                <span>线条颜色</span>
-                <span className="flex items-center gap-1.5">
+                <span className="min-w-0 truncate">{t('themePanel.rows.lineColor')}</span>
+                <span className="flex shrink-0 items-center gap-1.5">
                   {branchLineColor ? (
                     <span
                       style={{ backgroundColor: branchLineColor }}
                       className="h-4 w-7 rounded border border-black/15"
                     />
                   ) : (
-                    <span className="text-[11px] text-[var(--fg-muted)]">跟随主题</span>
+                    <span className="max-w-[84px] truncate text-[11px] text-[var(--fg-muted)]">
+                      {t('themePanel.followTheme')}
+                    </span>
                   )}
-                  <ChevronRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                  <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--fg-muted)]" />
                 </span>
               </button>
               <button
                 type="button"
                 disabled={readOnly}
                 onClick={() => onRainbowLinesChange(!rainbowLines)}
-                className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-[12.5px] text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer disabled:opacity-50"
+                className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-[12.5px] text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer disabled:opacity-50"
               >
-                <span>彩虹线条</span>
+                <span className="min-w-0 truncate">{t('themePanel.rows.rainbowLines')}</span>
                 <span
                   aria-hidden="true"
                   className={`relative inline-flex h-[18px] w-[32px] shrink-0 items-center rounded-full transition-colors ${
@@ -1879,10 +1868,10 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
                 <button
                   type="button"
                   onClick={onResetAllNodeStyles}
-                  className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-[var(--border-subtle)] py-1.5 text-[11.5px] text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
+                  className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-[var(--border-subtle)] px-2 py-1.5 text-[11.5px] text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
                 >
-                  <RotateCcw className="h-3.5 w-3.5" />
-                  重置节点样式
+                  <RotateCcw className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">{t('themePanel.resetAllNodeStyles')}</span>
                 </button>
               </div>
             )}
@@ -1893,13 +1882,13 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
             {/* 文字 */}
             <div className="space-y-0.5">
               <div className="px-2.5 pb-0.5 text-[11px] font-medium text-[var(--fg-muted)]">
-                文字
+                {t('themePanel.sections.text')}
               </div>
               <div className="px-2.5 py-1">
                 <input
                   value={relLabelDraft}
                   disabled={readOnly}
-                  placeholder="输入连接文字"
+                  placeholder={t('themePanel.relationTextPlaceholder')}
                   onChange={(e) => setRelLabelDraft(e.target.value)}
                   onBlur={() =>
                     onUpdateRelation(selectedRelation.id, {
@@ -1925,14 +1914,14 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
                 onClick={(e) => openSubPanel('relLabelOrientation', e.currentTarget)}
                 className={rowBtnCls(openSub === 'relLabelOrientation')}
               >
-                <span>文字方向</span>
-                <span className="flex items-center gap-1.5 text-[11.5px] text-[var(--fg-muted)]">
-                  <span>
+                <span className="min-w-0 truncate">{t('themePanel.rows.textOrientation')}</span>
+                <span className="flex shrink-0 items-center gap-1.5 text-[11.5px] text-[var(--fg-muted)]">
+                  <span className="max-w-[96px] truncate">
                     {(selectedRelation.labelOrientation ?? 'horizontal') === 'aligned'
-                      ? '跟随线条'
-                      : '水平'}
+                      ? t('themePanel.orientation.aligned')
+                      : t('themePanel.orientation.horizontal')}
                   </span>
-                  <ChevronRight className="h-3.5 w-3.5" />
+                  <ChevronRight className="h-3.5 w-3.5 shrink-0" />
                 </span>
               </button>
             </div>
@@ -1942,7 +1931,7 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
             {/* 连接线 */}
             <div className="space-y-0.5">
               <div className="px-2.5 pb-0.5 text-[11px] font-medium text-[var(--fg-muted)]">
-                连接线
+                {t('themePanel.sections.relationLine')}
               </div>
               <button
                 type="button"
@@ -1952,10 +1941,10 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
                 onClick={(e) => openSubPanel('relDash', e.currentTarget)}
                 className={rowBtnCls(openSub === 'relDash')}
               >
-                <span>线条虚实</span>
-                <span className="flex items-center gap-1.5 text-[var(--fg-muted)]">
+                <span className="min-w-0 truncate">{t('themePanel.rows.lineDash')}</span>
+                <span className="flex shrink-0 items-center gap-1.5 text-[var(--fg-muted)]">
                   {renderDashPreview(selectedRelation.dashed === false ? 'solid' : 'dashed')}
-                  <ChevronRight className="h-3.5 w-3.5" />
+                  <ChevronRight className="h-3.5 w-3.5 shrink-0" />
                 </span>
               </button>
               <button
@@ -1966,10 +1955,10 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
                 onClick={(e) => openSubPanel('relStartMarker', e.currentTarget)}
                 className={rowBtnCls(openSub === 'relStartMarker')}
               >
-                <span>起点形状</span>
-                <span className="flex items-center gap-1.5 text-[var(--fg-muted)]">
+                <span className="min-w-0 truncate">{t('themePanel.rows.startMarker')}</span>
+                <span className="flex shrink-0 items-center gap-1.5 text-[var(--fg-muted)]">
                   {renderMarkerPreview(selectedRelation.startMarker ?? 'none', true)}
-                  <ChevronRight className="h-3.5 w-3.5" />
+                  <ChevronRight className="h-3.5 w-3.5 shrink-0" />
                 </span>
               </button>
               <button
@@ -1980,10 +1969,10 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
                 onClick={(e) => openSubPanel('relEndMarker', e.currentTarget)}
                 className={rowBtnCls(openSub === 'relEndMarker')}
               >
-                <span>终点形状</span>
-                <span className="flex items-center gap-1.5 text-[var(--fg-muted)]">
+                <span className="min-w-0 truncate">{t('themePanel.rows.endMarker')}</span>
+                <span className="flex shrink-0 items-center gap-1.5 text-[var(--fg-muted)]">
                   {renderMarkerPreview(selectedRelation.endMarker ?? 'arrow', false)}
-                  <ChevronRight className="h-3.5 w-3.5" />
+                  <ChevronRight className="h-3.5 w-3.5 shrink-0" />
                 </span>
               </button>
               <button
@@ -1994,14 +1983,18 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
                 onClick={(e) => openSubPanel('relWidth', e.currentTarget)}
                 className={rowBtnCls(openSub === 'relWidth')}
               >
-                <span>线条粗细</span>
-                <span className="flex items-center gap-1.5 text-[11.5px] text-[var(--fg-muted)]">
+                <span className="min-w-0 truncate">{t('themePanel.rows.lineWidth')}</span>
+                <span className="flex shrink-0 items-center gap-1.5 text-[11.5px] text-[var(--fg-muted)]">
                   <span>
-                    {STROKE_WIDTH_OPTIONS.find(
-                      (w) => w.value === (selectedRelation.strokeWidth ?? 2)
-                    )?.label ?? '中'}
+                    {t(
+                      `themePanel.lineWidth.${
+                        STROKE_WIDTH_OPTIONS.find(
+                          (w) => w.value === (selectedRelation.strokeWidth ?? 2)
+                        )?.key ?? 'medium'
+                      }`
+                    )}
                   </span>
-                  <ChevronRight className="h-3.5 w-3.5" />
+                  <ChevronRight className="h-3.5 w-3.5 shrink-0" />
                 </span>
               </button>
               <button
@@ -2012,13 +2005,13 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
                 onClick={(e) => openSubPanel('relColor', e.currentTarget)}
                 className={rowBtnCls(openSub === 'relColor')}
               >
-                <span>线条颜色</span>
-                <span className="flex items-center gap-1.5">
+                <span className="min-w-0 truncate">{t('themePanel.rows.lineColor')}</span>
+                <span className="flex shrink-0 items-center gap-1.5">
                   <span
                     style={{ backgroundColor: selectedRelation.color ?? '#94A3B8' }}
                     className="h-4 w-7 rounded border border-black/15"
                   />
-                  <ChevronRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                  <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--fg-muted)]" />
                 </span>
               </button>
             </div>
@@ -2034,19 +2027,19 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
                         control2: undefined,
                       })
                     }
-                    className="flex flex-1 items-center justify-center gap-1 rounded-lg border border-[var(--border-subtle)] py-1.5 text-[11.5px] text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
+                    className="flex min-w-0 flex-1 items-center justify-center gap-1 rounded-lg border border-[var(--border-subtle)] px-2 py-1.5 text-[11.5px] text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
                   >
-                    <RotateCcw className="h-3.5 w-3.5" />
-                    重置弧度
+                    <RotateCcw className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate">{t('themePanel.resetCurve')}</span>
                   </button>
                 )}
                 <button
                   type="button"
                   onClick={() => onDeleteRelation(selectedRelation.id)}
-                  className="flex flex-1 items-center justify-center gap-1 rounded-lg border border-[var(--danger)]/30 py-1.5 text-[11.5px] font-medium text-[var(--danger)] hover:bg-[var(--danger-soft)] cursor-pointer"
+                  className="flex min-w-0 flex-1 items-center justify-center gap-1 rounded-lg border border-[var(--danger)]/30 px-2 py-1.5 text-[11.5px] font-medium text-[var(--danger)] hover:bg-[var(--danger-soft)] cursor-pointer"
                 >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  删除连接
+                  <Trash2 className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">{t('themePanel.deleteRelation')}</span>
                 </button>
               </div>
             )}
@@ -2057,7 +2050,7 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
             {/* 形状样式 */}
             <div className="space-y-0.5">
               <div className="px-2.5 pb-0.5 text-[11px] font-medium text-[var(--fg-muted)]">
-                形状样式
+                {t('themePanel.sections.shapeStyle')}
               </div>
               <button
                 type="button"
@@ -2067,8 +2060,8 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
                 onClick={(e) => openSubPanel('summaryShape', e.currentTarget)}
                 className={rowBtnCls(openSub === 'summaryShape')}
               >
-                <span>形状</span>
-                <span className="flex items-center gap-1.5 text-[var(--fg-muted)]">
+                <span className="min-w-0 truncate">{t('themePanel.rows.shape')}</span>
+                <span className="flex shrink-0 items-center gap-1.5 text-[var(--fg-muted)]">
                   <span
                     className={`h-4 w-7 border border-current ${
                       (selectedSummary.style?.shape ?? 'rounded') === 'pill'
@@ -2080,7 +2073,7 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
                             : 'rounded-[4px]'
                     }`}
                   />
-                  <ChevronRight className="h-3.5 w-3.5" />
+                  <ChevronRight className="h-3.5 w-3.5 shrink-0" />
                 </span>
               </button>
               <button
@@ -2091,8 +2084,8 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
                 onClick={(e) => openSubPanel('summaryBorderStyle', e.currentTarget)}
                 className={rowBtnCls(openSub === 'summaryBorderStyle')}
               >
-                <span>边框</span>
-                <span className="flex items-center gap-1.5 text-[var(--fg-muted)]">
+                <span className="min-w-0 truncate">{t('themePanel.rows.border')}</span>
+                <span className="flex shrink-0 items-center gap-1.5 text-[var(--fg-muted)]">
                   <span
                     className={`h-4 w-7 ${
                       (selectedSummary.style?.borderStyle ?? 'solid') === 'none'
@@ -2102,7 +2095,7 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
                           : 'rounded-[2px] border border-current'
                     }`}
                   />
-                  <ChevronRight className="h-3.5 w-3.5" />
+                  <ChevronRight className="h-3.5 w-3.5 shrink-0" />
                 </span>
               </button>
               <button
@@ -2113,8 +2106,8 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
                 onClick={(e) => openSubPanel('summaryBorderColor', e.currentTarget)}
                 className={rowBtnCls(openSub === 'summaryBorderColor')}
               >
-                <span>边框色</span>
-                <span className="flex items-center gap-1.5">
+                <span className="min-w-0 truncate">{t('themePanel.rows.borderColor')}</span>
+                <span className="flex shrink-0 items-center gap-1.5">
                   <span
                     style={{
                       backgroundColor:
@@ -2122,7 +2115,7 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
                     }}
                     className="h-4 w-7 rounded border border-black/15"
                   />
-                  <ChevronRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                  <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--fg-muted)]" />
                 </span>
               </button>
               <button
@@ -2133,8 +2126,8 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
                 onClick={(e) => openSubPanel('summaryFill', e.currentTarget)}
                 className={rowBtnCls(openSub === 'summaryFill')}
               >
-                <span>背景色</span>
-                <span className="flex items-center gap-1.5">
+                <span className="min-w-0 truncate">{t('themePanel.rows.fillColor')}</span>
+                <span className="flex shrink-0 items-center gap-1.5">
                   {selectedSummary.style?.fillColor === 'transparent' ? (
                     <span className="flex h-4 w-7 items-center justify-center rounded border border-[var(--border-strong)] bg-[var(--bg-elevated)]">
                       <svg width="12" height="12" viewBox="0 0 14 14" fill="none" aria-hidden="true">
@@ -2154,7 +2147,7 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
                       className="h-4 w-7 rounded border border-black/15"
                     />
                   )}
-                  <ChevronRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                  <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--fg-muted)]" />
                 </span>
               </button>
               <button
@@ -2165,15 +2158,15 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
                 onClick={(e) => openSubPanel('summaryTextColor', e.currentTarget)}
                 className={rowBtnCls(openSub === 'summaryTextColor')}
               >
-                <span>文字颜色</span>
-                <span className="flex items-center gap-1.5">
+                <span className="min-w-0 truncate">{t('themePanel.rows.textColor')}</span>
+                <span className="flex shrink-0 items-center gap-1.5">
                   <span
                     style={{
                       backgroundColor: selectedSummary.style?.textColor ?? '#334155',
                     }}
                     className="h-4 w-7 rounded border border-black/15"
                   />
-                  <ChevronRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                  <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--fg-muted)]" />
                 </span>
               </button>
             </div>
@@ -2183,7 +2176,7 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
             {/* 括号样式 */}
             <div className="space-y-0.5">
               <div className="px-2.5 pb-0.5 text-[11px] font-medium text-[var(--fg-muted)]">
-                括号样式
+                {t('themePanel.sections.bracketStyle')}
               </div>
               <button
                 type="button"
@@ -2193,10 +2186,10 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
                 onClick={(e) => openSubPanel('summaryBracketDash', e.currentTarget)}
                 className={rowBtnCls(openSub === 'summaryBracketDash')}
               >
-                <span>线条虚实</span>
-                <span className="flex items-center gap-1.5 text-[var(--fg-muted)]">
+                <span className="min-w-0 truncate">{t('themePanel.rows.lineDash')}</span>
+                <span className="flex shrink-0 items-center gap-1.5 text-[var(--fg-muted)]">
                   {renderDashPreview(selectedSummary.style?.bracketDash ?? 'solid')}
-                  <ChevronRight className="h-3.5 w-3.5" />
+                  <ChevronRight className="h-3.5 w-3.5 shrink-0" />
                 </span>
               </button>
               <button
@@ -2207,10 +2200,10 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
                 onClick={(e) => openSubPanel('summaryBracketMarker', e.currentTarget)}
                 className={rowBtnCls(openSub === 'summaryBracketMarker')}
               >
-                <span>两端形状</span>
-                <span className="flex items-center gap-1.5 text-[var(--fg-muted)]">
+                <span className="min-w-0 truncate">{t('themePanel.rows.bracketEndpoints')}</span>
+                <span className="flex shrink-0 items-center gap-1.5 text-[var(--fg-muted)]">
                   {renderMarkerPreview(selectedSummary.style?.bracketMarker ?? 'none', false)}
-                  <ChevronRight className="h-3.5 w-3.5" />
+                  <ChevronRight className="h-3.5 w-3.5 shrink-0" />
                 </span>
               </button>
               <button
@@ -2221,8 +2214,8 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
                 onClick={(e) => openSubPanel('summaryBracketColor', e.currentTarget)}
                 className={rowBtnCls(openSub === 'summaryBracketColor')}
               >
-                <span>线条颜色</span>
-                <span className="flex items-center gap-1.5">
+                <span className="min-w-0 truncate">{t('themePanel.rows.lineColor')}</span>
+                <span className="flex shrink-0 items-center gap-1.5">
                   <span
                     style={{
                       backgroundColor:
@@ -2230,7 +2223,7 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
                     }}
                     className="h-4 w-7 rounded border border-black/15"
                   />
-                  <ChevronRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                  <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--fg-muted)]" />
                 </span>
               </button>
             </div>
@@ -2241,20 +2234,20 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
                   <button
                     type="button"
                     onClick={() => onResetSummaryStyle(selectedSummary.id)}
-                    className="flex flex-1 items-center justify-center gap-1 rounded-lg border border-[var(--border-subtle)] py-1.5 text-[11.5px] text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
+                    className="flex min-w-0 flex-1 items-center justify-center gap-1 rounded-lg border border-[var(--border-subtle)] px-2 py-1.5 text-[11.5px] text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
                   >
-                    <RotateCcw className="h-3.5 w-3.5" />
-                    恢复默认
+                    <RotateCcw className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate">{t('themePanel.resetDefault')}</span>
                   </button>
                 )}
                 {onDeleteSummary && (
                   <button
                     type="button"
                     onClick={() => onDeleteSummary(selectedSummary.id)}
-                    className="flex flex-1 items-center justify-center gap-1 rounded-lg border border-[var(--danger)]/30 py-1.5 text-[11.5px] font-medium text-[var(--danger)] hover:bg-[var(--danger-soft)] cursor-pointer"
+                    className="flex min-w-0 flex-1 items-center justify-center gap-1 rounded-lg border border-[var(--danger)]/30 px-2 py-1.5 text-[11.5px] font-medium text-[var(--danger)] hover:bg-[var(--danger-soft)] cursor-pointer"
                   >
-                    <Trash2 className="h-3.5 w-3.5" />
-                    删除概要
+                    <Trash2 className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate">{t('themePanel.deleteSummary')}</span>
                   </button>
                 )}
               </div>
@@ -2265,13 +2258,13 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
           selectedNode && (
             <div className="space-y-1.5">
               {multiSelectCount > 1 && (
-                <div className="mx-1 rounded-md bg-[var(--accent)]/8 px-2 py-1 text-[11px] text-[var(--accent)]">
-                  批量编辑 {multiSelectCount} 个主题
+                <div className="mx-1 truncate rounded-md bg-[var(--accent)]/8 px-2 py-1 text-[11px] text-[var(--accent)]">
+                  {t('themePanel.batchEditNodes', { count: multiSelectCount })}
                 </div>
               )}
 
               <div className="px-2.5 pb-0.5 text-[11px] font-medium text-[var(--fg-muted)]">
-                形状样式
+                {t('themePanel.sections.shapeStyle')}
               </div>
 
               <button
@@ -2282,10 +2275,10 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
                 onClick={(e) => openSubPanel('nodeShape', e.currentTarget)}
                 className={rowBtnCls(openSub === 'nodeShape')}
               >
-                <span>形状</span>
-                <span className="flex items-center gap-1.5 text-[11px] text-[var(--fg-muted)]">
-                  <span>{curShapeOpt.label}</span>
-                  <ChevronRight className="h-3.5 w-3.5" />
+                <span className="min-w-0 truncate">{t('themePanel.rows.shape')}</span>
+                <span className="flex shrink-0 items-center gap-1.5 text-[11px] text-[var(--fg-muted)]">
+                  <span>{t(`shapes.${curShapeId}`)}</span>
+                  <ChevronRight className="h-3.5 w-3.5 shrink-0" />
                 </span>
               </button>
 
@@ -2297,13 +2290,13 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
                 onClick={(e) => openSubPanel('nodeFill', e.currentTarget)}
                 className={rowBtnCls(openSub === 'nodeFill')}
               >
-                <span>背景色</span>
-                <span className="flex items-center gap-1.5">
+                <span className="min-w-0 truncate">{t('themePanel.rows.fillColor')}</span>
+                <span className="flex shrink-0 items-center gap-1.5">
                   <span
                     style={{ backgroundColor: curNodeStyle.fillColor ?? '#FFFFFF' }}
                     className="h-4 w-6 rounded border border-black/15"
                   />
-                  <ChevronRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                  <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--fg-muted)]" />
                 </span>
               </button>
 
@@ -2315,25 +2308,27 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
                 onClick={(e) => openSubPanel('nodeBorder', e.currentTarget)}
                 className={rowBtnCls(openSub === 'nodeBorder')}
               >
-                <span>边框色</span>
-                <span className="flex items-center gap-1.5">
+                <span className="min-w-0 truncate">{t('themePanel.rows.borderColor')}</span>
+                <span className="flex shrink-0 items-center gap-1.5">
                   <span
                     style={{
                       backgroundColor: curNodeStyle.borderColor ?? curPreset.rootBg,
                     }}
                     className="h-4 w-6 rounded border border-black/15"
                   />
-                  <ChevronRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                  <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--fg-muted)]" />
                 </span>
               </button>
 
-              <div className="flex items-center justify-between px-2 py-1">
-                <span className="text-[11px] text-[var(--fg-muted)]">文字样式</span>
-                <div className="flex items-center gap-1">
+              <div className="flex items-center justify-between gap-2 px-2 py-1">
+                <span className="min-w-0 truncate text-[11px] text-[var(--fg-muted)]">
+                  {t('textStyle.title')}
+                </span>
+                <div className="flex shrink-0 items-center gap-1">
                   <button
                     type="button"
                     disabled={readOnly}
-                    title="加粗"
+                    title={t('textStyle.bold')}
                     onClick={() => onUpdateNodeStyle({ bold: !curNodeStyle.bold })}
                     className={`rounded-md border p-1 cursor-pointer ${
                       curNodeStyle.bold
@@ -2346,7 +2341,7 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
                   <button
                     type="button"
                     disabled={readOnly}
-                    title="斜体"
+                    title={t('textStyle.italic')}
                     onClick={() => onUpdateNodeStyle({ italic: !curNodeStyle.italic })}
                     className={`rounded-md border p-1 cursor-pointer ${
                       curNodeStyle.italic
@@ -2359,7 +2354,7 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
                   <button
                     type="button"
                     disabled={readOnly}
-                    title="下划线"
+                    title={t('textStyle.underline')}
                     onClick={() => onUpdateNodeStyle({ underline: !curNodeStyle.underline })}
                     className={`rounded-md border p-1 cursor-pointer ${
                       curNodeStyle.underline
@@ -2372,7 +2367,7 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
                   <button
                     type="button"
                     disabled={readOnly}
-                    title="删除线"
+                    title={t('textStyle.strikethrough')}
                     onClick={() =>
                       onUpdateNodeStyle({ strikethrough: !curNodeStyle.strikethrough })
                     }
@@ -2392,7 +2387,7 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
               {/* 选中节点的分支线局部设置 */}
               <div className="space-y-0.5 pt-0.5">
                 <div className="px-2.5 pb-0.5 text-[11px] font-medium text-[var(--fg-muted)]">
-                  分支线
+                  {t('themePanel.sections.branchLine')}
                 </div>
                 <button
                   type="button"
@@ -2402,10 +2397,10 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
                   onClick={(e) => openSubPanel('nodeEdgeStyle', e.currentTarget)}
                   className={rowBtnCls(openSub === 'nodeEdgeStyle')}
                 >
-                  <span>线条形状</span>
-                  <span className="flex items-center gap-1.5 text-[var(--fg-muted)]">
+                  <span className="min-w-0 truncate">{t('themePanel.rows.lineShape')}</span>
+                  <span className="flex shrink-0 items-center gap-1.5 text-[var(--fg-muted)]">
                     {curNodeEdgeOpt.preview}
-                    <ChevronRight className="h-3.5 w-3.5" />
+                    <ChevronRight className="h-3.5 w-3.5 shrink-0" />
                   </span>
                 </button>
                 <button
@@ -2416,10 +2411,10 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
                   onClick={(e) => openSubPanel('nodeBranchLineDash', e.currentTarget)}
                   className={rowBtnCls(openSub === 'nodeBranchLineDash')}
                 >
-                  <span>线条虚实</span>
-                  <span className="flex items-center gap-1.5 text-[var(--fg-muted)]">
+                  <span className="min-w-0 truncate">{t('themePanel.rows.lineDash')}</span>
+                  <span className="flex shrink-0 items-center gap-1.5 text-[var(--fg-muted)]">
                     {renderDashPreview(nodeDash)}
-                    <ChevronRight className="h-3.5 w-3.5" />
+                    <ChevronRight className="h-3.5 w-3.5 shrink-0" />
                   </span>
                 </button>
                 <button
@@ -2430,10 +2425,10 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
                   onClick={(e) => openSubPanel('nodeBranchStartMarker', e.currentTarget)}
                   className={rowBtnCls(openSub === 'nodeBranchStartMarker')}
                 >
-                  <span>起点形状</span>
-                  <span className="flex items-center gap-1.5 text-[var(--fg-muted)]">
+                  <span className="min-w-0 truncate">{t('themePanel.rows.startMarker')}</span>
+                  <span className="flex shrink-0 items-center gap-1.5 text-[var(--fg-muted)]">
                     {renderMarkerPreview(nodeStartMarker, true)}
-                    <ChevronRight className="h-3.5 w-3.5" />
+                    <ChevronRight className="h-3.5 w-3.5 shrink-0" />
                   </span>
                 </button>
                 <button
@@ -2444,10 +2439,10 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
                   onClick={(e) => openSubPanel('nodeBranchEndMarker', e.currentTarget)}
                   className={rowBtnCls(openSub === 'nodeBranchEndMarker')}
                 >
-                  <span>终点形状</span>
-                  <span className="flex items-center gap-1.5 text-[var(--fg-muted)]">
+                  <span className="min-w-0 truncate">{t('themePanel.rows.endMarker')}</span>
+                  <span className="flex shrink-0 items-center gap-1.5 text-[var(--fg-muted)]">
                     {renderMarkerPreview(nodeEndMarker, false)}
-                    <ChevronRight className="h-3.5 w-3.5" />
+                    <ChevronRight className="h-3.5 w-3.5 shrink-0" />
                   </span>
                 </button>
                 <button
@@ -2458,10 +2453,10 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
                   onClick={(e) => openSubPanel('nodeBranchLineWidth', e.currentTarget)}
                   className={rowBtnCls(openSub === 'nodeBranchLineWidth')}
                 >
-                  <span>线条粗细</span>
-                  <span className="flex items-center gap-1.5 text-[11.5px] text-[var(--fg-muted)]">
-                    <span>{LINE_WIDTH_OPTIONS.find((w) => w.id === nodeWidth)?.label ?? '细'}</span>
-                    <ChevronRight className="h-3.5 w-3.5" />
+                  <span className="min-w-0 truncate">{t('themePanel.rows.lineWidth')}</span>
+                  <span className="flex shrink-0 items-center gap-1.5 text-[11.5px] text-[var(--fg-muted)]">
+                    <span>{t(`themePanel.lineWidth.${nodeWidth}`)}</span>
+                    <ChevronRight className="h-3.5 w-3.5 shrink-0" />
                   </span>
                 </button>
                 <button
@@ -2472,17 +2467,19 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
                   onClick={(e) => openSubPanel('nodeBranchLineColor', e.currentTarget)}
                   className={rowBtnCls(openSub === 'nodeBranchLineColor')}
                 >
-                  <span>线条颜色</span>
-                  <span className="flex items-center gap-1.5">
+                  <span className="min-w-0 truncate">{t('themePanel.rows.lineColor')}</span>
+                  <span className="flex shrink-0 items-center gap-1.5">
                     {nodeLineColor ? (
                       <span
                         style={{ backgroundColor: nodeLineColor }}
                         className="h-4 w-7 rounded border border-black/15"
                       />
                     ) : (
-                      <span className="text-[11px] text-[var(--fg-muted)]">跟随全局</span>
+                      <span className="max-w-[84px] truncate text-[11px] text-[var(--fg-muted)]">
+                        {t('themePanel.followGlobal')}
+                      </span>
                     )}
-                    <ChevronRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                    <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--fg-muted)]" />
                   </span>
                 </button>
               </div>
@@ -2495,9 +2492,9 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
                         <button
                           type="button"
                           onClick={onApplyNodeStyleToSiblings}
-                          className="flex-1 py-1.5 text-center text-[11.5px] font-medium text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                          className="min-w-0 flex-1 truncate px-2 py-1.5 text-center text-[11.5px] font-medium text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
-                          应用到同级主题
+                          {t('themePanel.applyToSiblings')}
                         </button>
                         {onResetSelectedNodeStyle && (
                           <span
@@ -2513,11 +2510,11 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
                         onClick={onResetSelectedNodeStyle}
                         className={`${
                           !isSelectedNodeRoot && multiSelectCount <= 1 && onApplyNodeStyleToSiblings
-                            ? 'px-3.5'
-                            : 'flex-1'
-                        } py-1.5 text-center text-[11.5px] text-[var(--fg-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer`}
+                            ? 'shrink-0 px-3'
+                            : 'min-w-0 flex-1 px-2'
+                        } truncate py-1.5 text-center text-[11.5px] text-[var(--fg-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer`}
                       >
-                        恢复默认
+                        {t('themePanel.resetDefault')}
                       </button>
                     )}
                   </div>
@@ -2531,7 +2528,7 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
       {/* 全局样式底部栏：保存为默认样式 / 应用默认样式（参考图） */}
       {effectiveTab === 'global' && !readOnly && (
         <div className="grid shrink-0 grid-cols-2 divide-x divide-[var(--border-subtle)] border-t border-[var(--border-subtle)]">
-          <div className="group/save-default relative">
+          <div className="group/save-default relative min-w-0">
             <button
               type="button"
               onClick={() => {
@@ -2550,22 +2547,24 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
                 setJustSaved(true);
                 window.setTimeout(() => setJustSaved(false), 1800);
               }}
-              className="flex w-full items-center justify-center gap-1.5 rounded-bl-2xl py-2.5 text-[11px] text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
+              className="flex w-full min-w-0 items-center justify-center gap-1.5 rounded-bl-2xl px-1.5 py-2.5 text-[11px] text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
             >
               {justSaved ? (
                 <>
-                  <Check className="h-3.5 w-3.5 text-emerald-500" />
-                  <span className="text-emerald-600 dark:text-emerald-400">已保存默认</span>
+                  <Check className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
+                  <span className="truncate text-emerald-600 dark:text-emerald-400">
+                    {t('themePanel.savedDefault')}
+                  </span>
                 </>
               ) : (
                 <>
-                  <Palette className="h-3.5 w-3.5" />
-                  <span>保存为默认样式</span>
+                  <Palette className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">{t('themePanel.saveAsDefault')}</span>
                 </>
               )}
             </button>
             <div className="pointer-events-none invisible absolute bottom-full left-2 z-40 mb-2 w-max max-w-[252px] rounded-lg bg-[#1F2329] px-2.5 py-1.5 text-[11px] leading-snug text-white opacity-0 shadow-[var(--shadow-md)] transition-opacity duration-150 group-hover/save-default:visible group-hover/save-default:opacity-100">
-              保存当前样式后新建思维导图时会默认使用
+              {t('themePanel.saveAsDefaultTooltip')}
             </div>
           </div>
           <button
@@ -2581,10 +2580,10 @@ export const MindmapThemePanel: React.FC<MindmapThemePanelProps> = ({
                 onEdgeStyleChange(savedDefault.edgeStyle);
               }
             }}
-            className="flex items-center justify-center gap-1.5 py-2.5 text-[11px] text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] disabled:pointer-events-none disabled:opacity-40 cursor-pointer"
+            className="flex min-w-0 items-center justify-center gap-1.5 px-1.5 py-2.5 text-[11px] text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] disabled:pointer-events-none disabled:opacity-40 cursor-pointer"
           >
-            <Paintbrush className="h-3.5 w-3.5" />
-            <span>应用默认样式</span>
+            <Paintbrush className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">{t('themePanel.applyDefault')}</span>
           </button>
         </div>
       )}

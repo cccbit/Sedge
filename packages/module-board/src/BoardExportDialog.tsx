@@ -1,6 +1,7 @@
 import React, { useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, Copy, HelpCircle, Loader2, X } from 'lucide-react';
+import { useTranslation } from '@sedge/i18n';
 import type {
   BoardExportBackground,
   BoardExportImageFormat,
@@ -137,6 +138,7 @@ export function BoardExportDialog({
   onCopy,
   onConfirmExport,
 }: BoardExportDialogProps) {
+  const { t } = useTranslation('board');
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -172,19 +174,19 @@ export function BoardExportDialog({
       <div
         role="dialog"
         aria-modal="true"
-        aria-label={isPdf ? '导出 PDF 设置' : '导出 PNG / SVG 设置'}
-        className="w-full max-w-[680px] rounded-2xl border border-[var(--border-default)] bg-[var(--bg-elevated)] px-6 py-5 text-[var(--fg-primary)] shadow-2xl"
+        aria-label={isPdf ? t('exportDialog.titlePdf') : t('exportDialog.titleImage')}
+        className="w-full max-w-[700px] rounded-2xl border border-[var(--border-default)] bg-[var(--bg-elevated)] px-6 py-5 text-[var(--fg-primary)] shadow-2xl"
       >
         {/* 标题栏（与导出 Markdown 设置弹窗一致） */}
-        <div className="mb-5 flex items-center justify-between">
-          <h3 className="text-[15px] font-semibold text-[var(--fg-primary)]">
-            {isPdf ? '导出 PDF 设置' : '导出 PNG / SVG 设置'}
+        <div className="mb-5 flex items-center justify-between gap-2 min-w-0">
+          <h3 className="truncate text-[15px] font-semibold text-[var(--fg-primary)]">
+            {isPdf ? t('exportDialog.titlePdf') : t('exportDialog.titleImage')}
           </h3>
           <button
             type="button"
-            aria-label="关闭"
+            aria-label={t('common.close')}
             onClick={onClose}
-            className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--fg-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[var(--fg-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
           >
             <X className="h-4 w-4" />
           </button>
@@ -193,7 +195,7 @@ export function BoardExportDialog({
         {/* 主体：左缩略预览 + 右配置项 */}
         <div className="grid grid-cols-1 gap-6 sm:grid-cols-[220px_minmax(0,1fr)]">
           {/* 左侧预览 */}
-          <div className="flex flex-col gap-2">
+          <div className="flex flex-col gap-2 min-w-0">
             <div
               className="relative flex h-[200px] w-full items-center justify-center overflow-hidden rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] p-3"
               style={previewIsTransparent ? CHECKERBOARD_STYLE : undefined}
@@ -214,35 +216,39 @@ export function BoardExportDialog({
                   >
                     <img
                       src={previewUrl}
-                      alt="PDF 页面预览"
+                      alt={t('exportDialog.pdfPreviewAlt')}
                       className="max-h-full max-w-full object-contain"
                     />
                   </div>
                 ) : (
                   <img
                     src={previewUrl}
-                    alt="导出预览"
+                    alt={t('exportDialog.exportPreviewAlt')}
                     className="max-h-full max-w-full rounded-sm object-contain shadow-sm"
                   />
                 )
               ) : (
-                <span className="text-[12.5px] text-[var(--fg-muted)]">暂无预览</span>
+                <span className="text-[12.5px] text-[var(--fg-muted)]">{t('exportDialog.noPreview')}</span>
               )}
             </div>
-            <div className="flex items-center justify-between text-[12px] text-[var(--fg-muted)]">
-              <span>{previewMeta}</span>
+            <div className="flex items-center justify-between gap-2 text-[12px] text-[var(--fg-muted)] min-w-0">
+              <span className="truncate">{previewMeta}</span>
               {oversizedWarning && (
-                <span className="text-amber-500">尺寸较大</span>
+                <span className="shrink-0 whitespace-nowrap text-amber-500">
+                  {t('exportDialog.largeSize')}
+                </span>
               )}
             </div>
           </div>
 
           {/* 右侧选项 */}
-          <div className="space-y-4">
+          <div className="space-y-4 min-w-0">
             {!isPdf && (
-              <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
-                <span className="w-[62px] shrink-0 text-[13.5px] text-[var(--fg-muted)]">格式</span>
-                <div className="flex flex-wrap items-center gap-5">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                <span className="w-[88px] shrink-0 text-[13.5px] text-[var(--fg-muted)]">
+                  {t('exportDialog.format')}
+                </span>
+                <div className="flex flex-wrap items-center gap-4">
                   <RadioOption
                     active={imagePrefs.format === 'png'}
                     label="PNG"
@@ -250,19 +256,21 @@ export function BoardExportDialog({
                   />
                   <RadioOption
                     active={imagePrefs.format === 'svg'}
-                    label="SVG 矢量图"
+                    label={t('exportDialog.svgVector')}
                     onClick={() => onChangeImagePrefs({ format: 'svg' })}
                   />
                 </div>
               </div>
             )}
 
-            <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
-              <span className="w-[62px] shrink-0 text-[13.5px] text-[var(--fg-muted)]">导出范围</span>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+              <span className="w-[88px] shrink-0 text-[13.5px] text-[var(--fg-muted)]">
+                {t('exportDialog.scope')}
+              </span>
               <div className="flex flex-wrap items-center gap-4">
                 <RadioOption
                   active={scope === 'all'}
-                  label="全部内容"
+                  label={t('exportDialog.scopeAll')}
                   onClick={() =>
                     isPdf ? onChangePdfPrefs({ scope: 'all' }) : onChangeImagePrefs({ scope: 'all' })
                   }
@@ -270,7 +278,7 @@ export function BoardExportDialog({
                 <RadioOption
                   active={scope === 'selection'}
                   disabled={!hasSelection}
-                  label="选中区域"
+                  label={t('exportDialog.scopeSelection')}
                   onClick={() =>
                     isPdf
                       ? onChangePdfPrefs({ scope: 'selection' })
@@ -279,7 +287,7 @@ export function BoardExportDialog({
                 />
                 <RadioOption
                   active={scope === 'viewport'}
-                  label="当前视图"
+                  label={t('exportDialog.scopeViewport')}
                   onClick={() =>
                     isPdf
                       ? onChangePdfPrefs({ scope: 'viewport' })
@@ -290,14 +298,16 @@ export function BoardExportDialog({
             </div>
 
             {isPdf && (
-              <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
-                <span className="w-[62px] shrink-0 text-[13.5px] text-[var(--fg-muted)]">页面尺寸</span>
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                <span className="w-[88px] shrink-0 text-[13.5px] text-[var(--fg-muted)]">
+                  {t('exportDialog.pageSize')}
+                </span>
                 <div className="flex flex-wrap items-center gap-2">
                   {(
                     [
-                      { id: 'fit', label: '自适应画布' },
-                      { id: 'a4-landscape', label: 'A4 横向' },
-                      { id: 'a4-portrait', label: 'A4 纵向' },
+                      { id: 'fit', label: t('exportDialog.fitCanvas') },
+                      { id: 'a4-landscape', label: t('exportDialog.a4Landscape') },
+                      { id: 'a4-portrait', label: t('exportDialog.a4Portrait') },
                     ] as const
                   ).map((item) => (
                     <PillOption
@@ -311,19 +321,21 @@ export function BoardExportDialog({
               </div>
             )}
 
-            <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
-              <span className="w-[62px] shrink-0 text-[13.5px] text-[var(--fg-muted)]">背景</span>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+              <span className="w-[88px] shrink-0 text-[13.5px] text-[var(--fg-muted)]">
+                {t('exportDialog.background')}
+              </span>
               <div className="flex flex-wrap items-center gap-4">
                 {!isPdf && (
                   <RadioOption
                     active={imagePrefs.background === 'transparent'}
-                    label="透明背景"
+                    label={t('exportDialog.transparentBg')}
                     onClick={() => onChangeImagePrefs({ background: 'transparent' })}
                   />
                 )}
                 <RadioOption
                   active={(isPdf ? pdfPrefs.background : imagePrefs.background) === 'white'}
-                  label="纯白"
+                  label={t('exportDialog.pureWhite')}
                   onClick={() =>
                     isPdf
                       ? onChangePdfPrefs({ background: 'white' })
@@ -332,7 +344,7 @@ export function BoardExportDialog({
                 />
                 <RadioOption
                   active={(isPdf ? pdfPrefs.background : imagePrefs.background) === 'dark'}
-                  label="深色"
+                  label={t('exportDialog.dark')}
                   onClick={() =>
                     isPdf
                       ? onChangePdfPrefs({ background: 'dark' })
@@ -343,8 +355,10 @@ export function BoardExportDialog({
             </div>
 
             {showGridToggle && (
-              <div className="flex items-center gap-x-5">
-                <span className="w-[62px] shrink-0 text-[13.5px] text-[var(--fg-muted)]">网格</span>
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                <span className="w-[88px] shrink-0 text-[13.5px] text-[var(--fg-muted)]">
+                  {t('exportDialog.grid')}
+                </span>
                 <button
                   type="button"
                   role="switch"
@@ -368,14 +382,16 @@ export function BoardExportDialog({
                       }`}
                     />
                   </span>
-                  <span>保留点阵 / 网格背景</span>
+                  <span>{t('exportDialog.keepGridBg')}</span>
                 </button>
               </div>
             )}
 
             {(isPdf || imagePrefs.format === 'png') && (
-              <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
-                <span className="w-[62px] shrink-0 text-[13.5px] text-[var(--fg-muted)]">清晰度</span>
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                <span className="w-[88px] shrink-0 text-[13.5px] text-[var(--fg-muted)]">
+                  {t('exportDialog.resolution')}
+                </span>
                 <div className="flex flex-wrap items-center gap-2">
                   {(isPdf ? ([1, 2, 3] as const) : ([1, 2, 3, 4] as const)).map((s) => (
                     <PillOption
@@ -394,15 +410,17 @@ export function BoardExportDialog({
             )}
 
             {scope !== 'viewport' && (
-              <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
-                <span className="w-[62px] shrink-0 text-[13.5px] text-[var(--fg-muted)]">留白边距</span>
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                <span className="w-[88px] shrink-0 text-[13.5px] text-[var(--fg-muted)]">
+                  {t('exportDialog.padding')}
+                </span>
                 <div className="flex flex-wrap items-center gap-2">
                   {(
                     [
-                      { value: 0, label: '无' },
-                      { value: 16, label: '紧凑' },
-                      { value: 32, label: '适中' },
-                      { value: 64, label: '宽松' },
+                      { value: 0, label: t('exportDialog.paddingNone') },
+                      { value: 16, label: t('exportDialog.paddingCompact') },
+                      { value: 32, label: t('exportDialog.paddingMedium') },
+                      { value: 64, label: t('exportDialog.paddingLoose') },
                     ] as const
                   ).map((item) => (
                     <PillOption
@@ -421,8 +439,10 @@ export function BoardExportDialog({
             )}
 
             {!isPdf && (
-              <div className="flex items-center gap-x-5">
-                <span className="w-[62px] shrink-0 text-[13.5px] text-[var(--fg-muted)]">画布数据</span>
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                <span className="w-[88px] shrink-0 text-[13.5px] text-[var(--fg-muted)]">
+                  {t('exportDialog.boardData')}
+                </span>
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
@@ -447,18 +467,18 @@ export function BoardExportDialog({
                         }`}
                       />
                     </span>
-                    <span>包含画布数据</span>
+                    <span>{t('exportDialog.includeBoardData')}</span>
                   </button>
                   <span className="group relative inline-flex items-center">
                     <HelpCircle
-                      aria-label="画布数据将被保存到导出的 PNG/SVG 文件，以便恢复。将会增加导出文件的大小。"
+                      aria-label={t('exportDialog.includeBoardDataHint')}
                       className="h-3.5 w-3.5 text-[var(--fg-muted)] transition-colors group-hover:text-[var(--fg-primary)]"
                     />
                     <span
                       role="tooltip"
                       className="pointer-events-none invisible absolute bottom-full left-1/2 z-50 mb-2 w-60 -translate-x-1/2 rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] px-2.5 py-2 text-[12px] leading-relaxed text-[var(--fg-secondary)] opacity-0 shadow-lg transition-opacity group-hover:visible group-hover:opacity-100"
                     >
-                      画布数据将被保存到导出的 PNG/SVG 文件，以便恢复。将会增加导出文件的大小。
+                      {t('exportDialog.includeBoardDataHint')}
                     </span>
                   </span>
                 </div>
@@ -468,23 +488,27 @@ export function BoardExportDialog({
         </div>
 
         {/* 底部按钮栏（与导出 Markdown 设置弹窗一致） */}
-        <div className="mt-7 flex items-center justify-end gap-2.5">
+        <div className="mt-7 flex flex-wrap items-center justify-end gap-2.5">
           {!isPdf && (
             <button
               type="button"
               disabled={busy}
               onClick={onCopy}
-              className="mr-auto inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-3.5 text-[13px] font-medium text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-50 cursor-pointer"
+              className="mr-auto inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-3.5 text-[13px] font-medium text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-50 cursor-pointer"
             >
               {copied ? (
                 <>
                   <Check className="h-3.5 w-3.5 text-emerald-500" />
-                  <span>已复制</span>
+                  <span>{t('common.copied')}</span>
                 </>
               ) : (
                 <>
                   <Copy className="h-3.5 w-3.5" />
-                  <span>{imagePrefs.format === 'svg' ? '复制 SVG 代码' : '复制到剪贴板'}</span>
+                  <span>
+                    {imagePrefs.format === 'svg'
+                      ? t('exportDialog.copySvgCode')
+                      : t('exportDialog.copyToClipboard')}
+                  </span>
                 </>
               )}
             </button>
@@ -492,18 +516,18 @@ export function BoardExportDialog({
           <button
             type="button"
             onClick={onClose}
-            className="h-8 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-4 text-[13px] font-medium text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+            className="h-8 whitespace-nowrap rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-4 text-[13px] font-medium text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
           >
-            取消
+            {t('common.cancel')}
           </button>
           <button
             type="button"
             disabled={busy}
             onClick={onConfirmExport}
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[var(--accent)] px-4 text-[13px] font-medium text-[var(--accent-fg)] transition-opacity hover:opacity-90 disabled:opacity-50 cursor-pointer"
+            className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg bg-[var(--accent)] px-4 text-[13px] font-medium text-[var(--accent-fg)] transition-opacity hover:opacity-90 disabled:opacity-50 cursor-pointer"
           >
             {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-            <span>{isPdf ? '导出 PDF' : '导出'}</span>
+            <span>{isPdf ? t('exportDialog.exportPdf') : t('exportDialog.export')}</span>
           </button>
         </div>
       </div>

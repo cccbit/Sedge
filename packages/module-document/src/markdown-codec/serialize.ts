@@ -6,14 +6,54 @@ import {
   type MarkdownAlign,
   type MarkdownImageAlign,
 } from '@sedge/editor-shared';
+import { computeOffsetInBlockText } from './cursor-map';
 import { computeBlockSemanticHash } from './hash';
 import { parseMdastTree } from './parse';
 import type {
+  CursorBlockAnchor,
   MarkdownSourceSnapshot,
   MarkdownStyleProfile,
+  SerializeLosslessOptions,
   SerializeLosslessResult,
   SourceBlockRecord,
 } from './types';
+
+interface CachedDirtyBlockSerialization {
+  readonly semanticHash: string;
+  readonly text: string;
+  readonly ok: boolean;
+  readonly note?: string;
+}
+
+const snapshotDirtyBlockCache = new WeakMap<
+  MarkdownSourceSnapshot,
+  Map<string, CachedDirtyBlockSerialization>
+>();
+
+function computeSnapshotCursorOffset(
+  snapshot: MarkdownSourceSnapshot,
+  anchor: CursorBlockAnchor
+): number {
+  const records = snapshot.records;
+  if (records.length === 0) return 0;
+  const blockIdx = Math.max(0, Math.min(anchor.blockIndex, records.length - 1));
+  const rec = records[blockIdx]!;
+  const bomDelta = snapshot.styleProfile.hasBom ? 1 : 0;
+
+  let start: number;
+  if (typeof rec.startOffset === 'number') {
+    start = rec.startOffset + bomDelta;
+  } else {
+    start = bomDelta + snapshot.leadingWhitespace.length;
+    for (let i = 0; i < blockIdx; i += 1) {
+      const prev = records[i]!;
+      start += prev.rawSlice.length + (prev.gapAfter ? prev.gapAfter.length : 0);
+    }
+  }
+  const end = start + rec.rawSlice.length;
+  if (anchor.textOffset <= 0) return start;
+  return Math.min(start + computeOffsetInBlockText(rec.rawSlice, anchor.textOffset), end);
+}
 
 const DEFAULT_STYLE: MarkdownStyleProfile = {
   lineEnding: '\n',
@@ -359,12 +399,18 @@ export function serializeBlockToMarkdown(
  * 轻量 Read-back 校验与最小行首转义：
  * 防止普通脏段落因行首出现 `# ` / `- ` / `> ` / `1. ` 等字符在回读时意外变成标题/列表/引用。
  */
+// 行首快速预检：只有包含可能触发 Markdown 块级语法的行首符号时，才走完整的 unified parseMdastTree 回读校验
+const POTENTIAL_BLOCK_START_RE = /(?:^|\n)[ \t]*(?:#{1,6}[ \t]|[-*+][ \t]|>[ \t]?|\d+[.)][ \t]|```|~~~|={3,}[ \t]*$|-{3,}[ \t]*$|\*{3,}[ \t]*$|_[ \t]*_[ \t]*_|<|:::|\$\$|\|)/;
+
 function ensureParagraphReadbackSafe(node: JSONContent, serialized: string): {
   text: string;
   ok: boolean;
   note?: string;
 } {
   if (node.type !== 'paragraph' || !serialized.trim() || node.attrs?.textAlign) {
+    return { text: serialized, ok: true };
+  }
+  if (!POTENTIAL_BLOCK_START_RE.test(serialized)) {
     return { text: serialized, ok: true };
   }
   const tree = parseMdastTree(serialized);
@@ -392,10 +438,12 @@ function ensureParagraphReadbackSafe(node: JSONContent, serialized: string): {
  */
 export function serializeUnifiedDocLossless(
   doc: JSONContent,
-  snapshot?: MarkdownSourceSnapshot | null
+  snapshot?: MarkdownSourceSnapshot | null,
+  options?: SerializeLosslessOptions
 ): SerializeLosslessResult {
   const blocks = doc.content ?? [];
   const style = snapshot?.styleProfile ?? DEFAULT_STYLE;
+  const cursorAnchor = options?.cursorAnchor;
 
   const isEmptyDoc =
     blocks.length === 0 ||
@@ -410,6 +458,7 @@ export function serializeUnifiedDocLossless(
         usedFastPath: true,
         dirtyBlockCount: 0,
         readbackOk: true,
+        ...(cursorAnchor ? { cursorOffset: 0 } : {}),
       };
     }
     return {
@@ -417,6 +466,7 @@ export function serializeUnifiedDocLossless(
       usedFastPath: false,
       dirtyBlockCount: blocks.length,
       readbackOk: true,
+      ...(cursorAnchor ? { cursorOffset: 0 } : {}),
     };
   }
 
@@ -439,6 +489,9 @@ export function serializeUnifiedDocLossless(
         usedFastPath: true,
         dirtyBlockCount: 0,
         readbackOk: true,
+        ...(cursorAnchor
+          ? { cursorOffset: computeSnapshotCursorOffset(snapshot, cursorAnchor) }
+          : {}),
       };
     }
   }
@@ -464,59 +517,94 @@ export function serializeUnifiedDocLossless(
       }
     }
 
-    // Pass 2：Undo / 重建场景下的 (nodeType + semanticHash) 回退命中（按原序一一消费，防止重复块错配）
+    // Pass 2：Undo / 重建场景下的 (nodeType + semanticHash) 回退命中（预建桶索引实现 O(N) 按原序一一消费）
+    const buckets = new Map<string, SourceBlockRecord[]>();
+    const bucketCursors = new Map<string, number>();
+    for (const rec of snapshot.records) {
+      if (consumedIndices.has(rec.originalIndex)) continue;
+      const key = `${rec.nodeType}\0${rec.semanticHash}`;
+      let list = buckets.get(key);
+      if (!list) {
+        list = [];
+        buckets.set(key, list);
+      }
+      list.push(rec);
+    }
     for (let i = 0; i < blocks.length; i += 1) {
       if (matchedRecords[i]) continue;
-      const nodeType = blocks[i]!.type ?? '';
-      const hash = currentHashes[i]!;
-      const candidate = snapshot.records.find(
-        (rec) =>
-          !consumedIndices.has(rec.originalIndex) &&
-          rec.nodeType === nodeType &&
-          rec.semanticHash === hash
-      );
-      if (candidate) {
+      const key = `${blocks[i]!.type ?? ''}\0${currentHashes[i]!}`;
+      const list = buckets.get(key);
+      if (!list) continue;
+      let cursor = bucketCursors.get(key) ?? 0;
+      while (cursor < list.length && consumedIndices.has(list[cursor]!.originalIndex)) {
+        cursor += 1;
+      }
+      if (cursor < list.length) {
+        const candidate = list[cursor]!;
+        bucketCursors.set(key, cursor + 1);
         matchedRecords[i] = candidate;
         consumedIndices.add(candidate.originalIndex);
       }
     }
   }
 
+  let dirtyCache: Map<string, CachedDirtyBlockSerialization> | null = null;
+  if (snapshot) {
+    dirtyCache = snapshotDirtyBlockCache.get(snapshot) ?? null;
+    if (!dirtyCache) {
+      dirtyCache = new Map();
+      snapshotDirtyBlockCache.set(snapshot, dirtyCache);
+    }
+  }
+
   let dirtyBlockCount = 0;
   let readbackOk = true;
   let readbackNote: string | undefined;
-  const serializedBlocks: string[] = [];
+  const serializedBlocks: string[] = new Array(blocks.length);
 
   for (let i = 0; i < blocks.length; i += 1) {
     const matched = matchedRecords[i];
     if (matched) {
-      serializedBlocks.push(matched.rawSlice);
-    } else {
-      dirtyBlockCount += 1;
-      const rawSerialized = serializeBlockToMarkdown(blocks[i]!, style);
-      const checked = ensureParagraphReadbackSafe(blocks[i]!, rawSerialized);
-      if (!checked.ok) {
-        readbackOk = false;
-        readbackNote = checked.note;
-      }
-      serializedBlocks.push(checked.text);
+      serializedBlocks[i] = matched.rawSlice;
+      continue;
     }
-  }
 
-  // 邻接感知分隔符拼接
-  let body = '';
-  for (let i = 0; i < serializedBlocks.length; i += 1) {
-    if (i > 0) {
-      const prevRec = matchedRecords[i - 1] ?? null;
-      const currRec = matchedRecords[i] ?? null;
-      const isOriginalAdjacent =
-        prevRec !== null &&
-        currRec !== null &&
-        currRec.originalIndex === prevRec.originalIndex + 1 &&
-        prevRec.gapAfter !== null;
-      body += isOriginalAdjacent && prevRec ? prevRec.gapAfter! : '\n\n';
+    dirtyBlockCount += 1;
+    const block = blocks[i]!;
+    const semanticHash = currentHashes[i]!;
+    const blockId = typeof block.attrs?.blockId === 'string' ? (block.attrs.blockId as string) : '';
+
+    if (dirtyCache && blockId) {
+      const cached = dirtyCache.get(blockId);
+      if (cached && cached.semanticHash === semanticHash) {
+        if (!cached.ok) {
+          readbackOk = false;
+          readbackNote = cached.note;
+        }
+        serializedBlocks[i] = cached.text;
+        continue;
+      }
     }
-    body += serializedBlocks[i]!;
+
+    const rawSerialized = serializeBlockToMarkdown(block, style);
+    const checked = ensureParagraphReadbackSafe(block, rawSerialized);
+    if (!checked.ok) {
+      readbackOk = false;
+      readbackNote = checked.note;
+    }
+    serializedBlocks[i] = checked.text;
+
+    if (dirtyCache && blockId) {
+      if (dirtyCache.size > 512) {
+        dirtyCache.clear();
+      }
+      dirtyCache.set(blockId, {
+        semanticHash,
+        text: checked.text,
+        ok: checked.ok,
+        ...(checked.note ? { note: checked.note } : {}),
+      });
+    }
   }
 
   const leading = snapshot ? snapshot.leadingWhitespace : '';
@@ -526,6 +614,41 @@ export function serializeUnifiedDocLossless(
       ? '\n'
       : '';
 
+  // 邻接感知分隔符拼接（同时可选 O(1) 计算目标光标锚点的字符偏移，消除二次 AST 解析）
+  const targetBlockIdx = cursorAnchor
+    ? Math.max(0, Math.min(cursorAnchor.blockIndex, serializedBlocks.length - 1))
+    : -1;
+  let runningOffset = (style.hasBom ? 1 : 0) + leading.length;
+  let computedCursorOffset: number | undefined;
+
+  const parts: string[] = [];
+  for (let i = 0; i < serializedBlocks.length; i += 1) {
+    if (i > 0) {
+      const prevRec = matchedRecords[i - 1] ?? null;
+      const currRec = matchedRecords[i] ?? null;
+      const isOriginalAdjacent =
+        prevRec !== null &&
+        currRec !== null &&
+        currRec.originalIndex === prevRec.originalIndex + 1 &&
+        prevRec.gapAfter !== null;
+      const gap = isOriginalAdjacent && prevRec ? prevRec.gapAfter! : '\n\n';
+      parts.push(gap);
+      runningOffset += gap.length;
+    }
+    const blockText = serializedBlocks[i]!;
+    if (i === targetBlockIdx && cursorAnchor) {
+      const blockStart = runningOffset;
+      const inBlock =
+        cursorAnchor.textOffset <= 0
+          ? 0
+          : computeOffsetInBlockText(blockText, cursorAnchor.textOffset);
+      computedCursorOffset = Math.min(blockStart + inBlock, blockStart + blockText.length);
+    }
+    parts.push(blockText);
+    runningOffset += blockText.length;
+  }
+
+  const body = parts.join('');
   let finalText = `${leading}${body}${trailing}`;
   if (style.lineEnding === '\r\n') {
     finalText = finalText.replace(/\r?\n/g, '\r\n');
@@ -540,5 +663,6 @@ export function serializeUnifiedDocLossless(
     dirtyBlockCount,
     readbackOk,
     ...(readbackNote ? { readbackNote } : {}),
+    ...(computedCursorOffset !== undefined ? { cursorOffset: computedCursorOffset } : {}),
   };
 }

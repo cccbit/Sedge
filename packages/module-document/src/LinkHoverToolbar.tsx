@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useTranslation } from '@sedge/i18n';
 import type { Editor } from '@tiptap/core';
 import { TextSelection } from '@tiptap/pm/state';
 import { Check, PencilLine } from 'lucide-react';
@@ -47,6 +48,7 @@ export const LinkHoverToolbar: React.FC<LinkHoverToolbarProps> = ({
   editor,
   containerRef,
 }) => {
+  const { t } = useTranslation('document');
   const [hoverState, setHoverState] = useState<LinkHoverState | null>(null);
   const [isEditing, setIsEditing] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -285,8 +287,8 @@ export const LinkHoverToolbar: React.FC<LinkHoverToolbarProps> = ({
               <span className="mx-1 h-5 w-px shrink-0 bg-[var(--border-subtle)]" />
               <button
                 type="button"
-                title="编辑链接"
-                aria-label="编辑链接"
+                title={t('linkToolbar.editLink')}
+                aria-label={t('linkToolbar.editLink')}
                 onClick={handleStartEdit}
                 className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[var(--radius-md)] text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
               >
@@ -294,8 +296,8 @@ export const LinkHoverToolbar: React.FC<LinkHoverToolbarProps> = ({
               </button>
               <button
                 type="button"
-                title="移除链接"
-                aria-label="移除链接"
+                title={t('linkToolbar.removeLink')}
+                aria-label={t('linkToolbar.removeLink')}
                 onClick={handleUnlink}
                 className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[var(--radius-md)] text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
               >
@@ -306,8 +308,8 @@ export const LinkHoverToolbar: React.FC<LinkHoverToolbarProps> = ({
 
           <button
             type="button"
-            title={copied ? '已复制原始网页链接' : '复制原始网页链接'}
-            aria-label="复制原始网页链接"
+            title={copied ? t('linkToolbar.copiedOriginalUrl') : t('linkToolbar.copyOriginalUrl')}
+            aria-label={t('linkToolbar.copyOriginalUrl')}
             onClick={handleCopyUrl}
             className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[var(--radius-md)] text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
           >

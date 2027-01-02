@@ -1,4 +1,5 @@
 import type { DocumentThemeDefinition } from '@sedge/shared-types';
+import { t } from '@sedge/i18n';
 
 const FONT_SANS =
   '"Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei UI", "Noto Sans SC", sans-serif';
@@ -13,8 +14,12 @@ export const BUILTIN_DOCUMENT_THEMES: readonly DocumentThemeDefinition[] = [
   {
     schemaVersion: 1,
     id: 'modern-clean',
-    name: '现代清爽',
-    description: '借鉴飞书文档与 Linear 的高信噪比现代无衬线排版，适合日常技术笔记与方案编写。',
+    get name() {
+      return t('core:themes.modernClean.name');
+    },
+    get description() {
+      return t('core:themes.modernClean.description');
+    },
     isBuiltin: true,
     colorMode: 'follow-app',
     layout: {
@@ -84,8 +89,12 @@ export const BUILTIN_DOCUMENT_THEMES: readonly DocumentThemeDefinition[] = [
   {
     schemaVersion: 1,
     id: 'craft-paper',
-    name: '温润纸笺',
-    description: '借鉴 Craft 的纸张呼吸感，采用柔和暖纸色底与卡片式引用，适合深度思考与灵感整理。',
+    get name() {
+      return t('core:themes.craftPaper.name');
+    },
+    get description() {
+      return t('core:themes.craftPaper.description');
+    },
     isBuiltin: true,
     colorMode: 'follow-app',
     layout: {
@@ -147,8 +156,12 @@ export const BUILTIN_DOCUMENT_THEMES: readonly DocumentThemeDefinition[] = [
   {
     schemaVersion: 1,
     id: 'obsidian-minimal',
-    name: '极简知识库',
-    description: '高密度紧凑排版与鲜明标题层级，突出双链、标签与行内代码，适合结构化知识沉淀。',
+    get name() {
+      return t('core:themes.obsidianMinimal.name');
+    },
+    get description() {
+      return t('core:themes.obsidianMinimal.description');
+    },
     isBuiltin: true,
     colorMode: 'follow-app',
     layout: {
@@ -210,8 +223,12 @@ export const BUILTIN_DOCUMENT_THEMES: readonly DocumentThemeDefinition[] = [
   {
     schemaVersion: 1,
     id: 'editorial-serif',
-    name: '人文书卷',
-    description: '以屏显中文衬线体与宽行距呈现书籍级长文阅读质感，适合深度文章与读书笔记。',
+    get name() {
+      return t('core:themes.editorialSerif.name');
+    },
+    get description() {
+      return t('core:themes.editorialSerif.description');
+    },
     isBuiltin: true,
     colorMode: 'light',
     layout: {

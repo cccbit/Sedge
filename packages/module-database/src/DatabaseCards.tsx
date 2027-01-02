@@ -2,6 +2,7 @@
 import { useDraggable, useDroppable } from '@dnd-kit/core';
 import { Paperclip, Plus } from 'lucide-react';
 import { extractAssetSubPathFromRef } from '@sedge/core';
+import { useTranslation } from '@sedge/i18n';
 import { PILL_COLOR_CLASSES, formatCellToString } from './repository';
 import type { DatabaseColumn, DatabaseRecord, PillColorToken } from './types';
 export const PILL_COLORS: PillColorToken[] = [
@@ -24,6 +25,7 @@ export const GalleryCoverImage: React.FC<{
   heightClass?: string;
   resolveAssetUrl?: (subPath: string) => Promise<string | null>;
 }> = ({ assetPath, fit = 'cover', heightClass = 'h-32', resolveAssetUrl }) => {
+  const { t } = useTranslation('database');
   const [url, setUrl] = useState<string>('');
   useEffect(() => {
     let active = true;
@@ -46,9 +48,9 @@ export const GalleryCoverImage: React.FC<{
 
   if (!url) {
     return (
-      <div className={`flex ${heightClass} w-full items-center justify-center rounded-lg bg-[var(--bg-muted)] text-[11px] text-[var(--fg-muted)]`}>
-        <Paperclip className="mr-1 h-3.5 w-3.5" />
-        附件预览
+      <div className={`flex ${heightClass} w-full items-center justify-center rounded-lg bg-[var(--bg-muted)] px-2 text-[11px] text-[var(--fg-muted)]`}>
+        <Paperclip className="mr-1 h-3.5 w-3.5 shrink-0" />
+        <span className="truncate">{t('cards.attachmentPreview')}</span>
       </div>
     );
   }
@@ -68,6 +70,7 @@ export const KanbanDraggableCard: React.FC<{
   readOnly: boolean;
   onOpenDetail: (recId: string) => void;
 }> = ({ record, titleCol, previewCols, readOnly, onOpenDetail }) => {
+  const { t } = useTranslation('database');
   const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({
     id: record.id,
     disabled: readOnly,
@@ -77,7 +80,8 @@ export const KanbanDraggableCard: React.FC<{
     ? { transform: `translate3d(${transform.x}px, ${transform.y}px, 0)` }
     : {};
 
-  const title = formatCellToString(titleCol, record.values[titleCol.id]) || '未命名记录';
+  const title =
+    formatCellToString(titleCol, record.values[titleCol.id]) || t('defaults.untitledRecord');
 
   return (
     <div
@@ -99,21 +103,24 @@ export const KanbanDraggableCard: React.FC<{
             if (!txt) return null;
             if (col.type === 'select' || col.type === 'status') {
               const opt = col.options?.find((o) => o.id === val);
+              const optLabel = opt?.label ?? txt;
               return (
                 <span
                   key={col.id}
-                  className={`inline-flex items-center rounded-md border px-1.5 py-0.5 text-[11px] ${
+                  title={optLabel}
+                  className={`inline-flex max-w-full items-center rounded-md border px-1.5 py-0.5 text-[11px] ${
                     PILL_COLOR_CLASSES[opt?.color ?? 'gray_1']
                   }`}
                 >
-                  {opt?.label ?? txt}
+                  <span className="truncate">{optLabel}</span>
                 </span>
               );
             }
             return (
               <span
                 key={col.id}
-                className="rounded bg-[var(--bg-muted)] px-1.5 py-0.5 text-[11px] text-[var(--fg-secondary)]"
+                title={`${col.name}: ${txt}`}
+                className="max-w-full truncate rounded bg-[var(--bg-muted)] px-1.5 py-0.5 text-[11px] text-[var(--fg-secondary)]"
               >
                 {col.name}: {txt}
               </span>
@@ -134,6 +141,7 @@ export const KanbanDroppableColumn: React.FC<{
   onQuickAdd: () => void;
   children: React.ReactNode;
 }> = ({ id, label, color, count, readOnly, onQuickAdd, children }) => {
+  const { t } = useTranslation('database');
   const { setNodeRef, isOver } = useDroppable({ id });
   return (
     <div
@@ -144,21 +152,22 @@ export const KanbanDroppableColumn: React.FC<{
           : 'border-[var(--border-subtle)] bg-[var(--bg-app)]/70'
       }`}
     >
-      <div className="mb-2.5 flex items-center justify-between px-1">
-        <div className="flex items-center gap-2">
+      <div className="mb-2.5 flex items-center justify-between gap-2 px-1">
+        <div className="flex min-w-0 flex-1 items-center gap-2">
           <span
-            className={`inline-flex items-center rounded-md border px-2 py-0.5 text-xs font-medium ${PILL_COLOR_CLASSES[color]}`}
+            title={label}
+            className={`inline-flex max-w-full min-w-0 items-center rounded-md border px-2 py-0.5 text-xs font-medium ${PILL_COLOR_CLASSES[color]}`}
           >
-            {label}
+            <span className="truncate">{label}</span>
           </span>
-          <span className="text-xs text-[var(--fg-muted)]">{count}</span>
+          <span className="shrink-0 text-xs tabular-nums text-[var(--fg-muted)]">{count}</span>
         </div>
         {!readOnly && (
           <button
             type="button"
             onClick={onQuickAdd}
-            title="在该分组新增记录"
-            className="rounded p-1 text-[var(--fg-muted)] hover:bg-[var(--bg-muted)] hover:text-[var(--fg-primary)]"
+            title={t('kanban.addRecordInGroup')}
+            className="shrink-0 rounded p-1 text-[var(--fg-muted)] hover:bg-[var(--bg-muted)] hover:text-[var(--fg-primary)]"
           >
             <Plus className="h-3.5 w-3.5" />
           </button>

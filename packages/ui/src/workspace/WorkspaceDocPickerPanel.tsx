@@ -1,6 +1,7 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Check, Search } from 'lucide-react';
 import { inferContentKindFromPath } from '@sedge/core';
+import { useTranslation } from '@sedge/i18n';
 import {
   CONTENT_KIND_META,
   type ContentKind,
@@ -70,14 +71,18 @@ export function WorkspaceDocPickerPanel({
   onQueryChange,
   inputRef,
   autoFocus = false,
-  placeholder = '搜索文档…',
-  emptyText = '当前知识库暂无可选文档',
-  noMatchText = '未找到匹配的文档',
+  placeholder,
+  emptyText,
+  noMatchText,
   onSelect,
   onEscape,
   className,
   listClassName,
 }: WorkspaceDocPickerPanelProps) {
+  const { t } = useTranslation('ui');
+  const resolvedPlaceholder = placeholder ?? t('docPicker.placeholder');
+  const resolvedEmptyText = emptyText ?? t('docPicker.empty');
+  const resolvedNoMatchText = noMatchText ?? t('docPicker.noMatch');
   const [innerQuery, setInnerQuery] = useState('');
   const query = controlledQuery !== undefined ? controlledQuery : innerQuery;
   const setQuery = (next: string) => {
@@ -111,12 +116,19 @@ export function WorkspaceDocPickerPanel({
         item.relativePath,
         meta?.label ?? '',
         meta?.shortLabel ?? '',
+        t(`contentKinds.label.${kind}`),
+        t(`contentKinds.short.${kind}`),
       ]
         .join(' ')
         .toLowerCase();
-      return tokens.every((t) => haystack.includes(t));
+      return tokens.every((tkn) => haystack.includes(tkn));
     });
-  }, [sortedItems, query, maxRecent]);
+  }, [sortedItems, query, maxRecent, t]);
+
+  const [activeIndex, setActiveIndex] = useState(0);
+  useEffect(() => {
+    setActiveIndex(0);
+  }, [query, filteredItems.length]);
 
   return (
     <div
@@ -135,18 +147,25 @@ export function WorkspaceDocPickerPanel({
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => {
             e.stopPropagation();
+            if (e.nativeEvent.isComposing || e.keyCode === 229) return;
             if (e.key === 'Escape') {
               if (query) {
                 setQuery('');
               } else {
                 onEscape?.();
               }
-            } else if (e.key === 'Enter' && filteredItems[0]) {
+            } else if (e.key === 'ArrowDown') {
               e.preventDefault();
-              onSelect(filteredItems[0]);
+              setActiveIndex((prev) => Math.min(prev + 1, Math.max(0, filteredItems.length - 1)));
+            } else if (e.key === 'ArrowUp') {
+              e.preventDefault();
+              setActiveIndex((prev) => Math.max(prev - 1, 0));
+            } else if (e.key === 'Enter' && filteredItems[activeIndex]) {
+              e.preventDefault();
+              onSelect(filteredItems[activeIndex]!);
             }
           }}
-          placeholder={placeholder}
+          placeholder={resolvedPlaceholder}
           className="selectable-text min-w-0 flex-1 bg-transparent text-xs text-[var(--fg-primary)] outline-none placeholder:text-[var(--fg-muted)]"
         />
       </div>
@@ -154,12 +173,11 @@ export function WorkspaceDocPickerPanel({
       <div className={cn('sedge-scroll max-h-64 space-y-0.5 overflow-y-auto p-1.5', listClassName)}>
         {filteredItems.length === 0 ? (
           <div className="py-5 text-center text-xs text-[var(--fg-muted)]">
-            {sortedItems.length > 0 ? noMatchText : emptyText}
+            {sortedItems.length > 0 ? resolvedNoMatchText : resolvedEmptyText}
           </div>
         ) : (
           filteredItems.map((item) => {
             const kind = resolveContentKind(item);
-            const meta = CONTENT_KIND_META[kind];
             const folderPath = getParentFolderPath(item.relativePath);
             const isSelected = selectedSet?.has(item.relativePath) ?? false;
             return (
@@ -174,17 +192,23 @@ export function WorkspaceDocPickerPanel({
                   className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]"
                 />
                 <div className="min-w-0 flex-1">
-                  <div className="truncate text-xs font-medium text-[var(--fg-primary)]">
+                  <div
+                    title={item.title}
+                    className="truncate text-xs font-medium text-[var(--fg-primary)]"
+                  >
                     {item.title}
                   </div>
                   {folderPath ? (
-                    <div className="truncate text-[10.5px] text-[var(--fg-muted)]">
+                    <div
+                      title={folderPath}
+                      className="truncate text-[10.5px] text-[var(--fg-muted)]"
+                    >
                       {folderPath}
                     </div>
                   ) : null}
                 </div>
                 <span className="shrink-0 rounded bg-[var(--bg-hover)] px-1.5 py-0.5 text-[10px] text-[var(--fg-muted)]">
-                  {meta?.shortLabel ?? '文档'}
+                  {t(`contentKinds.short.${kind}`)}
                 </span>
                 {isSelected && (
                   <Check className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />

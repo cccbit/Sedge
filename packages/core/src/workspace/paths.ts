@@ -1,15 +1,16 @@
 import { CONTENT_KIND_META, type ContentKind } from '@sedge/shared-types';
+import { t } from '@sedge/i18n';
 
 const WINDOWS_RESERVED_NAME_RE = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i;
 
 /** 将路径统一规范为使用正斜杠且无前导/尾随斜杠的相对路径 */
 export function normalizeRelativePath(input: string): string {
   if (input.includes('\0')) {
-    throw new Error(`非法空字节路径: ${input}`);
+    throw new Error(t('core:paths.errors.nullByte', { input }));
   }
   const trimmed = input.trim();
   if (/^[a-zA-Z]:/.test(trimmed)) {
-    throw new Error(`非法绝对盘符路径: ${input}`);
+    throw new Error(t('core:paths.errors.absoluteDrive', { input }));
   }
   const cleaned = trimmed
     .replace(/\\/g, '/')
@@ -20,7 +21,7 @@ export function normalizeRelativePath(input: string): string {
   for (const part of cleaned.split('/')) {
     if (!part || part === '.') continue;
     if (part === '..') {
-      throw new Error(`非法路径段 "..": ${input}`);
+      throw new Error(t('core:paths.errors.parentSegment', { input }));
     }
     segments.push(part);
   }
@@ -68,7 +69,7 @@ export function buildFileNameForKind(baseName: string, kind: ContentKind): strin
     .replace(/^\.+/, '')
     .replace(/[\s.]+$/, '');
   if (!sanitized || sanitized.toLowerCase() === ext) {
-    sanitized = '未命名';
+    sanitized = t('core:paths.untitledFallback');
   }
   const stemToCheck = sanitized.toLowerCase().endsWith(ext)
     ? sanitized.slice(0, -ext.length)
@@ -162,7 +163,7 @@ export function createInitialContentForKind(kind: ContentKind, title: string): s
               y: 120,
               width: 240,
               height: 140,
-              text: `${title}\n\n双击添加便签、几何图形与自动跟随连线。`,
+              text: `${title}\n\n${t('core:templates.board.welcomeText')}`,
               fill: '#FEF3C7',
               zIndex: 1,
             },
@@ -255,13 +256,13 @@ export function createInitialContentForKind(kind: ContentKind, title: string): s
             },
             node_branch_1: {
               id: 'node_branch_1',
-              text: '核心目标',
+              text: t('core:templates.mindmap.branch1'),
               childrenIds: [],
               collapsed: false,
             },
             node_branch_2: {
               id: 'node_branch_2',
-              text: '关键拆解',
+              text: t('core:templates.mindmap.branch2'),
               childrenIds: [],
               collapsed: false,
             },
@@ -280,23 +281,23 @@ export function createInitialContentForKind(kind: ContentKind, title: string): s
           title,
           updatedAt: now,
           columns: [
-            { id: 'col_title', name: '文本', type: 'title', width: 240 },
+            { id: 'col_title', name: t('core:templates.database.colTitle'), type: 'title', width: 240 },
             {
               id: 'col_status',
-              name: '单选',
+              name: t('core:templates.database.colStatus'),
               type: 'select',
               width: 140,
               options: [
-                { id: 'opt_todo', label: '待开始', color: 'slate' },
-                { id: 'opt_doing', label: '进行中', color: 'blue' },
-                { id: 'opt_done', label: '已完成', color: 'green' },
+                { id: 'opt_todo', label: t('core:templates.database.optTodo'), color: 'slate' },
+                { id: 'opt_doing', label: t('core:templates.database.optDoing'), color: 'blue' },
+                { id: 'opt_done', label: t('core:templates.database.optDone'), color: 'green' },
               ],
             },
-            { id: 'col_date', name: '日期', type: 'date', width: 150 },
+            { id: 'col_date', name: t('core:templates.database.colDate'), type: 'date', width: 150 },
           ],
           views: [
-            { id: 'view_table', name: '表格', type: 'table', sorts: [], filters: [] },
-            { id: 'view_board', name: '状态看板', type: 'kanban', groupByColumnId: 'col_status', sorts: [], filters: [] },
+            { id: 'view_table', name: t('core:templates.database.viewTable'), type: 'table', sorts: [], filters: [] },
+            { id: 'view_board', name: t('core:templates.database.viewBoard'), type: 'kanban', groupByColumnId: 'col_status', sorts: [], filters: [] },
           ],
         },
         null,
@@ -307,8 +308,10 @@ export function createInitialContentForKind(kind: ContentKind, title: string): s
 
 const AUTO_UNTITLED_STORAGE_KEY = 'sedge:auto-untitled-paths';
 export const AUTO_UNTITLED_CHANGED_EVENT = 'sedge:auto-untitled-changed';
-const AUTO_UNTITLED_SUFFIX_RE = /^(未命名(?:文档|笔记|数据库|画板|导图))\s*\(\d+\)$/;
-const AUTO_UNTITLED_DUP_SUFFIX_RE = /^(未命名(?:文档|笔记|数据库|画板|导图)\s*\(\d+\))\s*\(\d+\)$/;
+const AUTO_UNTITLED_SUFFIX_RE =
+  /^((?:未命名(?:文档|笔记|数据库|画板|白板|导图)|Untitled(?:\s+(?:Document|Note|Database|Board|Whiteboard|Mindmap|Mind\s*Map))?))\s*\(\d+\)$/;
+const AUTO_UNTITLED_DUP_SUFFIX_RE =
+  /^((?:未命名(?:文档|笔记|数据库|画板|白板|导图)|Untitled(?:\s+(?:Document|Note|Database|Board|Whiteboard|Mindmap|Mind\s*Map))?)\s*\(\d+\))\s*\(\d+\)$/;
 
 function safeNormalizeRelativePath(input: string): string {
   try {

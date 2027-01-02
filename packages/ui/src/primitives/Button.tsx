@@ -55,10 +55,10 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
             'bg-[var(--danger-soft)] text-[var(--danger)] hover:bg-[var(--danger)] hover:text-white active:opacity-90',
           variant === 'danger-outline' &&
             'border border-[var(--danger-border)] bg-[var(--bg-surface)] text-[var(--danger)] hover:bg-[var(--danger-soft)] active:opacity-90',
-          size === 'xs' && 'h-6 rounded-[var(--radius-sm)] px-2 text-[length:var(--text-xs)]',
-          size === 'sm' && 'h-7 rounded-[var(--radius-sm)] px-2.5 text-[length:var(--text-sm)]',
-          size === 'md' && 'h-8 rounded-[var(--radius-md)] px-3.5 text-[length:var(--text-sm)]',
-          size === 'icon' && 'h-7 w-7 rounded-[var(--radius-sm)] p-0',
+          size === 'xs' && 'min-h-6 rounded-[var(--radius-sm)] px-2 py-0.5 text-[length:var(--text-xs)] whitespace-nowrap',
+          size === 'sm' && 'min-h-7 rounded-[var(--radius-sm)] px-2.5 py-1 text-[length:var(--text-sm)] whitespace-nowrap',
+          size === 'md' && 'min-h-8 rounded-[var(--radius-md)] px-3.5 py-1 text-[length:var(--text-sm)] whitespace-nowrap',
+          size === 'icon' && 'h-7 w-7 shrink-0 rounded-[var(--radius-sm)] p-0',
           className
         )}
         {...props}

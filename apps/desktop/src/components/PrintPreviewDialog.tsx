@@ -11,7 +11,8 @@ import {
   X,
 } from 'lucide-react';
 import { toast } from 'sonner';
-import { PdfPagesCanvasViewer } from '@sedge/module-document';
+import { useTranslation } from '@sedge/i18n';
+import { PdfPagesCanvasViewer } from '../../../../packages/editor-shared/src/PdfPagesCanvasViewer';
 import {
   closePrintWorker,
   exportCurrentPageToPdfWithOptions,
@@ -98,13 +99,13 @@ const PAPER_SIZES: ReadonlyArray<{
 
 const MARGIN_PRESETS: ReadonlyArray<{
   id: MarginPresetId;
-  label: string;
+  labelKey: 'marginDefault' | 'marginNarrow' | 'marginNone' | 'marginCustom';
   valueIn: number;
 }> = [
-  { id: 'default', label: '默认', valueIn: 0.75 },
-  { id: 'narrow', label: '窄', valueIn: 0.4 },
-  { id: 'none', label: '无', valueIn: 0 },
-  { id: 'custom', label: '自定义', valueIn: 0.75 },
+  { id: 'default', labelKey: 'marginDefault', valueIn: 0.75 },
+  { id: 'narrow', labelKey: 'marginNarrow', valueIn: 0.4 },
+  { id: 'none', labelKey: 'marginNone', valueIn: 0 },
+  { id: 'custom', labelKey: 'marginCustom', valueIn: 0.75 },
 ];
 
 function mmToInches(mm: number): number {
@@ -133,6 +134,7 @@ export const PrintPreviewDialog: React.FC<PrintPreviewDialogProps> = ({
   source,
   onClose,
 }) => {
+  const { t } = useTranslation(['shell', 'common']);
   const [target, setTarget] = useState<string>(SAVE_AS_PDF_TARGET);
   const [targetMenuOpen, setTargetMenuOpen] = useState(false);
   const [printers, setPrinters] = useState<SystemPrinterInfo[]>([]);
@@ -210,8 +212,8 @@ export const PrintPreviewDialog: React.FC<PrintPreviewDialogProps> = ({
       if (!nextDataUrl) {
         toast.error(
           nextScope === 'selection'
-            ? '当前没有选中的白板元素'
-            : '生成白板预览失败，请重试'
+            ? t('shell:printPreview.noBoardSelection')
+            : t('shell:printPreview.boardPreviewFailed')
         );
         return;
       }
@@ -301,7 +303,7 @@ export const PrintPreviewDialog: React.FC<PrintPreviewDialogProps> = ({
           ].join('\n');
 
           await preparePrintWorkerContent({
-            title: source.title || '未命名文档',
+            title: source.title || t('common:untitled.document'),
             css: workerCss,
             bodyHtml: printRootEl?.innerHTML ?? '',
             stylesheetHrefs,
@@ -449,12 +451,12 @@ export const PrintPreviewDialog: React.FC<PrintPreviewDialogProps> = ({
   const handlePrimaryAction = useCallback(async () => {
     if (!source || submitting) return;
     if (!pageRangeValid) {
-      toast.error('页码范围格式无效，请输入例如 1-5, 8, 11-13');
+      toast.error(t('shell:printPreview.invalidPageRange'));
       return;
     }
 
     const isPdfTarget = target === SAVE_AS_PDF_TARGET;
-    const baseTitle = source.title || '未命名文档';
+    const baseTitle = source.title || t('common:untitled.document');
 
     if (isPdfTarget) {
       const fileName = `${baseTitle}.pdf`;
@@ -506,7 +508,7 @@ export const PrintPreviewDialog: React.FC<PrintPreviewDialogProps> = ({
         ...nativePrintOptions,
         printerName: target,
       });
-      toast.success(`已发送至打印机「${target}」`);
+      toast.success(t('shell:printPreview.sentToPrinter', { printer: target }));
       onClose();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : String(err));
@@ -540,7 +542,7 @@ export const PrintPreviewDialog: React.FC<PrintPreviewDialogProps> = ({
   if (!open || !source) return null;
 
   const isPdfTarget = target === SAVE_AS_PDF_TARGET;
-  const targetDisplayName = isPdfTarget ? '保存为 PDF' : target;
+  const targetDisplayName = isPdfTarget ? t('shell:printPreview.saveAsPdf') : target;
 
   return (
     <div
@@ -558,24 +560,25 @@ export const PrintPreviewDialog: React.FC<PrintPreviewDialogProps> = ({
       <div
         role="dialog"
         aria-modal="true"
-        aria-label="打印预览"
+        aria-label={t('shell:printPreview.title')}
         className="sedge-settings-enter relative flex h-[min(680px,calc(100vh-72px))] w-[min(940px,calc(100vw-72px))] min-h-0 overflow-hidden rounded-[var(--radius-xl)] border border-[var(--border-default)] bg-[var(--bg-app)] text-[var(--fg-primary)] shadow-[var(--shadow-xl)]"
       >
         {/* 左侧参数控制面板 */}
         <aside className="flex w-[260px] shrink-0 flex-col border-r border-[var(--border-subtle)] bg-[var(--bg-sidebar)]">
           <div className="flex h-12 shrink-0 items-center justify-center border-b border-[var(--border-subtle)] px-4">
-            <span className="select-none text-[14px] font-semibold text-[var(--fg-primary)]">
-              打印预览
+            <span className="truncate select-none text-[14px] font-semibold text-[var(--fg-primary)]" title={t('shell:printPreview.title')}>
+              {t('shell:printPreview.title')}
             </span>
           </div>
 
           <div className="sedge-scroll flex-1 space-y-5 overflow-y-auto px-4 py-4">
             {/* 目标：保存为 PDF / 系统打印机 */}
             <div ref={targetMenuRef} className="relative space-y-2">
-              <div className="text-[12.5px] font-medium text-[var(--fg-secondary)]">目标</div>
+              <div className="text-[12.5px] font-medium text-[var(--fg-secondary)]">{t('shell:printPreview.destination')}</div>
               <button
                 type="button"
                 onClick={() => setTargetMenuOpen((v) => !v)}
+                title={targetDisplayName}
                 className="flex h-9 w-full items-center justify-between gap-2 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-3 text-left text-[13px] text-[var(--fg-primary)] transition-colors hover:border-[var(--border-strong)] cursor-pointer"
               >
                 <span className="flex min-w-0 items-center gap-2">
@@ -605,7 +608,7 @@ export const PrintPreviewDialog: React.FC<PrintPreviewDialogProps> = ({
                   >
                     <span className="flex min-w-0 items-center gap-2">
                       <FileText className="h-4 w-4 shrink-0 text-[var(--fg-secondary)]" />
-                      <span className="truncate">保存为 PDF</span>
+                      <span className="truncate">{t('shell:printPreview.saveAsPdf')}</span>
                     </span>
                     {isPdfTarget && <Check className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />}
                   </button>
@@ -614,12 +617,12 @@ export const PrintPreviewDialog: React.FC<PrintPreviewDialogProps> = ({
                     <>
                       <div className="my-1 border-t border-[var(--border-subtle)]" />
                       <div className="px-2.5 py-1 text-[11px] font-medium text-[var(--fg-muted)]">
-                        打印机
+                        {t('shell:printPreview.printers')}
                       </div>
                       {loadingPrinters && printers.length === 0 ? (
                         <div className="flex items-center gap-2 px-2.5 py-2 text-xs text-[var(--fg-muted)]">
                           <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                          <span>正在读取系统打印机…</span>
+                          <span>{t('shell:printPreview.loadingPrinters')}</span>
                         </div>
                       ) : (
                         printers.map((p) => {
@@ -646,7 +649,7 @@ export const PrintPreviewDialog: React.FC<PrintPreviewDialogProps> = ({
                                 <Check className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
                               ) : p.isDefault ? (
                                 <span className="shrink-0 rounded bg-[var(--bg-active)] px-1.5 py-0.5 text-[10px] text-[var(--fg-muted)]">
-                                  默认
+                                  {t('shell:printPreview.defaultBadge')}
                                 </span>
                               ) : null}
                             </button>
@@ -663,31 +666,31 @@ export const PrintPreviewDialog: React.FC<PrintPreviewDialogProps> = ({
 
             {/* 方向 */}
             <div className="space-y-2">
-              <div className="text-[12.5px] font-medium text-[var(--fg-secondary)]">方向</div>
+              <div className="text-[12.5px] font-medium text-[var(--fg-secondary)]">{t('shell:printPreview.orientation')}</div>
               <div className="grid grid-cols-2 gap-1 rounded-lg bg-[var(--bg-active)] p-1">
                 <button
                   type="button"
                   onClick={() => setOrientation('portrait')}
-                  className={`flex h-8 items-center justify-center gap-1.5 rounded-md text-[12.5px] transition-colors cursor-pointer ${
+                  className={`flex h-8 min-w-0 items-center justify-center gap-1.5 rounded-md px-1 text-[12.5px] transition-colors cursor-pointer ${
                     orientation === 'portrait'
                       ? 'bg-[var(--bg-elevated)] font-medium text-[var(--fg-primary)] shadow-xs'
                       : 'text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]'
                   }`}
                 >
-                  <RectangleVertical className="h-3.5 w-3.5" />
-                  <span>纵向</span>
+                  <RectangleVertical className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">{t('shell:printPreview.portrait')}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setOrientation('landscape')}
-                  className={`flex h-8 items-center justify-center gap-1.5 rounded-md text-[12.5px] transition-colors cursor-pointer ${
+                  className={`flex h-8 min-w-0 items-center justify-center gap-1.5 rounded-md px-1 text-[12.5px] transition-colors cursor-pointer ${
                     orientation === 'landscape'
                       ? 'bg-[var(--bg-elevated)] font-medium text-[var(--fg-primary)] shadow-xs'
                       : 'text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]'
                   }`}
                 >
-                  <RectangleHorizontal className="h-3.5 w-3.5" />
-                  <span>横向</span>
+                  <RectangleHorizontal className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">{t('shell:printPreview.landscape')}</span>
                 </button>
               </div>
             </div>
@@ -698,15 +701,15 @@ export const PrintPreviewDialog: React.FC<PrintPreviewDialogProps> = ({
             <div className="flex items-center justify-between gap-3">
               <label
                 htmlFor="sedge-print-paper-size"
-                className="text-[12.5px] font-medium text-[var(--fg-secondary)]"
+                className="min-w-0 truncate text-[12.5px] font-medium text-[var(--fg-secondary)]"
               >
-                纸张大小
+                {t('shell:printPreview.paperSize')}
               </label>
               <select
                 id="sedge-print-paper-size"
                 value={paperSize}
                 onChange={(e) => setPaperSize(e.target.value as PaperSizeId)}
-                className="h-8 w-[124px] rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 text-[12.5px] text-[var(--fg-primary)] outline-none transition-colors focus:border-[var(--accent)] cursor-pointer"
+                className="h-8 w-[124px] shrink-0 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 text-[12.5px] text-[var(--fg-primary)] outline-none transition-colors focus:border-[var(--accent)] cursor-pointer"
               >
                 {PAPER_SIZES.map((p) => (
                   <option key={p.id} value={p.id}>
@@ -725,7 +728,7 @@ export const PrintPreviewDialog: React.FC<PrintPreviewDialogProps> = ({
                   htmlFor="sedge-print-scale"
                   className="text-[12.5px] font-medium text-[var(--fg-secondary)]"
                 >
-                  缩放
+                  {t('shell:printPreview.scale')}
                 </label>
                 <span className="font-mono text-[12px] text-[var(--fg-muted)]">
                   {scalePercent}%
@@ -750,19 +753,19 @@ export const PrintPreviewDialog: React.FC<PrintPreviewDialogProps> = ({
               <div className="flex items-center justify-between gap-3">
                 <label
                   htmlFor="sedge-print-margin"
-                  className="text-[12.5px] font-medium text-[var(--fg-secondary)]"
+                  className="min-w-0 truncate text-[12.5px] font-medium text-[var(--fg-secondary)]"
                 >
-                  页边距
+                  {t('shell:printPreview.margins')}
                 </label>
                 <select
                   id="sedge-print-margin"
                   value={marginPreset}
                   onChange={(e) => setMarginPreset(e.target.value as MarginPresetId)}
-                  className="h-8 w-[124px] rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 text-[12.5px] text-[var(--fg-primary)] outline-none transition-colors focus:border-[var(--accent)] cursor-pointer"
+                  className="h-8 w-[124px] shrink-0 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 text-[12.5px] text-[var(--fg-primary)] outline-none transition-colors focus:border-[var(--accent)] cursor-pointer"
                 >
                   {MARGIN_PRESETS.map((m) => (
                     <option key={m.id} value={m.id}>
-                      {m.label}
+                      {t(`shell:printPreview.${m.labelKey}`)}
                     </option>
                   ))}
                 </select>
@@ -772,17 +775,17 @@ export const PrintPreviewDialog: React.FC<PrintPreviewDialogProps> = ({
                 <div className="grid grid-cols-2 gap-2 pt-0.5">
                   {(
                     [
-                      ['top', '上'],
-                      ['bottom', '下'],
-                      ['left', '左'],
-                      ['right', '右'],
+                      ['top', 'marginTop'],
+                      ['bottom', 'marginBottom'],
+                      ['left', 'marginLeft'],
+                      ['right', 'marginRight'],
                     ] as const
-                  ).map(([side, label]) => (
+                  ).map(([side, labelKey]) => (
                     <label
                       key={side}
                       className="flex items-center justify-between gap-1.5 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-2 py-1 text-[12px] text-[var(--fg-secondary)] focus-within:border-[var(--accent)]"
                     >
-                      <span className="shrink-0">{label}</span>
+                      <span className="shrink-0">{t(`shell:printPreview.${labelKey}`)}</span>
                       <div className="flex items-center gap-1">
                         <input
                           type="number"
@@ -813,17 +816,17 @@ export const PrintPreviewDialog: React.FC<PrintPreviewDialogProps> = ({
 
                 {/* 白板专属：打印范围 */}
                 <div className="space-y-2">
-                  <div className="text-[12.5px] font-medium text-[var(--fg-secondary)]">范围</div>
+                  <div className="text-[12.5px] font-medium text-[var(--fg-secondary)]">{t('shell:printPreview.scope')}</div>
                   <div className="grid grid-cols-3 gap-1 rounded-lg bg-[var(--bg-active)] p-1">
                     {(
                       [
-                        { id: 'all', label: '全部', disabled: false },
+                        { id: 'all', label: t('shell:printPreview.scopeAll'), disabled: false },
                         {
                           id: 'selection',
-                          label: '所选',
+                          label: t('shell:printPreview.scopeSelection'),
                           disabled: !source.boardOptions.hasSelection,
                         },
-                        { id: 'viewport', label: '视口', disabled: false },
+                        { id: 'viewport', label: t('shell:printPreview.scopeViewport'), disabled: false },
                       ] as const
                     ).map((opt) => (
                       <button
@@ -831,8 +834,8 @@ export const PrintPreviewDialog: React.FC<PrintPreviewDialogProps> = ({
                         type="button"
                         disabled={opt.disabled}
                         onClick={() => handleBoardOptionChange({ scope: opt.id })}
-                        title={opt.disabled ? '请先在白板中选中元素' : undefined}
-                        className={`flex h-7 items-center justify-center rounded-md text-[12px] transition-colors ${
+                        title={opt.disabled ? t('shell:printPreview.selectBoardElementsFirst') : opt.label}
+                        className={`flex h-7 min-w-0 items-center justify-center rounded-md px-1 text-[12px] transition-colors ${
                           opt.disabled
                             ? 'cursor-not-allowed text-[var(--fg-muted)]/50'
                             : boardScope === opt.id
@@ -840,7 +843,7 @@ export const PrintPreviewDialog: React.FC<PrintPreviewDialogProps> = ({
                               : 'text-[var(--fg-secondary)] hover:text-[var(--fg-primary)] cursor-pointer'
                         }`}
                       >
-                        {opt.label}
+                        <span className="truncate">{opt.label}</span>
                       </button>
                     ))}
                   </div>
@@ -848,25 +851,27 @@ export const PrintPreviewDialog: React.FC<PrintPreviewDialogProps> = ({
 
                 {/* 白板专属：背景与网格 */}
                 <div className="flex items-center justify-between gap-3">
-                  <span className="text-[12.5px] font-medium text-[var(--fg-secondary)]">背景</span>
-                  <div className="grid w-[124px] grid-cols-2 gap-1 rounded-lg bg-[var(--bg-active)] p-0.5">
+                  <span className="min-w-0 truncate text-[12.5px] font-medium text-[var(--fg-secondary)]">
+                    {t('shell:printPreview.background')}
+                  </span>
+                  <div className="grid w-[124px] shrink-0 grid-cols-2 gap-1 rounded-lg bg-[var(--bg-active)] p-0.5">
                     {(
                       [
-                        { id: 'white', label: '白色' },
-                        { id: 'dark', label: '深色' },
+                        { id: 'white', label: t('shell:printPreview.bgWhite') },
+                        { id: 'dark', label: t('shell:printPreview.bgDark') },
                       ] as const
                     ).map((opt) => (
                       <button
                         key={opt.id}
                         type="button"
                         onClick={() => handleBoardOptionChange({ background: opt.id })}
-                        className={`flex h-7 items-center justify-center rounded-md text-[12px] transition-colors cursor-pointer ${
+                        className={`flex h-7 min-w-0 items-center justify-center rounded-md px-1 text-[12px] transition-colors cursor-pointer ${
                           boardBackground === opt.id
                             ? 'bg-[var(--bg-elevated)] font-medium text-[var(--fg-primary)] shadow-xs'
                             : 'text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]'
                         }`}
                       >
-                        {opt.label}
+                        <span className="truncate">{opt.label}</span>
                       </button>
                     ))}
                   </div>
@@ -874,7 +879,7 @@ export const PrintPreviewDialog: React.FC<PrintPreviewDialogProps> = ({
 
                 <label className="flex items-center justify-between gap-3 cursor-pointer">
                   <span className="text-[12.5px] font-medium text-[var(--fg-secondary)]">
-                    包含网格
+                    {t('shell:printPreview.includeGrid')}
                   </span>
                   <input
                     type="checkbox"
@@ -895,18 +900,18 @@ export const PrintPreviewDialog: React.FC<PrintPreviewDialogProps> = ({
                       htmlFor="sedge-print-page-ranges"
                       className="text-[12.5px] font-medium text-[var(--fg-secondary)]"
                     >
-                      页码范围
+                      {t('shell:printPreview.pageRanges')}
                     </label>
                     <span className="group relative inline-flex items-center">
                       <CircleHelp
                         className="h-3.5 w-3.5 cursor-help text-[var(--fg-muted)] transition-colors group-hover:text-[var(--fg-primary)]"
-                        aria-label="留空则打印所有页面。"
+                        aria-label={t('shell:printPreview.pageRangesHint')}
                       />
                       <span
                         role="tooltip"
                         className="pointer-events-none absolute bottom-full left-1/2 z-30 mb-1.5 -translate-x-1/2 whitespace-nowrap rounded-md border border-[var(--border-default)] bg-[var(--bg-elevated)] px-2 py-1 text-[11px] text-[var(--fg-primary)] opacity-0 shadow-[var(--shadow-md)] transition-opacity duration-150 group-hover:opacity-100"
                       >
-                        留空则打印所有页面。
+                        {t('shell:printPreview.pageRangesHint')}
                       </span>
                     </span>
                   </div>
@@ -915,7 +920,7 @@ export const PrintPreviewDialog: React.FC<PrintPreviewDialogProps> = ({
                     type="text"
                     value={pageRanges}
                     onChange={(e) => setPageRanges(e.target.value)}
-                    placeholder="例如 1-5, 8, 11-13"
+                    placeholder={t('shell:printPreview.pageRangesPlaceholder')}
                     className={`h-8 w-full rounded-lg border bg-[var(--bg-surface)] px-2.5 text-[12.5px] text-[var(--fg-primary)] placeholder:text-[var(--fg-muted)]/70 outline-none transition-colors ${
                       pageRangeValid
                         ? 'border-[var(--border-default)] focus:border-[var(--accent)]'
@@ -923,7 +928,7 @@ export const PrintPreviewDialog: React.FC<PrintPreviewDialogProps> = ({
                     }`}
                   />
                   {!pageRangeValid && (
-                    <p className="text-[11px] text-red-500">格式示例：1-3, 5, 8-10</p>
+                    <p className="text-[11px] text-red-500">{t('shell:printPreview.pageRangesExample')}</p>
                   )}
                 </div>
               </>
@@ -936,9 +941,10 @@ export const PrintPreviewDialog: React.FC<PrintPreviewDialogProps> = ({
               type="button"
               onClick={() => void handleOpenSystemDialog()}
               disabled={submitting}
+              title={t('shell:printPreview.systemPrintDialog')}
               className="flex h-8 w-full items-center justify-center rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-3 text-[12.5px] font-medium text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
             >
-              使用系统对话框进行打印
+              <span className="truncate">{t('shell:printPreview.systemPrintDialog')}</span>
             </button>
           </div>
         </aside>
@@ -950,8 +956,8 @@ export const PrintPreviewDialog: React.FC<PrintPreviewDialogProps> = ({
             onClick={() => {
               if (!submitting) onClose();
             }}
-            title="关闭 (Esc)"
-            aria-label="关闭"
+            title={t('shell:printPreview.closeWithEsc')}
+            aria-label={t('common:actions.close')}
             className="absolute right-3.5 top-3.5 z-10 rounded-[var(--radius-sm)] p-1 text-[var(--fg-muted)] transition-colors duration-[var(--duration-fast)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
           >
             <X className="h-4 w-4" strokeWidth={1.75} />
@@ -961,7 +967,7 @@ export const PrintPreviewDialog: React.FC<PrintPreviewDialogProps> = ({
           {previewLoading && previewBytes && (
             <div className="pointer-events-none absolute left-1/2 top-3.5 z-10 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-[var(--border-default)] bg-[var(--bg-elevated)]/95 px-3 py-1 text-[11.5px] text-[var(--fg-secondary)] shadow-[var(--shadow-sm)] backdrop-blur-sm">
               <Loader2 className="h-3 w-3 animate-spin text-[var(--accent)]" />
-              <span>正在更新预览…</span>
+              <span>{t('shell:printPreview.updatingPreview')}</span>
             </div>
           )}
 
@@ -973,21 +979,21 @@ export const PrintPreviewDialog: React.FC<PrintPreviewDialogProps> = ({
             {previewUnsupported ? (
               <div className="flex h-full flex-col items-center justify-center gap-2 text-center">
                 <p className="text-sm font-medium text-[var(--fg-primary)]">
-                  当前运行环境不支持应用内真 PDF 预览
+                  {t('shell:printPreview.previewUnsupportedTitle')}
                 </p>
                 <p className="text-xs text-[var(--fg-muted)]">
-                  你可以直接点击左下角「使用系统对话框进行打印」或右下角按钮继续。
+                  {t('shell:printPreview.previewUnsupportedDesc')}
                 </p>
               </div>
             ) : previewError ? (
               <div className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center">
-                <p className="text-sm font-medium text-[var(--fg-primary)]">生成打印预览失败</p>
+                <p className="text-sm font-medium text-[var(--fg-primary)]">{t('shell:printPreview.previewFailedTitle')}</p>
                 <p className="max-w-md text-xs text-[var(--fg-muted)]">{previewError}</p>
               </div>
             ) : !previewBytes ? (
               <div className="flex h-full items-center justify-center gap-2 text-xs text-[var(--fg-muted)]">
                 <Loader2 className="h-4 w-4 animate-spin text-[var(--accent)]" />
-                <span>正在生成打印预览…</span>
+                <span>{t('shell:printPreview.generatingPreview')}</span>
               </div>
             ) : (
               <PdfPagesCanvasViewer pdfBytes={previewBytes} className="w-full pb-14" />
@@ -1009,7 +1015,7 @@ export const PrintPreviewDialog: React.FC<PrintPreviewDialogProps> = ({
               ) : (
                 <Printer className="h-3.5 w-3.5" />
               )}
-              <span>{isPdfTarget ? '导出为 PDF' : '打印'}</span>
+              <span>{isPdfTarget ? t('shell:printPreview.exportAsPdf') : t('shell:printPreview.printBtn')}</span>
             </button>
           </div>
         </div>

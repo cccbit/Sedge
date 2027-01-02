@@ -1,5 +1,62 @@
 import { Extension, type JSONContent } from '@tiptap/core';
-import { Plugin, PluginKey } from '@tiptap/pm/state';
+import { Plugin, PluginKey, type Transaction } from '@tiptap/pm/state';
+
+function collectGuardChangedRanges(
+  transactions: readonly Transaction[],
+  docSize: number
+): Array<{ from: number; to: number }> {
+  const ranges: Array<{ from: number; to: number }> = [];
+  for (let t = 0; t < transactions.length; t += 1) {
+    const tr = transactions[t]!;
+    if (!tr.docChanged) continue;
+    const maps = tr.mapping.maps;
+    const steps = tr.steps;
+    for (let m = 0; m < maps.length; m += 1) {
+      let hadMapRange = false;
+      maps[m]!.forEach((_oldStart, _oldEnd, newStart, newEnd) => {
+        hadMapRange = true;
+        let from = newStart;
+        let to = newEnd;
+        for (let nm = m + 1; nm < maps.length; nm += 1) {
+          from = maps[nm]!.map(from, -1);
+          to = maps[nm]!.map(to, 1);
+        }
+        for (let nt = t + 1; nt < transactions.length; nt += 1) {
+          const nextMapping = transactions[nt]!.mapping;
+          from = nextMapping.map(from, -1);
+          to = nextMapping.map(to, 1);
+        }
+        ranges.push({
+          from: Math.max(0, Math.min(from, docSize)),
+          to: Math.max(0, Math.min(to, docSize)),
+        });
+      });
+
+      // AddMarkStep / RemoveMarkStep 等不改变位置的 Step 其 StepMap 为空，需直接取 step.from/to 并向后映射
+      if (!hadMapRange) {
+        const step = steps[m] as { from?: number; to?: number } | undefined;
+        if (typeof step?.from === 'number' && typeof step?.to === 'number') {
+          let from = step.from;
+          let to = step.to;
+          for (let nm = m + 1; nm < maps.length; nm += 1) {
+            from = maps[nm]!.map(from, -1);
+            to = maps[nm]!.map(to, 1);
+          }
+          for (let nt = t + 1; nt < transactions.length; nt += 1) {
+            const nextMapping = transactions[nt]!.mapping;
+            from = nextMapping.map(from, -1);
+            to = nextMapping.map(to, 1);
+          }
+          ranges.push({
+            from: Math.max(0, Math.min(from, docSize)),
+            to: Math.max(0, Math.min(to, docSize)),
+          });
+        }
+      }
+    }
+  }
+  return ranges;
+}
 
 /**
  * 统一文档内核的能力约束策略：
@@ -252,19 +309,26 @@ export function createCapabilitiesGuardExtension(capabilities: DocumentCapabilit
           key: new PluginKey('sedgeCapabilitiesGuard'),
           appendTransaction(transactions, _oldState, newState) {
             if (!transactions.some((tr) => tr.docChanged)) return null;
+            const docSize = newState.doc.content.size;
+            const changedRanges = collectGuardChangedRanges(transactions, docSize);
+            if (changedRanges.length === 0) return null;
+
             const tr = newState.tr;
             let modified = false;
 
-            newState.doc.descendants((node, pos) => {
-              if (node.isText && node.marks.length > 0) {
-                for (const mark of node.marks) {
-                  if (!capabilities.allowedMarks.has(mark.type.name)) {
-                    tr.removeMark(pos, pos + node.nodeSize, mark.type);
-                    modified = true;
+            for (const range of changedRanges) {
+              if (range.from >= range.to) continue;
+              newState.doc.nodesBetween(range.from, range.to, (node, pos) => {
+                if (node.isText && node.marks.length > 0) {
+                  for (const mark of node.marks) {
+                    if (!capabilities.allowedMarks.has(mark.type.name)) {
+                      tr.removeMark(pos, pos + node.nodeSize, mark.type);
+                      modified = true;
+                    }
                   }
                 }
-              }
-            });
+              });
+            }
 
             if (!modified) return null;
             tr.setMeta('addToHistory', false);

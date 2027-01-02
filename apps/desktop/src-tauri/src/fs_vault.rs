@@ -2,11 +2,39 @@ use crate::models::{
     CreateDocumentRequest, DocumentMetadataStore, RenameOrMoveResult, TrashItem, WorkspaceConfig,
     WorkspaceInfo, WorkspaceNode, WriteDocumentResult,
 };
+use once_cell::sync::Lazy;
+use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
+use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
+
+static CANONICAL_BASE_CACHE: Lazy<Mutex<HashMap<PathBuf, PathBuf>>> =
+    Lazy::new(|| Mutex::new(HashMap::new()));
+
+fn cached_canonicalize_base(base: &Path) -> Option<PathBuf> {
+    if let Ok(cache) = CANONICAL_BASE_CACHE.lock() {
+        if let Some(hit) = cache.get(base) {
+            return Some(hit.clone());
+        }
+    }
+    let canon = fs::canonicalize(base).ok()?;
+    if let Ok(mut cache) = CANONICAL_BASE_CACHE.lock() {
+        if cache.len() >= 64 {
+            cache.clear();
+        }
+        cache.insert(base.to_path_buf(), canon.clone());
+    }
+    Some(canon)
+}
+
+fn invalidate_canonical_base_cache() {
+    if let Ok(mut cache) = CANONICAL_BASE_CACHE.lock() {
+        cache.clear();
+    }
+}
 
 pub const ASSETS_DIR: &str = ".assets";
 pub const WORKSPACE_SYS_DIR: &str = ".sedge";
@@ -173,8 +201,8 @@ pub fn safe_resolve_under(base: &Path, rel: &str) -> Result<PathBuf, String> {
         }
     }
 
-    // 若 base 已存在，核验目标或其最近已存在父目录的 canonicalize 前缀是否严格落在 base 内
-    if let Ok(base_canon) = fs::canonicalize(base) {
+    // 若 base 已存在，优先复用缓存的 canonical base，减少重复 canonicalize 系统调用；不匹配时刷新一次再校验
+    if let Some(base_canon) = cached_canonicalize_base(base) {
         let mut probe = target.as_path();
         while !probe.exists() {
             match probe.parent() {
@@ -185,7 +213,21 @@ pub fn safe_resolve_under(base: &Path, rel: &str) -> Result<PathBuf, String> {
         if probe.exists() {
             if let Ok(probe_canon) = fs::canonicalize(probe) {
                 if !probe_canon.starts_with(&base_canon) {
-                    return Err(format!("安全校验失败：路径超出工作空间根目录 ({})", clean));
+                    let fresh_ok = fs::canonicalize(base)
+                        .ok()
+                        .map(|fresh| {
+                            if let Ok(mut cache) = CANONICAL_BASE_CACHE.lock() {
+                                cache.insert(base.to_path_buf(), fresh.clone());
+                            }
+                            probe_canon.starts_with(&fresh)
+                        })
+                        .unwrap_or(false);
+                    if !fresh_ok {
+                        return Err(format!(
+                            "安全校验失败：路径超出工作空间根目录 ({})",
+                            clean
+                        ));
+                    }
                 }
             }
         }
@@ -285,6 +327,7 @@ pub fn open_or_init_vault(root_path: &Path) -> Result<WorkspaceInfo, String> {
     Ok(WorkspaceInfo {
         root_path: root_path.to_string_lossy().to_string(),
         config,
+        vault_protocol_id: Some(crate::assets::vault_protocol_id(root_path)),
     })
 }
 
@@ -807,6 +850,7 @@ pub fn rename_workspace_dir(root_path: &Path, new_name: &str) -> Result<PathBuf,
         rename_dir_with_retry(root_path, &target_path)?;
     }
 
+    invalidate_canonical_base_cache();
     Ok(target_path)
 }
 
@@ -908,16 +952,175 @@ fn build_tree_recursive(notes_base: &Path, dir: &Path) -> Result<Vec<WorkspaceNo
         }
     }
 
-    // 文件夹排在文档前，同类型按名称排序
-    nodes.sort_by(|a, b| {
-        let a_is_folder = a.node_type == "folder";
-        let b_is_folder = b.node_type == "folder";
-        b_is_folder
-            .cmp(&a_is_folder)
-            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
-    });
+    // 文件夹排在文档前，同类型按名称排序（cached_key 避免比较器内 O(N log N) 次 to_lowercase 分配）
+    nodes.sort_by_cached_key(|n| (n.node_type != "folder", n.name.to_lowercase()));
 
     Ok(nodes)
+}
+
+fn skip_json_ws(bytes: &[u8], mut i: usize) -> usize {
+    while i < bytes.len() && matches!(bytes[i], b' ' | b'\t' | b'\r' | b'\n') {
+        i += 1;
+    }
+    i
+}
+
+fn skip_json_string(bytes: &[u8], start: usize) -> Option<usize> {
+    if start >= bytes.len() || bytes[start] != b'"' {
+        return None;
+    }
+    let mut i = start + 1;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' => i += 2,
+            b'"' => return Some(i + 1),
+            _ => i += 1,
+        }
+    }
+    None
+}
+
+fn skip_json_value(bytes: &[u8], start: usize) -> Option<usize> {
+    let i = skip_json_ws(bytes, start);
+    if i >= bytes.len() {
+        return None;
+    }
+    match bytes[i] {
+        b'"' => skip_json_string(bytes, i),
+        b'{' | b'[' => {
+            let mut depth = 0usize;
+            let mut cur = i;
+            while cur < bytes.len() {
+                match bytes[cur] {
+                    b'"' => {
+                        cur = skip_json_string(bytes, cur)?;
+                        continue;
+                    }
+                    b'{' | b'[' => depth += 1,
+                    b'}' | b']' => {
+                        depth = depth.checked_sub(1)?;
+                        if depth == 0 {
+                            return Some(cur + 1);
+                        }
+                    }
+                    _ => {}
+                }
+                cur += 1;
+            }
+            None
+        }
+        _ => {
+            let mut cur = i;
+            while cur < bytes.len()
+                && !matches!(bytes[cur], b',' | b'}' | b']' | b' ' | b'\t' | b'\r' | b'\n')
+            {
+                cur += 1;
+            }
+            if cur > i {
+                Some(cur)
+            } else {
+                None
+            }
+        }
+    }
+}
+
+/// 轻量流式拆分 `.table` 顶层 `"schema"` 与 `"records"` 原始 JSON 切片（零 `serde_json::Value` AST 构造）
+fn extract_table_json_parts<'a>(content: &'a str) -> Option<(Option<&'a str>, Option<Vec<&'a str>>)> {
+    let bytes = content.as_bytes();
+    let mut i = skip_json_ws(bytes, 0);
+    if i >= bytes.len() || bytes[i] != b'{' {
+        return Some((None, None));
+    }
+    i = skip_json_ws(bytes, i + 1);
+    let mut schema_slice: Option<&'a str> = None;
+    let mut records_slices: Option<Vec<&'a str>> = None;
+
+    while i < bytes.len() {
+        if bytes[i] == b'}' {
+            return Some((schema_slice, records_slices));
+        }
+        let key_end = skip_json_string(bytes, i)?;
+        let key_inner = &content[i + 1..key_end - 1];
+        if key_inner.contains('\\') {
+            return None;
+        }
+        i = skip_json_ws(bytes, key_end);
+        if i >= bytes.len() || bytes[i] != b':' {
+            return None;
+        }
+        let val_start = skip_json_ws(bytes, i + 1);
+        let val_end = skip_json_value(bytes, val_start)?;
+
+        if key_inner == "schema" {
+            schema_slice = Some(&content[val_start..val_end]);
+        } else if key_inner == "records" && val_start < bytes.len() && bytes[val_start] == b'[' {
+            let mut list = Vec::new();
+            let mut j = skip_json_ws(bytes, val_start + 1);
+            while j < val_end {
+                if bytes[j] == b']' {
+                    break;
+                }
+                let el_end = skip_json_value(bytes, j)?;
+                list.push(&content[j..el_end]);
+                j = skip_json_ws(bytes, el_end);
+                if j < val_end && bytes[j] == b',' {
+                    j = skip_json_ws(bytes, j + 1);
+                }
+            }
+            records_slices = Some(list);
+        }
+
+        i = skip_json_ws(bytes, val_end);
+        if i < bytes.len() && bytes[i] == b',' {
+            i = skip_json_ws(bytes, i + 1);
+        }
+    }
+    None
+}
+
+fn append_compact_json_line(raw: &str, out: &mut String) {
+    let trimmed = raw.trim();
+    if !trimmed.as_bytes().iter().any(|&b| b == b'\n' || b == b'\r') {
+        out.push_str(trimmed);
+        return;
+    }
+    let bytes = trimmed.as_bytes();
+    let mut i = 0usize;
+    let mut in_string = false;
+    let mut escaped = false;
+    let mut seg_start = 0usize;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' {
+                escaped = true;
+            } else if b == b'"' {
+                in_string = false;
+            }
+            i += 1;
+            continue;
+        }
+        if b == b'"' {
+            in_string = true;
+            i += 1;
+            continue;
+        }
+        if matches!(b, b' ' | b'\t' | b'\r' | b'\n') {
+            if seg_start < i {
+                out.push_str(&trimmed[seg_start..i]);
+            }
+            i += 1;
+            seg_start = i;
+            continue;
+        }
+        i += 1;
+    }
+    if seg_start < bytes.len() {
+        out.push_str(&trimmed[seg_start..]);
+    }
 }
 
 pub fn read_document_text(root_path: &Path, relative_path: &str) -> Result<String, String> {
@@ -929,15 +1132,36 @@ pub fn read_document_text(root_path: &Path, relative_path: &str) -> Result<Strin
             .map_err(|e| format!("读取数据库 Schema 失败: {}", e))?;
         let records_path = full.join("records.jsonl");
         let records_raw = fs::read_to_string(&records_path).unwrap_or_default();
-        let combined = serde_json::json!({
-            "schema": serde_json::from_str::<serde_json::Value>(&schema_raw).unwrap_or(serde_json::Value::Null),
-            "records": records_raw
-                .lines()
-                .filter(|l| !l.trim().is_empty())
-                .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
-                .collect::<Vec<_>>()
-        });
-        return serde_json::to_string_pretty(&combined).map_err(|e| e.to_string());
+
+        // 流式紧凑直拼 JSON，跳过 serde_json::Value AST 构造与 pretty 格式化，同时用 IgnoredAny 确保无效 JSON 安全回退
+        let schema_trimmed = schema_raw.trim();
+        let schema_valid = !schema_trimmed.is_empty()
+            && serde_json::from_str::<serde::de::IgnoredAny>(schema_trimmed).is_ok();
+
+        let mut out = String::with_capacity(schema_trimmed.len() + records_raw.len() + 32);
+        out.push_str("{\"schema\":");
+        if schema_valid {
+            out.push_str(schema_trimmed);
+        } else {
+            out.push_str("null");
+        }
+        out.push_str(",\"records\":[");
+        let mut first = true;
+        for line in records_raw.lines() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if serde_json::from_str::<serde::de::IgnoredAny>(trimmed).is_ok() {
+                if !first {
+                    out.push(',');
+                }
+                out.push_str(trimmed);
+                first = false;
+            }
+        }
+        out.push_str("]}");
+        return Ok(out);
     }
     fs::read_to_string(&full).map_err(|e| format!("读取文件失败 ({}): {}", clean, e))
 }
@@ -973,25 +1197,44 @@ pub fn write_document_text_checked(
     let full = safe_resolve_under(&notes_root(root_path), &clean)?;
 
     if clean.to_lowercase().ends_with(".table") {
-        let parsed = serde_json::from_str::<serde_json::Value>(content)
+        serde_json::from_str::<serde::de::IgnoredAny>(content)
             .map_err(|e| format!("数据库 JSON 格式无效，已拒绝覆盖落盘: {}", e))?;
         fs::create_dir_all(&full).map_err(|e| e.to_string())?;
-        if let Some(schema) = parsed.get("schema") {
-            let bytes = serde_json::to_vec_pretty(schema).map_err(|e| e.to_string())?;
-            write_atomic(&full.join("schema.json"), &bytes)?;
-            if let Some(records) = parsed.get("records").and_then(|v| v.as_array()) {
-                let mut buf = String::new();
-                for rec in records {
-                    if let Ok(line) = serde_json::to_string(rec) {
-                        buf.push_str(&line);
+        if let Some((schema_opt, records_opt)) = extract_table_json_parts(content) {
+            if let Some(schema_raw) = schema_opt {
+                write_atomic(&full.join("schema.json"), schema_raw.trim().as_bytes())?;
+                if let Some(records) = records_opt {
+                    let est_len: usize = records.iter().map(|r| r.len() + 1).sum();
+                    let mut buf = String::with_capacity(est_len);
+                    for rec in records {
+                        append_compact_json_line(rec, &mut buf);
                         buf.push('\n');
                     }
+                    write_atomic(&full.join("records.jsonl"), buf.as_bytes())?;
                 }
-                write_atomic(&full.join("records.jsonl"), buf.as_bytes())?;
+            } else {
+                write_atomic(&full.join("schema.json"), content.trim().as_bytes())?;
             }
         } else {
-            let bytes = serde_json::to_vec_pretty(&parsed).map_err(|e| e.to_string())?;
-            write_atomic(&full.join("schema.json"), &bytes)?;
+            let parsed = serde_json::from_str::<serde_json::Value>(content)
+                .map_err(|e| format!("数据库 JSON 格式无效，已拒绝覆盖落盘: {}", e))?;
+            if let Some(schema) = parsed.get("schema") {
+                let bytes = serde_json::to_vec(schema).map_err(|e| e.to_string())?;
+                write_atomic(&full.join("schema.json"), &bytes)?;
+                if let Some(records) = parsed.get("records").and_then(|v| v.as_array()) {
+                    let mut buf = String::new();
+                    for rec in records {
+                        if let Ok(line) = serde_json::to_string(rec) {
+                            buf.push_str(&line);
+                            buf.push('\n');
+                        }
+                    }
+                    write_atomic(&full.join("records.jsonl"), buf.as_bytes())?;
+                }
+            } else {
+                let bytes = serde_json::to_vec(&parsed).map_err(|e| e.to_string())?;
+                write_atomic(&full.join("schema.json"), &bytes)?;
+            }
         }
         return Ok(WriteDocumentResult {
             updated_at_ms: now_ms(),
@@ -1127,14 +1370,26 @@ pub fn rename_or_move_node(
     old_relative_path: &str,
     new_relative_path: &str,
 ) -> Result<RenameOrMoveResult, String> {
+    rename_or_move_node_with_details(root_path, old_relative_path, new_relative_path)
+        .map(|(res, _)| res)
+}
+
+pub fn rename_or_move_node_with_details(
+    root_path: &Path,
+    old_relative_path: &str,
+    new_relative_path: &str,
+) -> Result<(RenameOrMoveResult, Vec<String>), String> {
     let old_rel = normalize_non_empty_rel_path(old_relative_path)?;
     let new_rel = normalize_non_empty_rel_path(new_relative_path)?;
     if old_rel == new_rel {
-        return Ok(RenameOrMoveResult {
-            old_relative_path: old_rel,
-            new_relative_path: new_rel,
-            updated_reference_count: 0,
-        });
+        return Ok((
+            RenameOrMoveResult {
+                old_relative_path: old_rel,
+                new_relative_path: new_rel,
+                updated_reference_count: 0,
+            },
+            Vec::new(),
+        ));
     }
     if new_rel.starts_with(&format!("{}/", old_rel)) {
         return Err("不能将文件夹移动到自身子目录中".to_string());
@@ -1301,71 +1556,150 @@ pub fn rename_or_move_node(
         save_document_metadata_store(root_path, &meta_store)?;
     }
 
-    // 3. 更新全库其他 Markdown（WikiLink + 标准相对链接）与富文本 .doc.json（docRef）指向已移动目标的引用
-    for entry in walkdir::WalkDir::new(notes_root(root_path))
-        .into_iter()
-        .flatten()
-    {
-        if !entry.file_type().is_file() {
-            continue;
-        }
-        let Ok(src_rel_raw) = entry.path().strip_prefix(notes_root(root_path)) else {
-            continue;
+    // 3. 更新全库其他 Markdown（WikiLink + 标准相对链接）与 JSON/数据库指向已移动目标的引用
+    //    优先通过 SQLite `doc_links` 精准定位受影响候选文档；若索引不可用则回退遍历，并先做子串预筛与单遍 HashMap 改写
+    let moved_map: HashMap<&str, &str> = moved_pairs
+        .iter()
+        .map(|(o, n)| (o.as_str(), n.as_str()))
+        .collect();
+    let moved_stems: Vec<(String, String)> = moved_pairs
+        .iter()
+        .filter_map(|(m_old, m_new)| {
+            let old_stem = strip_extension(m_old);
+            let new_stem = strip_extension(m_new);
+            if old_stem != new_stem && !old_stem.is_empty() {
+                Some((old_stem, new_stem))
+            } else {
+                None
+            }
+        })
+        .collect();
+
+    let notes_base = notes_root(root_path);
+    let candidate_files: Vec<(String, PathBuf)> =
+        match crate::index_db::find_referencing_docs(root_path, &moved_pairs) {
+            Ok(Some(indexed_sources)) => {
+                let mut list = Vec::with_capacity(indexed_sources.len());
+                for raw_src in indexed_sources {
+                    let effective_src = moved_map
+                        .get(raw_src.as_str())
+                        .map(|s| (*s).to_string())
+                        .unwrap_or(raw_src);
+                    if effective_src.to_lowercase().ends_with(".table") {
+                        let rec_rel = format!("{}/records.jsonl", effective_src);
+                        let rec_path = notes_base.join(&rec_rel);
+                        if rec_path.is_file() {
+                            list.push((rec_rel, rec_path));
+                        }
+                    } else {
+                        let full_p = notes_base.join(&effective_src);
+                        if full_p.is_file() {
+                            list.push((effective_src, full_p));
+                        }
+                    }
+                }
+                list
+            }
+            _ => {
+                let mut list = Vec::new();
+                for entry in walkdir::WalkDir::new(&notes_base)
+                    .into_iter()
+                    .filter_entry(|e| {
+                        e.depth() == 0
+                            || (!e.file_type().is_symlink()
+                                && !e.file_name().to_string_lossy().starts_with('.'))
+                    })
+                    .flatten()
+                {
+                    if !entry.file_type().is_file() {
+                        continue;
+                    }
+                    let Ok(src_rel_raw) = entry.path().strip_prefix(&notes_base) else {
+                        continue;
+                    };
+                    let src_rel = src_rel_raw.to_string_lossy().replace('\\', "/");
+                    list.push((src_rel, entry.path().to_path_buf()));
+                }
+                list
+            }
         };
-        let src_rel = src_rel_raw.to_string_lossy().replace('\\', "/");
+
+    let mut updated_doc_paths: Vec<String> = Vec::new();
+    for (src_rel, file_path) in candidate_files {
         let lower = src_rel.to_lowercase();
 
         if lower.ends_with(".md") {
-            if let Ok(raw) = fs::read_to_string(entry.path()) {
+            if let Ok(raw) = fs::read_to_string(&file_path) {
+                let has_wiki = raw.contains("[[");
+                let has_md_link = raw.contains("](");
+                if !has_wiki && !has_md_link {
+                    continue;
+                }
                 let mut next = raw.clone();
-                for (m_old, m_new) in &moved_pairs {
-                    let old_stem = strip_extension(m_old);
-                    let new_stem = strip_extension(m_new);
-                    if old_stem != new_stem {
-                        next = next
-                            .replace(&format!("[[{}]]", old_stem), &format!("[[{}]]", new_stem))
-                            .replace(&format!("[[{}|", old_stem), &format!("[[{}|", new_stem));
+                if has_wiki && !moved_stems.is_empty() {
+                    for (old_stem, new_stem) in &moved_stems {
+                        if next.contains(old_stem.as_str()) {
+                            next = next
+                                .replace(&format!("[[{}]]", old_stem), &format!("[[{}]]", new_stem))
+                                .replace(&format!("[[{}|", old_stem), &format!("[[{}|", new_stem));
+                        }
                     }
-                    next = rewrite_md_incoming_relative_link(&next, &src_rel, m_old, m_new);
+                }
+                if has_md_link {
+                    next = rewrite_md_incoming_relative_links_batch(&next, &src_rel, &moved_map);
                 }
                 if next != raw {
-                    write_atomic(entry.path(), next.as_bytes())?;
+                    write_atomic(&file_path, next.as_bytes())?;
                     updated_ref_count += 1;
+                    updated_doc_paths.push(src_rel);
                 }
             }
         } else if lower.ends_with(".doc.json")
             || lower.ends_with(".board.json")
             || lower.ends_with(".mindmap.json")
         {
-            if let Ok(raw) = fs::read_to_string(entry.path()) {
+            if let Ok(raw) = fs::read_to_string(&file_path) {
+                // 快速子串预筛：未出现任何旧目标路径时直接跳过昂贵的 JSON DOM 反序列化
+                if !moved_pairs
+                    .iter()
+                    .any(|(m_old, _)| raw.contains(m_old.as_str()))
+                {
+                    continue;
+                }
                 if let Ok(mut parsed) = serde_json::from_str::<serde_json::Value>(&raw) {
-                    let mut changed = false;
-                    for (m_old, m_new) in &moved_pairs {
-                        if rewrite_doc_ref_in_json(&mut parsed, m_old, m_new) {
-                            changed = true;
-                        }
-                    }
-                    if changed {
+                    if rewrite_doc_refs_in_json(&mut parsed, &moved_map) {
                         if let Ok(bytes) = serde_json::to_vec_pretty(&parsed) {
-                            write_atomic(entry.path(), &bytes)?;
+                            write_atomic(&file_path, &bytes)?;
                             updated_ref_count += 1;
+                            updated_doc_paths.push(src_rel);
                         }
                     }
                 }
             }
         } else if lower.ends_with(".table/records.jsonl") {
-            if let Ok(raw) = fs::read_to_string(entry.path()) {
+            if let Ok(raw) = fs::read_to_string(&file_path) {
+                if !moved_pairs
+                    .iter()
+                    .any(|(m_old, _)| raw.contains(m_old.as_str()))
+                {
+                    continue;
+                }
                 let mut next_lines = Vec::new();
                 let mut changed = false;
                 for line in raw.lines() {
                     if line.trim().is_empty() {
                         continue;
                     }
+                    if !moved_pairs
+                        .iter()
+                        .any(|(m_old, _)| line.contains(m_old.as_str()))
+                    {
+                        next_lines.push(line.to_string());
+                        continue;
+                    }
                     if let Ok(mut rec) = serde_json::from_str::<serde_json::Value>(line) {
-                        for (m_old, m_new) in &moved_pairs {
-                            if rewrite_doc_ref_in_json(&mut rec, m_old, m_new) {
-                                changed = true;
-                            }
+                        if rewrite_doc_refs_in_json(&mut rec, &moved_map) {
+                            changed = true;
                         }
                         if let Ok(serialized) = serde_json::to_string(&rec) {
                             next_lines.push(serialized);
@@ -1376,18 +1710,24 @@ pub fn rename_or_move_node(
                 }
                 if changed {
                     let out = format!("{}\n", next_lines.join("\n"));
-                    write_atomic(entry.path(), out.as_bytes())?;
+                    write_atomic(&file_path, out.as_bytes())?;
                     updated_ref_count += 1;
+                    if let Some(table_rel) = src_rel.strip_suffix("/records.jsonl") {
+                        updated_doc_paths.push(table_rel.to_string());
+                    }
                 }
             }
         }
     }
 
-    Ok(RenameOrMoveResult {
-        old_relative_path: old_rel,
-        new_relative_path: new_rel,
-        updated_reference_count: updated_ref_count,
-    })
+    Ok((
+        RenameOrMoveResult {
+            old_relative_path: old_rel,
+            new_relative_path: new_rel,
+            updated_reference_count: updated_ref_count,
+        },
+        updated_doc_paths,
+    ))
 }
 
 fn parent_dir_of(rel_path: &str) -> &str {
@@ -1580,59 +1920,66 @@ fn rewrite_md_outgoing_relative_links(content: &str, old_doc: &str, new_doc: &st
     })
 }
 
-fn rewrite_md_incoming_relative_link(
+fn rewrite_md_incoming_relative_links_batch(
     content: &str,
     source_doc: &str,
-    old_target: &str,
-    new_target: &str,
+    moved_map: &HashMap<&str, &str>,
 ) -> String {
     rewrite_md_links_with(content, |href| {
         let resolved = resolve_relative_doc_href(source_doc, href)?;
-        if resolved == old_target {
-            let hash = href.find('#').map(|idx| &href[idx..]).unwrap_or("");
-            Some(format!(
-                "{}{}",
-                compute_relative_doc_href(source_doc, new_target),
-                hash
-            ))
-        } else {
-            None
-        }
+        let new_target = moved_map.get(resolved.as_str())?;
+        let hash = href.find('#').map(|idx| &href[idx..]).unwrap_or("");
+        Some(format!(
+            "{}{}",
+            compute_relative_doc_href(source_doc, new_target),
+            hash
+        ))
     })
 }
 
-fn rewrite_doc_ref_in_json(
+fn rewrite_doc_refs_in_json(
     val: &mut serde_json::Value,
-    old_target: &str,
-    new_target: &str,
+    moved_map: &HashMap<&str, &str>,
 ) -> bool {
     let mut changed = false;
     match val {
         serde_json::Value::Object(map) => {
             if map.get("type").and_then(|v| v.as_str()) == Some("docRef") {
                 if let Some(attrs) = map.get_mut("attrs").and_then(|v| v.as_object_mut()) {
-                    if attrs.get("targetPath").and_then(|v| v.as_str()) == Some(old_target) {
+                    if let Some(new_t) = attrs
+                        .get("targetPath")
+                        .and_then(|v| v.as_str())
+                        .and_then(|t| moved_map.get(t).copied())
+                    {
                         attrs.insert(
                             "targetPath".to_string(),
-                            serde_json::Value::String(new_target.to_string()),
+                            serde_json::Value::String(new_t.to_string()),
                         );
                         changed = true;
                     }
                 }
             }
-            if map.get("type").and_then(|v| v.as_str()) == Some("doc-ref")
-                && map.get("targetPath").and_then(|v| v.as_str()) == Some(old_target)
+            if map.get("type").and_then(|v| v.as_str()) == Some("doc-ref") {
+                if let Some(new_t) = map
+                    .get("targetPath")
+                    .and_then(|v| v.as_str())
+                    .and_then(|t| moved_map.get(t).copied())
+                {
+                    map.insert(
+                        "targetPath".to_string(),
+                        serde_json::Value::String(new_t.to_string()),
+                    );
+                    changed = true;
+                }
+            }
+            if let Some(new_t) = map
+                .get("docLink")
+                .and_then(|v| v.as_str())
+                .and_then(|t| moved_map.get(t).copied())
             {
                 map.insert(
-                    "targetPath".to_string(),
-                    serde_json::Value::String(new_target.to_string()),
-                );
-                changed = true;
-            }
-            if map.get("docLink").and_then(|v| v.as_str()) == Some(old_target) {
-                map.insert(
                     "docLink".to_string(),
-                    serde_json::Value::String(new_target.to_string()),
+                    serde_json::Value::String(new_t.to_string()),
                 );
                 changed = true;
             }
@@ -1640,8 +1987,10 @@ fn rewrite_doc_ref_in_json(
                 for cell in values.values_mut() {
                     if let Some(arr) = cell.as_array_mut() {
                         for item in arr.iter_mut() {
-                            if item.as_str() == Some(old_target) {
-                                *item = serde_json::Value::String(new_target.to_string());
+                            if let Some(new_t) =
+                                item.as_str().and_then(|t| moved_map.get(t).copied())
+                            {
+                                *item = serde_json::Value::String(new_t.to_string());
                                 changed = true;
                             }
                         }
@@ -1649,14 +1998,14 @@ fn rewrite_doc_ref_in_json(
                 }
             }
             for v in map.values_mut() {
-                if rewrite_doc_ref_in_json(v, old_target, new_target) {
+                if rewrite_doc_refs_in_json(v, moved_map) {
                     changed = true;
                 }
             }
         }
         serde_json::Value::Array(arr) => {
             for item in arr {
-                if rewrite_doc_ref_in_json(item, old_target, new_target) {
+                if rewrite_doc_refs_in_json(item, moved_map) {
                     changed = true;
                 }
             }

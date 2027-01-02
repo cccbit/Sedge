@@ -1,5 +1,6 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { CornerDownLeft } from 'lucide-react';
+import { useTranslation } from '@sedge/i18n';
 import { isComposingEvent } from '@sedge/ui';
 
 export const TABLE_GRID_PREVIEW_ROWS = 10;
@@ -36,6 +37,7 @@ export const TableGridPicker: React.FC<TableGridPickerProps> = ({
   onSelect,
   className = '',
 }) => {
+  const { t } = useTranslation('board');
   const [hoverSize, setHoverSize] = useState<{ rows: number; cols: number } | null>(null);
   const [rowInput, setRowInput] = useState('');
   const [colInput, setColInput] = useState('');
@@ -98,12 +100,12 @@ export const TableGridPicker: React.FC<TableGridPickerProps> = ({
       onClick={(e) => e.stopPropagation()}
     >
       {/* 标题与实时行列尺寸显示 */}
-      <div className="mb-2.5 flex items-center justify-between">
-        <span className="text-[length:var(--text-sm)] font-medium text-[var(--fg-primary)]">
-          插入表格
+      <div className="mb-2.5 flex items-center justify-between gap-2 min-w-0">
+        <span className="truncate text-[length:var(--text-sm)] font-medium text-[var(--fg-primary)]">
+          {t('tablePicker.title')}
         </span>
         <span
-          className={`text-[length:var(--text-sm)] font-medium tabular-nums transition-colors ${
+          className={`shrink-0 whitespace-nowrap text-[length:var(--text-sm)] font-medium tabular-nums transition-colors ${
             activeSize ? 'text-[var(--selection-accent)]' : 'text-[var(--fg-muted)]'
           }`}
         >
@@ -117,7 +119,7 @@ export const TableGridPicker: React.FC<TableGridPickerProps> = ({
         style={{ width: gridWidth + 1, height: gridHeight + 1 }}
         onMouseLeave={() => setHoverSize(null)}
         role="grid"
-        aria-label="选择表格行列数"
+        aria-label={t('tablePicker.gridAria')}
       >
         <div
           className="grid"
@@ -131,7 +133,7 @@ export const TableGridPicker: React.FC<TableGridPickerProps> = ({
               key={`${row}-${col}`}
               type="button"
               role="gridcell"
-              aria-label={`插入 ${row} 行 ${col} 列表格`}
+              aria-label={t('tablePicker.insertCellAria', { rows: row, cols: col })}
               title={`${row} × ${col}`}
               onMouseEnter={() => setHoverSize({ rows: row, cols: col })}
               onFocus={() => setHoverSize({ rows: row, cols: col })}
@@ -164,14 +166,14 @@ export const TableGridPicker: React.FC<TableGridPickerProps> = ({
       {/* 底部手动输入行列 */}
       <div className="mt-3 flex items-center gap-1.5">
         <label className="flex flex-1 items-center gap-1.5 min-w-0">
-          <span className="shrink-0 text-[length:var(--text-xs)] text-[var(--fg-secondary)]">
-            行
+          <span className="shrink-0 whitespace-nowrap text-[length:var(--text-xs)] text-[var(--fg-secondary)]">
+            {t('tablePicker.rows')}
           </span>
           <input
             ref={rowInputRef}
             type="text"
             inputMode="numeric"
-            aria-label="表格行数（1-20）"
+            aria-label={t('tablePicker.rowsAria')}
             placeholder={`${TABLE_PICKER_MIN_ROWS}-${TABLE_PICKER_MAX_ROWS}`}
             value={rowInput}
             onChange={(e) => setRowInput(sanitizeNumericInput(e.target.value))}
@@ -180,14 +182,14 @@ export const TableGridPicker: React.FC<TableGridPickerProps> = ({
           />
         </label>
         <label className="flex flex-1 items-center gap-1.5 min-w-0">
-          <span className="shrink-0 text-[length:var(--text-xs)] text-[var(--fg-secondary)]">
-            列
+          <span className="shrink-0 whitespace-nowrap text-[length:var(--text-xs)] text-[var(--fg-secondary)]">
+            {t('tablePicker.cols')}
           </span>
           <input
             ref={colInputRef}
             type="text"
             inputMode="numeric"
-            aria-label="表格列数（1-20）"
+            aria-label={t('tablePicker.colsAria')}
             placeholder={`${TABLE_PICKER_MIN_ROWS}-${TABLE_PICKER_MAX_COLS}`}
             value={colInput}
             onChange={(e) => setColInput(sanitizeNumericInput(e.target.value))}
@@ -198,8 +200,8 @@ export const TableGridPicker: React.FC<TableGridPickerProps> = ({
         {hasCustomInput && (
           <button
             type="button"
-            title={`插入 ${customRows} × ${customCols} 表格 (Enter)`}
-            aria-label={`插入 ${customRows} × ${customCols} 表格`}
+            title={t('tablePicker.insertTitle', { rows: customRows, cols: customCols })}
+            aria-label={t('tablePicker.insertAria', { rows: customRows, cols: customCols })}
             onClick={commitCustomSize}
             className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-[var(--selection-accent)] text-white transition-opacity hover:opacity-90 cursor-pointer"
           >

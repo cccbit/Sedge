@@ -1,3 +1,4 @@
+import { t } from '@sedge/i18n';
 import { formatCellToString } from './repository';
 import type {
   CellValue,
@@ -145,7 +146,7 @@ export function inferColumnsFromCsv(rows: string[][]): InferredCsvColumn[] {
 
     return {
       index: colIdx,
-      headerName: header.trim() || `列 ${colIdx + 1}`,
+      headerName: header.trim() || t('database:csv.defaultColumnName', { index: colIdx + 1 }),
       inferredType,
       sampleValues: samples.slice(0, 3),
     };

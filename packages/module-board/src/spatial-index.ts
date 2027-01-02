@@ -103,15 +103,96 @@ export function getElementBounds(
  */
 export class BoardSpatialIndex {
   private readonly tree = new RBush<SpatialItem>();
+  private readonly itemById = new Map<string, SpatialItem>();
+  private readonly elById = new Map<string, BoardElement>();
 
   rebuild(elements: Record<string, BoardElement>): void {
     this.tree.clear();
+    this.itemById.clear();
+    this.elById.clear();
     const items: SpatialItem[] = [];
     for (const el of Object.values(elements)) {
-      items.push(getElementBounds(el, elements));
+      const item = getElementBounds(el, elements);
+      items.push(item);
+      this.itemById.set(el.id, item);
+      this.elById.set(el.id, el);
     }
     if (items.length > 0) {
       this.tree.load(items);
+    }
+  }
+
+  /**
+   * 增量同步 RBush 空间索引：仅更新发生引用变更的图元及其关联连线，
+   * 变更比例超过 25% 或首次初始化时自动回退至批量 load。
+   */
+  syncDiff(elements: Record<string, BoardElement>): void {
+    if (this.itemById.size === 0) {
+      this.rebuild(elements);
+      return;
+    }
+
+    const nextKeys = Object.keys(elements);
+    const removedIds: string[] = [];
+    for (const id of this.elById.keys()) {
+      if (!(id in elements)) {
+        removedIds.push(id);
+      }
+    }
+
+    const changedIds = new Set<string>();
+    for (const id of nextKeys) {
+      const el = elements[id]!;
+      if (this.elById.get(id) !== el) {
+        changedIds.add(id);
+      }
+    }
+
+    if (removedIds.length === 0 && changedIds.size === 0) {
+      return;
+    }
+
+    // 任意绑定端点的连线在两端图元变化时也需要刷新包围盒
+    if (changedIds.size > 0 || removedIds.length > 0) {
+      const touchedEndpoints = new Set<string>(changedIds);
+      for (const id of removedIds) touchedEndpoints.add(id);
+      for (const id of nextKeys) {
+        if (changedIds.has(id)) continue;
+        const el = elements[id]!;
+        if (el.type === 'connector') {
+          const startId = el.startBinding?.elementId;
+          const endId = el.endBinding?.elementId;
+          if (
+            (startId && touchedEndpoints.has(startId)) ||
+            (endId && touchedEndpoints.has(endId))
+          ) {
+            changedIds.add(id);
+          }
+        }
+      }
+    }
+
+    const totalChanges = removedIds.length + changedIds.size;
+    if (totalChanges > Math.max(32, Math.floor(nextKeys.length * 0.25))) {
+      this.rebuild(elements);
+      return;
+    }
+
+    for (const id of removedIds) {
+      const oldItem = this.itemById.get(id);
+      if (oldItem) this.tree.remove(oldItem);
+      this.itemById.delete(id);
+      this.elById.delete(id);
+    }
+
+    for (const id of changedIds) {
+      const oldItem = this.itemById.get(id);
+      if (oldItem) this.tree.remove(oldItem);
+      const el = elements[id]!;
+      const nextItem = getElementBounds(el, elements);
+      this.tree.insert(nextItem);
+      this.itemById.set(id, nextItem);
+      this.elById.set(id, el);
     }
   }
 

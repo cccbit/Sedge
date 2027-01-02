@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Handle, Position, type Node, type NodeProps } from '@xyflow/react';
 import { Check, ExternalLink, Link2, Plus } from 'lucide-react';
+import { useTranslation } from '@sedge/i18n';
 import type { LayoutedMindmapNode } from '../layout';
 import type { MindmapLayoutType } from '../types';
 import { MindmapMarkerIcon } from './MindmapMarkerIcon';
@@ -46,7 +47,49 @@ export interface CustomNodeData extends Record<string, unknown> {
   callbacksRef: React.RefObject<MindmapNodeCallbacks>;
 }
 
+function areMindmapNodePropsEqual(
+  prev: NodeProps<Node<CustomNodeData>>,
+  next: NodeProps<Node<CustomNodeData>>
+): boolean {
+  if (prev.data === next.data) return true;
+  const a = prev.data;
+  const b = next.data;
+  return (
+    a.layoutNode.node === b.layoutNode.node &&
+    a.layoutNode.branchColor === b.layoutNode.branchColor &&
+    a.layoutNode.depth === b.layoutNode.depth &&
+    a.layoutNode.side === b.layoutNode.side &&
+    a.isRoot === b.isRoot &&
+    a.isSelected === b.isSelected &&
+    a.isMultiSelected === b.isMultiSelected &&
+    a.isEditing === b.isEditing &&
+    a.isEditingNote === b.isEditingNote &&
+    a.editingDraft === b.editingDraft &&
+    a.isSearchMatch === b.isSearchMatch &&
+    a.isCurrentSearchMatch === b.isCurrentSearchMatch &&
+    a.isRelationSource === b.isRelationSource &&
+    a.isRelationMode === b.isRelationMode &&
+    a.isDropTarget === b.isDropTarget &&
+    a.dropZone === b.dropZone &&
+    a.hiddenCount === b.hiddenCount &&
+    a.taskProgress?.done === b.taskProgress?.done &&
+    a.taskProgress?.total === b.taskProgress?.total &&
+    a.rootBg === b.rootBg &&
+    a.rootFg === b.rootFg &&
+    a.rootBorder === b.rootBorder &&
+    a.presetNodeBg === b.presetNodeBg &&
+    a.presetNodeFg === b.presetNodeFg &&
+    a.presetNodeBorder === b.presetNodeBorder &&
+    a.fillPrimaryBranch === b.fillPrimaryBranch &&
+    a.isDark === b.isDark &&
+    a.layoutMode === b.layoutMode &&
+    a.readOnly === b.readOnly &&
+    a.callbacksRef === b.callbacksRef
+  );
+}
+
 export const MindmapNodeCard: React.FC<NodeProps<Node<CustomNodeData>>> = React.memo(({ data }) => {
+  const { t } = useTranslation('mindmap');
   const {
     layoutNode,
     isRoot,
@@ -214,7 +257,7 @@ export const MindmapNodeCard: React.FC<NodeProps<Node<CustomNodeData>>> = React.
 
     return (
       <span
-        title={`子任务进度 ${done}/${total} (${pct}%)`}
+        title={t('node.taskProgress', { done, total, pct })}
         className="inline-flex shrink-0 items-center justify-center"
       >
         <svg width={size} height={size} viewBox="0 0 20 20" fill="none">
@@ -248,7 +291,7 @@ export const MindmapNodeCard: React.FC<NodeProps<Node<CustomNodeData>>> = React.
       role="treeitem"
       aria-selected={isSelected || isMultiSelected}
       aria-expanded={node.childrenIds.length > 0 ? !node.collapsed : undefined}
-      aria-label={node.text || '空节点'}
+      aria-label={node.text || t('defaults.emptyNode')}
       onDoubleClick={(e) => {
         e.stopPropagation();
         callbacksRef.current.onStartEdit(node.id);
@@ -344,7 +387,7 @@ export const MindmapNodeCard: React.FC<NodeProps<Node<CustomNodeData>>> = React.
                 e.stopPropagation();
                 callbacksRef.current.onToggleTask(node.id);
               }}
-              title={node.task.checked ? '标记为未完成' : '标记为已完成'}
+              title={node.task.checked ? t('node.markIncomplete') : t('node.markComplete')}
               className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors cursor-pointer ${
                 node.task.checked
                   ? 'border-emerald-500 bg-emerald-500 text-white'
@@ -374,7 +417,7 @@ export const MindmapNodeCard: React.FC<NodeProps<Node<CustomNodeData>>> = React.
                 isBold ? 'font-semibold' : 'font-normal'
               } ${isItalic ? 'italic' : ''}`}
             >
-              {editingDraft ? `${editingDraft}\u200b` : '输入文字'}
+              {editingDraft ? `${editingDraft}\u200b` : t('node.inputPlaceholder')}
             </div>
           ) : (
             <div
@@ -390,7 +433,7 @@ export const MindmapNodeCard: React.FC<NodeProps<Node<CustomNodeData>>> = React.
                     useLightTextOnSolid ? 'text-white/65' : 'text-[var(--fg-muted)]/60'
                   }`}
                 >
-                  输入文字
+                  {t('node.inputPlaceholder')}
                 </span>
               ) : textHighlightColor ? (
                 <span
@@ -442,12 +485,12 @@ export const MindmapNodeCard: React.FC<NodeProps<Node<CustomNodeData>>> = React.
                 aria-hidden="true"
                 className="invisible col-start-1 row-start-1 whitespace-pre-wrap break-words"
               >
-                {noteDraft ? `${noteDraft}\u200b` : '添加描述…'}
+                {noteDraft ? `${noteDraft}\u200b` : t('node.notePlaceholder')}
               </div>
               <textarea
                 ref={noteInputRef}
                 value={noteDraft}
-                placeholder="添加描述…"
+                placeholder={t('node.notePlaceholder')}
                 rows={1}
                 onChange={(e) => setNoteDraft(e.target.value)}
                 onKeyDown={(e) => {
@@ -503,15 +546,15 @@ export const MindmapNodeCard: React.FC<NodeProps<Node<CustomNodeData>>> = React.
                 e.stopPropagation();
                 callbacksRef.current.onOpenDocLink?.(node.docLink!);
               }}
-              title={`打开关联文档：${node.docLink}`}
-              className={`inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 hover:underline ${
+              title={t('node.openDocLink', { path: node.docLink })}
+              className={`inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 whitespace-nowrap hover:underline ${
                 isRoot
                   ? 'bg-white/20 text-white'
                   : 'bg-blue-500/15 text-blue-600 dark:text-blue-300'
               }`}
             >
-              <Link2 className="h-2.5 w-2.5" />
-              文档
+              <Link2 className="h-2.5 w-2.5 shrink-0" />
+              {t('node.docLinkBadge')}
             </button>
           )}
           {node.externalUrl && (
@@ -520,15 +563,15 @@ export const MindmapNodeCard: React.FC<NodeProps<Node<CustomNodeData>>> = React.
               target="_blank"
               rel="noopener noreferrer"
               onClick={(e) => e.stopPropagation()}
-              title={`打开外链：${node.externalUrl}`}
-              className={`inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 hover:underline ${
+              title={t('node.openExternalUrl', { url: node.externalUrl })}
+              className={`inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 whitespace-nowrap hover:underline ${
                 isRoot
                   ? 'bg-white/20 text-white'
                   : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
               }`}
             >
-              <ExternalLink className="h-2.5 w-2.5" />
-              链接
+              <ExternalLink className="h-2.5 w-2.5 shrink-0" />
+              {t('node.externalUrlBadge')}
             </a>
           )}
         </div>
@@ -566,7 +609,7 @@ export const MindmapNodeCard: React.FC<NodeProps<Node<CustomNodeData>>> = React.
               e.stopPropagation();
               callbacksRef.current.onToggleCollapse(node.id);
             }}
-            title={node.collapsed ? '展开分支' : '折叠分支'}
+            title={node.collapsed ? t('node.expandBranch') : t('node.collapseBranch')}
             style={
               node.collapsed
                 ? {
@@ -606,7 +649,7 @@ export const MindmapNodeCard: React.FC<NodeProps<Node<CustomNodeData>>> = React.
             e.stopPropagation();
             callbacksRef.current.onQuickAddChild(node.id);
           }}
-          title="添加子节点"
+          title={t('node.addChild')}
           className={`nodrag absolute z-10 flex h-[18px] w-[18px] items-center justify-center rounded-full opacity-0 transition-all hover:scale-110 group-hover:opacity-100 cursor-pointer before:content-[''] before:absolute before:-inset-2 ${
             isDark
               ? 'border border-white/80 bg-white text-slate-900'
@@ -632,5 +675,5 @@ export const MindmapNodeCard: React.FC<NodeProps<Node<CustomNodeData>>> = React.
       )}
     </div>
   );
-});
+}, areMindmapNodePropsEqual);
 MindmapNodeCard.displayName = 'MindmapNodeCard';

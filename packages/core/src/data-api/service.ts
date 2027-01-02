@@ -5,6 +5,7 @@ import type {
   WorkspaceDataAPI,
   WorkspaceNode,
 } from '@sedge/shared-types';
+import { t } from '@sedge/i18n';
 import { inferContentKindFromPath, normalizeRelativePath } from '../workspace/paths';
 import { DataAccessGuard, extractSemanticDocumentView } from './guard';
 
@@ -102,7 +103,7 @@ export class WorkspaceDataAPIService implements WorkspaceDataAPI {
         action: 'list',
         targetPaths: [],
         granted: false,
-        reason: '工作空间 AI / 外部数据访问开关尚未开启',
+        reason: t('core:dataApi.errors.disabled'),
       });
       return [];
     }
@@ -114,7 +115,7 @@ export class WorkspaceDataAPIService implements WorkspaceDataAPI {
         action: 'list',
         targetPaths: [],
         granted: false,
-        reason: '尚未授权将本地笔记内容发送至外部云端 AI 服务',
+        reason: t('core:dataApi.errors.cloudNotAllowed'),
       });
       return [];
     }
@@ -166,7 +167,7 @@ export class WorkspaceDataAPIService implements WorkspaceDataAPI {
         granted: false,
         reason,
       });
-      throw new Error(`数据访问被安全网关拒绝: ${reason}`);
+      throw new Error(t('core:dataApi.errors.accessDenied', { reason }));
     }
 
     try {
@@ -191,7 +192,7 @@ export class WorkspaceDataAPIService implements WorkspaceDataAPI {
 
     const contentKind = inferContentKindFromPath(cleanPath);
     if (!contentKind) {
-      throw new Error(`无法识别文档内容类型: ${cleanPath}`);
+      throw new Error(t('core:dataApi.errors.unknownContentKind', { path: cleanPath }));
     }
     const raw = await this.source.readRawDocument(cleanPath);
     const view = extractSemanticDocumentView(cleanPath, contentKind, raw);
@@ -221,7 +222,7 @@ export class WorkspaceDataAPIService implements WorkspaceDataAPI {
     }>
   > {
     if (!this.guard.getPolicy().enabled) {
-      const reason = '工作空间 AI / 外部数据访问开关尚未开启';
+      const reason = t('core:dataApi.errors.disabled');
       this.recordAudit({
         timestamp: new Date().toISOString(),
         callerId: caller.callerId,
@@ -231,13 +232,13 @@ export class WorkspaceDataAPIService implements WorkspaceDataAPI {
         granted: false,
         reason,
       });
-      throw new Error(`数据访问被安全网关拒绝: ${reason}`);
+      throw new Error(t('core:dataApi.errors.accessDenied', { reason }));
     }
     if (
       caller.channel === 'cloud-ai' &&
       !this.guard.getPolicy().allowExternalCloudTransmission
     ) {
-      const reason = '尚未授权将本地笔记内容发送至外部云端 AI 服务';
+      const reason = t('core:dataApi.errors.cloudNotAllowed');
       this.recordAudit({
         timestamp: new Date().toISOString(),
         callerId: caller.callerId,
@@ -247,7 +248,7 @@ export class WorkspaceDataAPIService implements WorkspaceDataAPI {
         granted: false,
         reason,
       });
-      throw new Error(`数据访问被安全网关拒绝: ${reason}`);
+      throw new Error(t('core:dataApi.errors.accessDenied', { reason }));
     }
 
     const requestedLimit = options?.limit;

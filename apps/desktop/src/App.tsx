@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Toaster, toast } from 'sonner';
 import { createExportToast } from './services/export-toast';
 import {
@@ -39,6 +39,7 @@ import {
   normalizeTreeSortConfig,
   resolveFolderSortPolicy,
 } from '@sedge/core';
+import { useLocale, useTranslation } from '@sedge/i18n';
 import {
   CONTENT_KIND_META,
   type ContentKind,
@@ -78,13 +79,8 @@ import {
   VirtualizedFileTree,
   WorkspaceTabBar,
 } from '@sedge/ui';
-import {
-  createEmptyDatabaseBundle,
-  importCsvIntoDatabase,
-  serializeDatabaseBundle,
-} from '@sedge/module-database';
 import { getPlatformAdapter } from './platform';
-import { isTauriRuntime, pickSaveZipDialog, revealNodeInExplorer } from './platform/tauri-adapter';
+import { isTauriRuntime, pickSaveZipDialog, revealNodeInExplorer, syncAppLocale } from './platform/tauri-adapter';
 import {
   getFolderPathFromTabPath,
   isFolderTabPath,
@@ -98,17 +94,30 @@ import {
   type ShortcutActionId,
 } from './components/shortcuts';
 import { StageViewer } from './components/StageViewer';
-import { FolderBrowserView } from './components/FolderBrowserView';
-import { SyncBackupDialog } from './components/SyncBackupDialog';
 import {
-  SettingsPage,
   applyUiTypographySettings,
   loadUiTypographySettings,
-} from './components/SettingsPage';
+} from './components/settings-typography';
+
+const LazyFolderBrowserView = lazy(() =>
+  import('./components/FolderBrowserView').then((m) => ({ default: m.FolderBrowserView }))
+);
+const LazySyncBackupDialog = lazy(() =>
+  import('./components/SyncBackupDialog').then((m) => ({ default: m.SyncBackupDialog }))
+);
+const LazySettingsPage = lazy(() =>
+  import('./components/SettingsPage').then((m) => ({ default: m.SettingsPage }))
+);
 
 const ALL_KINDS: ContentKind[] = ['document', 'markdown', 'database', 'board', 'mindmap'];
 
 export function App() {
+  const { t } = useTranslation(['shell', 'common']);
+  const { resolvedLocale } = useLocale();
+
+  useEffect(() => {
+    void syncAppLocale(resolvedLocale);
+  }, [resolvedLocale]);
   const [searchOpen, setSearchOpen] = useState(false);
   const [trashOpen, setTrashOpen] = useState(false);
   const [syncBackupOpen, setSyncBackupOpen] = useState(false);
@@ -134,6 +143,7 @@ export function App() {
     }
     return 244;
   });
+  const sidebarAsideRef = useRef<HTMLElement | null>(null);
   const startResizeSidebar = useCallback((e: React.MouseEvent) => {
     e.preventDefault();
     const startX = e.clientX;
@@ -142,7 +152,9 @@ export function App() {
     document.body.style.cursor = 'col-resize';
     const onMove = (ev: MouseEvent) => {
       const next = Math.min(360, Math.max(200, startWidth + ev.clientX - startX));
-      setSidebarWidth(next);
+      if (sidebarAsideRef.current) {
+        sidebarAsideRef.current.style.width = `${next}px`;
+      }
     };
     const onUp = (ev: MouseEvent) => {
       document.body.style.userSelect = '';
@@ -150,6 +162,7 @@ export function App() {
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
       const finalWidth = Math.min(360, Math.max(200, startWidth + ev.clientX - startX));
+      setSidebarWidth(finalWidth);
       try {
         window.localStorage.setItem('sedge_sidebar_width_v1', String(finalWidth));
       } catch {
@@ -376,7 +389,44 @@ export function App() {
     ? getFolderPathFromTabPath(activeTabPath!)
     : null;
   const splitContainerRef = useRef<HTMLDivElement | null>(null);
+  const leftPaneRef = useRef<HTMLDivElement | null>(null);
   const [isDraggingSplit, setIsDraggingSplit] = useState(false);
+  // 标签页 LRU 按需挂载保活：仅挂载当前可见窗格 + 最近访问的 4 个非目录标签，避免冷启动同步挂载全部后台编辑器
+  const [mountedTabOrder, setMountedTabOrder] = useState<string[]>(() => {
+    const initial: string[] = [];
+    if (activeTabPath && !isFolderTabPath(activeTabPath)) initial.push(activeTabPath);
+    if (splitTabPath && !isFolderTabPath(splitTabPath) && !initial.includes(splitTabPath)) {
+      initial.push(splitTabPath);
+    }
+    return initial;
+  });
+  useEffect(() => {
+    const openDocPaths = new Set(
+      tabs.filter((t) => !t.isFolder).map((t) => t.relativePath)
+    );
+    setMountedTabOrder((prev) => {
+      const next = prev.filter((p) => openDocPaths.has(p));
+      const touch = (p: string | null) => {
+        if (!p || isFolderTabPath(p) || !openDocPaths.has(p)) return;
+        const idx = next.indexOf(p);
+        if (idx >= 0) next.splice(idx, 1);
+        next.push(p);
+      };
+      touch(splitTabPath);
+      touch(activeTabPath);
+      const MAX_MOUNTED_TABS = 4;
+      while (next.length > MAX_MOUNTED_TABS) {
+        const dropIdx = next.findIndex((p) => p !== activeTabPath && p !== splitTabPath);
+        if (dropIdx < 0) break;
+        next.splice(dropIdx, 1);
+      }
+      if (next.length === prev.length && next.every((v, i) => v === prev[i])) {
+        return prev;
+      }
+      return next;
+    });
+  }, [tabs, activeTabPath, splitTabPath]);
+  const mountedTabPathSet = useMemo(() => new Set(mountedTabOrder), [mountedTabOrder]);
   const initApp = useWorkspaceStore((s) => s.initApp);
   const knownWorkspaces = useWorkspaceStore((s) => s.knownWorkspaces);
   const pickAndOpenWorkspace = useWorkspaceStore((s) => s.pickAndOpenWorkspace);
@@ -413,7 +463,7 @@ export function App() {
       knownWorkspaces.length > 0
         ? knownWorkspaces
         : rootPath
-          ? [{ path: rootPath, name: config?.name ?? 'Sedge 知识库', lastOpenedAt: 0 }]
+          ? [{ path: rootPath, name: config?.name ?? t('shell:app.defaultWorkspaceName'), lastOpenedAt: 0 }]
           : [];
     const q = workspaceSearch.trim().toLowerCase();
     if (!q) return list;
@@ -421,7 +471,7 @@ export function App() {
       (item) =>
         item.name.toLowerCase().includes(q) || item.path.toLowerCase().includes(q)
     );
-  }, [knownWorkspaces, rootPath, config?.name, workspaceSearch]);
+  }, [knownWorkspaces, rootPath, config?.name, workspaceSearch, t]);
 
   const handleSelectWorkspace = useCallback(
     async (targetPath: string, targetName: string) => {
@@ -432,19 +482,22 @@ export function App() {
       }
       try {
         await switchWorkspace(targetPath);
-        toast.success(`已切换至空间「${targetName}」`);
+        toast.success(t('shell:app.workspaceSwitched', { name: targetName }));
       } catch (err) {
-        toast.error(`无法打开空间「${targetName}」：${String(err)}`, {
-          action: {
-            label: '移出列表',
-            onClick: () => {
-              removeKnownWorkspace(targetPath);
+        toast.error(
+          t('shell:app.workspaceOpenFailed', { name: targetName, error: String(err) }),
+          {
+            action: {
+              label: t('shell:app.removeFromList'),
+              onClick: () => {
+                removeKnownWorkspace(targetPath);
+              },
             },
-          },
-        });
+          }
+        );
       }
     },
-    [rootPath, switchWorkspace, removeKnownWorkspace]
+    [rootPath, switchWorkspace, removeKnownWorkspace, t]
   );
 
   const handleRemoveWorkspaceFromList = useCallback(
@@ -453,16 +506,16 @@ export function App() {
       e.stopPropagation();
       const removed = removeKnownWorkspace(targetPath);
       if (!removed) return;
-      toast.success(`已将「${removed.item.name}」移出空间列表（本地文件未删除）`, {
+      toast.success(t('shell:app.workspaceRemoved', { name: removed.item.name }), {
         action: {
-          label: '撤销',
+          label: t('common:actions.undo'),
           onClick: () => {
             restoreKnownWorkspace(removed.item, removed.index);
           },
         },
       });
     },
-    [removeKnownWorkspace, restoreKnownWorkspace]
+    [removeKnownWorkspace, restoreKnownWorkspace, t]
   );
 
   // 使用 Pointer Events 实现拖拽排序（兼容 Tauri WebView2 与 Radix DropdownMenu，避免 HTML5 DnD 被拦截）
@@ -575,6 +628,10 @@ export function App() {
   const collapseAllFolders = useWorkspaceStore((s) => s.collapseAllFolders);
   const openDocument = useWorkspaceStore((s) => s.openDocument);
   const openFolder = useWorkspaceStore((s) => s.openFolder);
+  const handleSelectFolder = useCallback(
+    (folder: string) => openFolder(folder, { preview: true }),
+    [openFolder]
+  );
   const selectTab = useWorkspaceStore((s) => s.selectTab);
   const closeTab = useWorkspaceStore((s) => s.closeTab);
   const closeOtherTabs = useWorkspaceStore((s) => s.closeOtherTabs);
@@ -611,14 +668,14 @@ export function App() {
     readonly direction: TreeSortDirection;
     readonly label: string;
   }> = [
-    { mode: 'manual', direction: 'asc', label: '手动排序' },
-    { mode: 'name', direction: 'asc', label: '名称 (A → Z)' },
-    { mode: 'name', direction: 'desc', label: '名称 (Z → A)' },
-    { mode: 'updated', direction: 'desc', label: '最近修改' },
-    { mode: 'updated', direction: 'asc', label: '最早修改' },
-    { mode: 'created', direction: 'desc', label: '最新创建' },
-    { mode: 'created', direction: 'asc', label: '最早创建' },
-    { mode: 'kind', direction: 'asc', label: '按类型' },
+    { mode: 'manual', direction: 'asc', label: t('shell:sort.manual') },
+    { mode: 'name', direction: 'asc', label: t('shell:sort.nameAsc') },
+    { mode: 'name', direction: 'desc', label: t('shell:sort.nameDesc') },
+    { mode: 'updated', direction: 'desc', label: t('shell:sort.updatedDesc') },
+    { mode: 'updated', direction: 'asc', label: t('shell:sort.updatedAsc') },
+    { mode: 'created', direction: 'desc', label: t('shell:sort.createdDesc') },
+    { mode: 'created', direction: 'asc', label: t('shell:sort.createdAsc') },
+    { mode: 'kind', direction: 'asc', label: t('shell:sort.kindAsc') },
   ];
 
   const handleApplyGlobalSortPolicy = useCallback(
@@ -639,12 +696,12 @@ export function App() {
       void setFolderTreeSortOverride(targetFolder, nextPolicy)
         .then(() => {
           if (nextPolicy === null) {
-            toast.success('已恢复跟随全局排序');
+            toast.success(t('shell:sort.restoredFollowGlobal'));
           }
         })
         .catch((e) => toast.error(String(e)));
     },
-    [setDefaultTreeSort, setFolderTreeSortOverride]
+    [setDefaultTreeSort, setFolderTreeSortOverride, t]
   );
   const trashNode = useWorkspaceStore((s) => s.trashNode);
 
@@ -705,11 +762,16 @@ export function App() {
         setSelectedPaths(new Set());
         setBatchMode(false);
         if (count > 0) {
-          toast.success(`已移动 ${count} 项至「${targetFolderPath || '根目录'}」`);
+          toast.success(
+            t('shell:app.batchMoved', {
+              count,
+              target: targetFolderPath || t('shell:app.rootFolder'),
+            })
+          );
         }
       })().catch((e) => toast.error(String(e)));
     },
-    [moveNode, pruneNestedPaths]
+    [moveNode, pruneNestedPaths, t]
   );
 
   const handleBatchTrashPaths = useCallback(
@@ -739,11 +801,11 @@ export function App() {
         setSelectedPaths(new Set());
         setBatchMode(false);
         if (count > 0) {
-          toast.success(`已批量删除 ${count} 项`);
+          toast.success(t('shell:app.batchDeleted', { count }));
         }
       })().catch((e) => toast.error(String(e)));
     },
-    [pruneNestedPaths, trashNode, tree]
+    [pruneNestedPaths, trashNode, tree, t]
   );
 
   const handleSelectAllPaths = useCallback(() => {
@@ -781,7 +843,7 @@ export function App() {
     name
       .replace(/\.(doc|board|mindmap)\.json$/i, '')
       .replace(/\.(md|markdown|txt|xml|opml|json|csv)$/i, '')
-      .trim() || '未命名';
+      .trim() || t('shell:app.untitledFallback');
 
   const handleImportMarkdownFiles = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
@@ -792,7 +854,7 @@ export function App() {
       await createDocument(baseFolder, 'markdown', stripExt(file.name), text);
       count += 1;
     }
-    if (count > 0) toast.success(`已导入 ${count} 篇 Markdown 文件`);
+    if (count > 0) toast.success(t('shell:app.importedMarkdown', { count }));
   };
 
   const handleImportFolder = async (files: FileList | null) => {
@@ -848,9 +910,9 @@ export function App() {
       count += 1;
     }
     if (count > 0) {
-      toast.success(`已从文件夹导入 ${count} 个文件`);
+      toast.success(t('shell:app.importedFromFolder', { count }));
     } else {
-      toast.info('所选文件夹中没有可导入的 Markdown / 文档文件');
+      toast.info(t('shell:app.noImportableFilesInFolder'));
     }
   };
 
@@ -865,7 +927,7 @@ export function App() {
       await createDocument(baseFolder, 'markdown', title, md);
       count += 1;
     }
-    if (count > 0) toast.success(`已导入 ${count} 个 XML 文件`);
+    if (count > 0) toast.success(t('shell:app.importedXml', { count }));
   };
 
   const handleImportJsonFiles = async (files: FileList | null) => {
@@ -892,7 +954,7 @@ export function App() {
       }
       count += 1;
     }
-    if (count > 0) toast.success(`已导入 ${count} 个 JSON 文件`);
+    if (count > 0) toast.success(t('shell:app.importedJson', { count }));
   };
 
   const handleImportCsvFile = async (files: FileList | null) => {
@@ -901,22 +963,27 @@ export function App() {
     const file = files[0]!;
     const text = await file.text();
     const title = stripExt(file.name);
+    const {
+      createEmptyDatabaseBundle,
+      importCsvIntoDatabase,
+      serializeDatabaseBundle,
+    } = await import('@sedge/module-database');
     const { bundle, importedCount } = importCsvIntoDatabase(
       createEmptyDatabaseBundle(title),
       text
     );
     const content = serializeDatabaseBundle(bundle);
     await createDocument(baseFolder, 'database', title, content);
-    toast.success(`已导入 CSV 新建数据库「${title}」（${importedCount} 条记录）`);
+    toast.success(t('shell:app.importedCsvDatabase', { title, count: importedCount }));
   };
   useEffect(() => {
     if (didInitRef.current) return;
     didInitRef.current = true;
     applyUiTypographySettings(loadUiTypographySettings());
     void initApp().catch((err) => {
-      toast.error(`初始化工作空间失败：${String(err)}`);
+      toast.error(t('shell:app.initWorkspaceFailed', { error: String(err) }));
     });
-  }, [initApp]);
+  }, [initApp, t]);
 
   useEffect(() => {
     const onCountdownFinished = (e: Event) => {
@@ -936,9 +1003,14 @@ export function App() {
 
   useEffect(() => {
     document.documentElement.dataset.appTheme = resolvedAppColorScheme;
+    const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
+    const plat = typeof navigator !== 'undefined' ? navigator.platform || ua : '';
     if (isTauriRuntime()) {
-      const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
-      if (/linux/i.test(ua) && !/android/i.test(ua)) {
+      if (/mac/i.test(plat)) {
+        document.documentElement.dataset.platform = 'macos';
+      } else if (/win/i.test(plat)) {
+        document.documentElement.dataset.platform = 'windows';
+      } else if (/linux/i.test(ua) && !/android/i.test(ua)) {
         document.documentElement.dataset.platform = 'linux';
       }
       void import('@tauri-apps/api/window')
@@ -951,6 +1023,8 @@ export function App() {
           })
         )
         .catch(() => undefined);
+    } else {
+      document.documentElement.dataset.platform = 'web';
     }
   }, [resolvedAppColorScheme]);
 
@@ -1068,40 +1142,74 @@ export function App() {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      // 快捷键录制期间暂停全局快捷键触发
-      if ((window as unknown as { __sedgeRecordingShortcut?: boolean }).__sedgeRecordingShortcut) {
+      // 快捷键录制期间或 IME 组合输入期间暂停全局快捷键触发
+      if (
+        (window as unknown as { __sedgeRecordingShortcut?: boolean }).__sedgeRecordingShortcut ||
+        e.isComposing ||
+        e.keyCode === 229
+      ) {
         return;
       }
+
+      const targetEl = e.target as HTMLElement | null;
+      const isEditingInput = Boolean(
+        targetEl &&
+          (targetEl.tagName === 'INPUT' ||
+            targetEl.tagName === 'TEXTAREA' ||
+            targetEl.isContentEditable)
+      );
+      const hasModalOpen =
+        settingsOpen ||
+        searchOpen ||
+        trashOpen ||
+        syncBackupOpen ||
+        renameWorkspaceOpen ||
+        assetDialogState.open;
 
       const matchesOther = (combo: string, except: ShortcutActionId) =>
         (Object.entries(effectiveShortcuts) as Array<[ShortcutActionId, string]>).some(
           ([id, c]) => id !== except && c === combo,
         );
 
+      // 无 Ctrl/Cmd 修饰的自定义功能键/Alt 快捷键在输入框内不劫持焦点
+      const safeMatch = (combo: string): boolean => {
+        if (!matchesShortcut(e, combo)) return false;
+        if (isEditingInput && !combo.toLowerCase().includes('mod')) return false;
+        return true;
+      };
+
       const isSearchAlias =
         (matchesShortcut(e, 'mod+p') && !matchesOther('mod+p', 'search')) ||
         (matchesShortcut(e, 'mod+shift+f') && !matchesOther('mod+shift+f', 'search'));
 
-      if (matchesShortcut(e, effectiveShortcuts.search) || isSearchAlias) {
+      if (safeMatch(effectiveShortcuts.search) || isSearchAlias) {
         e.preventDefault();
         setSearchOpen((v) => !v);
-      } else if (matchesShortcut(e, effectiveShortcuts.openSettings)) {
+      } else if (safeMatch(effectiveShortcuts.openSettings)) {
         e.preventDefault();
         setSettingsOpen((v) => !v);
-      } else if (matchesShortcut(e, effectiveShortcuts.toggleSidebar)) {
+      } else if (hasModalOpen) {
+        // 弹窗打开期间屏蔽后台工作区操作快捷键（如新建、关标签、切标签、保存）
+        return;
+      } else if (safeMatch(effectiveShortcuts.toggleSidebar)) {
         e.preventDefault();
         toggleSidebar();
-      } else if (matchesShortcut(e, effectiveShortcuts.newNote)) {
+      } else if (safeMatch(effectiveShortcuts.newNote)) {
         e.preventDefault();
-        void createDocument('', 'markdown', '未命名笔记').then(() => {
-          toast.success('已新建笔记');
+        void createDocument('', 'markdown', t('common:untitled.markdown')).then(() => {
+          toast.success(t('shell:app.noteCreated'));
         });
-      } else if (matchesShortcut(e, effectiveShortcuts.closeTab)) {
-        if (activeTabPath) {
+      } else if (safeMatch(effectiveShortcuts.closeTab)) {
+        const state = useWorkspaceStore.getState();
+        const targetClosePath =
+          state.activePane === 'right' && state.splitTabPath
+            ? state.splitTabPath
+            : activeTabPath;
+        if (targetClosePath) {
           e.preventDefault();
-          void closeTab(activeTabPath);
+          void closeTab(targetClosePath);
         }
-      } else if (matchesShortcut(e, effectiveShortcuts.nextTab)) {
+      } else if (safeMatch(effectiveShortcuts.nextTab)) {
         if (tabs.length > 1 && activeTabPath) {
           e.preventDefault();
           const idx = tabs.findIndex((t) => t.relativePath === activeTabPath);
@@ -1110,7 +1218,7 @@ export function App() {
             if (nextTab) selectTab(nextTab.relativePath);
           }
         }
-      } else if (matchesShortcut(e, effectiveShortcuts.prevTab)) {
+      } else if (safeMatch(effectiveShortcuts.prevTab)) {
         if (tabs.length > 1 && activeTabPath) {
           e.preventDefault();
           const idx = tabs.findIndex((t) => t.relativePath === activeTabPath);
@@ -1119,11 +1227,16 @@ export function App() {
             if (nextTab) selectTab(nextTab.relativePath);
           }
         }
-      } else if (matchesShortcut(e, effectiveShortcuts.save)) {
+      } else if (safeMatch(effectiveShortcuts.save)) {
         e.preventDefault();
-        if (activeTabPath && !isFolderTabPath(activeTabPath)) {
-          void saveDocumentNow(activeTabPath).then((ok) => {
-            if (ok) toast.success('已保存');
+        const state = useWorkspaceStore.getState();
+        const targetSavePath =
+          state.activePane === 'right' && state.splitTabPath
+            ? state.splitTabPath
+            : activeTabPath;
+        if (targetSavePath && !isFolderTabPath(targetSavePath)) {
+          void saveDocumentNow(targetSavePath).then((ok) => {
+            if (ok) toast.success(t('shell:titleBar.saved'));
           });
         }
       }
@@ -1132,13 +1245,19 @@ export function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
     activeTabPath,
+    assetDialogState.open,
     closeTab,
     createDocument,
     effectiveShortcuts,
+    renameWorkspaceOpen,
     saveDocumentNow,
+    searchOpen,
     selectTab,
+    settingsOpen,
+    syncBackupOpen,
     tabs,
     toggleSidebar,
+    trashOpen,
   ]);
 
   // 批量管理模式下支持 Ctrl/Cmd + A 全选侧边栏目录树项目
@@ -1196,9 +1315,9 @@ export function App() {
           });
           onSelect(savedSubPath, item.fileName);
         }
-        toast.success(`已插入并自动归集 ${picked.length} 个附件`);
+        toast.success(t('shell:app.assetsInserted', { count: picked.length }));
       } catch (err) {
-        toast.error(`导入附件失败：${String(err)}`);
+        toast.error(t('shell:app.importAssetsFailed', { error: String(err) }));
       }
     })();
   };
@@ -1257,7 +1376,7 @@ export function App() {
       const onSelect = custom.detail?.onSelect;
       if (!paths || paths.length === 0 || !onSelect) return;
       if (!rootPath) {
-        toast.error('工作空间未初始化');
+        toast.error(t('shell:app.workspaceNotInitialized'));
         return;
       }
       if (!isTauriRuntime()) return;
@@ -1272,9 +1391,9 @@ export function App() {
             onSelect(saved.assetPath, saved.fileName);
           }
           void refreshAssets();
-          toast.success(`已拖入并自动归集 ${savedList.length} 个附件`);
+          toast.success(t('shell:app.droppedAssetsImported', { count: savedList.length }));
         } catch (err) {
-          toast.error(`导入拖入附件失败：${String(err)}`);
+          toast.error(t('shell:app.importDroppedAssetsFailed', { error: String(err) }));
         }
       })();
     };
@@ -1282,7 +1401,7 @@ export function App() {
     return () => {
       window.removeEventListener('sedge://import-dropped-assets', onImportDropped);
     };
-  }, [rootPath, refreshAssets]);
+  }, [rootPath, refreshAssets, t]);
 
   // 处理来自附件面板 Ctrl+V / Cmd+V 粘贴的剪贴板截图或文件并自动归集
   useEffect(() => {
@@ -1294,7 +1413,8 @@ export function App() {
           const commaIdx = result.indexOf(',');
           resolve(commaIdx >= 0 ? result.slice(commaIdx + 1) : result);
         };
-        reader.onerror = () => reject(reader.error ?? new Error('读取剪贴板文件失败'));
+        reader.onerror = () =>
+          reject(reader.error ?? new Error(t('shell:app.readClipboardFileFailed')));
         reader.readAsDataURL(file);
       });
 
@@ -1309,7 +1429,7 @@ export function App() {
       const onSelect = custom.detail?.onSelect;
       if (((!files || files.length === 0) && (!paths || paths.length === 0)) || !onSelect) return;
       if (!rootPath) {
-        toast.error('工作空间未初始化');
+        toast.error(t('shell:app.workspaceNotInitialized'));
         return;
       }
       void (async () => {
@@ -1338,10 +1458,10 @@ export function App() {
           }
           if (importedCount > 0) {
             void refreshAssets();
-            toast.success(`已粘贴并自动归集 ${importedCount} 个附件`);
+            toast.success(t('shell:app.pastedAssetsImported', { count: importedCount }));
           }
         } catch (err) {
-          toast.error(`粘贴附件失败：${String(err)}`);
+          toast.error(t('shell:app.pasteAssetsFailed', { error: String(err) }));
         }
       })();
     };
@@ -1350,7 +1470,7 @@ export function App() {
     return () => {
       window.removeEventListener('sedge://import-pasted-assets', onImportPasted);
     };
-  }, [rootPath, uploadAsset, refreshAssets]);
+  }, [rootPath, uploadAsset, refreshAssets, t]);
 
   const handleOpenAssetManager = () => {
     assetPickCallbackRef.current = null;
@@ -1372,9 +1492,9 @@ export function App() {
   const handleRebuildIndex = async () => {
     try {
       await rebuildSearchIndex();
-      toast.success('已从本地开放文件无损重建 SQLite 检索索引');
+      toast.success(t('shell:app.rebuildIndexSuccess'));
     } catch (err) {
-      toast.error(`重建索引失败：${String(err)}`);
+      toast.error(t('shell:app.rebuildIndexFailed', { error: String(err) }));
     }
   };
 
@@ -1399,13 +1519,14 @@ export function App() {
       };
       const siblings = findChildren(tree, parentFolder);
       const existingNames = new Set(siblings.map((n) => n.name.toLowerCase()));
-      let candidateName = '未命名文件夹';
+      const baseFolderName = t('shell:app.untitledFolder');
+      let candidateName = baseFolderName;
       if (existingNames.has(candidateName.toLowerCase())) {
         let seq = 2;
-        while (existingNames.has(`未命名文件夹 (${seq})`.toLowerCase())) {
+        while (existingNames.has(`${baseFolderName} (${seq})`.toLowerCase())) {
           seq += 1;
         }
-        candidateName = `未命名文件夹 (${seq})`;
+        candidateName = `${baseFolderName} (${seq})`;
       }
       try {
         const created = await createFolder(parentFolder, candidateName);
@@ -1414,7 +1535,7 @@ export function App() {
         toast.error(String(err));
       }
     },
-    [createFolder, tree]
+    [createFolder, tree, t]
   );
 
   const isMacDesktop =
@@ -1428,8 +1549,9 @@ export function App() {
         {/* 全高通顶可折叠毛玻璃侧边栏（与顶部工具栏共享同一底色） */}
         {sidebarOpen && (
           <aside
+            ref={sidebarAsideRef}
             style={{ width: `${sidebarWidth}px` }}
-            className="relative flex shrink-0 flex-col bg-transparent"
+            className="sedge-sidebar-surface relative flex shrink-0 flex-col bg-transparent"
           >
             {/* 侧栏最顶部一行（与右侧窗口顶栏 h-10 齐平，支持拖拽窗口，左对齐空间名放置收起侧栏与全局搜索按钮） */}
             <div
@@ -1442,8 +1564,8 @@ export function App() {
                 variant="ghost"
                 size="icon"
                 onClick={toggleSidebar}
-                title="收起侧边栏 (Ctrl+\)"
-                aria-label="收起侧边栏"
+                title={t('shell:app.collapseSidebarWithShortcut')}
+                aria-label={t('shell:titleBar.collapseSidebar')}
               >
                 <PanelLeft className="h-4 w-4 text-[var(--sidebar-icon)]" strokeWidth={1.75} />
               </Button>
@@ -1451,8 +1573,8 @@ export function App() {
                 variant="ghost"
                 size="icon"
                 onClick={() => setSearchOpen(true)}
-                title="快速搜索与跳转 (Ctrl+K / Ctrl+P)"
-                aria-label="搜索知识库"
+                title={t('shell:app.quickSearchWithShortcut')}
+                aria-label={t('shell:app.searchWorkspaceAria')}
               >
                 <Search className="h-4 w-4 text-[var(--sidebar-icon)]" strokeWidth={1.75} />
               </Button>
@@ -1477,10 +1599,11 @@ export function App() {
                     <DropdownMenuTrigger asChild>
                       <button
                         type="button"
+                        title={config?.name ?? t('shell:app.defaultWorkspaceName')}
                         className="flex min-w-0 flex-1 items-center gap-1 rounded-md py-1 pl-[13px] pr-1.5 text-left outline-none transition-colors hover:bg-[var(--bg-hover)] focus-visible:ring-1 focus-visible:ring-[var(--accent)] cursor-pointer"
                       >
                         <span className="min-w-0 truncate text-[0.875rem] font-semibold tracking-tight text-[var(--fg-primary)]">
-                          {config?.name ?? 'Sedge 知识库'}
+                          {config?.name ?? t('shell:app.defaultWorkspaceName')}
                         </span>
                         <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--fg-muted)]" />
                       </button>
@@ -1491,7 +1614,7 @@ export function App() {
                     <ContextMenuSub>
                       <ContextMenuSubTrigger>
                         <FilePlus className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                        <span className="flex-1">新建文档</span>
+                        <span className="flex-1">{t('shell:app.newDocument')}</span>
                         <ChevronRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
                       </ContextMenuSubTrigger>
                       <ContextMenuSubContent>
@@ -1500,12 +1623,23 @@ export function App() {
                             key={kind}
                             onSelect={() => {
                               void createDocument('', kind).then((n) =>
-                                toast.success(`已新建${CONTENT_KIND_META[kind].shortLabel}「${formatAutoUntitledDisplayName(n.name, n.relativePath)}」`)
+                                toast.success(
+                                  t('shell:app.createdItemToast', {
+                                    kind: t(`common:contentKinds.${kind}`, {
+                                      defaultValue: CONTENT_KIND_META[kind].shortLabel,
+                                    }),
+                                    name: formatAutoUntitledDisplayName(n.name, n.relativePath),
+                                  })
+                                )
                               );
                             }}
                           >
                             <ContentKindIcon kind={kind} className="h-4 w-4 text-[var(--sidebar-icon)]" />
-                            <span>{CONTENT_KIND_META[kind].label}</span>
+                            <span>
+                              {t(`common:contentKinds.${kind}`, {
+                                defaultValue: CONTENT_KIND_META[kind].label,
+                              })}
+                            </span>
                           </ContextMenuItem>
                         ))}
                       </ContextMenuSubContent>
@@ -1517,7 +1651,7 @@ export function App() {
                       }}
                     >
                       <FolderPlus className="h-4 w-4 text-[var(--sidebar-icon)]" />
-                      新建文件夹
+                      {t('shell:app.newFolder')}
                     </ContextMenuItem>
 
                     <ContextMenuSeparator />
@@ -1531,36 +1665,36 @@ export function App() {
                       }}
                     >
                       <CheckSquare className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                      {batchMode ? '退出批量管理' : '批量管理'}
+                      {batchMode ? t('shell:app.exitBatchManage') : t('shell:app.batchManage')}
                     </ContextMenuItem>
 
                     <ContextMenuItem
                       onSelect={() => {
                         collapseAllFolders();
-                        toast.success('已折叠全部文件夹');
+                        toast.success(t('shell:app.collapsedAllFoldersToast'));
                       }}
                     >
                       <ChevronsDownUp className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                      全部折叠
+                      {t('shell:app.collapseAllFolders')}
                     </ContextMenuItem>
 
                     <ContextMenuItem
                       disabled={!canRenameWorkspace}
-                      title={renameWorkspaceBlockReason ?? '重命名本地空间文件夹'}
+                      title={renameWorkspaceBlockReason ?? t('shell:app.renameWorkspaceTooltip')}
                       onSelect={() => {
                         if (!canRenameWorkspace) return;
-                        setWorkspaceNameDraft(config?.name ?? 'Sedge 知识库');
+                        setWorkspaceNameDraft(config?.name ?? t('shell:app.defaultWorkspaceName'));
                         setRenameWorkspaceOpen(true);
                       }}
                     >
                       <Pencil className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                      重命名
+                      {t('common:actions.rename')}
                     </ContextMenuItem>
 
                     <ContextMenuSub>
                       <ContextMenuSubTrigger>
                         <ArrowUpDown className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                        <span className="flex-1">排序</span>
+                        <span className="flex-1">{t('shell:sort.sortBy')}</span>
                         <ChevronRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
                       </ContextMenuSubTrigger>
                       <ContextMenuSubContent className="w-44">
@@ -1610,7 +1744,7 @@ export function App() {
                                     : 'opacity-0'
                                 }`}
                               />
-                              <span>文件夹置顶</span>
+                              <span>{t('shell:sort.foldersFirst')}</span>
                             </ContextMenuItem>
                           </>
                         )}
@@ -1637,7 +1771,7 @@ export function App() {
                       onSelect={() => {
                         const adapter = getPlatformAdapter();
                         if (!rootPath || !adapter.exportVaultZip) {
-                          toast.error('当前运行环境暂不支持导出压缩包');
+                          toast.error(t('shell:app.exportZipUnsupported'));
                           return;
                         }
                         const runZipExport = async () => {
@@ -1668,23 +1802,23 @@ export function App() {
                       }}
                     >
                       <Archive className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                      导出为压缩包
+                      {t('shell:app.exportAsZip')}
                     </ContextMenuItem>
 
                     <ContextMenuItem
                       onSelect={() => {
                         if (!rootPath) {
-                          toast.error('当前无可用的工作空间路径');
+                          toast.error(t('shell:app.noWorkspacePath'));
                           return;
                         }
                         void navigator.clipboard
                           ?.writeText(rootPath)
-                          .then(() => toast.success('已复制空间路径'))
-                          .catch(() => toast.error('复制路径失败'));
+                          .then(() => toast.success(t('shell:app.workspacePathCopied')))
+                          .catch(() => toast.error(t('shell:app.copyPathFailed')));
                       }}
                     >
                       <Copy className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                      复制路径
+                      {t('shell:app.copyPath')}
                     </ContextMenuItem>
                   </ContextMenuContent>
                 </ContextMenu>
@@ -1715,8 +1849,8 @@ export function App() {
                         }
                         e.stopPropagation();
                       }}
-                      placeholder="搜索空间…"
-                      aria-label="搜索空间"
+                      placeholder={t('shell:app.searchSpacesPlaceholder')}
+                      aria-label={t('shell:app.searchSpacesAria')}
                       className="min-w-0 flex-1 bg-transparent text-xs text-[var(--fg-primary)] placeholder:text-[var(--fg-muted)]/75 outline-none"
                     />
                     {workspaceSearch && (
@@ -1726,7 +1860,7 @@ export function App() {
                           setWorkspaceSearch('');
                           workspaceSearchInputRef.current?.focus();
                         }}
-                        aria-label="清空搜索"
+                        aria-label={t('shell:app.clearSearchAria')}
                         className="flex h-4 w-4 shrink-0 items-center justify-center rounded text-[var(--fg-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
                       >
                         <X className="h-3 w-3" />
@@ -1741,7 +1875,7 @@ export function App() {
                   >
                     {displayedWorkspaces.length === 0 ? (
                       <div className="px-2.5 py-4 text-center text-xs text-[var(--fg-muted)]">
-                        未找到匹配的工作空间
+                        {t('shell:app.noMatchingWorkspaces')}
                       </div>
                     ) : (
                       displayedWorkspaces.map((item) => {
@@ -1818,8 +1952,8 @@ export function App() {
                             ) : (
                               <button
                                 type="button"
-                                title="从列表移除（不会删除本地文件）"
-                                aria-label={`移出空间 ${item.name}`}
+                                title={t('shell:app.removeFromListTooltip')}
+                                aria-label={t('shell:app.removeSpaceAria', { name: item.name })}
                                 onClick={(e) => handleRemoveWorkspaceFromList(e, item.path)}
                                 className="flex h-4 w-4 shrink-0 items-center justify-center rounded text-[var(--fg-muted)] opacity-0 transition-opacity hover:bg-[var(--bg-active)] hover:text-[var(--fg-primary)] group-hover:opacity-100 cursor-pointer"
                               >
@@ -1840,12 +1974,12 @@ export function App() {
                       }}
                     >
                       <Plus className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
-                      <span>添加或打开空间…</span>
+                      <span>{t('shell:app.addOrOpenSpace')}</span>
                     </DropdownMenuItem>
                   ) : (
                     <DropdownMenuItem disabled>
                       <FolderOpen className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
-                      <span>桌面端可挂载本地目录</span>
+                      <span>{t('shell:app.desktopMountLocalHint')}</span>
                     </DropdownMenuItem>
                   )}
 
@@ -1856,7 +1990,7 @@ export function App() {
                   >
                     <span className="flex min-w-0 items-center gap-2">
                       <Images className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
-                      <span>附件库</span>
+                      <span className="truncate">{t('shell:app.assetLibrary')}</span>
                     </span>
                     <span className="shrink-0 text-[11px] tabular-nums text-[var(--fg-muted)]">
                       {assets.length}
@@ -1864,7 +1998,7 @@ export function App() {
                   </DropdownMenuItem>
                   <DropdownMenuItem onSelect={() => void handleRebuildIndex()}>
                     <RefreshCw className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
-                    <span>重建索引</span>
+                    <span>{t('shell:app.rebuildIndex')}</span>
                   </DropdownMenuItem>
                   <DropdownMenuItem
                     className="justify-between gap-3"
@@ -1872,7 +2006,7 @@ export function App() {
                   >
                     <span className="flex min-w-0 items-center gap-2">
                       <Trash2 className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
-                      <span>回收站</span>
+                      <span className="truncate">{t('shell:app.trash')}</span>
                     </span>
                     <span className="shrink-0 text-[11px] tabular-nums text-[var(--fg-muted)]">
                       {trashItems.length}
@@ -1885,8 +2019,8 @@ export function App() {
                   <DropdownMenuTrigger asChild>
                     <button
                       type="button"
-                      title="更多操作"
-                      aria-label="更多操作"
+                      title={t('shell:app.moreActions')}
+                      aria-label={t('shell:app.moreActions')}
                       className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--sidebar-icon)] opacity-0 outline-none transition-[opacity,background-color] hover:bg-[var(--bg-hover)] active:bg-[var(--bg-active)] group-hover/ws-header:opacity-100 group-focus-within/ws-header:opacity-100 data-[state=open]:bg-[var(--bg-hover)] data-[state=open]:opacity-100 focus-visible:ring-1 focus-visible:ring-[var(--accent)] cursor-pointer"
                     >
                       <MoreHorizontal className="h-4 w-4" strokeWidth={1.75} />
@@ -1906,38 +2040,38 @@ export function App() {
                       }}
                     >
                       <CheckSquare className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
-                      <span>{batchMode ? '退出批量管理' : '批量管理'}</span>
+                      <span>{batchMode ? t('shell:app.exitBatchManage') : t('shell:app.batchManage')}</span>
                     </DropdownMenuItem>
 
                     <DropdownMenuItem
                       onSelect={() => {
                         collapseAllFolders();
-                        toast.success('已折叠全部文件夹');
+                        toast.success(t('shell:app.collapsedAllFoldersToast'));
                       }}
                     >
                       <ChevronsDownUp className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
-                      <span>全部折叠</span>
+                      <span>{t('shell:app.collapseAllFolders')}</span>
                     </DropdownMenuItem>
 
                     <DropdownMenuSeparator />
 
                     <DropdownMenuItem
                       disabled={!canRenameWorkspace}
-                      title={renameWorkspaceBlockReason ?? '重命名本地空间文件夹'}
+                      title={renameWorkspaceBlockReason ?? t('shell:app.renameWorkspaceTooltip')}
                       onSelect={() => {
                         if (!canRenameWorkspace) return;
-                        setWorkspaceNameDraft(config?.name ?? 'Sedge 知识库');
+                        setWorkspaceNameDraft(config?.name ?? t('shell:app.defaultWorkspaceName'));
                         setRenameWorkspaceOpen(true);
                       }}
                     >
                       <Pencil className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
-                      <span>重命名</span>
+                      <span>{t('common:actions.rename')}</span>
                     </DropdownMenuItem>
 
                     <DropdownMenuSub>
                       <DropdownMenuSubTrigger>
                         <ArrowUpDown className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
-                        <span className="flex-1">排序</span>
+                        <span className="flex-1">{t('shell:sort.sortBy')}</span>
                         <ChevronRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
                       </DropdownMenuSubTrigger>
                       <DropdownMenuSubContent className="w-44">
@@ -1987,7 +2121,7 @@ export function App() {
                                     : 'opacity-0'
                                 }`}
                               />
-                              <span>文件夹置顶</span>
+                              <span>{t('shell:sort.foldersFirst')}</span>
                             </DropdownMenuItem>
                           </>
                         )}
@@ -2014,7 +2148,7 @@ export function App() {
                       onSelect={() => {
                         const adapter = getPlatformAdapter();
                         if (!rootPath || !adapter.exportVaultZip) {
-                          toast.error('当前运行环境暂不支持导出压缩包');
+                          toast.error(t('shell:app.exportZipUnsupported'));
                           return;
                         }
                         const runZipExport = async () => {
@@ -2046,23 +2180,23 @@ export function App() {
                       }}
                     >
                       <Archive className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
-                      <span>导出为压缩包...</span>
+                      <span>{t('shell:app.exportAsZipEllipsis')}</span>
                     </DropdownMenuItem>
 
                     <DropdownMenuItem
                       onSelect={() => {
                         if (!rootPath) {
-                          toast.error('当前无可用的工作空间路径');
+                          toast.error(t('shell:app.noWorkspacePath'));
                           return;
                         }
                         void navigator.clipboard
                           ?.writeText(rootPath)
-                          .then(() => toast.success('已复制空间路径'))
-                          .catch(() => toast.error('复制路径失败'));
+                          .then(() => toast.success(t('shell:app.workspacePathCopied')))
+                          .catch(() => toast.error(t('shell:app.copyPathFailed')));
                       }}
                     >
                       <Copy className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
-                      <span>复制路径</span>
+                      <span>{t('shell:app.copyPath')}</span>
                     </DropdownMenuItem>
                   </DropdownMenuContent>
                 </DropdownMenu>
@@ -2071,8 +2205,8 @@ export function App() {
                   <DropdownMenuTrigger asChild>
                     <button
                       type="button"
-                      title="新建内容"
-                      aria-label="新建内容"
+                      title={t('shell:app.newContent')}
+                      aria-label={t('shell:app.newContent')}
                       className="mr-2 flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--sidebar-icon)] opacity-0 outline-none transition-[opacity,background-color] hover:bg-[var(--bg-hover)] active:bg-[var(--bg-active)] group-hover/ws-header:opacity-100 group-focus-within/ws-header:opacity-100 data-[state=open]:bg-[var(--bg-hover)] data-[state=open]:opacity-100 focus-visible:ring-1 focus-visible:ring-[var(--accent)] cursor-pointer"
                     >
                       <Plus className="h-4 w-4" strokeWidth={1.75} />
@@ -2087,12 +2221,23 @@ export function App() {
                         key={kind}
                         onSelect={() => {
                           void createDocument('', kind).then((n) =>
-                            toast.success(`已新建${CONTENT_KIND_META[kind].shortLabel}「${formatAutoUntitledDisplayName(n.name, n.relativePath)}」`)
+                            toast.success(
+                              t('shell:app.createdItemToast', {
+                                kind: t(`common:contentKinds.${kind}`, {
+                                  defaultValue: CONTENT_KIND_META[kind].shortLabel,
+                                }),
+                                name: formatAutoUntitledDisplayName(n.name, n.relativePath),
+                              })
+                            )
                           );
                         }}
                       >
                         <ContentKindIcon kind={kind} className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
-                        <span>{CONTENT_KIND_META[kind].label}</span>
+                        <span>
+                          {t(`common:contentKinds.${kind}`, {
+                            defaultValue: CONTENT_KIND_META[kind].label,
+                          })}
+                        </span>
                       </DropdownMenuItem>
                     ))}
                     <DropdownMenuItem
@@ -2101,37 +2246,37 @@ export function App() {
                       }}
                     >
                       <FolderPlus className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
-                      <span>文件夹</span>
+                      <span>{t('common:contentKinds.folder')}</span>
                     </DropdownMenuItem>
                     <DropdownMenuSeparator />
                     <DropdownMenuSub>
                       <DropdownMenuSubTrigger className="justify-between">
                         <span className="flex items-center gap-2">
                           <Import className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
-                          <span>导入</span>
+                          <span>{t('common:actions.import')}</span>
                         </span>
                         <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--fg-muted)]" />
                       </DropdownMenuSubTrigger>
                       <DropdownMenuSubContent>
                         <DropdownMenuItem onSelect={() => triggerImport('', 'markdown')}>
                           <FileText className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
-                          <span>导入 Markdown 文件</span>
+                          <span>{t('shell:app.importMarkdown')}</span>
                         </DropdownMenuItem>
                         <DropdownMenuItem onSelect={() => triggerImport('', 'folder')}>
                           <FolderOpen className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
-                          <span>导入文件夹</span>
+                          <span>{t('shell:app.importFolder')}</span>
                         </DropdownMenuItem>
                         <DropdownMenuItem onSelect={() => triggerImport('', 'xml')}>
                           <FileCode2 className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
-                          <span>导入 XML</span>
+                          <span>{t('shell:app.importXml')}</span>
                         </DropdownMenuItem>
                         <DropdownMenuItem onSelect={() => triggerImport('', 'json')}>
                           <FileJson className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
-                          <span>导入 JSON</span>
+                          <span>{t('shell:app.importJson')}</span>
                         </DropdownMenuItem>
                         <DropdownMenuItem onSelect={() => triggerImport('', 'csv')}>
                           <FileSpreadsheet className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
-                          <span>导入 CSV 新建数据库</span>
+                          <span>{t('shell:app.importCsvDatabase')}</span>
                         </DropdownMenuItem>
                       </DropdownMenuSubContent>
                     </DropdownMenuSub>
@@ -2149,8 +2294,12 @@ export function App() {
                       <button
                         type="button"
                         disabled={allTreePaths.length === 0}
-                        title={allSelected ? '取消全选' : '全选 (Ctrl/Cmd+A)'}
-                        aria-label={allSelected ? '取消全选' : '全选'}
+                        title={
+                          allSelected
+                            ? t('shell:app.deselectAll')
+                            : t('shell:app.selectAllWithShortcut')
+                        }
+                        aria-label={allSelected ? t('shell:app.deselectAll') : t('shell:app.selectAll')}
                         onClick={() => {
                           if (allSelected) {
                             setSelectedPaths(new Set());
@@ -2175,7 +2324,7 @@ export function App() {
                         </span>
                       </button>
                       <span className="truncate font-medium tabular-nums text-[var(--fg-secondary)]">
-                        已选 {selectedPaths.size} 项
+                        {t('shell:app.selectedCount', { count: selectedPaths.size })}
                       </span>
                     </div>
                     <div className="flex shrink-0 items-center gap-0.5">
@@ -2184,8 +2333,8 @@ export function App() {
                           <button
                             type="button"
                             disabled={selectedPaths.size === 0}
-                            title="移动到"
-                            aria-label="移动到"
+                            title={t('shell:app.moveTo')}
+                            aria-label={t('shell:app.moveTo')}
                             className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--sidebar-icon)] outline-none transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] active:bg-[var(--bg-active)] focus-visible:ring-1 focus-visible:ring-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
                           >
                             <FolderInput className="h-4 w-4" strokeWidth={1.75} />
@@ -2201,7 +2350,7 @@ export function App() {
                             }
                           >
                             <Folder className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" strokeWidth={1.75} />
-                            <span>根目录</span>
+                            <span>{t('shell:app.rootFolder')}</span>
                           </DropdownMenuItem>
                           {batchTargetFolders.length > 0 && <DropdownMenuSeparator />}
                           {batchTargetFolders.map((folder) => (
@@ -2221,8 +2370,8 @@ export function App() {
                       <button
                         type="button"
                         disabled={selectedPaths.size === 0}
-                        title="删除"
-                        aria-label="删除"
+                        title={t('common:actions.delete')}
+                        aria-label={t('common:actions.delete')}
                         onClick={() => handleBatchTrashPaths(Array.from(selectedPaths))}
                         className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--sidebar-icon)] outline-none transition-colors hover:bg-[var(--danger-soft)] hover:text-[var(--danger)] active:bg-[var(--bg-active)] focus-visible:ring-1 focus-visible:ring-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
                       >
@@ -2230,8 +2379,8 @@ export function App() {
                       </button>
                       <button
                         type="button"
-                        title="退出批量管理"
-                        aria-label="退出批量管理"
+                        title={t('shell:app.exitBatchManage')}
+                        aria-label={t('shell:app.exitBatchManage')}
                         onClick={() => {
                           setBatchMode(false);
                           setSelectedPaths(new Set());
@@ -2246,7 +2395,7 @@ export function App() {
               })()}
 
               {!initialized ? (
-                <div className="p-4 text-xs text-[var(--fg-muted)]">正在加载知识库目录…</div>
+                <div className="p-4 text-xs text-[var(--fg-muted)]">{t('shell:app.loadingWorkspaceTree')}</div>
               ) : (
                 <VirtualizedFileTree
                   nodes={tree}
@@ -2291,7 +2440,14 @@ export function App() {
                   }}
                   onCreateDocument={(parent, kind) => {
                     void createDocument(parent, kind).then((n) =>
-                      toast.success(`已新建${CONTENT_KIND_META[kind].shortLabel}「${formatAutoUntitledDisplayName(n.name, n.relativePath)}」`)
+                      toast.success(
+                        t('shell:app.createdItemToast', {
+                          kind: t(`common:contentKinds.${kind}`, {
+                            defaultValue: CONTENT_KIND_META[kind].shortLabel,
+                          }),
+                          name: formatAutoUntitledDisplayName(n.name, n.relativePath),
+                        })
+                      )
                     );
                   }}
                   onCreateSubDocument={(parentDoc, kind) => {
@@ -2316,7 +2472,13 @@ export function App() {
                       }
                       const created = await createDocument(subFolder, kind);
                       toast.success(
-                        `已在「${parentDoc.name}」下新建子${CONTENT_KIND_META[kind].shortLabel}「${created.name}」`
+                        t('shell:app.createdSubItemToast', {
+                          parent: parentDoc.name,
+                          kind: t(`common:contentKinds.${kind}`, {
+                            defaultValue: CONTENT_KIND_META[kind].shortLabel,
+                          }),
+                          name: created.name,
+                        })
                       );
                     })().catch((e) => toast.error(String(e)));
                   }}
@@ -2327,14 +2489,12 @@ export function App() {
                   onAutoRenameHandled={() => setAutoRenamePath(null)}
                   onRenameNode={(node, nextName) => {
                     void renameNode(node, nextName)
-                      .then(() => toast.success(`已重命名为「${nextName}」并同步更新全库引用`))
+                      .then(() => toast.success(t('shell:app.renamedToast', { name: nextName })))
                       .catch((e) => toast.error(String(e)));
                   }}
                   onMoveNode={(src, targetFolder) => {
                     void moveNode(src, targetFolder)
-                      .then(() =>
-                        toast.success('已移动')
-                      )
+                      .then(() => toast.success(t('shell:app.movedToast')))
                       .catch((e) => toast.error(String(e)));
                   }}
                   onReorderNode={(src, targetPath, position, overrideTargetFolder) => {
@@ -2344,11 +2504,11 @@ export function App() {
                           const prev = res.previousSortConfig;
                           toast(
                             res.autoSwitchedToManualScope === 'folder'
-                              ? '当前目录已切换为手动排序'
-                              : '已切换为手动排序',
+                              ? t('shell:sort.switchedToManualFolder')
+                              : t('shell:sort.switchedToManualGlobal'),
                             {
                               action: {
-                                label: '撤销',
+                                label: t('common:actions.undo'),
                                 onClick: () => {
                                   void setTreeSortConfig(prev);
                                 },
@@ -2356,7 +2516,7 @@ export function App() {
                             }
                           );
                         } else if (res.movedAcrossFolders) {
-                          toast.success('已移动并更新顺序');
+                          toast.success(t('shell:app.movedAndReorderedToast'));
                         }
                       })
                       .catch((e) => toast.error(String(e)));
@@ -2364,7 +2524,7 @@ export function App() {
                   onChangeFolderSortOverride={handleApplyFolderSortPolicy}
                   onTrashNode={(node) => {
                     void trashNode(node)
-                      .then(() => toast.success(`已删除「${node.name}」`))
+                      .then(() => toast.success(t('shell:app.deletedItemToast', { name: node.name })))
                       .catch((e) => toast.error(String(e)));
                   }}
                   onRevealInExplorer={
@@ -2385,11 +2545,11 @@ export function App() {
                 <button
                   type="button"
                   onClick={() => setSettingsOpen(true)}
-                  title="软件设置 (Ctrl+,)"
+                  title={t('shell:app.settingsWithShortcut')}
                   className="pointer-events-auto flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
                 >
                   <Settings className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
-                  <span>设置</span>
+                  <span className="truncate">{t('shell:app.settings')}</span>
                 </button>
               </div>
 
@@ -2404,7 +2564,7 @@ export function App() {
                     // ignore
                   }
                 }}
-                title="拖拽调整侧边栏宽度（双击复位）"
+                title={t('shell:app.resizeSidebarTooltip')}
                 className="absolute top-[56px] bottom-0 -right-[2px] z-20 w-1 cursor-col-resize rounded-t-full transition-colors hover:bg-[var(--accent)]/50"
               />
             </aside>
@@ -2427,8 +2587,8 @@ export function App() {
                     variant="ghost"
                     size="icon"
                     onClick={toggleSidebar}
-                    title="展开侧边栏 (Ctrl+\)"
-                    aria-label="展开侧边栏"
+                    title={t('shell:app.expandSidebarWithShortcut')}
+                    aria-label={t('shell:titleBar.expandSidebar')}
                   >
                     <PanelLeft className="h-4 w-4 text-[var(--sidebar-icon)]" strokeWidth={1.75} />
                   </Button>
@@ -2436,8 +2596,8 @@ export function App() {
                     variant="ghost"
                     size="icon"
                     onClick={() => setSearchOpen(true)}
-                    title="快速搜索与跳转 (Ctrl+K / Ctrl+P)"
-                    aria-label="搜索知识库"
+                    title={t('shell:app.quickSearchWithShortcut')}
+                    aria-label={t('shell:app.searchWorkspaceAria')}
                   >
                     <Search className="h-4 w-4 text-[var(--sidebar-icon)]" strokeWidth={1.75} />
                   </Button>
@@ -2518,6 +2678,7 @@ export function App() {
               >
                 {/* 左侧主窗格 */}
                 <div
+                  ref={leftPaneRef}
                   onPointerDownCapture={() => {
                     if (isViewingSplit && activePane !== 'left') setActivePane('left');
                   }}
@@ -2537,39 +2698,48 @@ export function App() {
                   }
                 >
                   {activeFolderPath !== null && (
-                    <FolderBrowserView
-                      rootPath={rootPath}
-                      workspaceName={config?.name ?? 'Sedge 知识库'}
-                      folderPath={activeFolderPath}
-                      tree={tree}
-                      documentIcons={documentIcons}
-                      sortConfig={treeSortConfig}
-                      onChangeSortPolicy={handleApplyFolderSortPolicy}
-                      onSelectFolder={(nextFolder) => {
-                        openFolder(nextFolder, { preview: true });
-                        if (nextFolder && !expandedFolders.has(nextFolder)) {
-                          toggleFolder(nextFolder);
-                        }
-                      }}
-                      onOpenDocument={(node) => {
-                        void openDocument(node.relativePath, { preview: true });
-                      }}
-                      onCreateDocument={(parent, kind) => {
-                        void createDocument(parent, kind).then((n) =>
-                          toast.success(
-                            `已新建${CONTENT_KIND_META[kind].shortLabel}「${formatAutoUntitledDisplayName(n.name, n.relativePath)}」`
-                          )
-                        );
-                      }}
-                      onCreateFolder={(parent) => {
-                        void handleCreateFolderInline(parent);
-                      }}
-                    />
+                    <Suspense fallback={null}>
+                      <LazyFolderBrowserView
+                        rootPath={rootPath}
+                        workspaceName={config?.name ?? t('shell:app.defaultWorkspaceName')}
+                        folderPath={activeFolderPath}
+                        tree={tree}
+                        documentIcons={documentIcons}
+                        sortConfig={treeSortConfig}
+                        onChangeSortPolicy={handleApplyFolderSortPolicy}
+                        onSelectFolder={(nextFolder) => {
+                          openFolder(nextFolder, { preview: true });
+                          if (nextFolder && !expandedFolders.has(nextFolder)) {
+                            toggleFolder(nextFolder);
+                          }
+                        }}
+                        onOpenDocument={(node) => {
+                          void openDocument(node.relativePath, { preview: true });
+                        }}
+                        onCreateDocument={(parent, kind) => {
+                          void createDocument(parent, kind).then((n) =>
+                            toast.success(
+                              t('shell:app.createdItemToast', {
+                                kind: t(`common:contentKinds.${kind}`, {
+                                  defaultValue: CONTENT_KIND_META[kind].shortLabel,
+                                }),
+                                name: formatAutoUntitledDisplayName(n.name, n.relativePath),
+                              })
+                            )
+                          );
+                        }}
+                        onCreateFolder={(parent) => {
+                          void handleCreateFolderInline(parent);
+                        }}
+                      />
+                    </Suspense>
                   )}
 
                   {tabs.map((tab) => {
                     if (tab.isFolder) return null;
                     const isActive = tab.relativePath === activeTabPath;
+                    // 未访问或超出 LRU 槽位的后台标签不挂载，避免冷启动同步初始化全部编辑器
+                    if (!isActive && !mountedTabPathSet.has(tab.relativePath)) return null;
                     // 若该标签目前也在右侧分屏打开，主窗格仅在它成为主活跃标签时渲染避免同路径双写冲突
                     const skipBecauseOnlyInSplit =
                       !isActive && tab.relativePath === splitTabPath;
@@ -2593,7 +2763,7 @@ export function App() {
                           }
                           onCloseSplit={isViewingSplit ? closeSplitPane : undefined}
                           onOpenAssetPicker={handleOpenAssetPicker}
-                          onSelectFolder={(folder) => openFolder(folder, { preview: true })}
+                          onSelectFolder={handleSelectFolder}
                         />
                       </div>
                     );
@@ -2605,8 +2775,8 @@ export function App() {
                   <div
                     role="separator"
                     aria-orientation="vertical"
-                    aria-label="调整分屏宽度"
-                    title="拖拽调整分屏比例，双击恢复 50/50"
+                    aria-label={t('shell:app.resizeSplitAria')}
+                    title={t('shell:app.resizeSplitTooltip')}
                     onDoubleClick={() => setSplitRatio(0.5)}
                     onPointerDown={(e) => {
                       e.preventDefault();
@@ -2614,13 +2784,28 @@ export function App() {
                       if (!container) return;
                       setIsDraggingSplit(true);
                       const rect = container.getBoundingClientRect();
+                      let latestRatio = splitRatio;
+                      let rafId = 0;
+                      const applyPaneFlex = () => {
+                        rafId = 0;
+                        if (leftPaneRef.current) {
+                          leftPaneRef.current.style.flex = `0 0 calc(${(latestRatio * 100).toFixed(2)}% - 4px)`;
+                        }
+                      };
                       const onMove = (ev: PointerEvent) => {
                         if (rect.width <= 0) return;
-                        const nextRatio = (ev.clientX - rect.left) / rect.width;
-                        setSplitRatio(nextRatio);
+                        latestRatio = Math.max(0.2, Math.min(0.8, (ev.clientX - rect.left) / rect.width));
+                        if (!rafId) {
+                          rafId = window.requestAnimationFrame(applyPaneFlex);
+                        }
                       };
                       const onUp = () => {
+                        if (rafId) {
+                          window.cancelAnimationFrame(rafId);
+                          rafId = 0;
+                        }
                         setIsDraggingSplit(false);
+                        setSplitRatio(latestRatio);
                         window.removeEventListener('pointermove', onMove);
                         window.removeEventListener('pointerup', onUp);
                       };
@@ -2663,7 +2848,7 @@ export function App() {
                       }
                       onCloseSplit={closeSplitPane}
                       onOpenAssetPicker={handleOpenAssetPicker}
-                      onSelectFolder={(folder) => openFolder(folder, { preview: true })}
+                      onSelectFolder={handleSelectFolder}
                     />
                   </div>
                 )}
@@ -2674,10 +2859,10 @@ export function App() {
                   S
                 </div>
                 <h2 className="text-base font-semibold tracking-tight text-[var(--fg-primary)]">
-                  欢迎回到 Sedge
+                  {t('shell:app.welcomeTitle')}
                 </h2>
                 <p className="mt-1.5 max-w-md text-xs text-[var(--fg-muted)]">
-                  从左侧目录选择一篇文档，或直接新建内容开始创作。
+                  {t('shell:app.welcomeSubtitle')}
                 </p>
                 <div className="mt-5 flex flex-wrap justify-center gap-2">
                   {ALL_KINDS.map((kind) => (
@@ -2688,7 +2873,9 @@ export function App() {
                       onClick={() => void createDocument('', kind)}
                     >
                       <ContentKindIcon kind={kind} className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                      {CONTENT_KIND_META[kind].shortLabel}
+                      {t(`common:contentKinds.${kind}`, {
+                        defaultValue: CONTENT_KIND_META[kind].shortLabel,
+                      })}
                     </Button>
                   ))}
                 </div>
@@ -2701,17 +2888,17 @@ export function App() {
                     <kbd className="rounded border border-[var(--border-default)] bg-[var(--bg-app)] px-1.5 py-0.5 font-mono text-[10px]">
                       Ctrl+K
                     </kbd>
-                    <span>快速搜索</span>
+                    <span>{t('shell:app.quickSearchShort')}</span>
                   </button>
                   <button
                     type="button"
-                    onClick={() => void createDocument('', 'markdown', '未命名笔记')}
+                    onClick={() => void createDocument('', 'markdown', t('common:untitled.markdown'))}
                     className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
                   >
                     <kbd className="rounded border border-[var(--border-default)] bg-[var(--bg-app)] px-1.5 py-0.5 font-mono text-[10px]">
                       Ctrl+N
                     </kbd>
-                    <span>新建笔记</span>
+                    <span>{t('shell:app.newNoteShort')}</span>
                   </button>
                   <button
                     type="button"
@@ -2721,7 +2908,7 @@ export function App() {
                     <kbd className="rounded border border-[var(--border-default)] bg-[var(--bg-app)] px-1.5 py-0.5 font-mono text-[10px]">
                       Ctrl+,
                     </kbd>
-                    <span>打开设置</span>
+                    <span>{t('shell:app.openSettingsShort')}</span>
                   </button>
                 </div>
               </div>
@@ -2729,75 +2916,91 @@ export function App() {
             </div>
           </main>
 
-          {/* 软件设置大尺寸弹窗 */}
-          <SettingsPage
-            open={settingsOpen}
-            onClose={() => setSettingsOpen(false)}
-            onOpenAssets={handleOpenAssetManager}
-            onOpenSyncBackup={() => setSyncBackupOpen(true)}
-            onOpenTrash={() => setTrashOpen(true)}
+          {/* 软件设置大尺寸弹窗（按需懒加载挂载，关闭态零订阅/零重渲染开销） */}
+          {settingsOpen && (
+            <Suspense fallback={null}>
+              <LazySettingsPage
+                open={settingsOpen}
+                onClose={() => setSettingsOpen(false)}
+                onOpenAssets={handleOpenAssetManager}
+                onOpenSyncBackup={() => setSyncBackupOpen(true)}
+                onOpenTrash={() => setTrashOpen(true)}
+                onRebuildIndex={() => void handleRebuildIndex()}
+                onPreferredLinkFormatChanged={(fmt) =>
+                  toast.success(
+                    fmt === 'wikilink'
+                      ? t('shell:app.linkFormatWikiToast')
+                      : t('shell:app.linkFormatRelativeToast')
+                  )
+                }
+                onDocumentThemeChanged={(name) =>
+                  toast.success(t('shell:app.docThemeAppliedToast', { name }))
+                }
+              />
+            </Suspense>
+          )}
+
+        {/* 全局搜索与命令面板 (Ctrl/Cmd + K)，仅打开时挂载 */}
+        {searchOpen && (
+          <GlobalSearchDialog
+            open={searchOpen}
+            onOpenChange={setSearchOpen}
+            documentIcons={documentIcons}
+            onSearch={handleSearch}
+            onSelectResult={(item) => void openDocument(item.relativePath)}
+            onQuickCreate={(kind) => void createDocument('', kind)}
             onRebuildIndex={() => void handleRebuildIndex()}
-            onPreferredLinkFormatChanged={(fmt) =>
-              toast.success(
-                fmt === 'wikilink'
-                  ? '双链写入格式已设为：WikiLink [[路径]]'
-                  : '双链写入格式已设为：标准相对 Markdown 链接'
+          />
+        )}
+
+        {/* 统一附件选择器与孤立资源清理面板，仅打开时挂载 */}
+        {assetDialogState.open && (
+          <AssetManagerDialog
+            open={assetDialogState.open}
+            mode={assetDialogState.mode}
+            assets={assets}
+            loading={assetsLoading}
+            onOpenChange={(open) => setAssetDialogState((s) => ({ ...s, open }))}
+            resolveAssetUrl={resolveAssetUrl}
+            onImportLocalAssets={importAssetsFromDialog}
+            onSelectAsset={(asset) => {
+              assetPickCallbackRef.current?.(asset.assetPath, asset.fileName);
+            }}
+            onDeleteAssets={async (paths) => {
+              const count = await deleteAssets(paths);
+              toast.success(t('shell:app.cleanedOrphanAssets', { count }));
+            }}
+            onRefresh={refreshAssets}
+          />
+        )}
+
+        {/* 回收站弹窗，仅打开时挂载 */}
+        {trashOpen && (
+          <TrashDialog
+            open={trashOpen}
+            onOpenChange={setTrashOpen}
+            items={trashItems}
+            onRestore={(id) =>
+              void restoreTrashItem(id).then(() => toast.success(t('shell:app.restoredFromTrash')))
+            }
+            onPermanentDelete={(id) =>
+              void permanentlyDeleteTrashItem(id).then(() =>
+                toast.success(t('shell:app.permanentlyDeleted'))
               )
             }
-            onDocumentThemeChanged={(name) =>
-              toast.success(`已统一应用文档排版主题「${name}」`)
-            }
           />
+        )}
 
-        {/* 全局搜索与命令面板 (Ctrl/Cmd + K) */}
-        <GlobalSearchDialog
-          open={searchOpen}
-          onOpenChange={setSearchOpen}
-          documentIcons={documentIcons}
-          onSearch={handleSearch}
-          onSelectResult={(item) => void openDocument(item.relativePath)}
-          onQuickCreate={(kind) => void createDocument('', kind)}
-          onRebuildIndex={() => void handleRebuildIndex()}
-        />
-
-        {/* 统一附件选择器与孤立资源清理面板 */}
-        <AssetManagerDialog
-          open={assetDialogState.open}
-          mode={assetDialogState.mode}
-          assets={assets}
-          loading={assetsLoading}
-          onOpenChange={(open) => setAssetDialogState((s) => ({ ...s, open }))}
-          resolveAssetUrl={resolveAssetUrl}
-          onImportLocalAssets={importAssetsFromDialog}
-          onSelectAsset={(asset) => {
-            assetPickCallbackRef.current?.(asset.assetPath, asset.fileName);
-          }}
-          onDeleteAssets={async (paths) => {
-            const count = await deleteAssets(paths);
-            toast.success(`已安全清理 ${count} 个未引用孤立附件`);
-          }}
-          onRefresh={refreshAssets}
-        />
-
-        {/* 回收站弹窗 */}
-        <TrashDialog
-          open={trashOpen}
-          onOpenChange={setTrashOpen}
-          items={trashItems}
-          onRestore={(id) =>
-            void restoreTrashItem(id).then(() => toast.success('已从回收站还原'))
-          }
-          onPermanentDelete={(id) =>
-            void permanentlyDeleteTrashItem(id).then(() => toast.success('已彻底删除'))
-          }
-        />
-
-        {/* 第四阶段：本地快照、整库 ZIP 备份与多端增量同步/冲突合并弹窗 */}
-        <SyncBackupDialog open={syncBackupOpen} onOpenChange={setSyncBackupOpen} />
+        {/* 第四阶段：本地快照、整库 ZIP 备份与多端增量同步/冲突合并弹窗（按需懒加载） */}
+        {syncBackupOpen && (
+          <Suspense fallback={null}>
+            <LazySyncBackupDialog open={syncBackupOpen} onOpenChange={setSyncBackupOpen} />
+          </Suspense>
+        )}
 
         {/* 重命名笔记空间弹窗 */}
         <Dialog open={renameWorkspaceOpen} onOpenChange={setRenameWorkspaceOpen}>
-          <DialogContent title="重命名笔记空间" className="max-w-sm">
+          <DialogContent title={t('shell:app.renameSpaceTitle')} className="max-w-sm">
             <form
               onSubmit={(e) => {
                 e.preventDefault();
@@ -2806,7 +3009,7 @@ export function App() {
                 void renameWorkspace(trimmed)
                   .then(() => {
                     setRenameWorkspaceOpen(false);
-                    toast.success(`空间已重命名为「${trimmed}」`);
+                    toast.success(t('shell:app.renameSpaceSuccess', { name: trimmed }));
                   })
                   .catch((err) => toast.error(String(err)));
               }}
@@ -2816,7 +3019,7 @@ export function App() {
                 autoFocus
                 value={workspaceNameDraft}
                 onChange={(e) => setWorkspaceNameDraft(e.target.value)}
-                placeholder="输入新的空间名称…"
+                placeholder={t('shell:app.renameSpacePlaceholder')}
               />
               <div className="flex justify-end gap-2">
                 <Button
@@ -2824,10 +3027,10 @@ export function App() {
                   size="sm"
                   onClick={() => setRenameWorkspaceOpen(false)}
                 >
-                  取消
+                  {t('common:actions.cancel')}
                 </Button>
                 <Button variant="primary" size="sm" type="submit">
-                  保存
+                  {t('common:actions.save')}
                 </Button>
               </div>
             </form>
@@ -2842,7 +3045,7 @@ export function App() {
           className="hidden"
           onChange={(e) => {
             void handleImportMarkdownFiles(e.target.files).catch((err) =>
-              toast.error(`导入 Markdown 失败：${String(err)}`)
+              toast.error(t('shell:app.importMarkdownFailed', { error: String(err) }))
             );
             e.target.value = '';
           }}
@@ -2855,7 +3058,7 @@ export function App() {
           {...({ webkitdirectory: '' } as React.InputHTMLAttributes<HTMLInputElement>)}
           onChange={(e) => {
             void handleImportFolder(e.target.files).catch((err) =>
-              toast.error(`导入文件夹失败：${String(err)}`)
+              toast.error(t('shell:app.importFolderFailed', { error: String(err) }))
             );
             e.target.value = '';
           }}
@@ -2868,7 +3071,7 @@ export function App() {
           className="hidden"
           onChange={(e) => {
             void handleImportXmlFiles(e.target.files).catch((err) =>
-              toast.error(`导入 XML 失败：${String(err)}`)
+              toast.error(t('shell:app.importXmlFailed', { error: String(err) }))
             );
             e.target.value = '';
           }}
@@ -2881,7 +3084,7 @@ export function App() {
           className="hidden"
           onChange={(e) => {
             void handleImportJsonFiles(e.target.files).catch((err) =>
-              toast.error(`导入 JSON 失败：${String(err)}`)
+              toast.error(t('shell:app.importJsonFailed', { error: String(err) }))
             );
             e.target.value = '';
           }}
@@ -2893,7 +3096,7 @@ export function App() {
           className="hidden"
           onChange={(e) => {
             void handleImportCsvFile(e.target.files).catch((err) =>
-              toast.error(`导入 CSV 失败：${String(err)}`)
+              toast.error(t('shell:app.importCsvFailed', { error: String(err) }))
             );
             e.target.value = '';
           }}
@@ -2903,10 +3106,10 @@ export function App() {
           open={forceCloseConfirmOpen}
           onOpenChange={setForceCloseConfirmOpen}
           tone="danger"
-          title="未保存文档写入磁盘失败"
-          description={'仍有未保存的文档落盘失败，强行关闭可能导致最近编辑丢失。\n确定要放弃这些未保存修改并关闭窗口吗？'}
-          confirmLabel="放弃修改并关闭"
-          cancelLabel="返回继续处理"
+          title={t('shell:app.forceCloseTitle')}
+          description={t('shell:app.forceCloseDesc')}
+          confirmLabel={t('shell:app.forceCloseConfirm')}
+          cancelLabel={t('shell:app.forceCloseCancel')}
           onConfirm={() => {
             forceCloseActionRef.current?.();
           }}
@@ -2920,18 +3123,6 @@ export function App() {
           toastOptions={{
             className: 'text-xs',
             style: { fontFamily: 'var(--font-ui)' },
-          }}
-        />
-        <ConfirmDialog
-          open={forceCloseConfirmOpen}
-          onOpenChange={setForceCloseConfirmOpen}
-          tone="danger"
-          title="未保存文档写入磁盘失败"
-          description={'仍有未保存的文档落盘失败，强行关闭可能导致最近编辑丢失。\n确定要放弃这些未保存修改并关闭窗口吗？'}
-          confirmLabel="放弃修改并关闭"
-          cancelLabel="返回继续处理"
-          onConfirm={() => {
-            forceCloseActionRef.current?.();
           }}
         />
 

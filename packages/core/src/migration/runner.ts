@@ -3,6 +3,7 @@ import type {
   MigrationStep,
   VersionedPayload,
 } from '@sedge/shared-types';
+import { t } from '@sedge/i18n';
 
 /**
  * 统一的版本化数据迁移执行器：
@@ -17,7 +18,10 @@ export function runSchemaMigration<TPayload extends VersionedPayload>(
 ): MigrationOutcome<TPayload> {
   if (!Number.isInteger(rawPayload.schemaVersion) || rawPayload.schemaVersion < 1) {
     throw new Error(
-      `格式 "${rawPayload.format}" 含有无效的 schemaVersion: ${String(rawPayload.schemaVersion)}`
+      t('core:migration.errors.invalidSchemaVersion', {
+        format: rawPayload.format,
+        version: String(rawPayload.schemaVersion),
+      })
     );
   }
 
@@ -47,7 +51,10 @@ export function runSchemaMigration<TPayload extends VersionedPayload>(
     const step = steps.find((s) => s.fromVersion === prevVersion);
     if (!step) {
       throw new Error(
-        `缺少格式 "${rawPayload.format}" 从 v${prevVersion} 升级的迁移器`
+        t('core:migration.errors.missingStep', {
+          format: rawPayload.format,
+          version: prevVersion,
+        })
       );
     }
     const next = step.migrate(current);
@@ -58,7 +65,12 @@ export function runSchemaMigration<TPayload extends VersionedPayload>(
       next.schemaVersion > latestVersion
     ) {
       throw new Error(
-        `格式 "${rawPayload.format}" 迁移器 v${prevVersion} -> v${step.toVersion} 返回了非法版本号 v${String(next.schemaVersion)}`
+        t('core:migration.errors.invalidTargetVersion', {
+          format: rawPayload.format,
+          fromVersion: prevVersion,
+          toVersion: step.toVersion,
+          actualVersion: String(next.schemaVersion),
+        })
       );
     }
     current = next;

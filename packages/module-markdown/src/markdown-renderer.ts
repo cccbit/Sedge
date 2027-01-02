@@ -13,6 +13,7 @@ import {
   parseImageMeta,
   parseVideoTag,
 } from '@sedge/editor-shared';
+import { t } from '@sedge/i18n';
 
 export interface RenderMarkdownHtmlOptions {
   readonly mode?: 'preview' | 'print' | 'word';
@@ -148,7 +149,7 @@ function remarkSedgeHtmlBlocks(mode: 'preview' | 'print' | 'word') {
         },
       };
     }
-    const label = video.title || video.src.split('/').pop() || '视频附件';
+    const label = video.title || video.src.split('/').pop() || t('markdown:media.videoAttachment');
     return {
       type: 'sedgeVideoFallback',
       data: {

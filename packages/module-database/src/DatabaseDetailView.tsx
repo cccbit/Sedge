@@ -8,6 +8,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { formatDate, useTranslation } from '@sedge/i18n';
 import { DatabaseCell, type DatabaseTableMeta } from './DatabaseCells';
 import { ColumnTypeIcon } from './DatabasePopover';
 import type { DatabaseColumn, DatabaseRecord } from './types';
@@ -31,13 +32,15 @@ export interface DatabaseDetailViewProps {
 function formatTimestamp(ms?: number): string {
   if (!ms) return '—';
   try {
-    return new Date(ms).toLocaleString('zh-CN', {
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-    });
+    return (
+      formatDate(ms, {
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+      }) || '—'
+    );
   } catch {
     return '—';
   }
@@ -58,6 +61,7 @@ export const DatabaseDetailView: React.FC<DatabaseDetailViewProps> = ({
   onDelete,
   onNoteChange,
 }) => {
+  const { t } = useTranslation('database');
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -90,7 +94,7 @@ export const DatabaseDetailView: React.FC<DatabaseDetailViewProps> = ({
             type="button"
             disabled={!onPrev}
             onClick={() => onPrev?.()}
-            title="上一条"
+            title={t('detail.prevRecord')}
             className="rounded-md p-1 text-[var(--sidebar-icon)] hover:bg-[var(--bg-hover)] disabled:opacity-30"
           >
             <ChevronUp className="h-4 w-4" />
@@ -99,7 +103,7 @@ export const DatabaseDetailView: React.FC<DatabaseDetailViewProps> = ({
             type="button"
             disabled={!onNext}
             onClick={() => onNext?.()}
-            title="下一条"
+            title={t('detail.nextRecord')}
             className="rounded-md p-1 text-[var(--sidebar-icon)] hover:bg-[var(--bg-hover)] disabled:opacity-30"
           >
             <ChevronDown className="h-4 w-4" />
@@ -108,7 +112,7 @@ export const DatabaseDetailView: React.FC<DatabaseDetailViewProps> = ({
           <button
             type="button"
             onClick={() => onChangePeekMode(peekMode === 'side' ? 'center' : 'side')}
-            title={peekMode === 'side' ? '切换为居中弹窗' : '切换为右侧抽屉'}
+            title={peekMode === 'side' ? t('detail.switchToCenter') : t('detail.switchToSide')}
             className="rounded-md p-1 text-[var(--sidebar-icon)] hover:bg-[var(--bg-hover)]"
           >
             {peekMode === 'side' ? (
@@ -125,7 +129,7 @@ export const DatabaseDetailView: React.FC<DatabaseDetailViewProps> = ({
               <button
                 type="button"
                 onClick={onDuplicate}
-                title="复制此记录"
+                title={t('detail.duplicateRecord')}
                 className="rounded-md p-1 text-[var(--sidebar-icon)] hover:bg-[var(--bg-hover)]"
               >
                 <Copy className="h-3.5 w-3.5" />
@@ -133,7 +137,7 @@ export const DatabaseDetailView: React.FC<DatabaseDetailViewProps> = ({
               <button
                 type="button"
                 onClick={onDelete}
-                title="删除此记录"
+                title={t('detail.deleteRecord')}
                 className="rounded-md p-1 text-red-500 hover:bg-red-500/10"
               >
                 <Trash2 className="h-3.5 w-3.5" />
@@ -143,7 +147,7 @@ export const DatabaseDetailView: React.FC<DatabaseDetailViewProps> = ({
           <button
             type="button"
             onClick={onClose}
-            title="关闭 (Esc)"
+            title={t('detail.closeWithEsc')}
             className="rounded-md p-1 text-[var(--sidebar-icon)] hover:bg-[var(--bg-hover)]"
           >
             <X className="h-4 w-4" />
@@ -158,7 +162,7 @@ export const DatabaseDetailView: React.FC<DatabaseDetailViewProps> = ({
           disabled={readOnly}
           value={titleValue}
           onChange={(e) => meta.onCellChange(record.id, titleColumn.id, e.target.value)}
-          placeholder="未命名记录"
+          placeholder={t('defaults.untitledRecord')}
           className="selectable-text w-full bg-transparent text-xl font-bold tracking-tight text-[var(--fg-primary)] outline-none placeholder:text-[var(--fg-muted)]"
         />
 
@@ -166,7 +170,10 @@ export const DatabaseDetailView: React.FC<DatabaseDetailViewProps> = ({
           <div className="mt-4 space-y-1.5 border-b border-[var(--border-subtle)] pb-4 text-xs">
             {propertyColumns.map((col) => (
               <div key={col.id} className="flex items-start gap-3">
-                <div className="flex w-28 shrink-0 items-center gap-1.5 pt-1.5 text-[11.5px] text-[var(--fg-muted)]">
+                <div
+                  title={col.name}
+                  className="flex w-28 shrink-0 items-center gap-1.5 pt-1.5 text-[11.5px] text-[var(--fg-muted)]"
+                >
                   <ColumnTypeIcon
                     type={col.type}
                     className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]"
@@ -182,20 +189,22 @@ export const DatabaseDetailView: React.FC<DatabaseDetailViewProps> = ({
         )}
 
         <div className="mt-4">
-          <div className="mb-1.5 text-[11.5px] font-medium text-[var(--fg-muted)]">正文备注</div>
+          <div className="mb-1.5 text-[11.5px] font-medium text-[var(--fg-muted)]">
+            {t('detail.notesLabel')}
+          </div>
           <textarea
             disabled={readOnly}
             value={record.note ?? ''}
             onChange={(e) => onNoteChange(e.target.value)}
-            placeholder="在此记录详细说明、会议纪要或补充备注…"
+            placeholder={t('detail.notesPlaceholder')}
             rows={8}
             className="selectable-text min-h-[160px] w-full resize-y rounded-lg border border-transparent bg-[var(--bg-app)]/50 p-3 text-[13px] leading-relaxed text-[var(--fg-primary)] outline-none transition-colors placeholder:text-[var(--fg-muted)]/60 hover:border-[var(--border-subtle)] focus:border-[var(--accent)] focus:bg-[var(--bg-surface)]"
           />
         </div>
 
-        <div className="mt-4 flex items-center justify-between border-t border-[var(--border-subtle)] pt-3 text-[11px] text-[var(--fg-muted)]">
-          <span>创建于 {formatTimestamp(record.createdAt)}</span>
-          <span>更新于 {formatTimestamp(record.updatedAt)}</span>
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-3 text-[11px] text-[var(--fg-muted)]">
+          <span>{t('detail.createdAt', { time: formatTimestamp(record.createdAt) })}</span>
+          <span>{t('detail.updatedAt', { time: formatTimestamp(record.updatedAt) })}</span>
         </div>
       </div>
     </div>

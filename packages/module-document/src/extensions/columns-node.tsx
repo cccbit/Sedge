@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useTranslation } from '@sedge/i18n';
 import { Node, mergeAttributes } from '@tiptap/core';
 import {
   NodeViewContent,
@@ -33,6 +34,7 @@ export interface ColumnPickerPopoverProps {
  * 飞书风格 5 栏选择器（悬停高亮前 N 栏，点击插入 2～5 栏）
  */
 export function ColumnPickerPopover({ onSelect, className = '' }: ColumnPickerPopoverProps) {
+  const { t } = useTranslation('document');
   const [hovered, setHovered] = useState<number>(2);
   const displayCount = Math.max(MIN_COLUMNS, Math.min(MAX_COLUMNS, hovered));
 
@@ -45,9 +47,11 @@ export function ColumnPickerPopover({ onSelect, className = '' }: ColumnPickerPo
       onClick={(e) => e.stopPropagation()}
       className={`w-[184px] rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-2.5 shadow-xl ${className}`}
     >
-      <div className="mb-2 flex items-center justify-between text-[12px] text-[var(--fg-secondary)]">
-        <span>选择栏数</span>
-        <span className="font-medium text-[var(--fg-primary)]">{displayCount} 栏</span>
+      <div className="mb-2 flex items-center justify-between gap-2 text-[12px] text-[var(--fg-secondary)]">
+        <span className="truncate">{t('columns.selectCount')}</span>
+        <span className="shrink-0 font-medium text-[var(--fg-primary)]">
+          {t('columns.countUnit', { count: displayCount })}
+        </span>
       </div>
       <div
         className="flex items-stretch justify-between gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-2"
@@ -55,14 +59,15 @@ export function ColumnPickerPopover({ onSelect, className = '' }: ColumnPickerPo
       >
         {[1, 2, 3, 4, 5].map((idx) => {
           const active = idx <= displayCount;
+          const targetCount = Math.max(MIN_COLUMNS, idx);
           return (
             <button
               key={idx}
               type="button"
-              title={`插入 ${Math.max(MIN_COLUMNS, idx)} 栏`}
-              aria-label={`插入 ${Math.max(MIN_COLUMNS, idx)} 栏`}
+              title={t('columns.insertCount', { count: targetCount })}
+              aria-label={t('columns.insertCount', { count: targetCount })}
               onMouseEnter={() => setHovered(idx)}
-              onClick={() => onSelect(Math.max(MIN_COLUMNS, idx))}
+              onClick={() => onSelect(targetCount)}
               className={`h-14 flex-1 rounded-[4px] border transition-colors cursor-pointer ${
                 active
                   ? 'border-[#93b4fc] bg-[#e1eaff] dark:border-[#4f7ce8] dark:bg-[#253659]'
@@ -123,6 +128,7 @@ export const ColumnNode = Node.create({
 });
 
 function ColumnsNodeView({ node, editor, getPos, deleteNode }: NodeViewProps) {
+  const { t } = useTranslation('document');
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const [dividerLefts, setDividerLefts] = useState<number[]>([]);
   const [colBadges, setColBadges] = useState<Array<{ rightPx: number; percent: number }>>([]);
@@ -424,8 +430,8 @@ function ColumnsNodeView({ node, editor, getPos, deleteNode }: NodeViewProps) {
               type="button"
               disabled={columnCount >= MAX_COLUMNS}
               onClick={handleAddColumn}
-              title="增加一栏（最多 5 栏）"
-              aria-label="增加一栏"
+              title={t('columns.addColumnTitle')}
+              aria-label={t('columns.addColumnLabel')}
               className="flex h-6 w-6 items-center justify-center rounded-md hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] disabled:opacity-35 cursor-pointer"
             >
               <Plus className="h-3.5 w-3.5" />
@@ -434,8 +440,8 @@ function ColumnsNodeView({ node, editor, getPos, deleteNode }: NodeViewProps) {
               type="button"
               disabled={columnCount <= MIN_COLUMNS}
               onClick={handleRemoveColumn}
-              title="减少一栏（最少 2 栏）"
-              aria-label="减少一栏"
+              title={t('columns.removeColumnTitle')}
+              aria-label={t('columns.removeColumnLabel')}
               className="flex h-6 w-6 items-center justify-center rounded-md hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] disabled:opacity-35 cursor-pointer"
             >
               <Minus className="h-3.5 w-3.5" />
@@ -444,20 +450,20 @@ function ColumnsNodeView({ node, editor, getPos, deleteNode }: NodeViewProps) {
               <button
                 type="button"
                 onClick={handleEqualizeWidths}
-                title="恢复等宽"
-                aria-label="恢复等宽"
-                className="flex h-6 items-center gap-1 rounded-md px-1.5 hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
+                title={t('columns.equalizeTitle')}
+                aria-label={t('columns.equalizeTitle')}
+                className="flex h-6 items-center gap-1 whitespace-nowrap rounded-md px-1.5 hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
               >
-                <AlignJustify className="h-3 w-3 rotate-90" />
-                <span>等宽</span>
+                <AlignJustify className="h-3 w-3 shrink-0 rotate-90" />
+                <span>{t('columns.equalize')}</span>
               </button>
             )}
             <span className="mx-0.5 h-3.5 w-px bg-[var(--border-subtle)]" />
             <button
               type="button"
               onClick={() => deleteNode()}
-              title="删除分栏"
-              aria-label="删除分栏"
+              title={t('columns.deleteColumns')}
+              aria-label={t('columns.deleteColumns')}
               className="flex h-6 w-6 items-center justify-center rounded-md hover:bg-red-500/10 hover:text-[var(--danger)] cursor-pointer"
             >
               <Trash2 className="h-3.5 w-3.5" />
@@ -486,7 +492,7 @@ function ColumnsNodeView({ node, editor, getPos, deleteNode }: NodeViewProps) {
               <div
                 key={idx}
                 contentEditable={false}
-                title="拖拽调整列宽"
+                title={t('columns.dragToResize')}
                 onMouseEnter={() => setHoveredDivider(idx)}
                 onMouseLeave={() => setHoveredDivider((v) => (v === idx ? null : v))}
                 onPointerDown={(e) => handleStartResize(idx, e)}

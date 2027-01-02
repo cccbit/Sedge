@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { useTranslation } from '@sedge/i18n';
 import {
   Check,
   ChevronLeft,
@@ -56,6 +57,7 @@ export const PdfAttachmentPreview: React.FC<PdfAttachmentPreviewProps> = ({
   height,
   onOpenFullscreen,
 }) => {
+  const { t } = useTranslation('editor');
   const hostRef = useRef<HTMLDivElement | null>(null);
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -71,6 +73,7 @@ export const PdfAttachmentPreview: React.FC<PdfAttachmentPreviewProps> = ({
 
   const pdfDocRef = useRef<PdfDocumentProxy | null>(null);
   const loadingTaskRef = useRef<ReturnType<PdfJsModule['getDocument']> | null>(null);
+  const loadedSrcUrlRef = useRef<string | null>(null);
   const [docVersion, setDocVersion] = useState(0);
 
   const releaseCurrentPdf = useCallback(() => {
@@ -82,6 +85,7 @@ export const PdfAttachmentPreview: React.FC<PdfAttachmentPreviewProps> = ({
       void loadingTaskRef.current.destroy();
       loadingTaskRef.current = null;
     }
+    loadedSrcUrlRef.current = null;
   }, []);
 
   // 视口感知：仅在可见附近加载，滚出视口后释放 Canvas 位图内存
@@ -123,11 +127,15 @@ export const PdfAttachmentPreview: React.FC<PdfAttachmentPreviewProps> = ({
     if (missing || !srcUrl) {
       releaseCurrentPdf();
       setNumPages(0);
-      setErrorMsg(missing ? '文件不存在' : null);
+      setErrorMsg(missing ? t('attachment.fileNotFound') : null);
       setLoading(false);
       return;
     }
-    if (!isVisible && !pdfDocRef.current) return;
+    if (loadedSrcUrlRef.current !== srcUrl && pdfDocRef.current) {
+      releaseCurrentPdf();
+      setNumPages(0);
+    }
+    if (!isVisible || pdfDocRef.current) return;
 
     let cancelled = false;
     setLoading(true);
@@ -152,12 +160,13 @@ export const PdfAttachmentPreview: React.FC<PdfAttachmentPreviewProps> = ({
         releaseCurrentPdf();
         loadingTaskRef.current = localTask;
         pdfDocRef.current = doc;
+        loadedSrcUrlRef.current = srcUrl;
         setNumPages(doc.numPages);
         setPageNumber((prev) => Math.min(Math.max(1, prev), doc.numPages));
         setDocVersion((v) => v + 1);
       } catch (err) {
         if (!cancelled) {
-          setErrorMsg(err instanceof Error ? err.message : 'PDF 加载失败');
+          setErrorMsg(err instanceof Error ? err.message : t('attachment.pdf.loadFailed'));
         }
       } finally {
         if (!cancelled) {
@@ -234,7 +243,7 @@ export const PdfAttachmentPreview: React.FC<PdfAttachmentPreviewProps> = ({
         if (!cancelled) {
           const name = (err as { name?: string } | null)?.name;
           if (name !== 'RenderingCancelledException') {
-            setErrorMsg('页面渲染失败');
+            setErrorMsg(t('attachment.pdf.renderFailed'));
           }
         }
       }
@@ -271,12 +280,12 @@ export const PdfAttachmentPreview: React.FC<PdfAttachmentPreviewProps> = ({
       style={height ? { height: `${height}px` } : undefined}
     >
       {/* 顶部翻页与缩放栏 */}
-      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1 text-xs text-[var(--fg-secondary)]">
-        <div className="flex items-center gap-1">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1 text-xs text-[var(--fg-secondary)]">
+        <div className="flex shrink-0 items-center gap-1">
           <button
             type="button"
-            title="上一页"
-            aria-label="上一页"
+            title={t('attachment.pdf.prevPage')}
+            aria-label={t('attachment.pdf.prevPage')}
             disabled={pageNumber <= 1 || numPages === 0}
             onClick={() => setPageNumber((p) => Math.max(1, p - 1))}
             className="flex h-6 w-6 items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] disabled:pointer-events-none disabled:opacity-35 cursor-pointer"
@@ -299,15 +308,15 @@ export const PdfAttachmentPreview: React.FC<PdfAttachmentPreviewProps> = ({
                   e.currentTarget.blur();
                 }
               }}
-              aria-label="当前页码"
+              aria-label={t('attachment.pdf.currentPage')}
               className="h-5 w-9 rounded border border-[var(--border-default)] bg-[var(--bg-elevated)] px-1 text-center text-[11.5px] text-[var(--fg-primary)] outline-none focus:border-[var(--accent)] disabled:opacity-50"
             />
             <span className="text-[var(--fg-muted)]">/ {numPages || '—'}</span>
           </div>
           <button
             type="button"
-            title="下一页"
-            aria-label="下一页"
+            title={t('attachment.pdf.nextPage')}
+            aria-label={t('attachment.pdf.nextPage')}
             disabled={pageNumber >= numPages || numPages === 0}
             onClick={() => setPageNumber((p) => Math.min(numPages, p + 1))}
             className="flex h-6 w-6 items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] disabled:pointer-events-none disabled:opacity-35 cursor-pointer"
@@ -316,11 +325,11 @@ export const PdfAttachmentPreview: React.FC<PdfAttachmentPreviewProps> = ({
           </button>
         </div>
 
-        <div className="flex items-center gap-1">
+        <div className="flex shrink-0 items-center gap-1">
           <button
             type="button"
-            title="缩小"
-            aria-label="缩小"
+            title={t('attachment.pdf.zoomOut')}
+            aria-label={t('attachment.pdf.zoomOut')}
             disabled={zoom <= 0.5 || numPages === 0}
             onClick={() => setZoom((z) => Math.max(0.5, Math.round((z - 0.15) * 100) / 100))}
             className="flex h-6 w-6 items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] disabled:pointer-events-none disabled:opacity-35 cursor-pointer"
@@ -329,7 +338,7 @@ export const PdfAttachmentPreview: React.FC<PdfAttachmentPreviewProps> = ({
           </button>
           <button
             type="button"
-            title="重置为适应宽度"
+            title={t('attachment.pdf.resetFitWidth')}
             disabled={numPages === 0}
             onClick={() => setZoom(1)}
             className="h-6 min-w-[44px] rounded-md px-1.5 text-center text-[11.5px] tabular-nums transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] disabled:pointer-events-none disabled:opacity-50 cursor-pointer"
@@ -338,8 +347,8 @@ export const PdfAttachmentPreview: React.FC<PdfAttachmentPreviewProps> = ({
           </button>
           <button
             type="button"
-            title="放大"
-            aria-label="放大"
+            title={t('attachment.pdf.zoomIn')}
+            aria-label={t('attachment.pdf.zoomIn')}
             disabled={zoom >= 2.5 || numPages === 0}
             onClick={() => setZoom((z) => Math.min(2.5, Math.round((z + 0.15) * 100) / 100))}
             className="flex h-6 w-6 items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] disabled:pointer-events-none disabled:opacity-35 cursor-pointer"
@@ -351,8 +360,8 @@ export const PdfAttachmentPreview: React.FC<PdfAttachmentPreviewProps> = ({
               <span className="mx-0.5 h-3.5 w-px bg-[var(--border-subtle)]" aria-hidden="true" />
               <button
                 type="button"
-                title="全屏查看"
-                aria-label="全屏查看"
+                title={t('attachment.pdf.fullscreen')}
+                aria-label={t('attachment.pdf.fullscreen')}
                 onClick={onOpenFullscreen}
                 className="flex h-6 w-6 items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
               >
@@ -371,7 +380,7 @@ export const PdfAttachmentPreview: React.FC<PdfAttachmentPreviewProps> = ({
         {loading && (
           <div className="flex h-full w-full items-center justify-center gap-2 text-xs text-[var(--fg-muted)]">
             <Loader2 className="h-4 w-4 animate-spin" />
-            <span>正在加载 PDF…</span>
+            <span>{t('attachment.pdf.loading')}</span>
           </div>
         )}
         {!loading && errorMsg && (
@@ -406,6 +415,7 @@ export const ImageAttachmentPreview: React.FC<ImageAttachmentPreviewProps> = ({
   height,
   onOpenFullscreen,
 }) => {
+  const { t } = useTranslation('editor');
   const [sizeMode, setSizeMode] = useState<'fit' | 'actual'>('fit');
   const [zoom, setZoom] = useState(1);
   const [rotation, setRotation] = useState(0);
@@ -452,24 +462,24 @@ export const ImageAttachmentPreview: React.FC<ImageAttachmentPreviewProps> = ({
     >
       {/* 图片工具条：放大、缩小、旋转、适应大小/原始尺寸切换 */}
       <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1 text-xs text-[var(--fg-secondary)]">
-        <div className="flex items-center gap-2 text-[11.5px] tabular-nums text-[var(--fg-muted)]">
+        <div className="flex min-w-0 items-center gap-2 text-[11.5px] tabular-nums text-[var(--fg-muted)]">
           {naturalSize ? (
-            <span>
+            <span className="truncate">
               {naturalSize.w} × {naturalSize.h}
             </span>
           ) : (
-            <span>图片预览</span>
+            <span className="truncate">{t('attachment.image.previewTitle')}</span>
           )}
-          <span className="rounded bg-[var(--bg-muted)] px-1.5 py-0.5 text-[10.5px] text-[var(--fg-secondary)]">
-            {sizeMode === 'fit' ? '适应大小' : '原始尺寸'}
+          <span className="shrink-0 whitespace-nowrap rounded bg-[var(--bg-muted)] px-1.5 py-0.5 text-[10.5px] text-[var(--fg-secondary)]">
+            {sizeMode === 'fit' ? t('attachment.image.fitSize') : t('attachment.image.actualSize')}
           </span>
         </div>
 
-        <div className="flex items-center gap-1">
+        <div className="flex shrink-0 items-center gap-1">
           <button
             type="button"
-            title="缩小"
-            aria-label="缩小"
+            title={t('attachment.image.zoomOut')}
+            aria-label={t('attachment.image.zoomOut')}
             disabled={zoom <= 0.25 || !srcUrl || loadFailed}
             onClick={handleZoomOut}
             className="flex h-6 w-6 items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] disabled:pointer-events-none disabled:opacity-35 cursor-pointer"
@@ -478,7 +488,7 @@ export const ImageAttachmentPreview: React.FC<ImageAttachmentPreviewProps> = ({
           </button>
           <button
             type="button"
-            title="重置缩放"
+            title={t('attachment.image.resetZoom')}
             disabled={!srcUrl || loadFailed}
             onClick={() => setZoom(1)}
             className="h-6 min-w-[44px] rounded-md px-1.5 text-center text-[11.5px] tabular-nums transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] disabled:pointer-events-none disabled:opacity-50 cursor-pointer"
@@ -487,8 +497,8 @@ export const ImageAttachmentPreview: React.FC<ImageAttachmentPreviewProps> = ({
           </button>
           <button
             type="button"
-            title="放大"
-            aria-label="放大"
+            title={t('attachment.image.zoomIn')}
+            aria-label={t('attachment.image.zoomIn')}
             disabled={zoom >= 4 || !srcUrl || loadFailed}
             onClick={handleZoomIn}
             className="flex h-6 w-6 items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] disabled:pointer-events-none disabled:opacity-35 cursor-pointer"
@@ -500,8 +510,8 @@ export const ImageAttachmentPreview: React.FC<ImageAttachmentPreviewProps> = ({
 
           <button
             type="button"
-            title="顺时针旋转 90°"
-            aria-label="旋转"
+            title={t('attachment.image.rotateTitle')}
+            aria-label={t('attachment.image.rotateLabel')}
             disabled={!srcUrl || loadFailed}
             onClick={handleRotate}
             className="flex h-6 w-6 items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] disabled:pointer-events-none disabled:opacity-35 cursor-pointer"
@@ -510,8 +520,16 @@ export const ImageAttachmentPreview: React.FC<ImageAttachmentPreviewProps> = ({
           </button>
           <button
             type="button"
-            title={sizeMode === 'fit' ? '切换为原始尺寸 (1:1)' : '切换为适应窗口大小'}
-            aria-label={sizeMode === 'fit' ? '原始尺寸' : '适应大小'}
+            title={
+              sizeMode === 'fit'
+                ? t('attachment.image.switchToActualTitle')
+                : t('attachment.image.switchToFitTitle')
+            }
+            aria-label={
+              sizeMode === 'fit'
+                ? t('attachment.image.actualSize')
+                : t('attachment.image.fitSize')
+            }
             disabled={!srcUrl || loadFailed}
             onClick={handleToggleSizeMode}
             className={`flex h-6 w-6 items-center justify-center rounded-md transition-colors disabled:pointer-events-none disabled:opacity-35 cursor-pointer ${
@@ -532,8 +550,8 @@ export const ImageAttachmentPreview: React.FC<ImageAttachmentPreviewProps> = ({
               <span className="mx-0.5 h-3.5 w-px bg-[var(--border-subtle)]" aria-hidden="true" />
               <button
                 type="button"
-                title="全屏查看"
-                aria-label="全屏查看"
+                title={t('attachment.image.fullscreen')}
+                aria-label={t('attachment.image.fullscreen')}
                 onClick={onOpenFullscreen}
                 className="flex h-6 w-6 items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
               >
@@ -548,12 +566,12 @@ export const ImageAttachmentPreview: React.FC<ImageAttachmentPreviewProps> = ({
       <div className="sedge-scroll relative flex min-h-0 flex-1 items-center justify-center overflow-auto p-3">
         {missing || loadFailed ? (
           <div className="text-xs text-[var(--danger)]">
-            {missing ? '文件不存在' : '图片加载失败'}
+            {missing ? t('attachment.fileNotFound') : t('attachment.image.loadFailed')}
           </div>
         ) : !srcUrl ? (
           <div className="flex items-center gap-2 text-xs text-[var(--fg-muted)]">
             <Loader2 className="h-4 w-4 animate-spin" />
-            <span>正在加载图片…</span>
+            <span>{t('attachment.image.loading')}</span>
           </div>
         ) : (
           <img
@@ -591,6 +609,31 @@ export const ImageAttachmentPreview: React.FC<ImageAttachmentPreviewProps> = ({
 };
 
 const MAX_TEXT_PREVIEW_BYTES = 512 * 1024; // 512 KB 安全上限，防止超大日志文件卡顿
+const TEXT_VIRTUALIZE_THRESHOLD = 500;
+const TEXT_LINE_HEIGHT_PX = 20;
+const TEXT_VIRTUAL_OVERSCAN = 40;
+
+function estimateVisualUnits(line: string): number {
+  let units = 0;
+  for (let i = 0; i < line.length; i += 1) {
+    units += line.charCodeAt(i) > 0x2e7f ? 2 : 1;
+  }
+  return Math.max(1, units);
+}
+
+function findOffsetIndex(offsets: Int32Array, targetY: number, count: number): number {
+  let lo = 0;
+  let hi = count - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (offsets[mid + 1]! <= targetY) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+  return lo;
+}
 
 export interface TextAttachmentPreviewProps {
   readonly srcUrl: string | null;
@@ -608,7 +651,9 @@ export const TextAttachmentPreview: React.FC<TextAttachmentPreviewProps> = ({
   missing = false,
   height,
 }) => {
+  const { t } = useTranslation('editor');
   const hostRef = useRef<HTMLDivElement | null>(null);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const [isVisible, setIsVisible] = useState(false);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -616,6 +661,7 @@ export const TextAttachmentPreview: React.FC<TextAttachmentPreviewProps> = ({
   const [truncated, setTruncated] = useState(false);
   const [wrapLines, setWrapLines] = useState(true);
   const [copied, setCopied] = useState(false);
+  const [viewportMetrics, setViewportMetrics] = useState({ scrollTop: 0, height: 480, width: 640 });
 
   const extLabel = useMemo(() => {
     const ext = fileName.split('.').pop()?.trim().toUpperCase();
@@ -645,7 +691,7 @@ export const TextAttachmentPreview: React.FC<TextAttachmentPreviewProps> = ({
     if (missing || !srcUrl) {
       setContent(null);
       setTruncated(false);
-      setErrorMsg(missing ? '文件不存在' : null);
+      setErrorMsg(missing ? t('attachment.fileNotFound') : null);
       setLoading(false);
       return;
     }
@@ -659,7 +705,7 @@ export const TextAttachmentPreview: React.FC<TextAttachmentPreviewProps> = ({
       try {
         const resp = await fetch(srcUrl, { signal: controller.signal });
         if (!resp.ok) {
-          throw new Error(`读取失败 (${resp.status})`);
+          throw new Error(t('attachment.text.readFailed', { status: resp.status }));
         }
         const buf = await resp.arrayBuffer();
         if (controller.signal.aborted) return;
@@ -670,7 +716,7 @@ export const TextAttachmentPreview: React.FC<TextAttachmentPreviewProps> = ({
         setTruncated(isTruncated);
       } catch (err) {
         if (!controller.signal.aborted) {
-          setErrorMsg(err instanceof Error ? err.message : '文本预览加载失败');
+          setErrorMsg(err instanceof Error ? err.message : t('attachment.text.loadFailed'));
         }
       } finally {
         if (!controller.signal.aborted) {
@@ -686,6 +732,95 @@ export const TextAttachmentPreview: React.FC<TextAttachmentPreviewProps> = ({
     if (content === null) return [] as string[];
     return content.replace(/\r\n/g, '\n').split('\n');
   }, [content]);
+
+  const shouldVirtualize = lines.length > TEXT_VIRTUALIZE_THRESHOLD;
+
+  useEffect(() => {
+    if (!shouldVirtualize) return;
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    const updateSize = () => {
+      const nextH = Math.max(120, Math.floor(el.clientHeight));
+      const nextW = Math.max(160, Math.floor(el.clientWidth));
+      setViewportMetrics((prev) =>
+        Math.abs(prev.height - nextH) >= 8 || Math.abs(prev.width - nextW) >= 16
+          ? { ...prev, height: nextH, width: nextW }
+          : prev
+      );
+    };
+    updateSize();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(updateSize);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [shouldVirtualize]);
+
+  const lineOffsets = useMemo(() => {
+    if (!shouldVirtualize) return null;
+    const count = lines.length;
+    const offsets = new Int32Array(count + 1);
+    if (!wrapLines) {
+      for (let i = 0; i < count; i += 1) {
+        offsets[i + 1] = (i + 1) * TEXT_LINE_HEIGHT_PX;
+      }
+      return offsets;
+    }
+    const charsPerLine = Math.max(20, Math.floor((viewportMetrics.width - 72) / 7.6));
+    let acc = 0;
+    for (let i = 0; i < count; i += 1) {
+      const line = lines[i]!;
+      const rows = line.length <= charsPerLine / 2
+        ? 1
+        : Math.max(1, Math.ceil(estimateVisualUnits(line) / charsPerLine));
+      acc += rows * TEXT_LINE_HEIGHT_PX;
+      offsets[i + 1] = acc;
+    }
+    return offsets;
+  }, [shouldVirtualize, lines, wrapLines, viewportMetrics.width]);
+
+  const virtualWindow = useMemo(() => {
+    if (!shouldVirtualize || !lineOffsets || lines.length === 0) return null;
+    const count = lines.length;
+    const totalHeight = lineOffsets[count]!;
+    const rawStart = findOffsetIndex(lineOffsets, viewportMetrics.scrollTop, count);
+    const rawEnd = findOffsetIndex(
+      lineOffsets,
+      viewportMetrics.scrollTop + viewportMetrics.height,
+      count
+    );
+    const startIdx = Math.max(0, rawStart - TEXT_VIRTUAL_OVERSCAN);
+    const endIdx = Math.min(count, rawEnd + TEXT_VIRTUAL_OVERSCAN + 1);
+    const topPad = lineOffsets[startIdx]!;
+    const bottomPad = Math.max(0, totalHeight - lineOffsets[endIdx]!);
+    return { startIdx, endIdx, topPad, bottomPad };
+  }, [shouldVirtualize, lineOffsets, lines.length, viewportMetrics.scrollTop, viewportMetrics.height]);
+
+  const scrollRafRef = useRef<number | null>(null);
+  useEffect(() => {
+    return () => {
+      if (scrollRafRef.current !== null) {
+        cancelAnimationFrame(scrollRafRef.current);
+      }
+    };
+  }, []);
+
+  const handleVirtualScroll = useCallback(
+    (e: React.UIEvent<HTMLDivElement>) => {
+      if (!shouldVirtualize) return;
+      const target = e.currentTarget;
+      if (scrollRafRef.current !== null) return;
+      scrollRafRef.current = requestAnimationFrame(() => {
+        scrollRafRef.current = null;
+        const nextTop = target.scrollTop;
+        setViewportMetrics((prev) =>
+          Math.abs(prev.scrollTop - nextTop) >= TEXT_LINE_HEIGHT_PX
+            ? { ...prev, scrollTop: nextTop }
+            : prev
+        );
+      });
+    },
+    [shouldVirtualize]
+  );
 
   const handleCopy = () => {
     if (!content) return;
@@ -707,17 +842,17 @@ export const TextAttachmentPreview: React.FC<TextAttachmentPreviewProps> = ({
       {/* 顶部信息与操作栏 */}
       <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1 text-xs text-[var(--fg-secondary)]">
         <div className="flex min-w-0 items-center gap-2">
-          <span className="rounded bg-[var(--bg-muted)] px-1.5 py-0.5 font-[family-name:var(--font-mono)] text-[10.5px] font-medium text-[var(--fg-secondary)]">
+          <span className="shrink-0 rounded bg-[var(--bg-muted)] px-1.5 py-0.5 font-[family-name:var(--font-mono)] text-[10.5px] font-medium text-[var(--fg-secondary)]">
             {extLabel}
           </span>
           {content !== null && (
-            <span className="tabular-nums text-[11.5px] text-[var(--fg-muted)]">
-              {lines.length} 行
+            <span className="shrink-0 whitespace-nowrap tabular-nums text-[11.5px] text-[var(--fg-muted)]">
+              {t('attachment.text.lineCount', { count: lines.length })}
             </span>
           )}
           {truncated && (
             <span className="truncate text-[11px] text-amber-600 dark:text-amber-400">
-              文件较大，仅预览前 512 KB
+              {t('attachment.text.truncatedNotice')}
             </span>
           )}
         </div>
@@ -725,8 +860,16 @@ export const TextAttachmentPreview: React.FC<TextAttachmentPreviewProps> = ({
         <div className="flex shrink-0 items-center gap-1">
           <button
             type="button"
-            title={wrapLines ? '关闭自动换行' : '开启自动换行'}
-            aria-label={wrapLines ? '关闭自动换行' : '开启自动换行'}
+            title={
+              wrapLines
+                ? t('attachment.text.disableWordWrap')
+                : t('attachment.text.enableWordWrap')
+            }
+            aria-label={
+              wrapLines
+                ? t('attachment.text.disableWordWrap')
+                : t('attachment.text.enableWordWrap')
+            }
             onClick={() => setWrapLines((v) => !v)}
             className={`flex h-6 w-6 items-center justify-center rounded-md transition-colors cursor-pointer ${
               wrapLines
@@ -738,21 +881,21 @@ export const TextAttachmentPreview: React.FC<TextAttachmentPreviewProps> = ({
           </button>
           <button
             type="button"
-            title="复制文本内容"
-            aria-label="复制文本内容"
+            title={t('attachment.text.copyContent')}
+            aria-label={t('attachment.text.copyContent')}
             disabled={!content}
             onClick={handleCopy}
-            className="flex h-6 items-center gap-1 rounded-md px-1.5 text-[11.5px] text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] disabled:pointer-events-none disabled:opacity-40 cursor-pointer"
+            className="flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-1.5 text-[11.5px] text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] disabled:pointer-events-none disabled:opacity-40 cursor-pointer"
           >
             {copied ? (
               <>
                 <Check className="h-3.5 w-3.5 text-emerald-500" />
-                <span>已复制</span>
+                <span>{t('attachment.text.copied')}</span>
               </>
             ) : (
               <>
                 <Copy className="h-3.5 w-3.5" />
-                <span>复制</span>
+                <span>{t('attachment.text.copy')}</span>
               </>
             )}
           </button>
@@ -760,11 +903,15 @@ export const TextAttachmentPreview: React.FC<TextAttachmentPreviewProps> = ({
       </div>
 
       {/* 文本内容视口 */}
-      <div className="sedge-scroll min-h-0 flex-1 overflow-auto bg-[var(--bg-surface)] px-3 py-2.5">
+      <div
+        ref={scrollContainerRef}
+        onScroll={handleVirtualScroll}
+        className="sedge-scroll min-h-0 flex-1 overflow-auto bg-[var(--bg-surface)] px-3 py-2.5"
+      >
         {loading && (
           <div className="flex h-full w-full items-center justify-center gap-2 text-xs text-[var(--fg-muted)]">
             <Loader2 className="h-4 w-4 animate-spin" />
-            <span>正在加载文本内容…</span>
+            <span>{t('attachment.text.loading')}</span>
           </div>
         )}
         {!loading && errorMsg && (
@@ -774,21 +921,46 @@ export const TextAttachmentPreview: React.FC<TextAttachmentPreviewProps> = ({
         )}
         {!loading && !errorMsg && content !== null && (
           <pre
-            className={`select-text font-[family-name:var(--font-mono)] text-[12.5px] leading-relaxed text-[var(--fg-primary)] selection:bg-blue-500/25 ${
+            className={`select-text font-[family-name:var(--font-mono)] text-[12.5px] leading-[20px] text-[var(--fg-primary)] selection:bg-blue-500/25 ${
               wrapLines ? 'whitespace-pre-wrap break-words' : 'whitespace-pre'
             }`}
           >
-            {lines.map((line, idx) => (
-              <div key={idx} className="flex gap-3">
-                <span
-                  aria-hidden="true"
-                  className="w-8 shrink-0 select-none text-right tabular-nums text-[var(--fg-muted)]/55"
-                >
-                  {idx + 1}
-                </span>
-                <span className="min-w-0 flex-1">{line || '\u00A0'}</span>
-              </div>
-            ))}
+            {virtualWindow ? (
+              <>
+                {virtualWindow.topPad > 0 && (
+                  <div aria-hidden="true" style={{ height: `${virtualWindow.topPad}px` }} />
+                )}
+                {lines.slice(virtualWindow.startIdx, virtualWindow.endIdx).map((line, offset) => {
+                  const idx = virtualWindow.startIdx + offset;
+                  return (
+                    <div key={idx} className="flex gap-3">
+                      <span
+                        aria-hidden="true"
+                        className="w-8 shrink-0 select-none text-right tabular-nums text-[var(--fg-muted)]/55"
+                      >
+                        {idx + 1}
+                      </span>
+                      <span className="min-w-0 flex-1">{line || '\u00A0'}</span>
+                    </div>
+                  );
+                })}
+                {virtualWindow.bottomPad > 0 && (
+                  <div aria-hidden="true" style={{ height: `${virtualWindow.bottomPad}px` }} />
+                )}
+              </>
+            ) : (
+              lines.map((line, idx) => (
+                <div key={idx} className="flex gap-3">
+                  <span
+                    aria-hidden="true"
+                    className="w-8 shrink-0 select-none text-right tabular-nums text-[var(--fg-muted)]/55"
+                  >
+                    {idx + 1}
+                  </span>
+                  <span className="min-w-0 flex-1">{line || '\u00A0'}</span>
+                </div>
+              ))
+            )}
           </pre>
         )}
       </div>
@@ -822,6 +994,7 @@ export const AttachmentFullscreenModal: React.FC<AttachmentFullscreenModalProps>
   onDownload,
   onClose,
 }) => {
+  const { t } = useTranslation('editor');
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -870,8 +1043,8 @@ export const AttachmentFullscreenModal: React.FC<AttachmentFullscreenModalProps>
             {onDownload && (
               <button
                 type="button"
-                title="下载附件"
-                aria-label="下载附件"
+                title={t('attachment.fullscreenModal.download')}
+                aria-label={t('attachment.fullscreenModal.download')}
                 onClick={onDownload}
                 className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
               >
@@ -880,8 +1053,8 @@ export const AttachmentFullscreenModal: React.FC<AttachmentFullscreenModalProps>
             )}
             <button
               type="button"
-              title="关闭全屏 (Esc)"
-              aria-label="关闭全屏"
+              title={t('attachment.fullscreenModal.closeTitle')}
+              aria-label={t('attachment.fullscreenModal.closeLabel')}
               onClick={onClose}
               className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
             >

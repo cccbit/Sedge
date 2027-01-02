@@ -1,3 +1,4 @@
+import { t } from '@sedge/i18n';
 import { renderRichSvgTextLines } from './rich-text';
 import type {
   BoardMindmapElement,
@@ -13,33 +14,43 @@ export interface MindmapLayoutOption {
 }
 
 export interface MindmapLayoutGroup {
+  readonly id: 'mindmap' | 'tree' | 'timeline';
   readonly title: string;
   readonly items: readonly MindmapLayoutOption[];
 }
 
 export const MINDMAP_LAYOUT_GROUPS: readonly MindmapLayoutGroup[] = [
   {
-    title: '思维导图',
+    id: 'mindmap',
+    get title() {
+      return t('board:mindmap.groups.mindmap');
+    },
     items: [
-      { id: 'right', label: '向右逻辑图' },
-      { id: 'left', label: '向左逻辑图' },
-      { id: 'down', label: '向下组织结构图' },
-      { id: 'both', label: '双向思维导图' },
+      { id: 'right', get label() { return t('board:mindmap.layouts.right'); } },
+      { id: 'left', get label() { return t('board:mindmap.layouts.left'); } },
+      { id: 'down', get label() { return t('board:mindmap.layouts.down'); } },
+      { id: 'both', get label() { return t('board:mindmap.layouts.both'); } },
     ],
   },
   {
-    title: '树状图',
+    id: 'tree',
+    get title() {
+      return t('board:mindmap.groups.tree');
+    },
     items: [
-      { id: 'tree-right', label: '向右树状图' },
-      { id: 'tree-left', label: '向左树状图' },
-      { id: 'tree-both', label: '双向树状图' },
+      { id: 'tree-right', get label() { return t('board:mindmap.layouts.treeRight'); } },
+      { id: 'tree-left', get label() { return t('board:mindmap.layouts.treeLeft'); } },
+      { id: 'tree-both', get label() { return t('board:mindmap.layouts.treeBoth'); } },
     ],
   },
   {
-    title: '时间线',
+    id: 'timeline',
+    get title() {
+      return t('board:mindmap.groups.timeline');
+    },
     items: [
-      { id: 'timeline-h', label: '横向时间线' },
-      { id: 'timeline-v', label: '纵向时间线' },
+      { id: 'timeline-h', get label() { return t('board:mindmap.layouts.timelineH'); } },
+      { id: 'timeline-v', get label() { return t('board:mindmap.layouts.timelineV'); } },
     ],
   },
 ];
@@ -49,7 +60,7 @@ export function getMindmapLayoutLabel(layout: MindmapLayoutType): string {
     const found = group.items.find((it) => it.id === layout);
     if (found) return found.label;
   }
-  return '向右逻辑图';
+  return t('board:mindmap.layouts.right');
 }
 
 export function isMindmapLayoutType(value: unknown): value is MindmapLayoutType {
@@ -74,11 +85,11 @@ export function createMindmapNodeId(): string {
 export function createDefaultMindmapRoot(): MindmapNodeData {
   return {
     id: createMindmapNodeId(),
-    text: '中心主题',
+    text: t('board:placeholders.centerTopic'),
     children: [
-      { id: createMindmapNodeId(), text: '分支主题 1', children: [] },
-      { id: createMindmapNodeId(), text: '分支主题 2', children: [] },
-      { id: createMindmapNodeId(), text: '分支主题 3', children: [] },
+      { id: createMindmapNodeId(), text: t('board:placeholders.branchTopicNumbered', { index: 1 }), children: [] },
+      { id: createMindmapNodeId(), text: t('board:placeholders.branchTopicNumbered', { index: 2 }), children: [] },
+      { id: createMindmapNodeId(), text: t('board:placeholders.branchTopicNumbered', { index: 3 }), children: [] },
     ],
   };
 }
@@ -188,7 +199,7 @@ export function toggleMindmapNodeCollapse(
 export function addMindmapChildNode(
   root: MindmapNodeData,
   parentId: string,
-  text = '子主题'
+  text = t('board:placeholders.subTopic')
 ): { root: MindmapNodeData; createdId: string } {
   const createdId = createMindmapNodeId();
   const nextChild: MindmapNodeData = { id: createdId, text, children: [] };
@@ -208,7 +219,7 @@ export function addMindmapChildNode(
 export function addMindmapSiblingNode(
   root: MindmapNodeData,
   targetId: string,
-  text = '分支主题'
+  text = t('board:placeholders.branchTopic')
 ): { root: MindmapNodeData; createdId: string } {
   if (root.id === targetId) {
     return addMindmapChildNode(root, root.id, text);
@@ -344,7 +355,7 @@ function getSharedMindmapMeasureCtx(): CanvasRenderingContext2D | null {
 }
 
 function measureTextLine(text: string, fontSize: number, fontWeight: string, fontFamily: string): number {
-  const sample = text || '主题';
+  const sample = text || t('board:placeholders.topic');
   const ctx = getSharedMindmapMeasureCtx();
   if (ctx) {
     ctx.font = `${fontWeight} ${fontSize}px ${fontFamily}`;
@@ -911,7 +922,7 @@ export function renderMindmapToSvgGroup(
         n.fontWeight === '500' ||
         n.fontWeight === 'bold';
       const textSvg = renderRichSvgTextLines({
-        text: n.text || '主题',
+        text: n.text || t('board:placeholders.topic'),
         x: tx,
         firstLineY,
         fontSize: n.fontSize,

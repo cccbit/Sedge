@@ -1,4 +1,5 @@
 /// <reference path="./d3-flextree.d.ts" />
+import { t } from '@sedge/i18n';
 import { flextree } from 'd3-flextree';
 import { getMindmapColorPreset } from './model';
 import type { MindmapDocumentV1, MindmapNode } from './types';
@@ -81,7 +82,7 @@ export function estimateNodeSize(
   const fontSize = node.style?.fontSize ?? (depth === 0 ? 15 : depth === 1 ? 13.5 : 13);
   const scale = fontSize / 13.5;
   const maxTextWidth = 240;
-  const lines = (node.text || '输入文字').split('\n');
+  const lines = (node.text || t('mindmap:node.inputPlaceholder')).split('\n');
   let maxVisualWidth = 0;
   let totalLines = 0;
 
@@ -186,6 +187,7 @@ function buildSubtreeDatum(
   nodeId: string,
   depth: number,
   branchColor: string,
+  preset: ReturnType<typeof getMindmapColorPreset>,
   measuredSizes?: Record<string, MeasuredSize>,
   allowedRootChildren?: Set<string>,
   visited: Set<string> = new Set()
@@ -195,7 +197,6 @@ function buildSubtreeDatum(
   if (!node) return null;
   visited.add(nodeId);
   const size = estimateNodeSize(node, depth, measuredSizes?.[nodeId]);
-  const preset = getMindmapColorPreset(doc.colorPresetId);
   const resolvedColor = node.branchColor || branchColor;
 
   const children: TreeDatum[] = [];
@@ -215,6 +216,7 @@ function buildSubtreeDatum(
         cid,
         depth + 1,
         childColor,
+        preset,
         measuredSizes,
         undefined,
         visited
@@ -298,7 +300,7 @@ export function computeMindmapLayout(
   const V_GAP = Math.round(16 * densityScale);
 
   if (doc.layout === 'org-down') {
-    const datum = buildSubtreeDatum(doc, effectiveRootId, 0, preset.rootBg, measuredSizes);
+    const datum = buildSubtreeDatum(doc, effectiveRootId, 0, preset.rootBg, preset, measuredSizes);
     if (datum) {
       const orgPadX = Math.round(26 * densityScale);
       const orgPadY = Math.round(56 * densityScale);
@@ -414,6 +416,7 @@ export function computeMindmapLayout(
         effectiveRootId,
         0,
         preset.rootBg,
+        preset,
         measuredSizes,
         allowedRootChildren
       );

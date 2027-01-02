@@ -11,6 +11,7 @@ import {
   Plus,
   Workflow,
 } from 'lucide-react';
+import { useTranslation } from '@sedge/i18n';
 import type { BoardMermaidStyleMode } from './types';
 import {
   MERMAID_TEMPLATES,
@@ -170,6 +171,7 @@ export const MermaidEditorModal: React.FC<MermaidEditorModalProps> = ({
   onClose,
   onConfirm,
 }) => {
+  const { t, i18n } = useTranslation('board');
   const defaultCode = initialCode && initialCode.trim() ? initialCode : MERMAID_TEMPLATES[0]!.code;
   const [code, setCode] = useState<string>(defaultCode);
   const [styleMode, setStyleMode] = useState<BoardMermaidStyleMode>(initialStyleMode);
@@ -251,8 +253,8 @@ export const MermaidEditorModal: React.FC<MermaidEditorModalProps> = ({
         })
         .catch((err) => {
           if (cancelled) return;
-          const rawMsg = err instanceof Error ? err.message : 'Mermaid 语法解析失败';
-          setErrorMsg(rawMsg.split('\n')[0] || 'Mermaid 语法解析失败');
+          const rawMsg = err instanceof Error ? err.message : t('mermaid.parseFailed');
+          setErrorMsg(rawMsg.split('\n')[0] || t('mermaid.parseFailed'));
           setRendering(false);
         });
     }, 180);
@@ -349,8 +351,8 @@ export const MermaidEditorModal: React.FC<MermaidEditorModalProps> = ({
 
   const activeTemplateId = useMemo(() => detectTemplateId(code), [code]);
   const activeTemplateLabel = useMemo(
-    () => MERMAID_TEMPLATES.find((t) => t.id === activeTemplateId)?.label ?? '流程图',
-    [activeTemplateId]
+    () => MERMAID_TEMPLATES.find((item) => item.id === activeTemplateId)?.label ?? t('mermaid.templates.flowchart.label'),
+    [activeTemplateId, t, i18n.language]
   );
 
   const lines = useMemo(() => code.split('\n'), [code]);
@@ -551,7 +553,7 @@ export const MermaidEditorModal: React.FC<MermaidEditorModalProps> = ({
                   <ChevronDown className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
                 </button>
                 {templateMenuOpen && (
-                  <div className="absolute top-full left-0 z-30 mt-1.5 w-40 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1 shadow-[var(--shadow-lg)]">
+                  <div className="absolute top-full left-0 z-30 mt-1.5 min-w-40 w-max max-w-[calc(100vw-16px)] rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1 shadow-[var(--shadow-lg)]">
                     {MERMAID_TEMPLATES.map((tpl) => {
                       const isCurrent = tpl.id === activeTemplateId;
                       return (
@@ -559,14 +561,14 @@ export const MermaidEditorModal: React.FC<MermaidEditorModalProps> = ({
                           key={tpl.id}
                           type="button"
                           onClick={() => handleSelectTemplate(tpl)}
-                          className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-[13px] transition-colors cursor-pointer ${
+                          className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-[13px] transition-colors cursor-pointer ${
                             isCurrent
                               ? 'bg-[var(--bg-hover)] font-medium text-[var(--fg-primary)]'
                               : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
                           }`}
                         >
-                          <span>{tpl.label}</span>
-                          {isCurrent && <Check className="h-3.5 w-3.5 text-[var(--accent)]" />}
+                          <span className="whitespace-nowrap">{tpl.label}</span>
+                          {isCurrent && <Check className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />}
                         </button>
                       );
                     })}
@@ -577,43 +579,45 @@ export const MermaidEditorModal: React.FC<MermaidEditorModalProps> = ({
               {isFullscreen && <div data-tauri-drag-region className="h-8 min-w-4 flex-1" />}
 
               {/* 画板样式 / 经典样式切换 */}
-              <div className="flex items-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-0.5 text-[12px]">
+              <div className="flex shrink-0 items-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-0.5 text-[12px]">
                 <button
                   type="button"
                   onClick={() => setStyleMode('board')}
-                  className={`rounded-md px-2.5 py-1 font-medium transition-colors cursor-pointer ${
+                  className={`whitespace-nowrap rounded-md px-2.5 py-1 font-medium transition-colors cursor-pointer ${
                     styleMode === 'board'
                       ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
                       : 'text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]'
                   }`}
                 >
-                  画板样式
+                  {t('mermaid.boardStyle')}
                 </button>
                 <button
                   type="button"
                   onClick={() => setStyleMode('classic')}
-                  className={`rounded-md px-2.5 py-1 font-medium transition-colors cursor-pointer ${
+                  className={`whitespace-nowrap rounded-md px-2.5 py-1 font-medium transition-colors cursor-pointer ${
                     styleMode === 'classic'
                       ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
                       : 'text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]'
                   }`}
                 >
-                  经典样式
+                  {t('mermaid.classicStyle')}
                 </button>
               </div>
             </div>
 
             {/* 防误覆盖提示条 */}
             {pendingTemplate && (
-              <div className="mx-3.5 mb-2 flex items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-[12px] text-[var(--fg-primary)]">
-                <span>替换为「{pendingTemplate.label}」模板将覆盖当前代码？</span>
+              <div className="mx-3.5 mb-2 flex items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-[12px] text-[var(--fg-primary)] min-w-0">
+                <span className="truncate">
+                  {t('mermaid.replaceConfirm', { label: pendingTemplate.label })}
+                </span>
                 <div className="flex shrink-0 items-center gap-1.5">
                   <button
                     type="button"
                     onClick={() => setPendingTemplate(null)}
-                    className="rounded px-2 py-0.5 text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                    className="whitespace-nowrap rounded px-2 py-0.5 text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] cursor-pointer"
                   >
-                    取消
+                    {t('common.cancel')}
                   </button>
                   <button
                     type="button"
@@ -623,9 +627,9 @@ export const MermaidEditorModal: React.FC<MermaidEditorModalProps> = ({
                       setPreviewPan({ x: 0, y: 0 });
                       setPendingTemplate(null);
                     }}
-                    className="rounded bg-[var(--accent)] px-2 py-0.5 font-medium text-white hover:opacity-90 cursor-pointer"
+                    className="whitespace-nowrap rounded bg-[var(--accent)] px-2 py-0.5 font-medium text-white hover:opacity-90 cursor-pointer"
                   >
-                    确认替换
+                    {t('mermaid.confirmReplace')}
                   </button>
                 </div>
               </div>
@@ -650,7 +654,7 @@ export const MermaidEditorModal: React.FC<MermaidEditorModalProps> = ({
                 >
                   <img
                     src={preview.image.src}
-                    alt="Mermaid 预览"
+                    alt={t('mermaid.previewAlt')}
                     width={preview.naturalWidth}
                     height={preview.naturalHeight}
                     draggable={false}
@@ -662,8 +666,8 @@ export const MermaidEditorModal: React.FC<MermaidEditorModalProps> = ({
                   />
                 </div>
               ) : (
-                <div className="text-[13px] text-[var(--fg-muted)]">
-                  {rendering ? '正在渲染预览…' : '在右侧输入 Mermaid 代码即可预览'}
+                <div className="px-4 text-center text-[13px] text-[var(--fg-muted)]">
+                  {rendering ? t('mermaid.renderingPreview') : t('mermaid.emptyPreviewHint')}
                 </div>
               )}
 
@@ -688,7 +692,7 @@ export const MermaidEditorModal: React.FC<MermaidEditorModalProps> = ({
                 >
                   <button
                     type="button"
-                    aria-label="如何使用 Mermaid 绘图"
+                    aria-label={t('mermaid.howToUseAria')}
                     onFocus={() => setHelpOpen(true)}
                     onBlur={() => setHelpOpen(false)}
                     className="flex h-[30px] w-[30px] items-center justify-center rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] text-[var(--fg-secondary)] shadow-[var(--shadow-md)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
@@ -697,19 +701,19 @@ export const MermaidEditorModal: React.FC<MermaidEditorModalProps> = ({
                   </button>
                   {helpOpen && (
                     <div className="absolute right-0 bottom-full z-40 pb-2">
-                      <div className="w-[300px] rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-3.5 text-[12px] leading-relaxed text-[var(--fg-secondary)] shadow-xl">
+                      <div className="w-[320px] rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-3.5 text-[12px] leading-relaxed text-[var(--fg-secondary)] shadow-xl">
                         <div className="mb-2 font-semibold text-[var(--fg-primary)]">
-                          Mermaid 常用语法速查
+                          {t('mermaid.cheatsheetTitle')}
                         </div>
                         <div className="space-y-1.5 font-mono text-[11px]">
-                          <div><span className="text-[var(--fg-primary)]">flowchart TD / LR</span> — 纵向 / 横向流程图</div>
-                          <div><span className="text-[var(--fg-primary)]">A(圆角)  B[矩形]  C&#123;菱形&#125;</span> — 节点形状</div>
-                          <div><span className="text-[var(--fg-primary)]">A --&gt;|条件| B</span> — 带标签箭头连线</div>
-                          <div><span className="text-[var(--fg-primary)]">sequenceDiagram</span> — 时序图（A-&gt;&gt;B: 消息）</div>
-                          <div><span className="text-[var(--fg-primary)]">mindmap / gantt / erDiagram</span> — 脑图、甘特图、ER 图</div>
+                          <div><span className="text-[var(--fg-primary)]">flowchart TD / LR</span> — {t('mermaid.cheatFlowchartDesc')}</div>
+                          <div><span className="text-[var(--fg-primary)]">{t('mermaid.cheatShapesSample')}</span> — {t('mermaid.cheatShapesDesc')}</div>
+                          <div><span className="text-[var(--fg-primary)]">{t('mermaid.cheatEdgeSample')}</span> — {t('mermaid.cheatEdgeDesc')}</div>
+                          <div><span className="text-[var(--fg-primary)]">sequenceDiagram</span> — {t('mermaid.cheatSequenceDesc')}</div>
+                          <div><span className="text-[var(--fg-primary)]">mindmap / gantt / erDiagram</span> — {t('mermaid.cheatOthersDesc')}</div>
                         </div>
                         <div className="mt-2 border-t border-[var(--border-subtle)] pt-2 text-[11px] text-[var(--fg-muted)]">
-                          快捷键：Tab / Shift+Tab 缩进，Ctrl+Enter 快速{mode === 'edit' ? '更新' : '插入'}
+                          {mode === 'edit' ? t('mermaid.shortcutHintUpdate') : t('mermaid.shortcutHintInsert')}
                         </div>
                       </div>
                     </div>
@@ -720,7 +724,7 @@ export const MermaidEditorModal: React.FC<MermaidEditorModalProps> = ({
                 <div className="flex items-center gap-0.5 rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] px-1 py-0.5 text-[var(--fg-secondary)] shadow-[var(--shadow-md)]">
                   <button
                     type="button"
-                    title="缩小预览"
+                    title={t('mermaid.zoomOutPreview')}
                     onClick={() => {
                       autoFitRef.current = false;
                       setPreviewZoom((z) =>
@@ -733,7 +737,7 @@ export const MermaidEditorModal: React.FC<MermaidEditorModalProps> = ({
                   </button>
                   <button
                     type="button"
-                    title="点击自适应居中"
+                    title={t('mermaid.fitPreview')}
                     onClick={fitPreviewToBox}
                     className="flex h-6 min-w-11 items-center justify-center rounded-md px-1 font-mono text-[11px] font-medium tabular-nums text-[var(--fg-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
                   >
@@ -741,7 +745,7 @@ export const MermaidEditorModal: React.FC<MermaidEditorModalProps> = ({
                   </button>
                   <button
                     type="button"
-                    title="放大预览"
+                    title={t('mermaid.zoomInPreview')}
                     onClick={() => {
                       autoFitRef.current = false;
                       setPreviewZoom((z) =>
@@ -761,8 +765,8 @@ export const MermaidEditorModal: React.FC<MermaidEditorModalProps> = ({
           <div
             role="separator"
             aria-orientation="vertical"
-            aria-label="调整预览区与代码区宽度"
-            title="拖拽调整宽度，双击恢复默认比例"
+            aria-label={t('mermaid.resizeDividerAria')}
+            title={t('mermaid.resizeDividerTitle')}
             onMouseDown={handleSplitMouseDown}
             onDoubleClick={() => setSplitRatio(DEFAULT_SPLIT_RATIO)}
             className="group relative z-20 flex w-2 -mx-1 shrink-0 cursor-col-resize items-stretch justify-center select-none"
@@ -782,21 +786,21 @@ export const MermaidEditorModal: React.FC<MermaidEditorModalProps> = ({
             <div
               data-tauri-drag-region={isFullscreen ? 'deep' : undefined}
               onMouseDown={handleFullscreenHeaderMouseDown}
-              className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-3.5 py-2.5 select-none"
+              className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-3.5 py-2.5 select-none min-w-0"
             >
               <span
                 data-tauri-drag-region={isFullscreen ? true : undefined}
-                className="text-[12px] font-medium text-[var(--fg-secondary)] select-none"
+                className="truncate text-[12px] font-medium text-[var(--fg-secondary)] select-none"
               >
-                Mermaid 代码
+                {t('mermaid.codeTitle')}
               </span>
               {isFullscreen && <div data-tauri-drag-region className="h-8 min-w-4 flex-1" />}
               <button
                 type="button"
-                title={isFullscreen ? '退出全屏 (Esc)' : '全屏编辑'}
-                aria-label={isFullscreen ? '退出全屏' : '全屏编辑'}
+                title={isFullscreen ? t('mermaid.exitFullscreen') : t('mermaid.enterFullscreen')}
+                aria-label={isFullscreen ? t('mermaid.exitFullscreen') : t('mermaid.enterFullscreen')}
                 onClick={toggleFullscreen}
-                className="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
               >
                 {isFullscreen ? (
                   <Minimize2 className="h-3.5 w-3.5" />
@@ -863,7 +867,7 @@ export const MermaidEditorModal: React.FC<MermaidEditorModalProps> = ({
                   spellCheck={false}
                   wrap="off"
                   autoFocus
-                  placeholder="在此输入 Mermaid 代码，例如：&#10;flowchart TD&#10;  A(开始) --> B(结束)"
+                  placeholder={t('mermaid.codePlaceholder')}
                   style={{ tabSize: 2 }}
                   className="sedge-scroll relative z-10 h-full w-full resize-none overflow-auto bg-transparent pt-3 pr-4 pb-14 pl-3 font-mono text-[13px] leading-[22px] whitespace-pre text-transparent caret-[var(--fg-primary)] outline-none selection:bg-[var(--accent-soft)]"
                 />
@@ -874,9 +878,9 @@ export const MermaidEditorModal: React.FC<MermaidEditorModalProps> = ({
                 <button
                   type="button"
                   onClick={onClose}
-                  className="h-8 rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] px-4 text-[13px] font-medium text-[var(--fg-primary)] shadow-[var(--shadow-md)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                  className="h-8 whitespace-nowrap rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] px-4 text-[13px] font-medium text-[var(--fg-primary)] shadow-[var(--shadow-md)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
                 >
-                  取消
+                  {t('common.cancel')}
                 </button>
                 <button
                   type="button"
@@ -890,9 +894,9 @@ export const MermaidEditorModal: React.FC<MermaidEditorModalProps> = ({
                       naturalHeight: preview.naturalHeight,
                     });
                   }}
-                  className="h-8 rounded-lg bg-[var(--accent)] px-4 text-[13px] font-medium text-white shadow-[var(--shadow-md)] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
+                  className="h-8 whitespace-nowrap rounded-lg bg-[var(--accent)] px-4 text-[13px] font-medium text-white shadow-[var(--shadow-md)] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
                 >
-                  {mode === 'edit' ? '更新' : '插入'}
+                  {mode === 'edit' ? t('mermaid.update') : t('mermaid.insert')}
                 </button>
               </div>
             </div>

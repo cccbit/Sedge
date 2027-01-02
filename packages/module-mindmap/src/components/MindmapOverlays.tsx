@@ -8,6 +8,7 @@ import {
   type NodeProps,
 } from '@xyflow/react';
 import { Trash2 } from 'lucide-react';
+import { useTranslation } from '@sedge/i18n';
 import type { LayoutedBoundary, LayoutedSummary } from '../layout';
 import type {
   MindmapEdgeStyle,
@@ -31,6 +32,7 @@ export interface BoundaryNodeData extends Record<string, unknown> {
 
 export const MindmapBoundaryNode: React.FC<NodeProps<Node<BoundaryNodeData>>> = React.memo(
   ({ data }) => {
+    const { t } = useTranslation('mindmap');
     const { boundary, readOnly, onDeleteBoundary } = data;
     return (
       <div
@@ -44,9 +46,9 @@ export const MindmapBoundaryNode: React.FC<NodeProps<Node<BoundaryNodeData>>> = 
       >
         <div
           style={{ backgroundColor: boundary.color }}
-          className="pointer-events-auto absolute -top-3 left-3 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium text-white"
+          className="pointer-events-auto absolute -top-3 left-3 inline-flex max-w-[200px] items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium text-white"
         >
-          <span>{boundary.label || '外框'}</span>
+          <span className="truncate">{boundary.label || t('defaults.boundaryLabel')}</span>
           {!readOnly && (
             <button
               type="button"
@@ -54,8 +56,8 @@ export const MindmapBoundaryNode: React.FC<NodeProps<Node<BoundaryNodeData>>> = 
                 e.stopPropagation();
                 onDeleteBoundary(boundary.id);
               }}
-              title="移除外框"
-              className="ml-0.5 rounded-full p-0.5 opacity-80 hover:bg-black/20 hover:opacity-100"
+              title={t('overlays.removeBoundary')}
+              className="ml-0.5 shrink-0 rounded-full p-0.5 opacity-80 hover:bg-black/20 hover:opacity-100"
             >
               <Trash2 className="h-2.5 w-2.5" />
             </button>
@@ -86,6 +88,7 @@ export interface SummaryNodeData extends Record<string, unknown> {
 
 export const MindmapSummaryNode: React.FC<NodeProps<Node<SummaryNodeData>>> = React.memo(
   ({ data }) => {
+    const { t } = useTranslation('mindmap');
     const {
       summary,
       summaryStyle,
@@ -247,11 +250,11 @@ export const MindmapSummaryNode: React.FC<NodeProps<Node<SummaryNodeData>>> = Re
                   summaryStyle?.bold ? 'font-bold' : 'font-medium'
                 } ${summaryStyle?.italic ? 'italic' : ''}`}
               >
-                {editingDraft ? `${editingDraft}\u200b` : '输入文字'}
+                {editingDraft ? `${editingDraft}\u200b` : t('node.inputPlaceholder')}
               </div>
             ) : !summary.text ? (
               <span className="block text-center font-normal leading-snug text-[var(--fg-muted)]/60">
-                输入文字
+                {t('node.inputPlaceholder')}
               </span>
             ) : (
               <span
@@ -356,7 +359,7 @@ function renderBranchMarkers(
 /**
  * 通用分支连线：支持 6 种形状（直角折线 / 圆角折线 / 斜角折线 / S形曲线 / 弧线 / 直线）、虚实、粗细与起终点标记
  */
-export const MindmapBranchEdge: React.FC<EdgeProps<Edge<BranchEdgeData>>> = ({
+export const MindmapBranchEdge: React.FC<EdgeProps<Edge<BranchEdgeData>>> = React.memo(({
   id,
   sourceX,
   sourceY,
@@ -449,12 +452,26 @@ export const MindmapBranchEdge: React.FC<EdgeProps<Edge<BranchEdgeData>>> = ({
       />
     </>
   );
-};
+}, (prev, next) =>
+  prev.id === next.id &&
+  prev.sourceX === next.sourceX &&
+  prev.sourceY === next.sourceY &&
+  prev.targetX === next.targetX &&
+  prev.targetY === next.targetY &&
+  prev.style?.stroke === next.style?.stroke &&
+  prev.style?.strokeWidth === next.style?.strokeWidth &&
+  prev.data?.edgeStyle === next.data?.edgeStyle &&
+  prev.data?.side === next.data?.side &&
+  prev.data?.lineDash === next.data?.lineDash &&
+  prev.data?.startMarker === next.data?.startMarker &&
+  prev.data?.endMarker === next.data?.endMarker
+);
+MindmapBranchEdge.displayName = 'MindmapBranchEdge';
 
 /**
  * 目录树专用 L 型连线：从父节点左下锚点垂直向下，再圆角/直角折向右方进入子节点左侧
  */
-export const MindmapTreeEdge: React.FC<EdgeProps<Edge<TreeEdgeData>>> = ({
+export const MindmapTreeEdge: React.FC<EdgeProps<Edge<TreeEdgeData>>> = React.memo(({
   id,
   sourceX,
   sourceY,
@@ -501,7 +518,20 @@ export const MindmapTreeEdge: React.FC<EdgeProps<Edge<TreeEdgeData>>> = ({
       />
     </>
   );
-};
+}, (prev, next) =>
+  prev.id === next.id &&
+  prev.sourceX === next.sourceX &&
+  prev.sourceY === next.sourceY &&
+  prev.targetX === next.targetX &&
+  prev.targetY === next.targetY &&
+  prev.style?.stroke === next.style?.stroke &&
+  prev.style?.strokeWidth === next.style?.strokeWidth &&
+  prev.data?.sharp === next.data?.sharp &&
+  prev.data?.lineDash === next.data?.lineDash &&
+  prev.data?.startMarker === next.data?.startMarker &&
+  prev.data?.endMarker === next.data?.endMarker
+);
+MindmapTreeEdge.displayName = 'MindmapTreeEdge';
 
 /**
  * 可编辑连接线（支持选中高亮、双贝塞尔控制柄实时拖拽塑形、起终点箭头/圆点、双击编辑标签与删除）
@@ -567,6 +597,15 @@ export function computeDefaultRelationControls(
   };
 }
 
+export interface RelationEdgeCallbacks {
+  onSelectRelation: (relationId: string) => void;
+  onUpdateRelation: (
+    relationId: string,
+    patch: Partial<Omit<MindmapRelation, 'id' | 'fromNodeId' | 'toNodeId'>>
+  ) => void;
+  onDeleteRelation: (relationId: string) => void;
+}
+
 export interface RelationEdgeData extends Record<string, unknown> {
   relationId: string;
   label?: string;
@@ -582,21 +621,35 @@ export interface RelationEdgeData extends Record<string, unknown> {
   toRect?: RectBox;
   isSelected?: boolean;
   readOnly: boolean;
-  onSelectRelation: (relationId: string) => void;
-  onUpdateRelation: (
+  callbacksRef?: React.RefObject<RelationEdgeCallbacks>;
+  onSelectRelation?: (relationId: string) => void;
+  onUpdateRelation?: (
     relationId: string,
     patch: Partial<Omit<MindmapRelation, 'id' | 'fromNodeId' | 'toNodeId'>>
   ) => void;
-  onDeleteRelation: (relationId: string) => void;
+  onDeleteRelation?: (relationId: string) => void;
 }
 
-export const MindmapRelationEdge: React.FC<EdgeProps<Edge<RelationEdgeData>>> = ({
+function areRectEqual(a?: RectBox, b?: RectBox): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
+}
+
+function areOffsetEqual(a?: MindmapRelationPointOffset, b?: MindmapRelationPointOffset): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.dx === b.dx && a.dy === b.dy;
+}
+
+export const MindmapRelationEdge: React.FC<EdgeProps<Edge<RelationEdgeData>>> = React.memo(({
   sourceX,
   sourceY,
   targetX,
   targetY,
   data,
 }) => {
+  const { t } = useTranslation('mindmap');
   const { getViewport } = useReactFlow();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(data?.label ?? '');
@@ -732,7 +785,8 @@ export const MindmapRelationEdge: React.FC<EdgeProps<Edge<RelationEdgeData>>> = 
       window.removeEventListener('pointerup', onUp, true);
       window.removeEventListener('pointercancel', onUp, true);
       setDragControl(null);
-      data.onUpdateRelation(
+      const updateFn = data.callbacksRef?.current?.onUpdateRelation ?? data.onUpdateRelation;
+      updateFn?.(
         data.relationId,
         which === 'c1' ? { control1: latest } : { control2: latest }
       );
@@ -818,12 +872,14 @@ export const MindmapRelationEdge: React.FC<EdgeProps<Edge<RelationEdgeData>>> = 
         onMouseLeave={() => setIsHovered(false)}
         onClick={(e) => {
           e.stopPropagation();
-          data?.onSelectRelation(relId);
+          const selectFn = data?.callbacksRef?.current?.onSelectRelation ?? data?.onSelectRelation;
+          selectFn?.(relId);
         }}
         onDoubleClick={(e) => {
           e.stopPropagation();
           if (data && !data.readOnly) {
-            data.onSelectRelation(relId);
+            const selectFn = data.callbacksRef?.current?.onSelectRelation ?? data.onSelectRelation;
+            selectFn?.(relId);
             setDraft(data.label ?? '');
             setEditing(true);
           }
@@ -921,7 +977,7 @@ export const MindmapRelationEdge: React.FC<EdgeProps<Edge<RelationEdgeData>>> = 
                   }}
                   onClick={(e) => e.stopPropagation()}
                   className="nodrag nopan group/ctrl flex h-7 w-7 items-center justify-center cursor-grab active:cursor-grabbing"
-                  title="拖拽调节连接线弧度"
+                  title={t('overlays.dragCurveHandle')}
                 >
                   <span
                     className={`block h-2.5 w-2.5 rounded-[2px] border-[1.75px] border-indigo-600 transition-transform ${
@@ -955,7 +1011,8 @@ export const MindmapRelationEdge: React.FC<EdgeProps<Edge<RelationEdgeData>>> = 
               }}
               onClick={(e) => {
                 e.stopPropagation();
-                data.onSelectRelation(data.relationId);
+                const selectFn = data.callbacksRef?.current?.onSelectRelation ?? data.onSelectRelation;
+                selectFn?.(data.relationId);
               }}
               onDoubleClick={(e) => {
                 e.stopPropagation();
@@ -976,23 +1033,27 @@ export const MindmapRelationEdge: React.FC<EdgeProps<Edge<RelationEdgeData>>> = 
                     aria-hidden="true"
                     className="invisible block whitespace-pre text-center"
                   >
-                    {draft || '输入文本'}
+                    {draft || t('overlays.inputText')}
                   </span>
                   <input
                     autoFocus
                     value={draft}
-                    placeholder="输入文本"
+                    placeholder={t('overlays.inputText')}
                     onChange={(e) => setDraft(e.target.value)}
                     onBlur={() => {
                       setEditing(false);
-                      data.onUpdateRelation(data.relationId, { label: draft.trim() || undefined });
+                      const updateFn =
+                        data.callbacksRef?.current?.onUpdateRelation ?? data.onUpdateRelation;
+                      updateFn?.(data.relationId, { label: draft.trim() || undefined });
                     }}
                     onKeyDown={(e) => {
                       e.stopPropagation();
                       if (e.key === 'Enter') {
                         e.preventDefault();
                         setEditing(false);
-                        data.onUpdateRelation(data.relationId, { label: draft.trim() || undefined });
+                        const updateFn =
+                          data.callbacksRef?.current?.onUpdateRelation ?? data.onUpdateRelation;
+                        updateFn?.(data.relationId, { label: draft.trim() || undefined });
                       } else if (e.key === 'Escape') {
                         e.preventDefault();
                         setEditing(false);
@@ -1010,4 +1071,35 @@ export const MindmapRelationEdge: React.FC<EdgeProps<Edge<RelationEdgeData>>> = 
       )}
     </>
   );
-};
+}, (prev, next) => {
+  if (
+    prev.sourceX !== next.sourceX ||
+    prev.sourceY !== next.sourceY ||
+    prev.targetX !== next.targetX ||
+    prev.targetY !== next.targetY
+  ) {
+    return false;
+  }
+  const a = prev.data;
+  const b = next.data;
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return (
+    a.relationId === b.relationId &&
+    a.label === b.label &&
+    a.labelOrientation === b.labelOrientation &&
+    a.color === b.color &&
+    a.dashed === b.dashed &&
+    a.strokeWidth === b.strokeWidth &&
+    a.startMarker === b.startMarker &&
+    a.endMarker === b.endMarker &&
+    a.isSelected === b.isSelected &&
+    a.readOnly === b.readOnly &&
+    areOffsetEqual(a.control1, b.control1) &&
+    areOffsetEqual(a.control2, b.control2) &&
+    areRectEqual(a.fromRect, b.fromRect) &&
+    areRectEqual(a.toRect, b.toRect) &&
+    a.callbacksRef === b.callbacksRef
+  );
+});
+MindmapRelationEdge.displayName = 'MindmapRelationEdge';

@@ -1,3 +1,5 @@
+import { formatDate, t } from '@sedge/i18n';
+
 export const SLASH_GRID_COLS = 6;
 
 /**
@@ -69,12 +71,12 @@ export function formatRelativeDocTimestamp(raw?: string | number): string {
   const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
   const startOfTarget = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
   const diffDays = Math.round((startOfToday - startOfTarget) / 86400000);
-  if (diffDays === 0) return '今天';
-  if (diffDays === 1) return '昨天';
+  if (diffDays === 0) return t('editor:time.today');
+  if (diffDays === 1) return t('editor:time.yesterday');
   if (d.getFullYear() === now.getFullYear()) {
-    return `${d.getMonth() + 1}月${d.getDate()}日`;
+    return formatDate(d, { month: 'short', day: 'numeric' });
   }
-  return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`;
+  return formatDate(d, { year: 'numeric', month: 'short', day: 'numeric' });
 }
 
 export interface EditorCodeBlockPrefs {

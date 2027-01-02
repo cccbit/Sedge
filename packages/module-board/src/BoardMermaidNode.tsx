@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Group, Image as KonvaImage, Rect, Text as KonvaText } from 'react-konva';
+import { useTranslation } from '@sedge/i18n';
 import type { BoardMermaidElement } from './types';
 import {
   getCachedMermaidRender,
@@ -18,6 +19,7 @@ export const BoardMermaidNode: React.FC<BoardMermaidNodeProps> = React.memo(({
   isDark,
   fontFamily,
 }) => {
+  const { t } = useTranslation('board');
   const [rendered, setRendered] = useState<MermaidRenderResult | null>(() =>
     getCachedMermaidRender(element.code, element.styleMode, isDark, fontFamily)
   );
@@ -42,7 +44,7 @@ export const BoardMermaidNode: React.FC<BoardMermaidNodeProps> = React.memo(({
       .catch((err) => {
         if (!cancelled) {
           setRendered(null);
-          setErrorMsg(err instanceof Error ? err.message : 'Mermaid 渲染失败');
+          setErrorMsg(err instanceof Error ? err.message : t('mermaid.renderFailed'));
         }
       });
     return () => {
@@ -80,7 +82,7 @@ export const BoardMermaidNode: React.FC<BoardMermaidNodeProps> = React.memo(({
         x={12}
         y={Math.max(12, element.height / 2 - 10)}
         width={Math.max(40, element.width - 24)}
-        text={errorMsg ? `Mermaid 语法错误：${errorMsg}` : '正在渲染 Mermaid 图表…'}
+        text={errorMsg ? t('mermaid.syntaxError', { error: errorMsg }) : t('mermaid.rendering')}
         fontSize={12}
         fontFamily={fontFamily}
         fill={errorMsg ? '#EF4444' : isDark ? '#94A3B8' : '#64748B'}

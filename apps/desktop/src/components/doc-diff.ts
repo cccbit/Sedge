@@ -1,3 +1,5 @@
+import { t } from '@sedge/i18n';
+
 export type DiffLineKind = 'same' | 'add' | 'remove';
 
 export interface DiffLine {
@@ -108,17 +110,21 @@ export function extractReadableTextForDiff(rawContent: string, contentKind: stri
         }
         case 'sedgeImage': {
           const cap = String(attrs.caption ?? '');
-          lines.push(`[图片${cap ? `：${cap}` : ''}]`);
+          lines.push(
+            cap
+              ? t('shell:docDiff.imagePlaceholderWithCaption', { caption: cap })
+              : t('shell:docDiff.imagePlaceholder')
+          );
           break;
         }
         case 'sedgeVideo': {
-          const name = String(attrs.fileName ?? attrs.caption ?? '视频');
-          lines.push(`[视频：${name}]`);
+          const name = String(attrs.fileName ?? attrs.caption ?? t('shell:docDiff.videoDefaultName'));
+          lines.push(t('shell:docDiff.videoPlaceholder', { name }));
           break;
         }
         case 'sedgeFile': {
-          const name = String(attrs.fileName ?? '附件');
-          lines.push(`[附件：${name}]`);
+          const name = String(attrs.fileName ?? t('shell:docDiff.fileDefaultName'));
+          lines.push(t('shell:docDiff.filePlaceholder', { name }));
           break;
         }
         case 'table': {
@@ -156,20 +162,21 @@ export function extractDocMetaForVersion(
   contentKind: string,
   fallbackTitle: string
 ): { title: string; icon: string } {
+  const defaultTitle = fallbackTitle || t('common:untitled.document');
   if (contentKind === 'document') {
     try {
       const parsed = JSON.parse(rawContent) as { title?: unknown; icon?: unknown };
       const title =
         typeof parsed.title === 'string' && parsed.title.trim()
           ? parsed.title.trim()
-          : fallbackTitle || '未命名文档';
+          : defaultTitle;
       const icon = typeof parsed.icon === 'string' ? parsed.icon.trim() : '';
       return { title, icon };
     } catch {
-      return { title: fallbackTitle || '未命名文档', icon: '' };
+      return { title: defaultTitle, icon: '' };
     }
   }
-  return { title: fallbackTitle || '未命名文档', icon: '' };
+  return { title: defaultTitle, icon: '' };
 }
 
 /**

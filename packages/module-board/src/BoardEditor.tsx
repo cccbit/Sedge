@@ -1,4 +1,5 @@
 ﻿import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useTranslation, t as i18nT, zhCNResources, enUSResources } from '@sedge/i18n';
 import {
   Arrow,
   Circle,
@@ -116,6 +117,8 @@ import {
   type DistributeAxis,
 } from './layout';
 import {
+  DEFAULT_IMAGE_HEIGHT,
+  DEFAULT_IMAGE_WIDTH,
   SECTION_PRESETS,
   SHAPE_PRESETS,
   STICKY_PRESETS,
@@ -123,6 +126,7 @@ import {
   createConnectorElement,
   createDocRefElement,
   createImageElement,
+  fitInitialImageSize,
   createMermaidElement,
   createMindmapElement,
   createPathElement,
@@ -148,6 +152,20 @@ import {
   simplifyPolyline,
 } from './path';
 import { BoardSpatialIndex, getElementBounds } from './spatial-index';
+
+const PATH2D_CACHE_MAX = 512;
+const path2DCache = new Map<string, Path2D>();
+function getCachedPath2D(d: string): Path2D {
+  const hit = path2DCache.get(d);
+  if (hit) return hit;
+  const p = new Path2D(d);
+  if (path2DCache.size >= PATH2D_CACHE_MAX) {
+    const oldest = path2DCache.keys().next().value;
+    if (oldest !== undefined) path2DCache.delete(oldest);
+  }
+  path2DCache.set(d, p);
+  return p;
+}
 import { BoardMinimap } from './BoardMinimap';
 import {
   BoardBrushDock,
@@ -208,6 +226,7 @@ import type {
   BoardDocumentV1,
   BoardElement,
   BoardGridMode,
+  BoardImageElement,
   BoardTableCell,
   BoardTableElement,
   BoardTextElement,
@@ -292,6 +311,30 @@ export interface BoardEditorProps {
   /** 向宿主顶部状态栏同步撤销/重做/选中/只读状态 */
   readonly onToolbarStateChange?: (state: BoardToolbarState) => void;
 }
+
+interface MemoBoardElementItemProps {
+  readonly element: BoardElement;
+  readonly isSelected: boolean;
+  readonly isDark: boolean;
+  readonly boardFontFamily: string;
+  readonly extraKey: string;
+  readonly renderRef: React.MutableRefObject<(el: BoardElement) => React.ReactNode>;
+}
+
+/**
+ * 图元级 React.memo 渲染隔离壳：
+ * 当画布平移、工具栏开关、菜单弹出、对齐线刷新或选中其他图元时，未变更图元跳过内部 JSX 重建与 Konva diff。
+ */
+const MemoBoardElementItem: React.FC<MemoBoardElementItemProps> = React.memo(
+  ({ element, renderRef }) => <>{renderRef.current(element)}</>,
+  (prev, next) =>
+    prev.element === next.element &&
+    prev.isSelected === next.isSelected &&
+    prev.isDark === next.isDark &&
+    prev.boardFontFamily === next.boardFontFamily &&
+    prev.extraKey === next.extraKey
+);
+MemoBoardElementItem.displayName = 'MemoBoardElementItem';
 
 interface TextEditOverlayState {
   elementId: string;
@@ -395,17 +438,44 @@ const DEFAULT_BOARD_FONT_FAMILY =
 
 const DEFAULT_PLACEHOLDER_TEXTS = new Set([
   '',
-  '双击编辑文本',
-  '灵感便签…',
-  '模块节点',
-  '状态',
-  '判断条件',
-  '开始 / 结束',
-  '数据库',
-  '汇聚',
-  '输入 / 输出',
-  '节点',
+  zhCNResources.board.placeholders.doubleClickText,
+  zhCNResources.board.placeholders.stickyNote,
+  zhCNResources.board.placeholders.moduleNode,
+  zhCNResources.board.placeholders.state,
+  zhCNResources.board.placeholders.condition,
+  zhCNResources.board.placeholders.startEnd,
+  zhCNResources.board.placeholders.database,
+  zhCNResources.board.placeholders.merge,
+  zhCNResources.board.placeholders.inputOutput,
+  zhCNResources.board.placeholders.node,
+  enUSResources.board.placeholders.doubleClickText,
+  enUSResources.board.placeholders.stickyNote,
+  enUSResources.board.placeholders.moduleNode,
+  enUSResources.board.placeholders.state,
+  enUSResources.board.placeholders.condition,
+  enUSResources.board.placeholders.startEnd,
+  enUSResources.board.placeholders.database,
+  enUSResources.board.placeholders.merge,
+  enUSResources.board.placeholders.inputOutput,
+  enUSResources.board.placeholders.node,
 ]);
+
+function isDefaultPlaceholderText(value: string): boolean {
+  const trimmed = value.trim();
+  if (DEFAULT_PLACEHOLDER_TEXTS.has(trimmed)) return true;
+  return (
+    trimmed === i18nT('board:placeholders.doubleClickText') ||
+    trimmed === i18nT('board:placeholders.stickyNote') ||
+    trimmed === i18nT('board:placeholders.moduleNode') ||
+    trimmed === i18nT('board:placeholders.state') ||
+    trimmed === i18nT('board:placeholders.condition') ||
+    trimmed === i18nT('board:placeholders.startEnd') ||
+    trimmed === i18nT('board:placeholders.database') ||
+    trimmed === i18nT('board:placeholders.merge') ||
+    trimmed === i18nT('board:placeholders.inputOutput') ||
+    trimmed === i18nT('board:placeholders.node')
+  );
+}
 
 import { BoardImageNode } from './BoardImageNode';
 import { BoardMermaidNode } from './BoardMermaidNode';
@@ -455,6 +525,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
   toolbarActionRequest,
   onToolbarStateChange,
 }) => {
+  const { t } = useTranslation('board');
   const isDark = colorScheme === 'dark';
   const selectionColor = useMemo(() => {
     if (typeof window === 'undefined' || typeof document === 'undefined') return '#2563EB';
@@ -507,7 +578,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
   const [parseReadOnlyReason, setParseReadOnlyReason] = useState<string | undefined>(
     () => initialParsed.readOnlyReason
   );
-  const readOnlyReason = locked ? '当前白板已锁定（只读模式）' : parseReadOnlyReason;
+  const readOnlyReason = locked ? t('readOnly.lockedMode') : parseReadOnlyReason;
   const [tool, setTool] = useState<BoardToolMode>('select');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [hoveredElementId, setHoveredElementId] = useState<string | null>(null);
@@ -651,7 +722,19 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
   const [penColor, setPenColor] = useState<string>(initialToolDefaults.penColor);
   const [highlighterColor, setHighlighterColor] = useState<string>(initialToolDefaults.highlighterColor);
   const [penWidth, setPenWidth] = useState<number>(initialToolDefaults.penWidth);
-  const [eraserCursor, setEraserCursor] = useState<BoardPoint | null>(null);
+  // 橡皮擦指示器直接操作 Konva Circle ref，鼠标移动时 0 次 React 重渲染
+  const eraserCircleRef = useRef<Konva.Circle | null>(null);
+  const updateEraserCursorVisual = useCallback((pt: BoardPoint | null) => {
+    const circle = eraserCircleRef.current;
+    if (!circle) return;
+    if (pt) {
+      circle.position({ x: pt.x, y: pt.y });
+      if (!circle.visible()) circle.visible(true);
+    } else if (circle.visible()) {
+      circle.visible(false);
+    }
+    circle.getLayer()?.batchDraw();
+  }, []);
   const [activeShapeVariant, setActiveShapeVariant] = useState<BoardShapeVariant>(
     initialToolDefaults.shapeVariant
   );
@@ -1024,7 +1107,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
     };
   }, []);
 
-  // 同步构建 rbush 空间索引；拖拽/旋转/控点调整期间暂停全量重建，避免每帧卡顿（松手后自动更新）
+  // 增量同步 rbush 空间索引；拖拽/旋转/控点调整期间暂停重建，松手后增量 diff 更新
   const spatialIndexRef = useRef<BoardSpatialIndex | null>(null);
   const isRotating = rotateIndicator !== null;
   const spatialIndex = useMemo(() => {
@@ -1037,19 +1120,53 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
     if (suspended && spatialIndexRef.current) {
       return spatialIndexRef.current;
     }
-    const idx = new BoardSpatialIndex();
-    idx.rebuild(doc.elements);
+    const idx = spatialIndexRef.current ?? new BoardSpatialIndex();
+    idx.syncDiff(doc.elements);
     spatialIndexRef.current = idx;
     return idx;
   }, [doc.elements, draggingIds.size, isRotating]);
 
+  const emitTimerRef = useRef<number | null>(null);
+  const pendingEmitDocRef = useRef<BoardDocumentV1 | null>(null);
+  const onChangeLatestRef = useRef(onChange);
+  onChangeLatestRef.current = onChange;
+
+  const flushPendingEmitDoc = useCallback(() => {
+    if (emitTimerRef.current !== null) {
+      window.clearTimeout(emitTimerRef.current);
+      emitTimerRef.current = null;
+    }
+    const pending = pendingEmitDocRef.current;
+    if (!pending) return;
+    pendingEmitDocRef.current = null;
+    const serialized = serializeBoardDocument(pending);
+    lastEmittedRef.current = serialized;
+    onChangeLatestRef.current(serialized);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      flushPendingEmitDoc();
+    };
+  }, [flushPendingEmitDoc]);
+
   const emitDocChange = useCallback(
     (nextDoc: BoardDocumentV1) => {
-      const serialized = serializeBoardDocument(nextDoc);
-      lastEmittedRef.current = serialized;
-      onChange(serialized);
+      pendingEmitDocRef.current = nextDoc;
+      if (emitTimerRef.current !== null) {
+        window.clearTimeout(emitTimerRef.current);
+      }
+      emitTimerRef.current = window.setTimeout(() => {
+        emitTimerRef.current = null;
+        const latest = pendingEmitDocRef.current;
+        if (!latest) return;
+        pendingEmitDocRef.current = null;
+        const serialized = serializeBoardDocument(latest);
+        lastEmittedRef.current = serialized;
+        onChangeLatestRef.current(serialized);
+      }, 150);
     },
-    [onChange]
+    []
   );
 
   // 打开或加载白板文件时，将文件内保存的 icon 同步至侧边栏与标签页
@@ -1136,7 +1253,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
       );
       const created = { ...base, width, height };
       commitElementsChange(
-        '新增分区',
+        t('history.addSection'),
         (prev) => ({ ...prev, elements: { ...prev.elements, [created.id]: created } }),
         [created.id]
       );
@@ -1176,7 +1293,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
       if (mermaidModal.mode === 'edit' && mermaidModal.elementId) {
         const targetId = mermaidModal.elementId;
         commitElementsChange(
-          '更新 Mermaid 图表',
+          t('history.updateMermaid'),
           (prev) => {
             const existing = prev.elements[targetId];
             if (!existing || existing.type !== 'mermaid') return prev;
@@ -1225,7 +1342,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
           naturalHeight: payload.naturalHeight,
         });
         commitElementsChange(
-          '插入 Mermaid 图表',
+          t('history.insertMermaid'),
           (prev) => ({ ...prev, elements: { ...prev.elements, [created.id]: created } }),
           [created.id]
         );
@@ -1265,10 +1382,18 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
       const { x: vx, y: vy, zoom } = docRef.current.viewport;
       const rawText = targetNode.text;
       const isPlaceholder =
-        rawText === '中心主题' ||
-        rawText === '子主题' ||
-        rawText === '分支主题' ||
-        rawText.startsWith('分支主题 ');
+        rawText === zhCNResources.board.placeholders.centerTopic ||
+        rawText === zhCNResources.board.placeholders.subTopic ||
+        rawText === zhCNResources.board.placeholders.branchTopic ||
+        rawText.startsWith(`${zhCNResources.board.placeholders.branchTopic} `) ||
+        rawText === enUSResources.board.placeholders.centerTopic ||
+        rawText === enUSResources.board.placeholders.subTopic ||
+        rawText === enUSResources.board.placeholders.branchTopic ||
+        rawText.startsWith(`${enUSResources.board.placeholders.branchTopic} `) ||
+        rawText === t('placeholders.centerTopic') ||
+        rawText === t('placeholders.subTopic') ||
+        rawText === t('placeholders.branchTopic') ||
+        rawText.startsWith(`${t('placeholders.branchTopic')} `);
       const value =
         initialChar !== undefined
           ? isPlaceholder
@@ -1387,7 +1512,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
     (el: BoardTableElement) => {
       if (readOnlyReason || el.locked) return;
       const { x: vx, y: vy, zoom } = docRef.current.viewport;
-      const rawTitle = el.title || '表格';
+      const rawTitle = el.title || t('common.table');
       const labelWidthWorld = Math.max(46, estimateBoardLabelWidth(rawTitle, 12) + 16);
       setTextContextMenu(null);
       setContextMenu(null);
@@ -1500,7 +1625,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
         y: Math.round(centerY - draft.height / 2),
       };
       commitElementsChange(
-        '新增表格',
+        t('history.addTable'),
         (prev) => ({ ...prev, elements: { ...prev.elements, [placed.id]: placed } }),
         [placed.id]
       );
@@ -1604,7 +1729,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
           };
         });
       }
-      mutateTable(tableId, '更新单元格样式', (cur) => updateTableCell(cur, row, col, patch));
+      mutateTable(tableId, t('history.updateCellStyle'), (cur) => updateTableCell(cur, row, col, patch));
     },
     [isDark, mutateTable, readOnlyReason, textEdit]
   );
@@ -1631,7 +1756,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
         y: Math.round(centerY - draft.height / 2),
       };
       commitElementsChange(
-        '插入思维导图',
+        t('history.insertMindmap'),
         (prev) => ({ ...prev, elements: { ...prev.elements, [created.id]: created } }),
         [created.id]
       );
@@ -1644,8 +1769,8 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
 
   const handleAddMindmapChild = useCallback(
     (elementId: string, parentNodeId: string) => {
-      applyMindmapMutation(elementId, '添加思维导图子节点', (el) => {
-        const { root, createdId } = addMindmapChildNode(el.root, parentNodeId, '子主题');
+      applyMindmapMutation(elementId, t('history.addMindmapChild'), (el) => {
+        const { root, createdId } = addMindmapChildNode(el.root, parentNodeId, t('placeholders.subTopic'));
         return { root, selectNodeId: createdId, editNewNode: true };
       });
     },
@@ -1654,8 +1779,8 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
 
   const handleAddMindmapSibling = useCallback(
     (elementId: string, targetNodeId: string) => {
-      applyMindmapMutation(elementId, '添加思维导图同级节点', (el) => {
-        const { root, createdId } = addMindmapSiblingNode(el.root, targetNodeId, '分支主题');
+      applyMindmapMutation(elementId, t('history.addMindmapSibling'), (el) => {
+        const { root, createdId } = addMindmapSiblingNode(el.root, targetNodeId, t('placeholders.branchTopic'));
         return { root, selectNodeId: createdId, editNewNode: true };
       });
     },
@@ -1669,13 +1794,13 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
       if (targetNodeId === existing.root.id) {
         if (existing.locked) return;
         setSelectedMindmapNode(null);
-        commitElementsChange('删除思维导图', (prev) =>
+        commitElementsChange(t('history.deleteMindmap'), (prev) =>
           deleteBoardElements(prev, new Set([elementId]))
         );
         setSelectedIds([]);
         return;
       }
-      applyMindmapMutation(elementId, '删除思维导图节点', (el) => {
+      applyMindmapMutation(elementId, t('history.deleteMindmapNode'), (el) => {
         const { root, fallbackSelectedId } = deleteMindmapNodeById(el.root, targetNodeId);
         return { root, selectNodeId: fallbackSelectedId };
       });
@@ -1685,7 +1810,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
 
   const handleToggleMindmapCollapse = useCallback(
     (elementId: string, nodeId: string) => {
-      applyMindmapMutation(elementId, '折叠/展开思维导图分支', (el) => ({
+      applyMindmapMutation(elementId, t('history.toggleMindmapCollapse'), (el) => ({
         root: toggleMindmapNodeCollapse(el.root, nodeId),
         selectNodeId: nodeId,
       }));
@@ -1696,7 +1821,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
   const handleChangeMindmapLayout = useCallback(
     (elementId: string, nextLayout: MindmapLayoutType) => {
       setActiveMindmapLayout(nextLayout);
-      applyMindmapMutation(elementId, '切换思维导图布局', (el) => ({
+      applyMindmapMutation(elementId, t('history.switchMindmapLayout'), (el) => ({
         root: el.root,
         layout: nextLayout,
       }));
@@ -1744,7 +1869,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
         detail.contentKind
       );
       commitElementsChange(
-        '拖入文档引用卡',
+        t('history.dropDocRef'),
         (prev) => ({ ...prev, elements: { ...prev.elements, [refEl.id]: refEl } }),
         [refEl.id]
       );
@@ -1788,7 +1913,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
     );
     if (toDelete.size === 0) return;
     commitElementsChange(
-      '删除元素',
+      t('history.deleteElements'),
       (prev) => deleteBoardElements(prev, toDelete),
       undefined,
       true
@@ -1801,7 +1926,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
       if (readOnlyReason) return;
       if (payload.nodes.length === 0 && payload.connectors.length === 0) return;
       let newIds: string[] = [];
-      commitElementsChange('复制/粘贴元素', (prev) => {
+      commitElementsChange(t('history.duplicatePaste'), (prev) => {
         const result = cloneClipboardPayload(
           payload,
           getNextZIndex(prev.elements),
@@ -1825,39 +1950,89 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
     [commitElementsChange, readOnlyReason]
   );
 
+  const measureImageFileSize = useCallback(
+    async (file: File, dataUrl: string): Promise<{ width: number; height: number } | null> => {
+      try {
+        if (typeof createImageBitmap === 'function') {
+          const bmp = await createImageBitmap(file);
+          const size = { width: bmp.width, height: bmp.height };
+          bmp.close();
+          if (size.width > 0 && size.height > 0) return size;
+        }
+      } catch {
+        // 回退至 HTMLImageElement 解码
+      }
+      return new Promise((resolve) => {
+        const img = new window.Image();
+        img.onload = () => {
+          const nw = img.naturalWidth || img.width;
+          const nh = img.naturalHeight || img.height;
+          resolve(nw > 0 && nh > 0 ? { width: nw, height: nh } : null);
+        };
+        img.onerror = () => resolve(null);
+        img.src = dataUrl;
+      });
+    },
+    []
+  );
+
   const uploadAndInsertImages = useCallback(
-    async (files: File[], worldAnchor: BoardPoint) => {
+    async (
+      files: File[],
+      worldAnchor: BoardPoint,
+      options?: { centerAtAnchor?: boolean }
+    ) => {
       if (readOnlyReason || !onUploadAsset || files.length === 0) return;
       const createdIds: string[] = [];
       for (let i = 0; i < files.length; i += 1) {
         const file = files[i]!;
-        const bytesBase64 = await new Promise<string>((resolve, reject) => {
+        const dataUrl = await new Promise<string>((resolve, reject) => {
           const reader = new FileReader();
           reader.onload = () => {
-            const result = typeof reader.result === 'string' ? reader.result : '';
-            const commaIdx = result.indexOf(',');
-            resolve(commaIdx >= 0 ? result.slice(commaIdx + 1) : result);
+            resolve(typeof reader.result === 'string' ? reader.result : '');
           };
-          reader.onerror = () => reject(reader.error ?? new Error('读取图片失败'));
+          reader.onerror = () => reject(reader.error ?? new Error(t('notices.readImageFailed')));
           reader.readAsDataURL(file);
         });
+        const commaIdx = dataUrl.indexOf(',');
+        const bytesBase64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl;
         const fileName = file.name || `pasted-image-${Date.now()}.png`;
-        const assetSubPath = await onUploadAsset({
-          fileName,
-          mimeType: file.type || 'image/png',
-          bytesBase64,
-        });
+        const [naturalSize, assetSubPath] = await Promise.all([
+          measureImageFileSize(file, dataUrl),
+          onUploadAsset({
+            fileName,
+            mimeType: file.type || 'image/png',
+            bytesBase64,
+          }),
+        ]);
         const relRef = computeAssetRelativePath(relativePath, assetSubPath);
+        const fitted = naturalSize
+          ? fitInitialImageSize(naturalSize.width, naturalSize.height)
+          : { width: DEFAULT_IMAGE_WIDTH, height: DEFAULT_IMAGE_HEIGHT };
+        const posX = options?.centerAtAnchor
+          ? Math.round(worldAnchor.x - fitted.width / 2) + i * 24
+          : Math.round(worldAnchor.x) + i * 24;
+        const posY = options?.centerAtAnchor
+          ? Math.round(worldAnchor.y - fitted.height / 2) + i * 24
+          : Math.round(worldAnchor.y) + i * 24;
         const createdIdHolder: { id: string } = { id: '' };
         commitElementsChange(
-          '插入图片附件',
+          t('history.insertImage'),
           (prev) => {
             const imgEl = createImageElement(
-              worldAnchor.x + i * 24,
-              worldAnchor.y + i * 24,
+              posX,
+              posY,
               getNextZIndex(prev.elements),
               relRef,
-              fileName
+              fileName,
+              naturalSize
+                ? {
+                    width: fitted.width,
+                    height: fitted.height,
+                    naturalWidth: naturalSize.width,
+                    naturalHeight: naturalSize.height,
+                  }
+                : undefined
             );
             createdIdHolder.id = imgEl.id;
             return { ...prev, elements: { ...prev.elements, [imgEl.id]: imgEl } };
@@ -1868,7 +2043,59 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
       }
       if (createdIds.length > 0) setSelectedIds(createdIds);
     },
-    [commitElementsChange, onUploadAsset, readOnlyReason, relativePath]
+    [commitElementsChange, measureImageFileSize, onUploadAsset, readOnlyReason, relativePath]
+  );
+
+  const handleImageNaturalSizeLoaded = useCallback(
+    (elementId: string, naturalWidth: number, naturalHeight: number) => {
+      if (naturalWidth <= 0 || naturalHeight <= 0) return;
+      setDoc((prev) => {
+        const existing = prev.elements[elementId];
+        if (!existing || existing.type !== 'image') return prev;
+        const hadNatural = Boolean(existing.naturalWidth && existing.naturalHeight);
+        const isDefaultPlaceholderSize =
+          Math.abs(existing.width - DEFAULT_IMAGE_WIDTH) <= 1 &&
+          Math.abs(existing.height - DEFAULT_IMAGE_HEIGHT) <= 1;
+        if (
+          existing.naturalWidth === naturalWidth &&
+          existing.naturalHeight === naturalHeight &&
+          (!isDefaultPlaceholderSize || hadNatural)
+        ) {
+          return prev;
+        }
+        let nextX = existing.x;
+        let nextY = existing.y;
+        let nextW = existing.width;
+        let nextH = existing.height;
+        // 仅当元素此前未记录真实尺寸且仍处于默认 280x190 占位比例时，静默按真实比例居中校正
+        if (!hadNatural && isDefaultPlaceholderSize) {
+          const fitted = fitInitialImageSize(naturalWidth, naturalHeight);
+          nextX = Math.round(existing.x + (existing.width - fitted.width) / 2);
+          nextY = Math.round(existing.y + (existing.height - fitted.height) / 2);
+          nextW = fitted.width;
+          nextH = fitted.height;
+        }
+        const updated: BoardImageElement = {
+          ...existing,
+          x: nextX,
+          y: nextY,
+          width: nextW,
+          height: nextH,
+          naturalWidth,
+          naturalHeight,
+        };
+        const nextDoc: BoardDocumentV1 = {
+          ...prev,
+          elements: { ...prev.elements, [elementId]: updated },
+        };
+        docRef.current = nextDoc;
+        if (!readOnlyReason) {
+          emitDocChange(nextDoc);
+        }
+        return nextDoc;
+      });
+    },
+    [emitDocChange, readOnlyReason]
   );
 
   const insertPastedTextElement = useCallback(
@@ -1886,7 +2113,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
         height: measured.height,
       };
       commitElementsChange(
-        '粘贴文本',
+        t('history.pasteText'),
         (prev) => ({ ...prev, elements: { ...prev.elements, [created.id]: created } }),
         [created.id]
       );
@@ -1902,10 +2129,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
       try {
         const rich = await readClipboardRich();
         if (rich.imageFiles && rich.imageFiles.length > 0 && onUploadAsset) {
-          await uploadAndInsertImages(rich.imageFiles, {
-            x: Math.round(worldAnchor.x - 140),
-            y: Math.round(worldAnchor.y - 95),
-          });
+          await uploadAndInsertImages(rich.imageFiles, worldAnchor, { centerAtAnchor: true });
           return true;
         }
         if (rich.filePaths && rich.filePaths.length > 0 && onUploadAsset) {
@@ -1924,7 +2148,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
                     insertOffset += 1;
                     const createdIdHolder: { id: string } = { id: '' };
                     commitElementsChange(
-                      '插入图片附件',
+                      t('history.insertImage'),
                       (prev) => {
                         const imgEl = createImageElement(
                           Math.round(worldAnchor.x - 140 + offset),
@@ -2011,20 +2235,22 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
     if (!source) return;
     const snapshot = extractBoardElementStyle(source);
     if (!snapshot) {
-      showQuickCopyNotice('当前元素不支持复制样式');
+      showQuickCopyNotice(t('notices.unsupportedCopyStyle'));
       return;
     }
     setCopiedStyle(snapshot);
-    showQuickCopyNotice('已复制样式（Ctrl+Alt+V 粘贴）');
+    showQuickCopyNotice(t('notices.styleCopied'));
   }, [selectedIds, showQuickCopyNotice]);
 
   const handlePasteStyle = useCallback(() => {
     if (readOnlyReason || !copiedStyle || selectedIds.length === 0) return;
-    const applied = applyStyleToElementIds(selectedIds, copiedStyle, '粘贴样式');
+    const applied = applyStyleToElementIds(selectedIds, copiedStyle, t('history.pasteStyle'));
     if (applied > 0) {
-      showQuickCopyNotice(applied > 1 ? `已应用样式到 ${applied} 个元素` : '已粘贴样式');
+      showQuickCopyNotice(
+        applied > 1 ? t('notices.styleAppliedMany', { count: applied }) : t('notices.stylePasted')
+      );
     } else {
-      showQuickCopyNotice('当前选中元素无可应用的兼容样式');
+      showQuickCopyNotice(t('notices.noCompatibleStyle'));
     }
   }, [applyStyleToElementIds, copiedStyle, readOnlyReason, selectedIds, showQuickCopyNotice]);
 
@@ -2035,7 +2261,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
       if (!source) return;
       const snapshot = extractBoardElementStyle(source);
       if (!snapshot) {
-        showQuickCopyNotice('当前元素不支持格式刷');
+        showQuickCopyNotice(t('notices.unsupportedFormatPainter'));
         return;
       }
       setCopiedStyle(snapshot);
@@ -2222,7 +2448,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
     (kind: BoardExportModalKind) => {
       if (kind === 'pdf') {
         if (Object.keys(docRef.current.elements).length === 0) {
-          showQuickCopyNotice('当前画板暂无可打印内容');
+          showQuickCopyNotice(t('notices.nothingToPrint'));
           return;
         }
         const hasSelection = selectedIds.length > 0;
@@ -2248,7 +2474,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
           includeGrid: false,
         });
         if (initialDataUrl) {
-          const printTitle = docRef.current.title?.trim() || '白板';
+          const printTitle = docRef.current.title?.trim() || t('common.board');
           const previewEvent = new CustomEvent('sedge:open-print-preview', {
             cancelable: true,
             detail: {
@@ -2371,7 +2597,9 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
           const url = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
           if (!cancelled) {
             setExportPreviewUrl(url);
-            setExportPreviewMeta(`${bounds.width} × ${bounds.height} (SVG 矢量)`);
+            setExportPreviewMeta(
+            t('exportDialog.svgVectorMeta', { width: bounds.width, height: bounds.height })
+          );
             setExportOversized(false);
           }
         } else {
@@ -2400,10 +2628,10 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
             if (isPdf) {
               const pdfMeta =
                 pdfExportPrefs.pageSize === 'a4-landscape'
-                  ? 'A4 横向 · 297 × 210 mm'
+                  ? t('exportDialog.a4LandscapeMeta')
                   : pdfExportPrefs.pageSize === 'a4-portrait'
-                    ? 'A4 纵向 · 210 × 297 mm'
-                    : `自适应单页 · ${targetW} × ${targetH} px`;
+                    ? t('exportDialog.a4PortraitMeta')
+                    : t('exportDialog.fitSinglePageMeta', { width: targetW, height: targetH });
               setExportPreviewMeta(pdfMeta);
             } else {
               setExportPreviewMeta(`${targetW} × ${targetH} px`);
@@ -2414,7 +2642,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
       } catch {
         if (!cancelled) {
           setExportPreviewUrl(null);
-          setExportPreviewMeta('预览生成失败');
+          setExportPreviewMeta(t('exportDialog.previewFailed'));
         }
         } finally {
           if (!cancelled) setExportPreviewLoading(false);
@@ -2446,7 +2674,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
         padding,
       });
       if (!rendered) {
-        showQuickCopyNotice('无法生成图片，请重试');
+        showQuickCopyNotice(t('notices.cannotGenerateImage'));
         return false;
       }
       const dataUrl = rendered.canvas.toDataURL('image/png');
@@ -2455,7 +2683,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
         await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
         return true;
       }
-      showQuickCopyNotice('当前环境不支持直接写入图片剪贴板');
+      showQuickCopyNotice(t('notices.clipboardNotSupported'));
       return false;
     },
     [renderExportCompositeCanvas, showQuickCopyNotice]
@@ -2472,10 +2700,12 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
         imageExportPrefs.padding
       );
       if (ok) {
-        showQuickCopyNotice(scope === 'selection' ? '已复制选中区域到剪贴板' : '已复制画布图片到剪贴板');
+        showQuickCopyNotice(
+        scope === 'selection' ? t('notices.copiedSelectionImage') : t('notices.copiedCanvasImage')
+      );
       }
     } catch {
-      showQuickCopyNotice('复制失败，请检查剪贴板权限');
+      showQuickCopyNotice(t('notices.copyFailed'));
     }
   }, [copyBoardPngToClipboard, imageExportPrefs, selectedIds.length, showQuickCopyNotice]);
 
@@ -2504,7 +2734,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
         });
         await navigator.clipboard.writeText(svg);
         setExportCopied(true);
-        showQuickCopyNotice('已复制 SVG 代码到剪贴板');
+        showQuickCopyNotice(t('notices.copiedSvgCode'));
       } else {
         const ok = await copyBoardPngToClipboard(
           imageExportPrefs.scope,
@@ -2515,7 +2745,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
         );
         if (ok) {
           setExportCopied(true);
-          showQuickCopyNotice('已复制图片到剪贴板');
+          showQuickCopyNotice(t('notices.copiedImage'));
         }
       }
       if (exportCopiedTimerRef.current) {
@@ -2526,7 +2756,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
         exportCopiedTimerRef.current = null;
       }, 1800);
     } catch {
-      showQuickCopyNotice('复制失败，请检查剪贴板权限');
+      showQuickCopyNotice(t('notices.copyFailed'));
     } finally {
       setExportBusy(false);
     }
@@ -2658,7 +2888,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
 
   const handlePrintBoard = useCallback(async () => {
     if (Object.keys(docRef.current.elements).length === 0) {
-      showQuickCopyNotice('当前画板暂无可打印内容');
+      showQuickCopyNotice(t('notices.nothingToPrint'));
       return;
     }
     const hasSelection = selectedIds.length > 0;
@@ -2687,13 +2917,13 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
       maxDim: 4096,
     });
     if (!rendered) {
-      showQuickCopyNotice('打印准备失败，请重试');
+      showQuickCopyNotice(t('notices.printPrepFailed'));
       return;
     }
 
     const dataUrl = rendered.canvas.toDataURL('image/png');
     const orientation = rendered.widthPx >= rendered.heightPx ? 'landscape' : 'portrait';
-    const printTitle = docRef.current.title?.trim() || '白板';
+    const printTitle = docRef.current.title?.trim() || t('common.board');
 
     // 优先交由桌面端统一的 PrintPreviewDialog 打开真 PDF 预览与系统打印弹窗
     const previewEvent = new CustomEvent('sedge:open-print-preview', {
@@ -2814,7 +3044,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
       } catch {
         // 忽略存储异常
       }
-      showQuickCopyNotice(next ? '已显示快捷创建入口' : '已隐藏快捷创建入口');
+      showQuickCopyNotice(next ? t('tools.quickCreateShown') : t('tools.quickCreateHidden'));
       return next;
     });
   }, [showQuickCopyNotice]);
@@ -2843,7 +3073,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
 
   const triggerDrawioImport = useCallback(() => {
     if (readOnlyReason) {
-      showQuickCopyNotice('当前白板为只读模式，无法导入');
+      showQuickCopyNotice(t('readOnly.cannotImport'));
       return;
     }
     drawioInputRef.current?.click();
@@ -2855,7 +3085,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
       e.target.value = '';
       if (!file) return;
       if (readOnlyReason) {
-        showQuickCopyNotice('当前白板为只读模式，无法导入');
+        showQuickCopyNotice(t('readOnly.cannotImport'));
         return;
       }
 
@@ -2868,7 +3098,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
 
         // 写入新元素与分组，支持一步 Ctrl+Z 撤销
         commitElementsChange(
-          '导入 Draw.io',
+          t('history.importDrawio'),
           (prev) => ({
             ...prev,
             elements: { ...prev.elements, ...result.elements },
@@ -2906,10 +3136,18 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
         }
 
         const totalNodes = result.stats.shapes + result.stats.texts + result.stats.sections;
-        const summary = `已导入 ${totalNodes} 个元素${result.stats.connectors > 0 ? `、${result.stats.connectors} 条连线` : ''}${result.warnings.length > 0 ? '（部分样式已简化）' : ''}`;
+        const summary = t('notices.importDrawioSummary', {
+          nodes: totalNodes,
+          connectors:
+            result.stats.connectors > 0
+              ? t('notices.importDrawioConnectorsPart', { count: result.stats.connectors })
+              : '',
+          simplified:
+            result.warnings.length > 0 ? t('notices.importDrawioSimplifiedPart') : '',
+        });
         showQuickCopyNotice(summary);
       } catch (err) {
-        const message = err instanceof Error ? err.message : '导入 Draw.io 失败';
+        const message = err instanceof Error ? err.message : t('notices.importDrawioFailed');
         showQuickCopyNotice(message);
       }
     },
@@ -3028,7 +3266,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
     const current = docRef.current;
     const patches = buildPatchesFromDiff(snap.elementsBefore, current.elements, snap.touchedIds);
     if (patches.length > 0) {
-      historyRef.current.push({ label: '局部擦除', patches });
+      historyRef.current.push({ label: t('history.partialErase'), patches });
       setHistoryTick((t) => t + 1);
       setSelectedIds((prev) => prev.filter((id) => Boolean(current.elements[id])));
       emitDocChange(current);
@@ -3093,7 +3331,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
                   if (nr >= rowCount) {
                     mutateTable(
                       singleEl.id,
-                      '追加表格行',
+                      t('history.appendTableRow'),
                       (cur) => insertTableRow(cur, cur.rowHeights.length),
                       { startRow: rowCount, startCol: 0, endRow: rowCount, endCol: 0 }
                     );
@@ -3431,7 +3669,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
         setDragConnectorControl(null);
         setDraftCreate(null);
         setDraftStroke(null);
-        setEraserCursor(null);
+        updateEraserCursorVisual(null);
         setContextMenu(null);
         setDocRefMenuOpen(false);
         setExportMenuOpen(false);
@@ -3470,10 +3708,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
         .filter((f): f is File => Boolean(f));
       if (imageFiles.length > 0 && onUploadAsset) {
         e.preventDefault();
-        void uploadAndInsertImages(imageFiles, {
-          x: Math.round(centerWorld.x - 140),
-          y: Math.round(centerWorld.y - 95),
-        });
+        void uploadAndInsertImages(imageFiles, centerWorld, { centerAtAnchor: true });
         return;
       }
       const plainText = e.clipboardData?.getData('text/plain') ?? '';
@@ -3498,7 +3733,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
       setMarquee(null);
       setDraftCreate(null);
       setDraftStroke(null);
-      setEraserCursor(null);
+      updateEraserCursorVisual(null);
       setRebindConnector(null);
       setDragConnectorControl(null);
       flushEraserTransaction();
@@ -3561,17 +3796,18 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
     const minY = -y / zoom;
     const maxX = (stageSize.width - x) / zoom;
     const maxY = (stageSize.height - y) / zoom;
-    const ids = spatialIndex.queryViewport({ minX, minY, maxX, maxY }, 180);
+    const ids = spatialIndex.queryViewport({ minX, minY, maxX, maxY }, 360);
     for (const sid of selectedIds) ids.add(sid);
     for (const did of draggingIds) ids.add(did);
     return ids;
   }, [doc.viewport, spatialIndex, stageSize, selectedIds, draggingIds]);
 
-  // 统一承载视口裁剪后的可见图元，避免选中/拖拽时跨 Layer 卸载重挂导致 Konva 拖拽中断
+  // 统一承载视口裁剪后的可见图元：直接按 visibleElementIds 做 O(k) 索引替代全量 O(N) 扫描
   const visibleElements = useMemo(() => {
     const list: BoardElement[] = [];
-    for (const el of Object.values(doc.elements)) {
-      if (visibleElementIds.has(el.id)) list.push(el);
+    for (const id of visibleElementIds) {
+      const el = doc.elements[id];
+      if (el) list.push(el);
     }
     list.sort((a, b) => {
       // 分区始终位于底层，其余图元（含表格与连线/箭头）严格按 zIndex 排序
@@ -3642,6 +3878,44 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
     textEdit?.height,
   ]);
 
+  // 平移事件 rAF 合批缓冲：每帧最多触发一次 React setDoc，消除高刷鼠标/触控板掉帧
+  const pendingPanDeltaRef = useRef<{ dx: number; dy: number }>({ dx: 0, dy: 0 });
+  const panRafIdRef = useRef<number | null>(null);
+  const dotPatternCacheRef = useRef<{
+    key: string;
+    canvas: HTMLCanvasElement;
+  } | null>(null);
+
+  const scheduleViewportPan = useCallback((dx: number, dy: number) => {
+    pendingPanDeltaRef.current.dx += dx;
+    pendingPanDeltaRef.current.dy += dy;
+    if (panRafIdRef.current !== null) return;
+    panRafIdRef.current = window.requestAnimationFrame(() => {
+      panRafIdRef.current = null;
+      const { dx: accX, dy: accY } = pendingPanDeltaRef.current;
+      pendingPanDeltaRef.current.dx = 0;
+      pendingPanDeltaRef.current.dy = 0;
+      if (accX === 0 && accY === 0) return;
+      setDoc((prev) => ({
+        ...prev,
+        viewport: {
+          ...prev.viewport,
+          x: prev.viewport.x + accX,
+          y: prev.viewport.y + accY,
+        },
+      }));
+    });
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (panRafIdRef.current !== null) {
+        window.cancelAnimationFrame(panRafIdRef.current);
+        panRafIdRef.current = null;
+      }
+    };
+  }, []);
+
   // Ctrl/Cmd+滚轮（含触控板双指捏合）缩放；普通滚轮/双指滑动平移画布
   const handleWheel = (e: Konva.KonvaEventObject<WheelEvent>) => {
     e.evt.preventDefault();
@@ -3655,39 +3929,47 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
       const pointer = stage.getPointerPosition();
       if (!pointer) return;
       const scaleBy = 1.07;
-      const oldZoom = doc.viewport.zoom;
       const direction = e.evt.deltaY > 0 ? -1 : 1;
-      const nextZoom = Math.min(
-        3.5,
-        Math.max(0.2, direction > 0 ? oldZoom * scaleBy : oldZoom / scaleBy)
-      );
-      const mousePointTo = {
-        x: (pointer.x - doc.viewport.x) / oldZoom,
-        y: (pointer.y - doc.viewport.y) / oldZoom,
-      };
-      const nextViewport = {
-        ...doc.viewport,
-        zoom: nextZoom,
-        x: pointer.x - mousePointTo.x * nextZoom,
-        y: pointer.y - mousePointTo.y * nextZoom,
-      };
-      setDoc((prev) => ({ ...prev, viewport: nextViewport }));
+      // 使用函数式更新读取 prev.viewport，避免同帧连续 wheel 事件产生陈旧闭包跳动
+      setDoc((prev) => {
+        const oldZoom = prev.viewport.zoom;
+        const nextZoom = Math.min(
+          3.5,
+          Math.max(0.2, direction > 0 ? oldZoom * scaleBy : oldZoom / scaleBy)
+        );
+        const mousePointTo = {
+          x: (pointer.x - prev.viewport.x) / oldZoom,
+          y: (pointer.y - prev.viewport.y) / oldZoom,
+        };
+        return {
+          ...prev,
+          viewport: {
+            ...prev.viewport,
+            zoom: nextZoom,
+            x: pointer.x - mousePointTo.x * nextZoom,
+            y: pointer.y - mousePointTo.y * nextZoom,
+          },
+        };
+      });
     } else {
-      setDoc((prev) => ({
-        ...prev,
-        viewport: {
-          ...prev.viewport,
-          x: prev.viewport.x - e.evt.deltaX,
-          y: prev.viewport.y - e.evt.deltaY,
-        },
-      }));
+      scheduleViewportPan(-e.evt.deltaX, -e.evt.deltaY);
     }
   };
 
   const findElementAtPoint = (pt: BoardPoint): BoardElement | null => {
-    const candidates = Object.values(doc.elements)
-      .filter((el) => el.type !== 'connector' && el.type !== 'section' && !el.locked)
-      .sort((a, b) => b.zIndex - a.zIndex);
+    // 先通过 RBush 空间索引裁剪候选集，避免拖拽连线时每帧遍历并排序全量图元
+    const candidateIds = spatialIndex.queryViewport(
+      { minX: pt.x - 4, minY: pt.y - 4, maxX: pt.x + 4, maxY: pt.y + 4 },
+      24
+    );
+    const candidates: BoardElement[] = [];
+    for (const id of candidateIds) {
+      const el = doc.elements[id];
+      if (el && el.type !== 'connector' && el.type !== 'section' && !el.locked) {
+        candidates.push(el);
+      }
+    }
+    candidates.sort((a, b) => b.zIndex - a.zIndex);
     for (const el of candidates) {
       const rad = -((el.rotation ?? 0) * Math.PI) / 180;
       const cos = Math.cos(rad);
@@ -3775,7 +4057,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
         elementsBefore: docRef.current.elements,
         touchedIds: new Set(),
       };
-      setEraserCursor(worldPt);
+      updateEraserCursorVisual(worldPt);
       applyEraseAtPoint(worldPt);
       return;
     }
@@ -3849,14 +4131,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
         const dx = pointer.x - panLastPosRef.current.x;
         const dy = pointer.y - panLastPosRef.current.y;
         panLastPosRef.current = pointer;
-        setDoc((prev) => ({
-          ...prev,
-          viewport: {
-            ...prev.viewport,
-            x: prev.viewport.x + dx,
-            y: prev.viewport.y + dy,
-          },
-        }));
+        scheduleViewportPan(dx, dy);
       }
       return;
     }
@@ -3865,10 +4140,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
       const dx = pointer.x - panLastPosRef.current.x;
       const dy = pointer.y - panLastPosRef.current.y;
       panLastPosRef.current = pointer;
-      setDoc((prev) => ({
-        ...prev,
-        viewport: { ...prev.viewport, x: prev.viewport.x + dx, y: prev.viewport.y + dy },
-      }));
+      scheduleViewportPan(dx, dy);
       return;
     }
 
@@ -3908,7 +4180,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
     }
 
     if (tool === 'eraser' && !readOnlyReason) {
-      setEraserCursor(worldPt);
+      updateEraserCursorVisual(worldPt);
       if (eraserSnapshotRef.current) {
         applyEraseAtPoint(worldPt);
       }
@@ -4049,7 +4321,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
           opacity: stroke.opacity,
         });
         commitElementsChange(
-          stroke.mode === 'highlighter' ? '荧光笔标注' : '自由绘制',
+          stroke.mode === 'highlighter' ? t('history.highlighterStroke') : t('history.freeDraw'),
           (prev) => ({ ...prev, elements: { ...prev.elements, [pathEl.id]: pathEl } }),
           [pathEl.id]
         );
@@ -4066,7 +4338,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
       const ctrl = dragConnectorControl;
       setDragConnectorControl(null);
       commitElementsChange(
-        ctrl.kind === 'elbow' ? '调整折线拐点' : '调整曲线曲度',
+        ctrl.kind === 'elbow' ? t('history.adjustElbow') : t('history.adjustCurve'),
         (prev) => {
           const cur = prev.elements[ctrl.connectorId];
           if (!cur || cur.type !== 'connector' || cur.locked) return prev;
@@ -4090,7 +4362,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
       const { connectorId, end, currentPoint, hoverTargetId, hoverTargetAnchor } = rebindConnector;
       setRebindConnector(null);
       commitElementsChange(
-        '调整连线端点',
+        t('history.adjustConnectorEndpoint'),
         (prev) => {
           const cur = prev.elements[connectorId];
           if (!cur || cur.type !== 'connector' || cur.locked) return prev;
@@ -4162,7 +4434,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
           endArrow: isPlainLine ? 'none' : 'arrow',
         });
         commitElementsChange(
-          isPlainLine ? '新增直线' : '新增连线',
+          isPlainLine ? t('history.addLine') : t('history.addConnector'),
           (prev) => ({ ...prev, elements: { ...prev.elements, [newConn.id]: newConn } }),
           [newConn.id]
         );
@@ -4218,7 +4490,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
           Math.round(isDragSized ? minX : cx - 100),
           Math.round(isDragSized ? minY : cy - 75),
           nextZ,
-          '灵感便签…',
+          t('placeholders.stickyNote'),
           Object.keys(doc.elements).length
         );
         if (isDragSized) created = { ...created, width: Math.round(Math.max(120, dragW)), height: Math.round(Math.max(90, dragH)) };
@@ -4240,7 +4512,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
           Math.round(isDragSized ? minY : cy - def.defaultHeight / 2),
           nextZ,
           'ellipse',
-          '状态'
+          t('placeholders.state')
         );
         if (isDragSized) created = { ...created, width: Math.round(Math.max(60, dragW)), height: Math.round(Math.max(40, dragH)) };
       } else if (draftCreate.tool === 'shape-diamond') {
@@ -4250,7 +4522,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
           Math.round(isDragSized ? minY : cy - def.defaultHeight / 2),
           nextZ,
           'diamond',
-          '判断条件'
+          t('placeholders.condition')
         );
         if (isDragSized) created = { ...created, width: Math.round(Math.max(70, dragW)), height: Math.round(Math.max(50, dragH)) };
       } else if (draftCreate.tool === 'section') {
@@ -4262,7 +4534,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
       if (created) {
         const elToAdd = created;
         commitElementsChange(
-          '新增元素',
+          t('history.addElement'),
           (prev) => ({ ...prev, elements: { ...prev.elements, [elToAdd.id]: elToAdd } }),
           [elToAdd.id]
         );
@@ -4292,13 +4564,13 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
     if (tool !== 'select') return;
     if (formatPainter && !readOnlyReason) {
       if (el.locked) {
-        showQuickCopyNotice('目标元素已锁定，无法应用样式');
+        showQuickCopyNotice(t('notices.targetLocked'));
       } else {
-        const applied = applyStyleToElementIds([el.id], formatPainter.style, '格式刷');
+        const applied = applyStyleToElementIds([el.id], formatPainter.style, t('history.formatPainter'));
         if (applied > 0) {
           setSelectedIds([el.id]);
         } else {
-          showQuickCopyNotice('目标元素无可应用的兼容样式');
+          showQuickCopyNotice(t('notices.targetNoCompatibleStyle'));
         }
       }
       if (formatPainter.mode === 'once') {
@@ -4443,7 +4715,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
 
     const patches = buildPatchesFromDiff(snap.elementsBefore, current.elements, snap.movingIds);
     if (patches.length > 0) {
-      historyRef.current.push({ label: '移动元素', patches });
+      historyRef.current.push({ label: t('history.moveElements'), patches });
       setHistoryTick((t) => t + 1);
       emitDocChange(current);
     }
@@ -4484,7 +4756,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
 
     const ids = rotatable.map((el) => el.id);
     commitElementsChange(
-      '顺时针旋转 90°',
+      t('history.rotate90'),
       (prev) => {
         const nextElements = { ...prev.elements };
         for (const id of ids) {
@@ -4696,7 +4968,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
 
         const patches = buildPatchesFromDiff(drag.elementsBefore, current.elements, touchedIds);
         if (patches.length > 0) {
-          historyRef.current.push({ label: '旋转元素', patches });
+          historyRef.current.push({ label: t('history.rotateElements'), patches });
           setHistoryTick((t) => t + 1);
           emitDocChange(current);
         }
@@ -4938,7 +5210,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
       setDoc(nextDoc);
       const patches = buildPatchesFromDiff(snap.elementsBefore, nextDoc.elements, [el.id]);
       if (patches.length > 0) {
-        historyRef.current.push({ label: '缩放/旋转元素', patches });
+        historyRef.current.push({ label: t('history.transformElements'), patches });
         setHistoryTick((t) => t + 1);
         emitDocChange(nextDoc);
       }
@@ -4949,7 +5221,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
       return;
     }
 
-    commitElementsChange('缩放/旋转元素', applyFinalTransform, [el.id]);
+    commitElementsChange(t('history.transformElements'), applyFinalTransform, [el.id]);
   };
 
   // 精确测量文本框（Auto-Width 或固定宽度折行）的紧贴世界坐标宽高
@@ -5075,7 +5347,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
       const geom = resolveConnectorGeometry(el, docRef.current.elements);
       const baseLabel = el.label ?? '';
       const value = initialChar ? `${baseLabel}${initialChar}` : baseLabel;
-      const labelW = Math.max(44, estimateBoardLabelWidth(value || '输入文本', 12) + 16);
+      const labelW = Math.max(44, estimateBoardLabelWidth(value || t('placeholders.enterText'), 12) + 16);
       const centerX = geom.labelPosition.x * zoom + vx;
       const screenW = labelW * zoom;
       setTextEdit({
@@ -5104,14 +5376,20 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
     }
 
     if (el.type === 'section') {
-      const rawTitle = el.title || '分区';
+      const rawTitle = el.title || t('common.section');
       const value =
         initialChar !== undefined
-          ? DEFAULT_PLACEHOLDER_TEXTS.has(rawTitle.trim()) || rawTitle.trim() === '新分区' || rawTitle.trim() === '分区'
+          ? isDefaultPlaceholderText(rawTitle) ||
+            rawTitle.trim() === zhCNResources.board.placeholders.newSection ||
+            rawTitle.trim() === zhCNResources.board.common.section ||
+            rawTitle.trim() === enUSResources.board.placeholders.newSection ||
+            rawTitle.trim() === enUSResources.board.common.section ||
+            rawTitle.trim() === t('placeholders.newSection') ||
+            rawTitle.trim() === t('common.section')
             ? initialChar
             : `${rawTitle}${initialChar}`
           : rawTitle;
-      const labelWidthWorld = Math.max(54, estimateBoardLabelWidth(value || '分区', 13) + 14);
+      const labelWidthWorld = Math.max(54, estimateBoardLabelWidth(value || t('common.section'), 13) + 14);
       setTextEdit({
         elementId: el.id,
         elementType: 'section',
@@ -5403,7 +5681,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
       const payload = cur.payload;
 
       let created: BoardElement | null = null;
-      let commitLabel = '新增元素';
+      let commitLabel = t('history.addElement');
 
       if (payload.kind === 'text') {
         const baseText = createTextElement(0, 0, nextZ);
@@ -5415,16 +5693,16 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
           width: measured.width,
           height: measured.height,
         };
-        commitLabel = '新增文本';
+        commitLabel = t('history.addText');
       } else if (payload.kind === 'sticky') {
         created = createStickyElement(
           Math.round(worldX - 100),
           Math.round(worldY - 75),
           nextZ,
-          '灵感便签…',
+          t('placeholders.stickyNote'),
           Object.keys(docRef.current.elements).length
         );
-        commitLabel = '新增便签';
+        commitLabel = t('history.addSticky');
       } else if (payload.kind === 'shape') {
         setActiveShapeVariant(payload.variant);
         const def = getShapeDefinition(payload.variant);
@@ -5435,7 +5713,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
           payload.variant,
           def.defaultText
         );
-        commitLabel = '新增图形';
+        commitLabel = t('history.addShape');
       } else if (payload.kind === 'line') {
         setActiveConnectorPlainLine(payload.plainLine);
         setActiveConnectorRouting(payload.routing);
@@ -5449,14 +5727,14 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
           startArrow: 'none',
           endArrow: payload.plainLine ? 'none' : 'arrow',
         });
-        commitLabel = payload.plainLine ? '新增直线' : '新增连线';
+        commitLabel = payload.plainLine ? t('history.addLine') : t('history.addConnector');
       } else if (payload.kind === 'section') {
         created = createSectionElement(
           Math.round(worldX - 220),
           Math.round(worldY - 150),
           getMinZIndex(docRef.current.elements)
         );
-        commitLabel = '新增分区';
+        commitLabel = t('history.addSection');
       } else if (payload.kind === 'table') {
         const draft = createTableElement(0, 0, nextZ, 3, 3);
         created = {
@@ -5464,7 +5742,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
           x: Math.round(worldX - draft.width / 2),
           y: Math.round(worldY - draft.height / 2),
         };
-        commitLabel = '新增表格';
+        commitLabel = t('history.addTable');
       } else if (payload.kind === 'mindmap') {
         setActiveMindmapLayout(payload.layout);
         const draft = createMindmapElement({
@@ -5480,7 +5758,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
           x: Math.round(worldX - draft.width / 2),
           y: Math.round(worldY - draft.height / 2),
         };
-        commitLabel = '插入思维导图';
+        commitLabel = t('history.insertMindmap');
       }
 
       if (!created) return;
@@ -5556,7 +5834,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
         routing: activeConnectorRouting,
       });
       commitElementsChange(
-        '新增连线',
+        t('history.addConnector'),
         (prev) => ({ ...prev, elements: { ...prev.elements, [newConn.id]: newConn } }),
         [newConn.id]
       );
@@ -5571,20 +5849,20 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
         0,
         0,
         nextZ,
-        '灵感便签…',
+        t('placeholders.stickyNote'),
         Object.keys(currentDoc.elements).length
       );
       if (sourceEl.type === 'sticky') {
         newNode = { ...newNode, width: sourceEl.width, height: sourceEl.height, fill: sourceEl.fill };
       }
     } else if (kind === 'text' || (kind === 'same' && sourceEl.type === 'text')) {
-      newNode = createTextElement(0, 0, nextZ, '双击编辑文本');
+      newNode = createTextElement(0, 0, nextZ, t('placeholders.doubleClickText'));
     } else if (kind === 'ellipse') {
-      newNode = createShapeElement(0, 0, nextZ, 'ellipse', '状态');
+      newNode = createShapeElement(0, 0, nextZ, 'ellipse', t('placeholders.state'));
     } else if (kind === 'diamond') {
-      newNode = createShapeElement(0, 0, nextZ, 'diamond', '判断条件');
+      newNode = createShapeElement(0, 0, nextZ, 'diamond', t('placeholders.condition'));
     } else if (kind === 'same' && sourceEl.type === 'shape') {
-      newNode = createShapeElement(0, 0, nextZ, sourceEl.shape, '模块节点');
+      newNode = createShapeElement(0, 0, nextZ, sourceEl.shape, t('placeholders.moduleNode'));
       newNode = {
         ...newNode,
         width: sourceEl.width,
@@ -5594,7 +5872,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
         color: sourceEl.color,
       };
     } else {
-      newNode = createShapeElement(0, 0, nextZ, 'rounded-rect', '模块节点');
+      newNode = createShapeElement(0, 0, nextZ, 'rounded-rect', t('placeholders.moduleNode'));
     }
 
     const gap = 76;
@@ -5643,7 +5921,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
     });
 
     commitElementsChange(
-      '快速创建关联节点',
+      t('history.quickCreateNode'),
       (prev) => ({
         ...prev,
         elements: {
@@ -5677,7 +5955,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
       JSON.stringify(inlineStyles ?? null) === JSON.stringify(initialInlineStyles ?? null);
     if (value === initialValue && stylesUnchanged) return;
     commitElementsChange(
-      '编辑文本',
+      t('history.editText'),
       (prev) => {
         const cur = prev.elements[elementId];
         if (!cur) return prev;
@@ -5733,7 +6011,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
           }
         } else if (cur.type === 'mindmap' && mindmapNodeId) {
           const nextRoot = updateMindmapNodeProps(cur.root, mindmapNodeId, {
-            text: value.trim() || '主题',
+            text: value.trim() || t('placeholders.topic'),
             inlineStyles,
           });
           const oldComputed = computeMindmapLayout(cur.root, cur.layout, boardFontFamily, isDark);
@@ -5790,19 +6068,19 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
       if (!prev) return null;
       if (prev.elementType === 'section' || prev.tableTitle) {
         const nextW = prev.tableTitle
-          ? Math.max(46, estimateBoardLabelWidth(nextVal || '表格', 12) + 16) * prev.zoom
-          : Math.max(54, estimateBoardLabelWidth(nextVal || '分区', 13) + 14) * prev.zoom;
+          ? Math.max(46, estimateBoardLabelWidth(nextVal || t('common.table'), 12) + 16) * prev.zoom
+          : Math.max(54, estimateBoardLabelWidth(nextVal || t('common.section'), 13) + 14) * prev.zoom;
         return { ...prev, value: nextVal, width: nextW };
       }
       if (prev.elementType === 'connector') {
-        const nextW = Math.max(44, estimateBoardLabelWidth(nextVal || '输入文本', 12) + 16) * prev.zoom;
+        const nextW = Math.max(44, estimateBoardLabelWidth(nextVal || t('placeholders.enterText'), 12) + 16) * prev.zoom;
         const centerX = prev.centerX ?? prev.x + prev.width / 2;
         return { ...prev, value: nextVal, width: nextW, x: centerX - nextW / 2 };
       }
       if (prev.elementType === 'mindmap') {
         const worldFontSize = Math.max(12, prev.fontSize / prev.zoom);
-        const lines = (nextVal || '主题').split('\n');
-        const maxLineW = Math.max(...lines.map((l) => estimateBoardLabelWidth(l || '主题', worldFontSize)));
+        const lines = (nextVal || t('placeholders.topic')).split('\n');
+        const maxLineW = Math.max(...lines.map((l) => estimateBoardLabelWidth(l || t('placeholders.topic'), worldFontSize)));
         const nextW = Math.max(64, maxLineW + 32) * prev.zoom;
         const nextH = Math.max(
           prev.height,
@@ -6015,21 +6293,21 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
   const handleGroupSelected = () => {
     if (selectedIds.length < 2 || readOnlyReason) return;
     const gid = createBoardId('grp');
-    commitElementsChange('成组', (prev) => groupBoardElements(prev, selectedIds, gid));
+    commitElementsChange(t('history.group'), (prev) => groupBoardElements(prev, selectedIds, gid));
   };
 
   const handleUngroupSelected = () => {
     if (selectedIds.length === 0 || readOnlyReason) return;
-    commitElementsChange('解组', (prev) => ungroupBoardElements(prev, selectedIds));
+    commitElementsChange(t('history.ungroup'), (prev) => ungroupBoardElements(prev, selectedIds));
   };
 
   const handleReorderZ = (direction: 'front' | 'back' | 'forward' | 'backward') => {
     if (selectedIds.length === 0 || readOnlyReason) return;
     const labelMap = {
-      front: '置顶图层',
-      back: '置底图层',
-      forward: '上移一层',
-      backward: '下移一层',
+      front: t('history.bringToFront'),
+      back: t('history.sendToBack'),
+      forward: t('history.bringForward'),
+      backward: t('history.sendBackward'),
     } as const;
     commitElementsChange(labelMap[direction], (prev) => {
       const nextElements = { ...prev.elements };
@@ -6089,7 +6367,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
           fileName
         );
         commitElementsChange(
-          '插入图片附件',
+          t('history.insertImage'),
           (prev) => ({ ...prev, elements: { ...prev.elements, [imgEl.id]: imgEl } }),
           [imgEl.id]
         );
@@ -6131,7 +6409,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
             refEl.height = 104;
           }
           commitElementsChange(
-            '拖入文档引用卡',
+            t('history.dropDocRef'),
             (prev) => ({ ...prev, elements: { ...prev.elements, [refEl.id]: refEl } }),
             [refEl.id]
           );
@@ -6146,7 +6424,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
     if (!onUploadAsset) return;
     const files = Array.from(e.dataTransfer.files).filter((f) => f.type.startsWith('image/'));
     if (files.length === 0) return;
-    await uploadAndInsertImages(files, dropWorld);
+    await uploadAndInsertImages(files, dropWorld, { centerAtAnchor: true });
   };
 
   const handleInsertDocRef = (suggestion: BoardDocSuggestion) => {
@@ -6160,7 +6438,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
       suggestion.contentKind
     );
     commitElementsChange(
-      '插入文档引用卡',
+      t('history.insertDocRef'),
       (prev) => ({ ...prev, elements: { ...prev.elements, [refEl.id]: refEl } }),
       [refEl.id]
     );
@@ -6228,7 +6506,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
     if (!target || (target.type !== 'sticky' && target.type !== 'text')) return;
     const rawText = target.text.trim();
     const lines = rawText.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-    const title = (lines[0] || '新建笔记').slice(0, 48);
+    const title = (lines[0] || t('placeholders.newNote')).slice(0, 48);
     const created = await onCreateDocument({ title, content: rawText });
     if (!created) return;
     const refEl = createDocRefElement(
@@ -6244,7 +6522,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
       refEl.summary = summaryText;
       refEl.height = 104;
     }
-    commitElementsChange('转为关联文档', (prev) => {
+    commitElementsChange(t('history.convertToLinkedDoc'), (prev) => {
       const nextElements = { ...prev.elements };
       const prevTarget = nextElements[target.id];
       delete nextElements[target.id];
@@ -6473,7 +6751,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
       }
     }
     commitElementsChange(
-      '更新元素属性',
+      t('history.updateProps'),
       (prev) => {
         const nextElements = { ...prev.elements };
         let changed = false;
@@ -6553,7 +6831,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
       });
     }
     commitElementsChange(
-      '更新导图节点样式',
+      t('history.updateMindmapStyle'),
       (prev) => {
         const cur = prev.elements[mmId];
         if (!cur || cur.type !== 'mindmap' || cur.locked) return prev;
@@ -6631,7 +6909,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
     if (selectedIds.length === 0 || readOnlyReason) return;
     const nextLocked = !allSelectedLocked;
     commitElementsChange(
-      nextLocked ? '锁定元素' : '解锁元素',
+      nextLocked ? t('history.lockElements') : t('history.unlockElements'),
       (prev) => {
         const nextElements = { ...prev.elements };
         for (const id of selectedIds) {
@@ -6648,7 +6926,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
   const handleAlignSelected = (direction: AlignDirection) => {
     if (selectedIds.length < 2 || readOnlyReason) return;
     commitElementsChange(
-      '对齐元素',
+      t('history.alignElements'),
       (prev) => ({
         ...prev,
         elements: alignBoardElements(prev.elements, selectedIds, direction),
@@ -6660,7 +6938,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
   const handleDistributeSelected = (axis: DistributeAxis) => {
     if (selectedIds.length < 3 || readOnlyReason) return;
     commitElementsChange(
-      '等距分布',
+      t('history.distributeElements'),
       (prev) => ({
         ...prev,
         elements: distributeBoardElements(prev.elements, selectedIds, axis),
@@ -6747,8 +7025,11 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
     });
   };
 
+  const selectedIdSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+  const renderElementNodeRef = useRef<(el: BoardElement) => React.ReactNode>(() => null);
+
   const renderElementNode = (el: BoardElement) => {
-    const isSelected = selectedIds.includes(el.id);
+    const isSelected = selectedIdSet.has(el.id);
 
     if (el.type === 'connector') {
       let effectiveConnector = el;
@@ -6790,7 +7071,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
         isEditingConnector || el.label
           ? Math.max(
               isEditingConnector ? 64 : 0,
-              estimateBoardLabelWidth(activeConnectorLabel || '标签', 12) +
+              estimateBoardLabelWidth(activeConnectorLabel || t('placeholders.label'), 12) +
                 (isEditingConnector ? 16 : 0)
             )
           : 0;
@@ -6808,7 +7089,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
         isEditingConnector || el.label
           ? Math.max(
               isEditingConnector ? 64 : 0,
-              estimateBoardLabelWidth(activeConnectorLabel || '标签', labelFontSize) +
+              estimateBoardLabelWidth(activeConnectorLabel || t('placeholders.label'), labelFontSize) +
                 (isEditingConnector ? 16 : 0)
             )
           : 0;
@@ -6877,7 +7158,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
               y: Math.round(baseEnd.y + dy),
             };
             commitElementsChange(
-              '移动线条',
+              t('history.moveLine'),
               (prev) => {
                 const cur = prev.elements[el.id];
                 if (!cur || cur.type !== 'connector' || cur.locked) return prev;
@@ -7148,8 +7429,8 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
 
     if (el.type === 'section') {
       const isEditingTitle = textEdit?.elementId === el.id;
-      const labelText = isEditingTitle ? textEdit.value : (el.title || '分区');
-      const labelW = Math.max(54, estimateBoardLabelWidth(labelText || '分区', 13) + 14);
+      const labelText = isEditingTitle ? textEdit.value : (el.title || t('common.section'));
+      const labelW = Math.max(54, estimateBoardLabelWidth(labelText || t('common.section'), 13) + 14);
       const baseStrokeWidth = el.strokeWidth ?? 1.25;
       const hasBorder = baseStrokeWidth > 0;
       return (
@@ -7462,7 +7743,12 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
     if (el.type === 'image') {
       return (
         <Group key={el.id} {...commonGroupProps}>
-          <BoardImageNode element={el} resolveAssetUrl={resolveAssetUrl} isDark={isDark} />
+          <BoardImageNode
+            element={el}
+            resolveAssetUrl={resolveAssetUrl}
+            isDark={isDark}
+            onNaturalSizeLoaded={handleImageNaturalSizeLoaded}
+          />
           {isSelected && (
             <Rect
               width={el.width}
@@ -7500,8 +7786,8 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
         textEdit?.elementType === 'table' &&
         textEdit.elementId === el.id &&
         Boolean(textEdit.tableTitle);
-      const tableTitleText = isEditingTableTitle ? textEdit!.value : (el.title || '表格');
-      const tableLabelW = Math.max(46, estimateBoardLabelWidth(tableTitleText || '表格', 12) + 16);
+      const tableTitleText = isEditingTableTitle ? textEdit!.value : (el.title || t('common.table'));
+      const tableLabelW = Math.max(46, estimateBoardLabelWidth(tableTitleText || t('common.table'), 12) + 16);
       const editingCellCoord =
         textEdit?.elementType === 'table' &&
         textEdit.elementId === el.id &&
@@ -7561,7 +7847,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
               onInsertRow={(atIndex) => {
                 const col =
                   selectedTableCell?.elementId === el.id ? selectedTableCell.startCol : 0;
-                mutateTable(el.id, '插入表格行', (cur) => insertTableRow(cur, atIndex), {
+                mutateTable(el.id, t('history.insertTableRow'), (cur) => insertTableRow(cur, atIndex), {
                   startRow: atIndex,
                   startCol: col,
                   endRow: atIndex,
@@ -7571,7 +7857,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
               onInsertCol={(atIndex) => {
                 const row =
                   selectedTableCell?.elementId === el.id ? selectedTableCell.startRow : 0;
-                mutateTable(el.id, '插入表格列', (cur) => insertTableCol(cur, atIndex), {
+                mutateTable(el.id, t('history.insertTableCol'), (cur) => insertTableCol(cur, atIndex), {
                   startRow: row,
                   startCol: atIndex,
                   endRow: row,
@@ -7579,13 +7865,13 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
                 });
               }}
               onResizeCol={(colIdx, nextW) =>
-                mutateTable(el.id, '调整表格列宽', (cur) => resizeTableCol(cur, colIdx, nextW))
+                mutateTable(el.id, t('history.resizeTableCol'), (cur) => resizeTableCol(cur, colIdx, nextW))
               }
               onResizeRow={(rowIdx, nextH) =>
-                mutateTable(el.id, '调整表格行高', (cur) => resizeTableRow(cur, rowIdx, nextH))
+                mutateTable(el.id, t('history.resizeTableRow'), (cur) => resizeTableRow(cur, rowIdx, nextH))
               }
               onMoveCol={(fromCol, toCol) =>
-                mutateTable(el.id, '移动表格列', (cur) => moveTableCol(cur, fromCol, toCol), {
+                mutateTable(el.id, t('history.moveTableCol'), (cur) => moveTableCol(cur, fromCol, toCol), {
                   startRow: 0,
                   startCol: toCol,
                   endRow: el.rowHeights.length - 1,
@@ -7593,7 +7879,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
                 })
               }
               onMoveRow={(fromRow, toRow) =>
-                mutateTable(el.id, '移动表格行', (cur) => moveTableRow(cur, fromRow, toRow), {
+                mutateTable(el.id, t('history.moveTableRow'), (cur) => moveTableRow(cur, fromRow, toRow), {
                   startRow: toRow,
                   startCol: 0,
                   endRow: toRow,
@@ -7761,7 +8047,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
           <KonvaText
             x={14}
             y={el.height - 22}
-            text="双击打开关联文档"
+            text={t('placeholders.doubleClickOpenDoc')}
             fontSize={12}
             fontFamily={boardFontFamily}
             fill="#3B82F6"
@@ -7957,7 +8243,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
           nativeCtx.lineJoin = 'round';
           nativeCtx.lineCap = 'round';
           for (const d of geom.fillPaths) {
-            const p = new Path2D(d);
+            const p = getCachedPath2D(d);
             if (fill && fill !== 'transparent') {
               nativeCtx.fillStyle = fill;
               nativeCtx.fill(p);
@@ -7974,7 +8260,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
             nativeCtx.lineWidth = strokeWidth;
             nativeCtx.setLineDash(dash ?? []);
             for (const d of geom.strokePaths) {
-              nativeCtx.stroke(new Path2D(d));
+              nativeCtx.stroke(getCachedPath2D(d));
             }
           }
           if (geom.dashedStrokePaths?.length && strokeWidth > 0 && stroke && stroke !== 'transparent') {
@@ -7982,13 +8268,13 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
             nativeCtx.lineWidth = strokeWidth;
             nativeCtx.setLineDash([5, 5]);
             for (const d of geom.dashedStrokePaths) {
-              nativeCtx.stroke(new Path2D(d));
+              nativeCtx.stroke(getCachedPath2D(d));
             }
           }
           if (geom.solidPaths?.length && stroke && stroke !== 'transparent') {
             nativeCtx.fillStyle = stroke;
             for (const d of geom.solidPaths) {
-              nativeCtx.fill(new Path2D(d));
+              nativeCtx.fill(getCachedPath2D(d));
             }
           }
           nativeCtx.setLineDash([]);
@@ -8034,20 +8320,20 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
       {formatPainter && !readOnlyReason && (
         <div
           onMouseDown={(e) => e.stopPropagation()}
-          className="absolute top-3 left-1/2 z-[var(--z-toolbar)] flex -translate-x-1/2 items-center gap-2 rounded-full border border-[var(--accent)]/35 bg-[var(--bg-elevated)]/95 px-3.5 py-1.5 text-[12px] text-[var(--fg-primary)] shadow-[var(--shadow-md)] backdrop-blur-md"
+          className="absolute top-3 left-1/2 z-[var(--z-toolbar)] flex max-w-[calc(100%-24px)] -translate-x-1/2 items-center gap-2 rounded-full border border-[var(--accent)]/35 bg-[var(--bg-elevated)]/95 px-3.5 py-1.5 text-[12px] text-[var(--fg-primary)] shadow-[var(--shadow-md)] backdrop-blur-md"
         >
-          <Paintbrush className="h-3.5 w-3.5 text-[var(--accent)]" />
-          <span>
+          <Paintbrush className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+          <span className="truncate">
             {formatPainter.mode === 'continuous'
-              ? '连续格式刷：点击目标元素批量应用样式'
-              : '格式刷：点击目标元素应用样式'}
+              ? t('toolbar.formatPainterContinuousBanner')
+              : t('toolbar.formatPainterBanner')}
           </span>
           <button
             type="button"
             onClick={() => setFormatPainter(null)}
-            className="ml-1 rounded-full bg-[var(--bg-hover)] px-2 py-0.5 text-[11px] font-medium text-[var(--fg-secondary)] transition-colors hover:text-[var(--fg-primary)] cursor-pointer"
+            className="ml-1 shrink-0 whitespace-nowrap rounded-full bg-[var(--bg-hover)] px-2 py-0.5 text-[11px] font-medium text-[var(--fg-secondary)] transition-colors hover:text-[var(--fg-primary)] cursor-pointer"
           >
-            退出 (Esc)
+            {t('common.exitEsc')}
           </button>
         </div>
       )}
@@ -8257,10 +8543,10 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
                 ? () => {
                     const tbl = selectedElements[0] as BoardTableElement;
                     const nextShow = !tbl.showTitle;
-                    mutateTable(tbl.id, nextShow ? '显示表格标题' : '隐藏表格标题', (cur) => ({
+                    mutateTable(tbl.id, nextShow ? t('history.showTableTitle') : t('history.hideTableTitle'), (cur) => ({
                       ...cur,
                       showTitle: nextShow,
-                      title: nextShow ? (cur.title || '表格') : cur.title,
+                      title: nextShow ? (cur.title || t('common.table')) : cur.title,
                     }));
                   }
                 : undefined
@@ -8272,7 +8558,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
                 ? () => {
                     const tbl = selectedElements[0] as BoardTableElement;
                     const res = mergeTableCells(tbl, selectedTableCell);
-                    mutateTable(tbl.id, '合并单元格', () => res.table, res.mergedRange);
+                    mutateTable(tbl.id, t('history.mergeCells'), () => res.table, res.mergedRange);
                   }
                 : undefined
             }
@@ -8283,7 +8569,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
                 ? () => {
                     const tbl = selectedElements[0] as BoardTableElement;
                     const res = splitTableCells(tbl, selectedTableCell);
-                    mutateTable(tbl.id, '拆分单元格', () => res.table, res.splitRange);
+                    mutateTable(tbl.id, t('history.splitCells'), () => res.table, res.splitRange);
                   }
                 : undefined
             }
@@ -8295,7 +8581,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
                       textEdit?.elementType === 'table' && textEdit.elementId === tbl.id;
                     if (!isEditingThisCell && selectedTableCell?.elementId !== tbl.id) {
                       // 表格对象态：批量应用到整表所有单元格
-                      mutateTable(tbl.id, '批量更新表格样式', (cur) =>
+                      mutateTable(tbl.id, t('history.batchUpdateTableStyle'), (cur) =>
                         updateTableCellRange(
                           cur,
                           {
@@ -8318,7 +8604,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
                       (activeSel.endRow > activeSel.startRow ||
                         activeSel.endCol > activeSel.startCol);
                     if (isMultiRange) {
-                      mutateTable(tbl.id, '批量更新单元格样式', (cur) =>
+                      mutateTable(tbl.id, t('history.batchUpdateCellStyle'), (cur) =>
                         updateTableCellRange(cur, activeSel, patch)
                       );
                     } else {
@@ -8336,7 +8622,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
                     const c =
                       selectedTableCell?.elementId === tbl.id ? selectedTableCell.startCol : 0;
                     const at = position === 'above' ? r : r + 1;
-                    mutateTable(tbl.id, '插入表格行', (cur) => insertTableRow(cur, at), {
+                    mutateTable(tbl.id, t('history.insertTableRow'), (cur) => insertTableRow(cur, at), {
                       startRow: at,
                       startCol: c,
                       endRow: at,
@@ -8354,7 +8640,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
                     const c =
                       selectedTableCell?.elementId === tbl.id ? selectedTableCell.startCol : 0;
                     const nextR = Math.max(0, Math.min(tbl.rowHeights.length - 2, r));
-                    mutateTable(tbl.id, '删除表格行', (cur) => deleteTableRow(cur, r), {
+                    mutateTable(tbl.id, t('history.deleteTableRow'), (cur) => deleteTableRow(cur, r), {
                       startRow: nextR,
                       startCol: c,
                       endRow: nextR,
@@ -8372,7 +8658,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
                     const c =
                       selectedTableCell?.elementId === tbl.id ? selectedTableCell.startCol : 0;
                     const at = position === 'left' ? c : c + 1;
-                    mutateTable(tbl.id, '插入表格列', (cur) => insertTableCol(cur, at), {
+                    mutateTable(tbl.id, t('history.insertTableCol'), (cur) => insertTableCol(cur, at), {
                       startRow: r,
                       startCol: at,
                       endRow: r,
@@ -8390,7 +8676,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
                     const c =
                       selectedTableCell?.elementId === tbl.id ? selectedTableCell.startCol : 0;
                     const nextC = Math.max(0, Math.min(tbl.colWidths.length - 2, c));
-                    mutateTable(tbl.id, '删除表格列', (cur) => deleteTableCol(cur, c), {
+                    mutateTable(tbl.id, t('history.deleteTableCol'), (cur) => deleteTableCol(cur, c), {
                       startRow: r,
                       startCol: nextC,
                       endRow: r,
@@ -8423,8 +8709,8 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
             type="button"
             disabled={!historyRef.current.canUndo}
             onClick={handleUndo}
-            title="撤销 (Ctrl+Z)"
-            aria-label="撤销"
+            title={t('toolbar.undoShortcut')}
+            aria-label={t('toolbar.undo')}
             className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] disabled:opacity-35 cursor-pointer"
           >
             <Undo2 className="h-4 w-4" />
@@ -8433,8 +8719,8 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
             type="button"
             disabled={!historyRef.current.canRedo}
             onClick={handleRedo}
-            title="重做 (Ctrl+Y)"
-            aria-label="重做"
+            title={t('toolbar.redoShortcut')}
+            aria-label={t('toolbar.redo')}
             className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] disabled:opacity-35 cursor-pointer"
           >
             <Redo2 className="h-4 w-4" />
@@ -8444,8 +8730,8 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
             <button
               type="button"
               onClick={() => setExportMenuOpen((v) => !v)}
-              title="导出画板 (PNG / SVG)"
-              aria-label="导出画板"
+              title={t('toolbar.exportBoardShortcut')}
+              aria-label={t('toolbar.exportBoard')}
               className={`flex h-7 w-7 items-center justify-center rounded-lg transition-colors cursor-pointer ${
                 exportMenuOpen
                   ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
@@ -8457,7 +8743,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
             {exportMenuOpen && (
               <div
                 onMouseDown={(e) => e.stopPropagation()}
-                className="absolute top-9 right-0 z-30 w-52 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 font-[family-name:var(--font-ui)] text-[length:var(--text-sm)] text-[var(--fg-primary)] shadow-[var(--shadow-lg)]"
+                className="absolute top-9 right-0 z-30 w-60 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 font-[family-name:var(--font-ui)] text-[length:var(--text-sm)] text-[var(--fg-primary)] shadow-[var(--shadow-lg)]"
               >
                 <div className="group/import-drawio relative">
                   <button
@@ -8467,13 +8753,13 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
                       setExportMenuOpen(false);
                       triggerDrawioImport();
                     }}
-                    className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
+                    className="flex w-full min-w-0 items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
                   >
-                    <Upload className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
-                    <span>导入…</span>
+                    <Upload className="h-3.5 w-3.5 shrink-0 text-[var(--fg-muted)]" />
+                    <span className="truncate">{t('toolbar.importEllipsis')}</span>
                   </button>
-                  <div className="pointer-events-none invisible absolute right-full top-1/2 z-50 mr-2 w-[216px] -translate-y-1/2 rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] px-2.5 py-2 text-[11px] leading-[1.45] text-[var(--fg-secondary)] opacity-0 shadow-[var(--shadow-lg)] transition-opacity duration-150 group-hover/import-drawio:visible group-hover/import-drawio:opacity-100">
-                    导入 .drawio / .xml 文件；导入后的图形可能与源文件不完全一致
+                  <div className="pointer-events-none invisible absolute right-full top-1/2 z-50 mr-2 w-[224px] -translate-y-1/2 rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] px-2.5 py-2 text-[11px] leading-[1.45] text-[var(--fg-secondary)] opacity-0 shadow-[var(--shadow-lg)] transition-opacity duration-150 group-hover/import-drawio:visible group-hover/import-drawio:opacity-100">
+                    {t('toolbar.importDrawioHint')}
                   </div>
                 </div>
                 <div className="my-1 h-px bg-[var(--border-subtle)]" />
@@ -8483,9 +8769,9 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
                     setExportMenuOpen(false);
                     openExportModal('image');
                   }}
-                  className="flex w-full items-center rounded-md px-2.5 py-1.5 text-left text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                  className="flex w-full min-w-0 items-center rounded-md px-2.5 py-1.5 text-left text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
                 >
-                  导出 PNG / SVG…
+                  <span className="truncate">{t('toolbar.exportPngSvg')}</span>
                 </button>
                 <button
                   type="button"
@@ -8493,9 +8779,9 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
                     setExportMenuOpen(false);
                     openExportModal('pdf');
                   }}
-                  className="flex w-full items-center rounded-md px-2.5 py-1.5 text-left text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                  className="flex w-full min-w-0 items-center rounded-md px-2.5 py-1.5 text-left text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
                 >
-                  导出 PDF…
+                  <span className="truncate">{t('toolbar.exportPdf')}</span>
                 </button>
                 <button
                   type="button"
@@ -8503,10 +8789,10 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
                     setExportMenuOpen(false);
                     void handlePrintBoard();
                   }}
-                  className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                  className="flex w-full min-w-0 items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
                 >
-                  <Printer className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
-                  <span>打印</span>
+                  <Printer className="h-3.5 w-3.5 shrink-0 text-[var(--fg-muted)]" />
+                  <span className="truncate">{t('toolbar.print')}</span>
                 </button>
                 <div className="my-1 h-px bg-[var(--border-subtle)]" />
                 <button
@@ -8515,10 +8801,10 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
                     setExportMenuOpen(false);
                     void handleQuickCopyToClipboard();
                   }}
-                  className="flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                  className="flex w-full min-w-0 items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
                 >
-                  <span>复制到剪贴板</span>
-                  <span className="text-[11px] text-[var(--fg-muted)]">Ctrl+Shift+C</span>
+                  <span className="truncate">{t('toolbar.copyToClipboard')}</span>
+                  <span className="shrink-0 whitespace-nowrap text-[11px] text-[var(--fg-muted)]">Ctrl+Shift+C</span>
                 </button>
               </div>
             )}
@@ -8603,12 +8889,38 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
 
               if (mode === 'dots') {
                 const r = Math.max(0.8, Math.min(1.5, zoom));
-                for (let x = offsetX; x < stageSize.width; x += spacing) {
-                  for (let y = offsetY; y < stageSize.height; y += spacing) {
-                    ctx.beginPath();
-                    ctx.arc(x, y, r, 0, Math.PI * 2);
-                    ctx.fill();
+                // 使用离屏单格 CanvasPattern 平铺，将低缩放下每帧数万次 arc+fill 降为 1 次 fillRect
+                const tileSize = Math.max(8, Math.round(spacing * 4) / 4);
+                const dotColor = isDark ? 'rgba(148, 163, 184, 0.22)' : 'rgba(100, 116, 139, 0.24)';
+                const patternKey = `${tileSize}:${r.toFixed(2)}:${dotColor}`;
+                let tile = dotPatternCacheRef.current;
+                if (!tile || tile.key !== patternKey) {
+                  const off = document.createElement('canvas');
+                  const pxSize = Math.max(8, Math.ceil(tileSize));
+                  off.width = pxSize;
+                  off.height = pxSize;
+                  const octx = off.getContext('2d');
+                  if (octx) {
+                    octx.fillStyle = dotColor;
+                    octx.beginPath();
+                    octx.arc(r, r, r, 0, Math.PI * 2);
+                    octx.fill();
                   }
+                  tile = { key: patternKey, canvas: off };
+                  dotPatternCacheRef.current = tile;
+                }
+                const pattern = ctx.createPattern(tile.canvas, 'repeat');
+                if (pattern) {
+                  ctx.save();
+                  ctx.translate(offsetX - r, offsetY - r);
+                  ctx.fillStyle = pattern;
+                  ctx.fillRect(
+                    -(offsetX - r),
+                    -(offsetY - r),
+                    stageSize.width + tile.canvas.width,
+                    stageSize.height + tile.canvas.height
+                  );
+                  ctx.restore();
                 }
               } else {
                 ctx.beginPath();
@@ -8626,7 +8938,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
           />
         </Layer>
 
-        {/* Layer 2: SceneLayer — 视口坐标对齐到物理像素网格（1/dpr 步进，兼顾平移流畅度与静止清晰度） */}
+        {/* Layer 2: SceneLayer — 视口坐标对齐到物理像素网格 + 单图元 React.memo 渲染隔离 */}
         <Layer
           ref={sceneLayerRef}
           x={Math.round(doc.viewport.x * devicePixelRatio) / devicePixelRatio}
@@ -8634,7 +8946,50 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
           scaleX={doc.viewport.zoom}
           scaleY={doc.viewport.zoom}
         >
-          {visibleElements.map((el) => renderElementNode(el))}
+          {(() => {
+            renderElementNodeRef.current = renderElementNode;
+            return visibleElements.map((el) => {
+              const isSel = selectedIdSet.has(el.id);
+              let extraKey = '';
+              if (el.type === 'connector') {
+                const sb = el.startBinding?.elementId ? doc.elements[el.startBinding.elementId] : undefined;
+                const eb = el.endBinding?.elementId ? doc.elements[el.endBinding.elementId] : undefined;
+                const rb = rebindConnector?.connectorId === el.id ? `${rebindConnector.end}:${rebindConnector.currentPoint.x},${rebindConnector.currentPoint.y}` : '';
+                const dc = dragConnectorControl?.connectorId === el.id ? `${dragConnectorControl.kind}:${dragConnectorControl.currentOffset}` : '';
+                const te = textEdit?.elementId === el.id ? textEdit.value : '';
+                extraKey = `c:${sb ? `${sb.x},${sb.y},${sb.width},${sb.height},${sb.rotation ?? 0}` : ''}|${eb ? `${eb.x},${eb.y},${eb.width},${eb.height},${eb.rotation ?? 0}` : ''}|${rb}|${dc}|${te}`;
+              } else if (el.type === 'table') {
+                const cellKey =
+                  selectedTableCell?.elementId === el.id
+                    ? `${selectedTableCell.startRow}:${selectedTableCell.startCol}:${selectedTableCell.endRow}:${selectedTableCell.endCol}`
+                    : '';
+                const editKey = textEdit?.elementId === el.id ? textEdit.value : '';
+                extraKey = `t:${cellKey}|${editKey}`;
+              } else if (el.type === 'mindmap') {
+                const mmKey =
+                  selectedMindmapNode?.elementId === el.id ? selectedMindmapNode.nodeId : '';
+                const editKey = textEdit?.elementId === el.id ? `${textEdit.mindmapNodeId ?? ''}:${textEdit.value}` : '';
+                extraKey = `m:${mmKey}|${editKey}`;
+              } else if (textEdit?.elementId === el.id) {
+                extraKey = `e:${textEdit.value}`;
+              } else if (draggingIds.has(el.id)) {
+                extraKey = 'd:1';
+              } else if (readOnlyReason || spacePressed || tool === 'pan' || tool === 'eraser') {
+                extraKey = `r:${readOnlyReason ? 1 : 0}:${spacePressed ? 1 : 0}:${tool}`;
+              }
+              return (
+                <MemoBoardElementItem
+                  key={el.id}
+                  element={el}
+                  isSelected={isSel}
+                  isDark={isDark}
+                  boardFontFamily={boardFontFamily}
+                  extraKey={extraKey}
+                  renderRef={renderElementNodeRef}
+                />
+              );
+            });
+          })()}
         </Layer>
 
         {/* Layer 3: InteractionLayer — 锚点手柄、实时绘制预览、智能对齐线、框选与 Transformer */}
@@ -8806,7 +9161,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
                       };
                       if (beforeEl) {
                         historyRef.current.push({
-                          label: '调整气泡尖角',
+                          label: t('history.adjustCalloutTip'),
                           patches: [{ elementId: host.id, before: beforeEl, after: afterEl }],
                         });
                         setHistoryTick((t) => t + 1);
@@ -8908,7 +9263,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
                       };
                       if (beforeEl) {
                         historyRef.current.push({
-                          label: '调整圆环宽度',
+                          label: t('history.adjustRingWidth'),
                           patches: [{ elementId: host.id, before: beforeEl, after: afterEl }],
                         });
                         setHistoryTick((t) => t + 1);
@@ -9002,7 +9357,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
                       };
                       if (beforeEl) {
                         historyRef.current.push({
-                          label: '调整生命线长度',
+                          label: t('history.adjustLifelineLength'),
                           patches: [{ elementId: host.id, before: beforeEl, after: afterEl }],
                         });
                         setHistoryTick((t) => t + 1);
@@ -9132,7 +9487,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
                           onDblClick={(e) => {
                             e.cancelBubble = true;
                             commitElementsChange(
-                              '重置折线拐点',
+                              t('history.resetElbow'),
                               (prev) => {
                                 const cur = prev.elements[conn.id];
                                 if (!cur || cur.type !== 'connector') return prev;
@@ -9192,7 +9547,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
                       onDblClick={(e) => {
                         e.cancelBubble = true;
                         commitElementsChange(
-                          '重置曲线曲度',
+                          t('history.resetCurve'),
                           (prev) => {
                             const cur = prev.elements[conn.id];
                             if (!cur || cur.type !== 'connector') return prev;
@@ -9377,9 +9732,9 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
                         <KonvaText
                           x={10}
                           y={0}
-                          width={44}
+                          width={72}
                           height={28}
-                          text="新分区"
+                          text={t('placeholders.newSection')}
                           fontSize={13}
                           fontFamily={boardFontFamily}
                           fontStyle="500"
@@ -9413,7 +9768,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
                           y={6}
                           width={Math.max(10, pw - 12)}
                           height={Math.max(12, ph - 12)}
-                          text="输入文本…"
+                          text={t('placeholders.enterTextEllipsis')}
                           fontSize={15}
                           fontFamily={boardFontFamily}
                           fill={isDark ? 'rgba(241, 245, 249, 0.45)' : 'rgba(30, 41, 59, 0.4)'}
@@ -9503,18 +9858,18 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
             />
           )}
 
-          {/* 局部橡皮擦圆环指示器 */}
-          {tool === 'eraser' && eraserCursor && (
-            <Circle
-              x={eraserCursor.x}
-              y={eraserCursor.y}
-              radius={14 / Math.max(0.4, doc.viewport.zoom)}
-              stroke={selectionColor}
-              strokeWidth={1.5 / doc.viewport.zoom}
-              fill="rgba(239, 68, 68, 0.1)"
-              listening={false}
-            />
-          )}
+          {/* 局部橡皮擦圆环指示器（通过 Konva ref 直操位置与可见性，零 React 重渲染） */}
+          <Circle
+            ref={eraserCircleRef}
+            visible={false}
+            x={0}
+            y={0}
+            radius={14 / Math.max(0.4, doc.viewport.zoom)}
+            stroke={selectionColor}
+            strokeWidth={1.5 / doc.viewport.zoom}
+            fill="rgba(239, 68, 68, 0.1)"
+            listening={false}
+          />
 
           {/* Figma 风格四角外侧悬停旋转热区（位于 Transformer 之下，不遮挡四角缩放手柄） */}
           {tool === 'select' &&
@@ -9821,8 +10176,8 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
             className="pointer-events-none absolute z-40 max-w-[260px] -translate-x-1/2 -translate-y-full truncate rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] px-2.5 py-1 text-[11px] text-[var(--fg-secondary)] shadow-[var(--shadow-md)]"
           >
             {typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform)
-              ? '⌘ + 点击打开：'
-              : 'Ctrl + 点击打开：'}
+              ? t('toolbar.cmdClickOpen')
+              : t('toolbar.ctrlClickOpen')}
             {hoveredLinkTip.url}
           </div>
         )}
@@ -9836,7 +10191,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
           type="text"
           autoFocus
           value={textEdit.value}
-          placeholder={textEdit.elementType === 'connector' ? '输入文本' : undefined}
+          placeholder={textEdit.elementType === 'connector' ? t('placeholders.enterText') : undefined}
           onMouseDown={() => setTextContextMenu(null)}
           onContextMenu={handleTextEditContextMenu}
           onFocus={(e) => {
@@ -10134,11 +10489,11 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
               onClick={() => void handleTextEditClipboardAction('cut')}
               className="flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-40 cursor-pointer"
             >
-              <span className="flex items-center gap-2">
+              <span className="flex min-w-0 items-center gap-2">
                 <Scissors className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
-                <span>剪切</span>
+                <span className="truncate">{t('common.cut')}</span>
               </span>
-              <span className="font-mono text-[length:var(--text-2xs)] text-[var(--fg-muted)]">Ctrl+X</span>
+              <span className="shrink-0 whitespace-nowrap font-mono text-[length:var(--text-2xs)] text-[var(--fg-muted)]">Ctrl+X</span>
             </button>
             <button
               type="button"
@@ -10147,11 +10502,11 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
               onClick={() => void handleTextEditClipboardAction('copy')}
               className="flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-40 cursor-pointer"
             >
-              <span className="flex items-center gap-2">
+              <span className="flex min-w-0 items-center gap-2">
                 <Copy className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
-                <span>复制</span>
+                <span className="truncate">{t('common.copy')}</span>
               </span>
-              <span className="font-mono text-[length:var(--text-2xs)] text-[var(--fg-muted)]">Ctrl+C</span>
+              <span className="shrink-0 whitespace-nowrap font-mono text-[length:var(--text-2xs)] text-[var(--fg-muted)]">Ctrl+C</span>
             </button>
             <button
               type="button"
@@ -10159,11 +10514,11 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
               onClick={() => void handleTextEditClipboardAction('paste')}
               className="flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
             >
-              <span className="flex items-center gap-2">
+              <span className="flex min-w-0 items-center gap-2">
                 <ClipboardPaste className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
-                <span>粘贴</span>
+                <span className="truncate">{t('common.paste')}</span>
               </span>
-              <span className="font-mono text-[length:var(--text-2xs)] text-[var(--fg-muted)]">Ctrl+V</span>
+              <span className="shrink-0 whitespace-nowrap font-mono text-[length:var(--text-2xs)] text-[var(--fg-muted)]">Ctrl+V</span>
             </button>
             <div className="my-1 h-px bg-[var(--border-subtle)]" />
             <button
@@ -10172,11 +10527,11 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
               onClick={() => void handleTextEditClipboardAction('selectAll')}
               className="flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
             >
-              <span className="flex items-center gap-2">
+              <span className="flex min-w-0 items-center gap-2">
                 <CheckSquare className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
-                <span>全选</span>
+                <span className="truncate">{t('common.selectAll')}</span>
               </span>
-              <span className="font-mono text-[length:var(--text-2xs)] text-[var(--fg-muted)]">Ctrl+A</span>
+              <span className="shrink-0 whitespace-nowrap font-mono text-[length:var(--text-2xs)] text-[var(--fg-muted)]">Ctrl+A</span>
             </button>
           </div>
         );
@@ -10209,6 +10564,35 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
           onDelete={handleDeleteSelected}
           onFitView={handleFitView}
           onCycleGrid={handleCycleGrid}
+          canResetImageRatio={selectedElements.some(
+            (el) =>
+              el.type === 'image' &&
+              !el.locked &&
+              Boolean(el.naturalWidth && el.naturalHeight)
+          )}
+          onResetImageRatio={() => {
+            commitElementsChange(t('history.restoreImageAspect'), (prev) => {
+              let changed = false;
+              const nextElements = { ...prev.elements };
+              for (const id of selectedIds) {
+                const item = nextElements[id];
+                if (!item || item.type !== 'image' || item.locked) continue;
+                if (!item.naturalWidth || !item.naturalHeight) continue;
+                const targetH = Math.max(
+                  24,
+                  Math.round((item.width * item.naturalHeight) / item.naturalWidth)
+                );
+                if (Math.abs(targetH - item.height) < 1) continue;
+                changed = true;
+                nextElements[id] = {
+                  ...item,
+                  y: Math.round(item.y + (item.height - targetH) / 2),
+                  height: targetH,
+                };
+              }
+              return changed ? { ...prev, elements: nextElements } : prev;
+            });
+          }}
         />
       )}
 
@@ -10232,7 +10616,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
           onChangeWidth={setPenWidth}
           onClose={() => {
             setTool('select');
-            setEraserCursor(null);
+            updateEraserCursorVisual(null);
           }}
         />
       )}
@@ -10256,16 +10640,16 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
             style={{ left: `${left}px`, top: `${top}px`, width: `${menuW}px` }}
             className="absolute z-30 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 font-[family-name:var(--font-ui)] text-[length:var(--text-sm)] text-[var(--fg-primary)] shadow-[var(--shadow-lg)]"
           >
-            <div className="px-2.5 py-1 text-[length:var(--text-xs)] font-medium text-[var(--fg-muted)]">
-              连接到新节点
+            <div className="truncate px-2.5 py-1 text-[length:var(--text-xs)] font-medium text-[var(--fg-muted)]">
+              {t('tools.connectToNewNode')}
             </div>
             {([
-              { id: 'rounded-rect', label: '圆角矩形', icon: Square },
-              { id: 'ellipse', label: '椭圆状态', icon: CircleIcon },
-              { id: 'diamond', label: '菱形判断', icon: Diamond },
-              { id: 'sticky', label: '灵感便签', icon: StickyNote },
-              { id: 'text', label: '文本框', icon: Type },
-              { id: 'free-line', label: '仅保留连线', icon: ArrowUpRight },
+              { id: 'rounded-rect', label: t('tools.roundedRect'), icon: Square },
+              { id: 'ellipse', label: t('tools.ellipseState'), icon: CircleIcon },
+              { id: 'diamond', label: t('tools.diamondDecision'), icon: Diamond },
+              { id: 'sticky', label: t('tools.stickyIdea'), icon: StickyNote },
+              { id: 'text', label: t('tools.textBox'), icon: Type },
+              { id: 'free-line', label: t('tools.keepLineOnly'), icon: ArrowUpRight },
             ] as const).map((item) => {
               const Icon = item.icon;
               return (
@@ -10273,10 +10657,10 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
                   key={item.id}
                   type="button"
                   onClick={() => pick(item.id)}
-                  className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                  className="flex w-full min-w-0 items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
                 >
                   <Icon className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
-                  <span>{item.label}</span>
+                  <span className="truncate">{item.label}</span>
                 </button>
               );
             })}
@@ -10324,13 +10708,15 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
           >
             {p.kind === 'sticky' && (
               <div className="flex h-full w-full items-start rounded-xl border border-amber-400/70 bg-amber-100/85 p-3 shadow-md dark:border-amber-400/50 dark:bg-amber-300/25">
-                <span className="text-[12px] text-amber-900/70 dark:text-amber-100/80">便签</span>
+                <span className="text-[12px] text-amber-900/70 dark:text-amber-100/80">
+                  {t('common.sticky')}
+                </span>
               </div>
             )}
             {p.kind === 'text' && (
               <div className="flex h-full w-full items-center justify-center rounded-md border border-dashed border-[var(--accent)] bg-[var(--accent-soft)]/50 px-2">
                 <span className="truncate text-[12px] font-medium text-[var(--accent)]">
-                  输入文本
+                  {t('placeholders.enterText')}
                 </span>
               </div>
             )}
@@ -10369,8 +10755,8 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
             )}
             {p.kind === 'section' && (
               <div className="relative h-full w-full rounded-xl border-2 border-dashed border-[var(--accent)]/70 bg-[var(--accent-soft)]/25">
-                <span className="absolute -top-6 left-0 rounded-md border border-[var(--border-default)] bg-[var(--bg-elevated)] px-2 py-0.5 text-[11px] font-medium text-[var(--fg-secondary)] shadow-xs">
-                  分区
+                <span className="absolute -top-6 left-0 whitespace-nowrap rounded-md border border-[var(--border-default)] bg-[var(--bg-elevated)] px-2 py-0.5 text-[11px] font-medium text-[var(--fg-secondary)] shadow-xs">
+                  {t('common.section')}
                 </span>
               </div>
             )}
@@ -10386,8 +10772,8 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
             )}
             {p.kind === 'mindmap' && (
               <div className="flex h-full w-full items-center justify-center gap-2 rounded-xl border border-dashed border-[var(--accent)]/80 bg-[var(--bg-elevated)]/85 shadow-sm">
-                <span className="rounded-md bg-[var(--accent-soft)] px-2.5 py-1 text-[11px] font-medium text-[var(--accent)]">
-                  思维导图
+                <span className="truncate rounded-md bg-[var(--accent-soft)] px-2.5 py-1 text-[11px] font-medium text-[var(--accent)]">
+                  {t('tools.mindmap')}
                 </span>
               </div>
             )}
@@ -10408,10 +10794,10 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
           label: string;
           icon?: typeof ArrowUpRight;
         }[] = [
-          { id: 'plain-line', routing: 'straight', plainLine: true, label: '直线' },
-          { id: 'straight', routing: 'straight', plainLine: false, label: '直线连接器', icon: ArrowUpRight },
-          { id: 'orthogonal', routing: 'orthogonal', plainLine: false, label: '折线连接器', icon: CornerDownRight },
-          { id: 'curve', routing: 'curve', plainLine: false, label: '曲线连接器', icon: Spline },
+          { id: 'plain-line', routing: 'straight', plainLine: true, label: t('tools.line') },
+          { id: 'straight', routing: 'straight', plainLine: false, label: t('tools.straightConnector'), icon: ArrowUpRight },
+          { id: 'orthogonal', routing: 'orthogonal', plainLine: false, label: t('tools.orthogonalConnector'), icon: CornerDownRight },
+          { id: 'curve', routing: 'curve', plainLine: false, label: t('tools.curveConnector'), icon: Spline },
         ];
         const activeLineId: 'plain-line' | ConnectorRouting = activeConnectorPlainLine
           ? 'plain-line'
@@ -10453,7 +10839,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
             >
               <button
                 type="button"
-                title={`图形：${activeShapeLabel}`}
+                title={t('tools.shapeTool', { label: activeShapeLabel })}
                 onPointerDown={(e) => startDockDrag({ kind: 'shape', variant: activeShapeVariant }, e)}
                 onClick={() => {
                   if (suppressNextDockClickRef.current) return;
@@ -10507,8 +10893,8 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
             </div>
 
             {([
-              { id: 'text', icon: Type, label: '文本框' },
-              { id: 'sticky', icon: StickyNote, label: '便签' },
+              { id: 'text', icon: Type, label: t('tools.textBox') },
+              { id: 'sticky', icon: StickyNote, label: t('tools.sticky') },
             ] as const).map((item) => {
               const Icon = item.icon;
               const active = tool === item.id;
@@ -10590,7 +10976,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
               </button>
               {connectorMenuOpen && (
                 <div
-                  className={`absolute z-30 flex w-40 flex-col gap-0.5 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 font-[family-name:var(--font-ui)] text-[length:var(--text-sm)] text-[var(--fg-primary)] shadow-[var(--shadow-lg)] ${
+                  className={`absolute z-30 flex w-48 flex-col gap-0.5 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 font-[family-name:var(--font-ui)] text-[length:var(--text-sm)] text-[var(--fg-primary)] shadow-[var(--shadow-lg)] ${
                     isLeftDock
                       ? 'left-full top-0 ml-2.5'
                       : 'bottom-11 left-1/2 -translate-x-1/2'
@@ -10660,7 +11046,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
             >
               <button
                 type="button"
-                title="分区容器"
+                title={t('tools.sectionContainer')}
                 onPointerDown={(e) => startDockDrag({ kind: 'section' }, e)}
                 onClick={() => {
                   if (suppressNextDockClickRef.current) return;
@@ -10716,8 +11102,10 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
                   }`}
                 >
                   <div className="mb-2.5 flex items-center gap-2">
-                    <span className="text-[13px] font-medium text-[var(--fg-primary)]">分区</span>
-                    <span className="rounded bg-[var(--bg-hover)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--fg-muted)]">
+                    <span className="truncate text-[13px] font-medium text-[var(--fg-primary)]">
+                      {t('common.section')}
+                    </span>
+                    <span className="shrink-0 rounded bg-[var(--bg-hover)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--fg-muted)]">
                       F
                     </span>
                   </div>
@@ -10743,7 +11131,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
                           strokeLinejoin="round"
                         />
                       </svg>
-                      <span>自定义</span>
+                      <span className="max-w-full truncate px-1">{t('common.custom')}</span>
                     </button>
 
                     <button
@@ -10809,8 +11197,8 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
             >
               <button
                 type="button"
-                title="插入表格"
-                aria-label="插入表格"
+                title={t('tools.insertTable')}
+                aria-label={t('tools.insertTable')}
                 aria-expanded={tableMenuOpen}
                 onPointerDown={(e) => startDockDrag({ kind: 'table' }, e)}
                 onClick={() => {
@@ -10855,7 +11243,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
             >
               <button
                 type="button"
-                title="自由绘制工具"
+                title={t('tools.freeDraw')}
                 onClick={() => {
                   if (!isBrushTool) {
                     setTool(lastBrushTool);
@@ -10884,16 +11272,16 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
               </button>
               {brushMenuOpen && (
                 <div
-                  className={`absolute z-30 flex w-44 flex-col gap-0.5 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 font-[family-name:var(--font-ui)] text-[length:var(--text-sm)] text-[var(--fg-primary)] shadow-[var(--shadow-lg)] ${
+                  className={`absolute z-30 flex min-w-44 w-max max-w-[calc(100vw-16px)] flex-col gap-0.5 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 font-[family-name:var(--font-ui)] text-[length:var(--text-sm)] text-[var(--fg-primary)] shadow-[var(--shadow-lg)] ${
                     isLeftDock
                       ? 'left-full top-0 ml-2.5'
                       : 'bottom-11 left-1/2 -translate-x-1/2'
                   }`}
                 >
                   {([
-                    { id: 'pen', label: '自由画笔', shortcut: 'P', icon: Pencil },
-                    { id: 'highlighter', label: '荧光笔', shortcut: 'M', icon: Highlighter },
-                    { id: 'eraser', label: '局部橡皮擦', shortcut: 'E', icon: Eraser },
+                    { id: 'pen', label: t('tools.pen'), shortcut: 'P', icon: Pencil },
+                    { id: 'highlighter', label: t('tools.highlighter'), shortcut: 'M', icon: Highlighter },
+                    { id: 'eraser', label: t('tools.eraser'), shortcut: 'E', icon: Eraser },
                   ] as const).map((b) => {
                     const Icon = b.icon;
                     const active = lastBrushTool === b.id;
@@ -10940,7 +11328,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
             >
               <button
                 type="button"
-                title="思维导图"
+                title={t('tools.mindmap')}
                 onPointerDown={(e) =>
                   startDockDrag({ kind: 'mindmap', layout: activeMindmapLayout }, e)
                 }
@@ -10994,7 +11382,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
             </div>
             <button
               type="button"
-              title="插入 Mermaid 图表"
+              title={t('tools.insertMermaid')}
               onClick={openCreateMermaidModal}
               className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
             >
@@ -11002,7 +11390,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
             </button>
             <button
               type="button"
-              title="插入图片"
+              title={t('tools.insertImage')}
               onClick={handleInsertImage}
               className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
             >
@@ -11015,7 +11403,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
             >
               <button
                 type="button"
-                title="嵌入文档"
+                title={t('tools.embedDoc')}
                 onClick={() => {
                   setDocRefMenuOpen((v) => !v);
                   setShapeMenuOpen(false);
@@ -11042,7 +11430,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
                     query={docRefQuery}
                     onQueryChange={setDocRefQuery}
                     inputRef={docRefSearchInputRef}
-                    emptyText="当前知识库暂无可嵌入的其他文档"
+                    emptyText={t('tools.noEmbeddableDocs')}
                     onSelect={(item) => {
                       const matched = linkSuggestions.find(
                         (s) => s.relativePath === item.relativePath
@@ -11104,7 +11492,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
                 <div className="group/panbtn relative">
                   <button
                     type="button"
-                    aria-label="移动画布"
+                    aria-label={t('tools.panCanvas')}
                     onClick={() => {
                       setTool((prev) => (prev === 'pan' ? 'select' : 'pan'));
                       setShapeMenuOpen(false);
@@ -11124,15 +11512,15 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
                   </button>
                   <div className="pointer-events-none invisible absolute bottom-full left-1/2 z-50 mb-2.5 -translate-x-1/2 whitespace-nowrap rounded-xl bg-[#1E2430] px-3 py-2 text-[12px] font-medium text-white opacity-0 shadow-lg transition-opacity duration-150 group-hover/panbtn:visible group-hover/panbtn:opacity-100">
                     <span className="inline-flex items-center gap-1.5">
-                      <span>移动画布</span>
+                      <span>{t('tools.panCanvas')}</span>
                       <kbd className="rounded bg-white/15 px-1.5 py-0.5 font-sans text-[11px] font-normal text-white/95">
                         H
                       </kbd>
                       <kbd className="rounded bg-white/15 px-1.5 py-0.5 font-sans text-[11px] font-normal text-white/95">
-                        空格 + 拖拽
+                        {t('tools.panHintSpace')}
                       </kbd>
                       <kbd className="rounded bg-white/15 px-1.5 py-0.5 font-sans text-[11px] font-normal text-white/95">
-                        右键拖拽
+                        {t('tools.panHintRightClick')}
                       </kbd>
                     </span>
                     <span
@@ -11147,8 +11535,8 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
             {!isCompactZoom && (
               <button
                 type="button"
-                title="缩小"
-                aria-label="缩小"
+                title={t('zoom.zoomOut')}
+                aria-label={t('zoom.zoomOut')}
                 onClick={zoomOut}
                 className="flex h-8 w-8 items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
               >
@@ -11162,7 +11550,7 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
             >
               <button
                 type="button"
-                title="缩放选项"
+                title={t('zoom.zoomOptions')}
                 onClick={() => setZoomMenuOpen((v) => !v)}
                 className={`flex h-8 min-w-12 items-center justify-center rounded-lg px-2 text-center font-mono text-[12px] font-medium tabular-nums transition-colors cursor-pointer ${
                   zoomMenuOpen
@@ -11179,14 +11567,14 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
                     isCompactZoom ? '-right-2' : '-right-11'
                   }`}
                 >
-                  <div className="w-[216px] rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 font-[family-name:var(--font-ui)] text-[13px] text-[var(--fg-primary)] shadow-[var(--shadow-lg)]">
+                  <div className="w-[236px] rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 font-[family-name:var(--font-ui)] text-[13px] text-[var(--fg-primary)] shadow-[var(--shadow-lg)]">
                     {isCompactZoom && (
                       <>
                         <div className="flex items-center justify-between gap-1 px-1.5 pb-1.5">
                           <button
                             type="button"
-                            title="缩小"
-                            aria-label="缩小"
+                            title={t('zoom.zoomOut')}
+                            aria-label={t('zoom.zoomOut')}
                             onClick={zoomOut}
                             className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
                           >
@@ -11197,8 +11585,8 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
                           </span>
                           <button
                             type="button"
-                            title="放大"
-                            aria-label="放大"
+                            title={t('zoom.zoomIn')}
+                            aria-label={t('zoom.zoomIn')}
                             onClick={zoomIn}
                             className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
                           >
@@ -11217,13 +11605,13 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
                         }));
                         setZoomMenuOpen(false);
                       }}
-                      className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                      className="flex w-full min-w-0 items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
                     >
-                      <span className="flex items-center gap-2.5">
+                      <span className="flex min-w-0 items-center gap-2.5">
                         <Maximize2 className="h-4 w-4 shrink-0 text-[var(--fg-secondary)]" />
-                        <span>缩放至 100%</span>
+                        <span className="truncate">{t('zoom.zoomTo100')}</span>
                       </span>
-                      <span className="text-[12px] text-[var(--fg-muted)]">
+                      <span className="shrink-0 whitespace-nowrap text-[12px] text-[var(--fg-muted)]">
                         {typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform)
                           ? '⌘ + 0'
                           : 'Ctrl + 0'}
@@ -11235,13 +11623,13 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
                         handleFitView();
                         setZoomMenuOpen(false);
                       }}
-                      className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                      className="flex w-full min-w-0 items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
                     >
-                      <span className="flex items-center gap-2.5">
+                      <span className="flex min-w-0 items-center gap-2.5">
                         <Scan className="h-4 w-4 shrink-0 text-[var(--fg-secondary)]" />
-                        <span>全览</span>
+                        <span className="truncate">{t('zoom.fitAll')}</span>
                       </span>
-                      <span className="text-[12px] text-[var(--fg-muted)]">Shift + 1</span>
+                      <span className="shrink-0 whitespace-nowrap text-[12px] text-[var(--fg-muted)]">Shift + 1</span>
                     </button>
                     <button
                       type="button"
@@ -11250,13 +11638,13 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
                         handleFitSelection();
                         setZoomMenuOpen(false);
                       }}
-                      className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
+                      className="flex w-full min-w-0 items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
                     >
-                      <span className="flex items-center gap-2.5">
+                      <span className="flex min-w-0 items-center gap-2.5">
                         <MousePointerClick className="h-4 w-4 shrink-0 text-[var(--fg-secondary)]" />
-                        <span>缩放到选中</span>
+                        <span className="truncate">{t('zoom.fitSelection')}</span>
                       </span>
-                      <span className="text-[12px] text-[var(--fg-muted)]">Shift + 2</span>
+                      <span className="shrink-0 whitespace-nowrap text-[12px] text-[var(--fg-muted)]">Shift + 2</span>
                     </button>
                   </div>
                 </div>
@@ -11265,8 +11653,8 @@ export const BoardEditor: React.FC<BoardEditorProps> = ({
             {!isCompactZoom && (
               <button
                 type="button"
-                title="放大"
-                aria-label="放大"
+                title={t('zoom.zoomIn')}
+                aria-label={t('zoom.zoomIn')}
                 onClick={zoomIn}
                 className="flex h-8 w-8 items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
               >

@@ -35,12 +35,13 @@ export function SegmentedControl<T extends string | number = string>({
       role="tablist"
       aria-label={ariaLabel}
       className={cn(
-        'inline-flex items-center gap-0.5 rounded-[var(--radius-md)] bg-[var(--bg-muted)]/80 p-0.5 select-none',
+        'inline-flex max-w-full flex-wrap items-center gap-0.5 rounded-[var(--radius-md)] bg-[var(--bg-muted)]/80 p-0.5 select-none',
         className
       )}
     >
       {options.map((opt) => {
         const active = opt.value === value;
+        const labelText = typeof opt.label === 'string' ? opt.label : undefined;
         return (
           <button
             key={String(opt.value)}
@@ -48,23 +49,24 @@ export function SegmentedControl<T extends string | number = string>({
             role="tab"
             aria-selected={active}
             disabled={opt.disabled}
+            title={labelText}
             onClick={() => {
               if (!opt.disabled) onChange(opt.value);
             }}
             className={cn(
-              'inline-flex items-center justify-center gap-1 rounded-[var(--radius-sm)] transition-colors duration-[var(--duration-fast)]',
+              'inline-flex max-w-full items-center justify-center gap-1 rounded-[var(--radius-sm)] whitespace-nowrap transition-colors duration-[var(--duration-fast)]',
               'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]',
               opt.disabled ? 'cursor-not-allowed opacity-45' : 'cursor-pointer',
-              size === 'xs' && 'h-5 px-2 text-[length:var(--text-2xs)]',
-              size === 'sm' && 'h-6 px-2.5 text-[length:var(--text-xs)]',
-              size === 'md' && 'h-7 px-3 text-[length:var(--text-sm)]',
+              size === 'xs' && 'min-h-5 px-2 py-0.5 text-[length:var(--text-2xs)]',
+              size === 'sm' && 'min-h-6 px-2.5 py-0.5 text-[length:var(--text-xs)]',
+              size === 'md' && 'min-h-7 px-3 py-0.5 text-[length:var(--text-sm)]',
               active
                 ? 'bg-[var(--bg-elevated)] font-medium text-[var(--fg-primary)] shadow-[var(--shadow-xs)]'
                 : 'text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]'
             )}
           >
             {opt.icon && <span className="shrink-0">{opt.icon}</span>}
-            <span>{opt.label}</span>
+            <span className="truncate">{opt.label}</span>
             {typeof opt.count === 'number' && (
               <span className="text-[length:var(--text-2xs)] tabular-nums text-[var(--fg-muted)]">
                 {opt.count}

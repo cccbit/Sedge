@@ -1,3 +1,4 @@
+import { t } from '@sedge/i18n';
 import type {
   SemanticDocumentView,
   SemanticOutlineNode,
@@ -42,7 +43,7 @@ function getElementReadableLabel(el: BoardElement | undefined): string {
 export function extractBoardSemanticView(
   relativePath: string,
   rawContent: string,
-  fallbackTitle = '未命名白板'
+  fallbackTitle = t('board:common.untitledBoard')
 ): SemanticDocumentView {
   const { document: doc } = parseBoardDocument(rawContent, fallbackTitle);
   const elements = doc.elements;
@@ -66,7 +67,7 @@ export function extractBoardSemanticView(
     if (el.type === 'section') {
       if (label) {
         outline.push({ level: 1, text: label, anchorId: el.id });
-        textParts.push(`[分区] ${label}`);
+        textParts.push(t('board:semantic.sectionPrefix', { label }));
       }
       const memberIds = findElementsInsideSection(el, elements);
       if (memberIds.length > 0) {
@@ -83,7 +84,11 @@ export function extractBoardSemanticView(
       }
     } else if (el.type === 'doc-ref') {
       if (el.targetPath) links.add(el.targetPath);
-      if (label) textParts.push(`[文档引用] ${label} (${el.targetPath})`);
+      if (label) {
+        textParts.push(
+          t('board:semantic.docRefPrefix', { label, targetPath: el.targetPath })
+        );
+      }
       if (el.summary?.trim()) textParts.push(el.summary.trim());
     } else if (el.type === 'connector') {
       const fromEl = el.startBinding ? elements[el.startBinding.elementId] : undefined;

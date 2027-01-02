@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { extractSemanticDocumentView, getRevealInFileManagerLabel } from '@sedge/core';
+import { formatNumber, useTranslation } from '@sedge/i18n';
 import { CONTENT_KIND_META, type ContentKind } from '@sedge/shared-types';
 import { Badge, Button, Drawer } from '@sedge/ui';
 import { extractReadableTextForDiff } from './doc-diff';
@@ -65,6 +66,7 @@ export function DocumentInfoDrawer({
   canRevealInExplorer,
   onRevealInExplorer,
 }: DocumentInfoDrawerProps) {
+  const { t } = useTranslation(['shell', 'common']);
   const [copiedKey, setCopiedKey] = useState<'rel' | 'abs' | null>(null);
 
   const stats = useMemo(() => {
@@ -98,26 +100,31 @@ export function DocumentInfoDrawer({
   const copyText = (value: string, key: 'rel' | 'abs', label: string) => {
     void navigator.clipboard?.writeText(value).then(() => {
       setCopiedKey(key);
-      toast.success(`已复制${label}`);
+      toast.success(t('shell:docInfo.copiedToast', { label }));
       window.setTimeout(() => setCopiedKey((prev) => (prev === key ? null : prev)), 1500);
     });
   };
 
-  const kindLabel = CONTENT_KIND_META[contentKind]?.label ?? contentKind;
+  const kindLabel = t(`common:contentKinds.${contentKind}`, {
+    defaultValue: CONTENT_KIND_META[contentKind]?.label ?? contentKind,
+  });
 
   return (
     <Drawer
       open={open}
       onClose={onClose}
-      title="文档信息"
+      title={t('shell:docInfo.title')}
       icon={<Info className="h-4 w-4" strokeWidth={1.75} />}
       bodyClassName="sedge-scroll space-y-5 overflow-y-auto px-4 py-4"
     >
       {/* 概览 */}
       <section className="space-y-3 border-b border-[var(--border-subtle)] pb-4">
         <div>
-          <div className="truncate text-[length:var(--text-md)] font-semibold text-[var(--fg-primary)]">
-            {title || '未命名文档'}
+          <div
+            className="truncate text-[length:var(--text-md)] font-semibold text-[var(--fg-primary)]"
+            title={title || t('common:untitled.document')}
+          >
+            {title || t('common:untitled.document')}
           </div>
           <div className="mt-2 flex flex-wrap items-center gap-1.5">
             <Badge tone="neutral">{kindLabel}</Badge>
@@ -125,12 +132,12 @@ export function DocumentInfoDrawer({
               {locked ? (
                 <>
                   <Lock className="h-3 w-3" />
-                  已锁定
+                  {t('shell:docInfo.locked')}
                 </>
               ) : (
                 <>
                   <LockOpen className="h-3 w-3" />
-                  可编辑
+                  {t('shell:docInfo.editable')}
                 </>
               )}
             </Badge>
@@ -140,7 +147,7 @@ export function DocumentInfoDrawer({
           <div className="flex items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1.5 text-[var(--fg-muted)]">
               <Clock className="h-3.5 w-3.5" />
-              创建时间
+              {t('shell:docInfo.createdAt')}
             </span>
             <span className="tabular-nums text-[var(--fg-secondary)]">
               {formatDateTime(createdAtMs)}
@@ -149,7 +156,7 @@ export function DocumentInfoDrawer({
           <div className="flex items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1.5 text-[var(--fg-muted)]">
               <Clock className="h-3.5 w-3.5" />
-              最近修改
+              {t('shell:docInfo.updatedAt')}
             </span>
             <span className="tabular-nums text-[var(--fg-secondary)]">
               {formatDateTime(updatedAtMs)}
@@ -162,47 +169,47 @@ export function DocumentInfoDrawer({
       <section className="border-b border-[var(--border-subtle)] pb-4">
         <div className="mb-2.5 flex items-center gap-1.5 text-[length:var(--text-xs)] font-medium text-[var(--fg-muted)]">
           <FileText className="h-3.5 w-3.5" />
-          <span>统计</span>
+          <span>{t('shell:docInfo.stats')}</span>
         </div>
         <div className="grid grid-cols-2 gap-2">
           {typeof wordCount === 'number' && (
             <div className="rounded-[var(--radius-md)] bg-[var(--bg-surface)] px-3 py-2">
-              <div className="text-[length:var(--text-2xs)] text-[var(--fg-muted)]">字数</div>
+              <div className="text-[length:var(--text-2xs)] text-[var(--fg-muted)]">{t('shell:docInfo.words')}</div>
               <div className="mt-0.5 text-[length:var(--text-lg)] font-semibold tabular-nums leading-tight text-[var(--fg-primary)]">
-                {wordCount.toLocaleString()}
+                {formatNumber(wordCount)}
               </div>
             </div>
           )}
           {typeof charCount === 'number' && (
             <div className="rounded-[var(--radius-md)] bg-[var(--bg-surface)] px-3 py-2">
-              <div className="text-[length:var(--text-2xs)] text-[var(--fg-muted)]">字符</div>
+              <div className="text-[length:var(--text-2xs)] text-[var(--fg-muted)]">{t('shell:docInfo.chars')}</div>
               <div className="mt-0.5 text-[length:var(--text-lg)] font-semibold tabular-nums leading-tight text-[var(--fg-primary)]">
-                {charCount.toLocaleString()}
+                {formatNumber(charCount)}
               </div>
             </div>
           )}
           <div className="rounded-[var(--radius-md)] bg-[var(--bg-surface)] px-3 py-2">
-            <div className="text-[length:var(--text-2xs)] text-[var(--fg-muted)]">段落</div>
+            <div className="text-[length:var(--text-2xs)] text-[var(--fg-muted)]">{t('shell:docInfo.paragraphs')}</div>
             <div className="mt-0.5 text-[length:var(--text-lg)] font-semibold tabular-nums leading-tight text-[var(--fg-primary)]">
-              {stats.paragraphCount.toLocaleString()}
+              {formatNumber(stats.paragraphCount)}
             </div>
           </div>
           <div className="rounded-[var(--radius-md)] bg-[var(--bg-surface)] px-3 py-2">
-            <div className="text-[length:var(--text-2xs)] text-[var(--fg-muted)]">标题</div>
+            <div className="text-[length:var(--text-2xs)] text-[var(--fg-muted)]">{t('shell:docInfo.headings')}</div>
             <div className="mt-0.5 text-[length:var(--text-lg)] font-semibold tabular-nums leading-tight text-[var(--fg-primary)]">
-              {stats.headingCount.toLocaleString()}
+              {formatNumber(stats.headingCount)}
             </div>
           </div>
           {typeof readingMinutes === 'number' && (
             <div className="rounded-[var(--radius-md)] bg-[var(--bg-surface)] px-3 py-2">
-              <div className="text-[length:var(--text-2xs)] text-[var(--fg-muted)]">阅读时长</div>
+              <div className="text-[length:var(--text-2xs)] text-[var(--fg-muted)]">{t('shell:docInfo.readingTime')}</div>
               <div className="mt-0.5 text-[length:var(--text-md)] font-semibold tabular-nums leading-tight text-[var(--fg-primary)]">
-                约 {readingMinutes} 分钟
+                {t('shell:docInfo.readingMinutes', { count: readingMinutes })}
               </div>
             </div>
           )}
           <div className="rounded-[var(--radius-md)] bg-[var(--bg-surface)] px-3 py-2">
-            <div className="text-[length:var(--text-2xs)] text-[var(--fg-muted)]">大小</div>
+            <div className="text-[length:var(--text-2xs)] text-[var(--fg-muted)]">{t('shell:docInfo.size')}</div>
             <div className="mt-0.5 text-[length:var(--text-md)] font-semibold tabular-nums leading-tight text-[var(--fg-primary)]">
               {formatBytes(stats.byteSize)}
             </div>
@@ -214,15 +221,15 @@ export function DocumentInfoDrawer({
       <section className="space-y-2.5">
         <div className="flex items-center gap-1.5 text-[length:var(--text-xs)] font-medium text-[var(--fg-muted)]">
           <HardDrive className="h-3.5 w-3.5" />
-          <span>存储位置</span>
+          <span>{t('shell:docInfo.storageLocation')}</span>
         </div>
         <div className="space-y-2 text-[length:var(--text-xs)]">
           <div>
             <div className="mb-1 flex items-center justify-between">
-              <span className="text-[length:var(--text-2xs)] text-[var(--fg-muted)]">相对路径</span>
+              <span className="text-[length:var(--text-2xs)] text-[var(--fg-muted)]">{t('shell:docInfo.relativePath')}</span>
               <button
                 type="button"
-                onClick={() => copyText(relativePath, 'rel', '相对路径')}
+                onClick={() => copyText(relativePath, 'rel', t('shell:docInfo.relativePath'))}
                 className="inline-flex cursor-pointer items-center gap-1 rounded-[var(--radius-xs)] px-1.5 py-0.5 text-[length:var(--text-2xs)] text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]"
               >
                 {copiedKey === 'rel' ? (
@@ -230,7 +237,7 @@ export function DocumentInfoDrawer({
                 ) : (
                   <Copy className="h-3 w-3" />
                 )}
-                <span>{copiedKey === 'rel' ? '已复制' : '复制'}</span>
+                <span>{copiedKey === 'rel' ? t('common:actions.copied') : t('common:actions.copy')}</span>
               </button>
             </div>
             <div className="break-all rounded-[var(--radius-md)] bg-[var(--bg-muted)]/60 px-2.5 py-1.5 font-mono text-[length:var(--text-2xs)] text-[var(--fg-secondary)]">
@@ -240,10 +247,10 @@ export function DocumentInfoDrawer({
 
           <div>
             <div className="mb-1 flex items-center justify-between">
-              <span className="text-[length:var(--text-2xs)] text-[var(--fg-muted)]">本地路径</span>
+              <span className="text-[length:var(--text-2xs)] text-[var(--fg-muted)]">{t('shell:docInfo.localPath')}</span>
               <button
                 type="button"
-                onClick={() => copyText(fullDiskPath, 'abs', '本地路径')}
+                onClick={() => copyText(fullDiskPath, 'abs', t('shell:docInfo.localPath'))}
                 className="inline-flex cursor-pointer items-center gap-1 rounded-[var(--radius-xs)] px-1.5 py-0.5 text-[length:var(--text-2xs)] text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]"
               >
                 {copiedKey === 'abs' ? (
@@ -251,7 +258,7 @@ export function DocumentInfoDrawer({
                 ) : (
                   <Copy className="h-3 w-3" />
                 )}
-                <span>{copiedKey === 'abs' ? '已复制' : '复制'}</span>
+                <span>{copiedKey === 'abs' ? t('common:actions.copied') : t('common:actions.copy')}</span>
               </button>
             </div>
             <div className="break-all rounded-[var(--radius-md)] bg-[var(--bg-muted)]/60 px-2.5 py-1.5 font-mono text-[length:var(--text-2xs)] text-[var(--fg-secondary)]">

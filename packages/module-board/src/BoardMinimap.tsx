@@ -1,4 +1,4 @@
-import React, { useMemo, useRef } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import type { BoardElement, BoardViewport } from './types';
 
 export interface BoardMinimapProps {
@@ -23,7 +23,7 @@ export const BoardMinimap: React.FC<BoardMinimapProps> = React.memo(({
   onPanTo,
 }) => {
   const draggingRef = useRef(false);
-  const svgRef = useRef<SVGSVGElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   const vpWorldX = -viewport.x / viewport.zoom;
   const vpWorldY = -viewport.y / viewport.zoom;
@@ -73,8 +73,68 @@ export const BoardMinimap: React.FC<BoardMinimapProps> = React.memo(({
     };
   }, [elMinX, elMinY, elMaxX, elMaxY, vpWorldX, vpWorldY, vpWorldW, vpWorldH]);
 
+  // 底层上千图元改用单层 HiDPI Canvas 绘制，DOM 节点数从 1000+ SVG <rect> 骤降至 1 个 <canvas>
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const dpr = typeof window !== 'undefined' && window.devicePixelRatio > 0 ? window.devicePixelRatio : 1;
+    const targetW = Math.round(MAP_W * dpr);
+    const targetH = Math.round(MAP_H * dpr);
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+    }
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, MAP_W, MAP_H);
+
+    for (let i = 0; i < items.length; i += 1) {
+      const el = items[i]!;
+      const rx = (el.x - minX) * scale;
+      const ry = (el.y - minY) * scale;
+      const rw = Math.max(2.5, el.width * scale);
+      const rh = Math.max(2.5, el.height * scale);
+      const fill =
+        el.type === 'sticky'
+          ? el.fill
+          : el.type === 'shape'
+            ? el.fill === 'transparent'
+              ? el.stroke
+              : el.fill
+            : el.type === 'section'
+              ? isDark
+                ? 'rgba(71, 85, 105, 0.35)'
+                : 'rgba(203, 213, 225, 0.45)'
+              : el.type === 'path'
+                ? el.stroke
+                : isDark
+                  ? '#475569'
+                  : '#94A3B8';
+      ctx.globalAlpha = el.type === 'path' ? 0.65 : 0.9;
+      ctx.fillStyle = fill || (isDark ? '#475569' : '#94A3B8');
+      ctx.fillRect(rx, ry, rw, rh);
+    }
+
+    // 绘制当前视口指示框
+    ctx.globalAlpha = 1;
+    const vx = (vpWorldX - minX) * scale;
+    const vy = (vpWorldY - minY) * scale;
+    const vw = Math.max(10, vpWorldW * scale);
+    const vh = Math.max(8, vpWorldH * scale);
+    const accent =
+      (typeof document !== 'undefined'
+        ? getComputedStyle(document.documentElement).getPropertyValue('--selection-accent').trim()
+        : '') || '#3B82F6';
+    ctx.fillStyle = 'rgba(59, 130, 246, 0.1)';
+    ctx.fillRect(vx, vy, vw, vh);
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 1.25;
+    ctx.strokeRect(vx, vy, vw, vh);
+  }, [items, minX, minY, scale, isDark, vpWorldX, vpWorldY, vpWorldW, vpWorldH]);
+
   const panFromClient = (clientX: number, clientY: number) => {
-    const rect = svgRef.current?.getBoundingClientRect();
+    const rect = canvasRef.current?.getBoundingClientRect();
     if (!rect) return;
     const mx = clientX - rect.left;
     const my = clientY - rect.top;
@@ -91,10 +151,9 @@ export const BoardMinimap: React.FC<BoardMinimapProps> = React.memo(({
       className="absolute right-4 bottom-[72px] z-20 overflow-hidden rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] shadow-[var(--shadow-lg)]"
       style={{ width: `${MAP_W}px`, height: `${MAP_H}px` }}
     >
-      <svg
-        ref={svgRef}
-        width={MAP_W}
-        height={MAP_H}
+      <canvas
+        ref={canvasRef}
+        style={{ width: `${MAP_W}px`, height: `${MAP_H}px` }}
         className="block cursor-pointer"
         onPointerDown={(e) => {
           draggingRef.current = true;
@@ -113,55 +172,7 @@ export const BoardMinimap: React.FC<BoardMinimapProps> = React.memo(({
         onPointerCancel={() => {
           draggingRef.current = false;
         }}
-      >
-        {items.map((el) => {
-          const rx = (el.x - minX) * scale;
-          const ry = (el.y - minY) * scale;
-          const rw = Math.max(2.5, el.width * scale);
-          const rh = Math.max(2.5, el.height * scale);
-          const fill =
-            el.type === 'sticky'
-              ? el.fill
-              : el.type === 'shape'
-                ? el.fill === 'transparent'
-                  ? el.stroke
-                  : el.fill
-                : el.type === 'section'
-                  ? isDark
-                    ? 'rgba(71, 85, 105, 0.35)'
-                    : 'rgba(203, 213, 225, 0.45)'
-                  : el.type === 'path'
-                    ? el.stroke
-                    : isDark
-                      ? '#475569'
-                      : '#94A3B8';
-          return (
-            <rect
-              key={el.id}
-              x={rx}
-              y={ry}
-              width={rw}
-              height={rh}
-              rx={1.5}
-              fill={fill}
-              opacity={el.type === 'path' ? 0.65 : 0.9}
-            />
-          );
-        })}
-
-        {/* 当前视口指示框 */}
-        <rect
-          x={(vpWorldX - minX) * scale}
-          y={(vpWorldY - minY) * scale}
-          width={Math.max(10, vpWorldW * scale)}
-          height={Math.max(8, vpWorldH * scale)}
-          rx={2}
-          fill="var(--selection-accent)"
-          fillOpacity={0.1}
-          stroke="var(--selection-accent)"
-          strokeWidth={1.25}
-        />
-      </svg>
+      />
     </div>
   );
 });

@@ -1,3 +1,5 @@
+import { t } from '@sedge/i18n';
+
 export type DesktopOsFamily = 'windows' | 'macos' | 'linux';
 
 /**
@@ -23,7 +25,7 @@ export function detectDesktopOs(): DesktopOsFamily {
  * - Linux：在文件管理器中显示
  */
 export function getRevealInFileManagerLabel(os: DesktopOsFamily = detectDesktopOs()): string {
-  if (os === 'windows') return '在文件资源管理器中显示';
-  if (os === 'macos') return '在访达中显示';
-  return '在文件管理器中显示';
+  if (os === 'windows') return t('core:platform.revealInFileManager.windows');
+  if (os === 'macos') return t('core:platform.revealInFileManager.macos');
+  return t('core:platform.revealInFileManager.linux');
 }

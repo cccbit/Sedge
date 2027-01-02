@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   FileArchive,
@@ -13,8 +13,10 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
+import { useTranslation } from '@sedge/i18n';
 import type { AssetEntry } from '@sedge/shared-types';
 import { Button } from '../primitives/Button';
+import { ConfirmDialog } from '../primitives/ConfirmDialog';
 import { EmptyState, Input, Spinner } from '../primitives/Input';
 import { Dialog, DialogContent } from '../primitives/Overlay';
 import { SegmentedControl } from '../primitives/SegmentedControl';
@@ -82,16 +84,31 @@ function AssetThumbnail({
   asset,
   category,
   resolveAssetUrl,
+  registerObserve,
 }: {
   asset: AssetEntry;
   category: AssetCategory;
   resolveAssetUrl: (assetPath: string) => Promise<string | null>;
+  registerObserve: (el: Element, onVisible: () => void) => () => void;
 }) {
   const [url, setUrl] = useState<string | null>(null);
+  const [inView, setInView] = useState(typeof IntersectionObserver === 'undefined');
+  const holderRef = useRef<HTMLDivElement | null>(null);
   const extLabel = getFileExtension(asset.fileName).toUpperCase() || 'FILE';
 
+  // 复用到父级共享单个 IntersectionObserver，仅当卡片进入视口附近时才触发 IPC 解析 URL
   useEffect(() => {
-    if (category !== 'image') return;
+    if (category !== 'image' || inView) return;
+    const el = holderRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') {
+      setInView(true);
+      return;
+    }
+    return registerObserve(el, () => setInView(true));
+  }, [category, inView, registerObserve]);
+
+  useEffect(() => {
+    if (category !== 'image' || !inView) return;
     let cancelled = false;
     void resolveAssetUrl(asset.assetPath).then((res) => {
       if (!cancelled && res) setUrl(res);
@@ -99,16 +116,25 @@ function AssetThumbnail({
     return () => {
       cancelled = true;
     };
-  }, [asset.assetPath, category, resolveAssetUrl]);
+  }, [asset.assetPath, category, inView, resolveAssetUrl]);
 
-  if (category === 'image' && url) {
+  if (category === 'image') {
     return (
-      <img
-        src={url}
-        alt={formatDisplayFileName(asset.fileName)}
-        className="h-28 w-full rounded-lg bg-[var(--bg-muted)]/60 object-cover"
-        loading="lazy"
-      />
+      <div
+        ref={holderRef}
+        className="flex h-28 w-full items-center justify-center overflow-hidden rounded-lg bg-[var(--bg-muted)]/60"
+      >
+        {url ? (
+          <img
+            src={url}
+            alt={formatDisplayFileName(asset.fileName)}
+            className="h-full w-full object-cover"
+            loading="lazy"
+          />
+        ) : (
+          <span className="font-mono text-[10px] text-[var(--fg-muted)]">{extLabel}</span>
+        )}
+      </div>
     );
   }
 
@@ -151,11 +177,60 @@ export function AssetManagerDialog({
   onDeleteAssets,
   onRefresh,
 }: AssetManagerDialogProps) {
+  const { t } = useTranslation('ui');
   const [search, setSearch] = useState('');
   const [activeTab, setActiveTab] = useState<AssetFilterTab>(mode === 'picker' ? 'image' : 'all');
   const [selectedOrphans, setSelectedOrphans] = useState<Set<string>>(new Set());
   const [importing, setImporting] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const sharedObserverRef = useRef<IntersectionObserver | null>(null);
+  const observerCallbacksRef = useRef(new WeakMap<Element, () => void>());
+
+  useEffect(() => {
+    if (!open) {
+      sharedObserverRef.current?.disconnect();
+      sharedObserverRef.current = null;
+      return;
+    }
+    if (typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting) {
+            const cb = observerCallbacksRef.current.get(entry.target);
+            if (cb) {
+              observerCallbacksRef.current.delete(entry.target);
+              observer.unobserve(entry.target);
+              cb();
+            }
+          }
+        }
+      },
+      { root: scrollContainerRef.current, rootMargin: '120px' }
+    );
+    sharedObserverRef.current = observer;
+    return () => {
+      observer.disconnect();
+      if (sharedObserverRef.current === observer) {
+        sharedObserverRef.current = null;
+      }
+    };
+  }, [open]);
+
+  const registerThumbnailObserve = React.useCallback((el: Element, onVisible: () => void) => {
+    const observer = sharedObserverRef.current;
+    if (!observer) {
+      onVisible();
+      return () => undefined;
+    }
+    observerCallbacksRef.current.set(el, onVisible);
+    observer.observe(el);
+    return () => {
+      observerCallbacksRef.current.delete(el);
+      observer.unobserve(el);
+    };
+  }, []);
 
   useEffect(() => {
     if (open) {
@@ -239,38 +314,48 @@ export function AssetManagerDialog({
     }
   };
 
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+
   const handleConfirmDelete = async () => {
     if (selectedOrphans.size === 0) return;
     setDeleting(true);
     try {
       await onDeleteAssets(Array.from(selectedOrphans));
       setSelectedOrphans(new Set());
+      setDeleteConfirmOpen(false);
     } finally {
       setDeleting(false);
     }
   };
 
   const tabs: Array<{ id: AssetFilterTab; label: string; count: number }> = [
-    { id: 'all', label: '全部', count: counts.all },
-    { id: 'image', label: '图片', count: counts.image },
-    { id: 'video', label: '视频', count: counts.video },
-    { id: 'file', label: '附件', count: counts.file },
+    { id: 'all', label: t('assetManager.tabs.all'), count: counts.all },
+    { id: 'image', label: t('assetManager.tabs.image'), count: counts.image },
+    { id: 'video', label: t('assetManager.tabs.video'), count: counts.video },
+    { id: 'file', label: t('assetManager.tabs.file'), count: counts.file },
     ...(counts.orphan > 0 || activeTab === 'orphan'
-      ? [{ id: 'orphan' as const, label: '未引用', count: counts.orphan }]
+      ? [{ id: 'orphan' as const, label: t('assetManager.tabs.orphan'), count: counts.orphan }]
       : []),
   ];
 
   const descriptionText =
     counts.all > 0
-      ? `共 ${counts.all} 项资源 · 占用 ${formatBytes(counts.totalBytes)}${
-          counts.orphan > 0 ? ` · ${counts.orphan} 项未引用` : ''
-        }`
-      : '统一管理工作空间中的图片、视频与附件文件';
+      ? counts.orphan > 0
+        ? t('assetManager.summaryWithOrphan', {
+            count: counts.all,
+            size: formatBytes(counts.totalBytes),
+            orphanCount: counts.orphan,
+          })
+        : t('assetManager.summary', {
+            count: counts.all,
+            size: formatBytes(counts.totalBytes),
+          })
+      : t('assetManager.emptySummary');
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
-        title={mode === 'picker' ? '选择资源' : '附件管理'}
+        title={mode === 'picker' ? t('assetManager.titlePicker') : t('assetManager.titleManager')}
         description={descriptionText}
         className="max-w-3xl"
       >
@@ -280,20 +365,24 @@ export function AssetManagerDialog({
             <SegmentedControl
               size="sm"
               value={activeTab}
-              options={tabs.map((t) => ({ value: t.id, label: t.label, count: t.count }))}
+              options={tabs.map((tabItem) => ({
+                value: tabItem.id,
+                label: tabItem.label,
+                count: tabItem.count,
+              }))}
               onChange={(next) => {
                 setActiveTab(next);
                 setSelectedOrphans(new Set());
               }}
             />
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <div className="relative w-48 sm:w-56">
                 <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-[var(--fg-muted)]" />
                 <Input
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  placeholder="搜索文件名或文档…"
+                  placeholder={t('assetManager.searchPlaceholder')}
                   className="h-8 pl-8 text-xs"
                 />
               </div>
@@ -304,51 +393,54 @@ export function AssetManagerDialog({
                 onClick={() => void handleImport()}
               >
                 {!importing && <Upload className="h-3.5 w-3.5" />}
-                {importing ? '导入中…' : '导入文件'}
+                {importing ? t('assetManager.importing') : t('assetManager.importFiles')}
               </Button>
             </div>
           </div>
 
           {/* 未引用清理工具栏（仅在“未引用”标签下或已勾选项目时清爽显示） */}
           {mode === 'manager' && (activeTab === 'orphan' || selectedOrphans.size > 0) && counts.orphan > 0 && (
-            <div className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-app)] px-3 py-2 text-xs">
-              <span className="text-[var(--fg-secondary)]">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-app)] px-3 py-2 text-xs">
+              <span className="min-w-0 flex-1 text-[var(--fg-secondary)]">
                 {selectedOrphans.size > 0 ? (
                   <>
-                    已选 <strong className="text-[var(--fg-primary)]">{selectedOrphans.size}</strong> 项
-                    （可释放 {formatBytes(selectedBytes)}）
+                    {t('assetManager.selectedPrefix')}{' '}
+                    <strong className="text-[var(--fg-primary)]">{selectedOrphans.size}</strong>{' '}
+                    {t('assetManager.selectedSuffix', { size: formatBytes(selectedBytes) })}
                   </>
                 ) : (
-                  <>未引用文件不会自动删除，勾选后可手动清理</>
+                  <>{t('assetManager.orphanHint')}</>
                 )}
               </span>
-              <div className="flex shrink-0 items-center gap-1.5">
+              <div className="flex shrink-0 flex-wrap items-center gap-1.5">
                 <Button variant="ghost" size="xs" onClick={selectAllVisibleOrphans}>
                   {filteredAssets.filter((a) => a.isOrphan).length > 0 &&
                   filteredAssets
                     .filter((a) => a.isOrphan)
                     .every((a) => selectedOrphans.has(a.assetPath))
-                    ? '取消全选'
-                    : '全选未引用'}
+                    ? t('assetManager.deselectAll')
+                    : t('assetManager.selectAllOrphans')}
                 </Button>
                 <Button
                   variant="danger"
                   size="xs"
                   disabled={selectedOrphans.size === 0 || deleting}
-                  onClick={() => void handleConfirmDelete()}
+                  onClick={() => setDeleteConfirmOpen(true)}
                 >
                   <Trash2 className="h-3 w-3" />
-                  {deleting ? '清理中…' : `删除 (${selectedOrphans.size})`}
+                  {deleting
+                    ? t('assetManager.deleting')
+                    : t('assetManager.deleteWithCount', { count: selectedOrphans.size })}
                 </Button>
               </div>
             </div>
           )}
 
           {/* 资源网格 */}
-          <div className="sedge-scroll max-h-[400px] overflow-y-auto pr-1">
+          <div ref={scrollContainerRef} className="sedge-scroll max-h-[400px] overflow-y-auto pr-1">
             {loading ? (
               <div className="flex justify-center py-14">
-                <Spinner label="正在加载资源…" />
+                <Spinner label={t('assetManager.loading')} />
               </div>
             ) : filteredAssets.length === 0 ? (
               <EmptyState
@@ -356,21 +448,21 @@ export function AssetManagerDialog({
                 icon={<FolderOpen className="h-8 w-8 text-[var(--fg-muted)]" />}
                 title={
                   search.trim()
-                    ? '未找到匹配的资源'
+                    ? t('assetManager.empty.noSearchMatch')
                     : activeTab === 'orphan'
-                      ? '没有未引用的文件'
+                      ? t('assetManager.empty.noOrphans')
                       : activeTab === 'video'
-                        ? '暂无视频'
+                        ? t('assetManager.empty.noVideos')
                         : activeTab === 'file'
-                          ? '暂无附件'
+                          ? t('assetManager.empty.noFiles')
                           : activeTab === 'image'
-                            ? '暂无图片'
-                            : '资源库为空'
+                            ? t('assetManager.empty.noImages')
+                            : t('assetManager.empty.emptyLibrary')
                 }
                 description={
                   search.trim()
-                    ? '尝试更换关键词或切换其他分类查看。'
-                    : '点击右上角「导入文件」，或在文档中直接拖入/粘贴即可添加。'
+                    ? t('assetManager.empty.searchDesc')
+                    : t('assetManager.empty.defaultDesc')
                 }
               />
             ) : (
@@ -386,6 +478,7 @@ export function AssetManagerDialog({
                   return (
                     <div
                       key={asset.assetPath}
+                      style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 180px' }}
                       onClick={() => {
                         if (mode === 'picker' && onSelectAsset) {
                           onSelectAsset(asset);
@@ -394,7 +487,7 @@ export function AssetManagerDialog({
                           toggleSelect(asset.assetPath);
                         }
                       }}
-                      className={`group relative flex flex-col rounded-xl border p-2 transition-all ${
+                      className={`group relative flex flex-col rounded-xl border p-2 transition-[border-color,background-color,box-shadow] ${
                         mode === 'picker' || asset.isOrphan ? 'cursor-pointer' : ''
                       } ${
                         isChecked
@@ -406,12 +499,16 @@ export function AssetManagerDialog({
                       {mode === 'manager' && asset.isOrphan && (
                         <button
                           type="button"
-                          aria-label={isChecked ? '取消选中' : '选中清理'}
+                          aria-label={
+                            isChecked
+                              ? t('assetManager.unselectItem')
+                              : t('assetManager.selectForCleanup')
+                          }
                           onClick={(e) => {
                             e.stopPropagation();
                             toggleSelect(asset.assetPath);
                           }}
-                          className={`absolute right-3.5 top-3.5 z-10 flex h-5 w-5 items-center justify-center rounded-full border transition-all cursor-pointer ${
+                          className={`absolute right-3.5 top-3.5 z-10 flex h-5 w-5 items-center justify-center rounded-full border transition-[opacity,background-color,border-color] cursor-pointer ${
                             isChecked
                               ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-fg)] shadow-xs'
                               : 'border-white/80 bg-black/30 text-transparent opacity-0 group-hover:opacity-100'
@@ -425,6 +522,7 @@ export function AssetManagerDialog({
                         asset={asset}
                         category={category}
                         resolveAssetUrl={resolveAssetUrl}
+                        registerObserve={registerThumbnailObserve}
                       />
 
                       <div className="mt-2 min-w-0 px-0.5">
@@ -437,16 +535,22 @@ export function AssetManagerDialog({
                         <div className="mt-0.5 flex items-center justify-between gap-2 text-[11px] text-[var(--fg-muted)]">
                           <span className="shrink-0">{formatBytes(asset.sizeBytes)}</span>
                           {asset.isOrphan ? (
-                            <span className="truncate text-[var(--warning)]">未引用</span>
+                            <span className="truncate text-[var(--warning)]">
+                              {t('assetManager.orphanTag')}
+                            </span>
                           ) : (
                             <span
                               className="truncate"
-                              title={asset.referencedBy.map(formatDocTitle).join('、')}
+                              title={asset.referencedBy
+                                .map(formatDocTitle)
+                                .join(t('assetManager.listSeparator'))}
                             >
-                              {firstRef}
                               {asset.referencedBy.length > 1
-                                ? ` 等 ${asset.referencedBy.length} 篇`
-                                : ''}
+                                ? t('assetManager.referencedByMore', {
+                                    first: firstRef ?? '',
+                                    count: asset.referencedBy.length,
+                                  })
+                                : firstRef}
                             </span>
                           )}
                         </div>
@@ -459,6 +563,23 @@ export function AssetManagerDialog({
           </div>
         </div>
       </DialogContent>
+      <ConfirmDialog
+        open={deleteConfirmOpen}
+        onOpenChange={setDeleteConfirmOpen}
+        tone="danger"
+        title={t('assetManager.deleteConfirmTitle', { count: selectedOrphans.size })}
+        description={t('assetManager.deleteConfirmDesc', {
+          count: selectedOrphans.size,
+          size: formatBytes(selectedBytes),
+        })}
+        confirmLabel={
+          deleting ? t('assetManager.deleting') : t('assetManager.confirmPermanentDelete')
+        }
+        cancelLabel={t('confirmDialog.cancel')}
+        onConfirm={() => {
+          void handleConfirmDelete();
+        }}
+      />
     </Dialog>
   );
 }

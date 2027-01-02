@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { t as i18nT, useTranslation } from '@sedge/i18n';
 import { Node, mergeAttributes } from '@tiptap/core';
 import { NodeViewWrapper, ReactNodeViewRenderer, type NodeViewProps } from '@tiptap/react';
 import {
@@ -29,6 +30,7 @@ export type CountdownMode = 'duration' | 'date';
 
 export interface CountdownColorPreset {
   readonly id: CountdownColorId;
+  readonly labelKey: string;
   readonly label: string;
   readonly bg: string;
   readonly text: string;
@@ -36,13 +38,13 @@ export interface CountdownColorPreset {
 }
 
 export const COUNTDOWN_COLORS: readonly CountdownColorPreset[] = [
-  { id: 'red', label: '珊瑚红', bg: '#f06259', text: '#f06259', ring: '#2563eb' },
-  { id: 'orange', label: '活力橙', bg: '#f5821f', text: '#f5821f', ring: '#2563eb' },
-  { id: 'yellow', label: '琥珀黄', bg: '#f2b818', text: '#e5a400', ring: '#2563eb' },
-  { id: 'green', label: '翠绿', bg: '#47c15a', text: '#3da84f', ring: '#2563eb' },
-  { id: 'blue', label: '晴空蓝', bg: '#3b82f6', text: '#3b82f6', ring: '#2563eb' },
-  { id: 'purple', label: '罗兰紫', bg: '#9b5cf6', text: '#9b5cf6', ring: '#2563eb' },
-  { id: 'gray', label: '雅灰', bg: '#9ca3af', text: '#8b929e', ring: '#2563eb' },
+  { id: 'red', labelKey: 'countdown.colors.red', label: '珊瑚红', bg: '#f06259', text: '#f06259', ring: '#2563eb' },
+  { id: 'orange', labelKey: 'countdown.colors.orange', label: '活力橙', bg: '#f5821f', text: '#f5821f', ring: '#2563eb' },
+  { id: 'yellow', labelKey: 'countdown.colors.yellow', label: '琥珀黄', bg: '#f2b818', text: '#e5a400', ring: '#2563eb' },
+  { id: 'green', labelKey: 'countdown.colors.green', label: '翠绿', bg: '#47c15a', text: '#3da84f', ring: '#2563eb' },
+  { id: 'blue', labelKey: 'countdown.colors.blue', label: '晴空蓝', bg: '#3b82f6', text: '#3b82f6', ring: '#2563eb' },
+  { id: 'purple', labelKey: 'countdown.colors.purple', label: '罗兰紫', bg: '#9b5cf6', text: '#9b5cf6', ring: '#2563eb' },
+  { id: 'gray', labelKey: 'countdown.colors.gray', label: '雅灰', bg: '#9ca3af', text: '#8b929e', ring: '#2563eb' },
 ] as const;
 
 function getColorPreset(id: unknown): CountdownColorPreset {
@@ -161,7 +163,7 @@ function parseDateTimeLocalValue(raw: string): {
   };
 }
 
-const WEEKDAYS = ['一', '二', '三', '四', '五', '六', '日'] as const;
+const WEEKDAY_KEYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as const;
 
 interface CountdownDateTimePickerProps {
   readonly value: string;
@@ -180,6 +182,7 @@ const CountdownDateTimePicker: React.FC<CountdownDateTimePickerProps> = ({
   onActivate,
   onChange,
 }) => {
+  const { t } = useTranslation('document');
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const popoverRef = useRef<HTMLDivElement | null>(null);
   const parsed = useMemo(() => parseDateTimeLocalValue(value), [value]);
@@ -266,7 +269,7 @@ const CountdownDateTimePicker: React.FC<CountdownDateTimePickerProps> = ({
 
   const displayDateText = parsed
     ? `${parsed.isoDate}   ${pad2(parsed.hour)}:${pad2(parsed.minute)}`
-    : '选择日期与时间';
+    : t('countdown.selectDateTime');
 
   return (
     <>
@@ -310,18 +313,18 @@ const CountdownDateTimePicker: React.FC<CountdownDateTimePickerProps> = ({
                 type="button"
                 onClick={() => shiftMonth(-1)}
                 className="rounded-md p-1 text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
-                aria-label="上个月"
+                aria-label={t('common.prevMonth')}
               >
                 <ChevronLeft className="h-3.5 w-3.5" />
               </button>
               <span className="text-xs font-semibold tabular-nums text-[var(--fg-primary)]">
-                {viewYear} 年 {viewMonth + 1} 月
+                {t('common.yearMonthLabel', { year: viewYear, month: viewMonth + 1 })}
               </span>
               <button
                 type="button"
                 onClick={() => shiftMonth(1)}
                 className="rounded-md p-1 text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
-                aria-label="下个月"
+                aria-label={t('common.nextMonth')}
               >
                 <ChevronRight className="h-3.5 w-3.5" />
               </button>
@@ -329,9 +332,9 @@ const CountdownDateTimePicker: React.FC<CountdownDateTimePickerProps> = ({
 
             {/* 星期标题 */}
             <div className="mb-1 grid grid-cols-7 text-center text-[10.5px] text-[var(--fg-muted)]">
-              {WEEKDAYS.map((w) => (
+              {WEEKDAY_KEYS.map((w) => (
                 <span key={w} className="py-0.5">
-                  {w}
+                  {t(`common.weekdays.${w}`)}
                 </span>
               ))}
             </div>
@@ -365,12 +368,12 @@ const CountdownDateTimePicker: React.FC<CountdownDateTimePickerProps> = ({
 
             {/* 时间输入行（纯自绘时分输入，避免弹出原生系统控件） */}
             <div className="mt-2 flex items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-2 text-xs">
-              <span className="text-[var(--fg-muted)]">时间</span>
+              <span className="text-[var(--fg-muted)]">{t('common.time')}</span>
               <div className="flex items-center gap-1">
                 <input
                   type="text"
                   inputMode="numeric"
-                  aria-label="小时"
+                  aria-label={t('countdown.hour')}
                   value={pad2(currentHour)}
                   onFocus={(e) => e.currentTarget.select()}
                   onChange={(e) => {
@@ -383,7 +386,7 @@ const CountdownDateTimePicker: React.FC<CountdownDateTimePickerProps> = ({
                 <input
                   type="text"
                   inputMode="numeric"
-                  aria-label="分钟"
+                  aria-label={t('countdown.minute')}
                   value={pad2(currentMinute)}
                   onFocus={(e) => e.currentTarget.select()}
                   onChange={(e) => {
@@ -412,14 +415,14 @@ const CountdownDateTimePicker: React.FC<CountdownDateTimePickerProps> = ({
                 }}
                 className="rounded px-2 py-0.5 text-[var(--accent)] hover:bg-[var(--accent)]/10 cursor-pointer"
               >
-                此刻
+                {t('common.now')}
               </button>
               <button
                 type="button"
                 onClick={() => onOpenChange(false)}
                 className="rounded px-2 py-0.5 font-medium text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
               >
-                完成
+                {t('common.done')}
               </button>
             </div>
           </div>,
@@ -435,9 +438,11 @@ function formatDurationCompact(ms: number): string {
   const m = Math.floor((totalSec % 3600) / 60);
   const s = totalSec % 60;
   const parts: string[] = [];
-  if (h > 0) parts.push(`${h}小时`);
-  if (m > 0) parts.push(`${m}分`);
-  if (s > 0 || parts.length === 0) parts.push(`${s}秒`);
+  if (h > 0) parts.push(i18nT('document:countdown.compactUnits.hours', { value: h }));
+  if (m > 0) parts.push(i18nT('document:countdown.compactUnits.minutes', { value: m }));
+  if (s > 0 || parts.length === 0) {
+    parts.push(i18nT('document:countdown.compactUnits.seconds', { value: s }));
+  }
   return parts.join('');
 }
 
@@ -449,6 +454,7 @@ const CountdownNodeView: React.FC<NodeViewProps> = ({
   deleteNode,
   getPos,
 }) => {
+  const { t } = useTranslation('document');
   const mode: CountdownMode = node.attrs.mode === 'date' ? 'date' : 'duration';
   const targetAt: number | null =
     typeof node.attrs.targetAt === 'number' && Number.isFinite(node.attrs.targetAt)
@@ -497,22 +503,50 @@ const CountdownNodeView: React.FC<NodeViewProps> = ({
   const isFinished = targetAt !== null && pausedRemainingMs === null && remainingMs <= 0;
   const isConfigured = targetAt !== null || pausedRemainingMs !== null;
 
-  // 运行态驱动每秒刷新（使用 250ms 精度避免跳秒，归零/暂停后立即释放定时器）
+  // 运行态按秒边界对齐刷新，仅当显示秒数真正变化时触发 setState，归零/暂停后立即释放定时器
   useEffect(() => {
     if (!isRunning || targetAt === null) return;
-    const currentRemaining = targetAt - Date.now();
-    if (currentRemaining <= 0) {
+    let cancelled = false;
+    let timerId: number | null = null;
+    let lastDisplayedSec = Math.max(0, Math.ceil((targetAt - Date.now()) / 1000));
+
+    const scheduleNext = () => {
+      if (cancelled) return;
+      const now = Date.now();
+      const rem = targetAt - now;
+      if (rem <= 0) {
+        if (lastDisplayedSec !== 0) {
+          lastDisplayedSec = 0;
+          setNowMs(now);
+        }
+        return;
+      }
+      // 对齐到下一个显示秒数跳变点（rem 跨过整数秒），避免每秒 4 次无效重渲染
+      const delayMs = Math.max(40, ((rem - 1) % 1000) + 15);
+      timerId = window.setTimeout(() => {
+        timerId = null;
+        if (cancelled) return;
+        const t = Date.now();
+        const nextSec = Math.max(0, Math.ceil((targetAt - t) / 1000));
+        if (nextSec !== lastDisplayedSec) {
+          lastDisplayedSec = nextSec;
+          setNowMs(t);
+        }
+        if (targetAt - t > 0) {
+          scheduleNext();
+        }
+      }, delayMs);
+    };
+
+    if (targetAt - Date.now() <= 0) {
       setNowMs(Date.now());
       return;
     }
-    const timer = window.setInterval(() => {
-      const t = Date.now();
-      setNowMs(t);
-      if (targetAt - t <= 0) {
-        window.clearInterval(timer);
-      }
-    }, 250);
-    return () => window.clearInterval(timer);
+    scheduleNext();
+    return () => {
+      cancelled = true;
+      if (timerId !== null) window.clearTimeout(timerId);
+    };
   }, [isRunning, targetAt]);
 
   // 检测倒计时从 >0 跨越至 0，触发结束气泡提醒与/或系统通知
@@ -531,12 +565,12 @@ const CountdownNodeView: React.FC<NodeViewProps> = ({
       notifiedTargetRef.current = targetAt;
       const msg =
         mode === 'date'
-          ? `已到达设定时间（${formatReadableDateTime(targetAt)}）`
-          : `已结束（时长 ${formatDurationCompact(durationMs)}）`;
+          ? t('countdown.finishedDateMsg', { time: formatReadableDateTime(targetAt) })
+          : t('countdown.finishedDurationMsg', { duration: formatDurationCompact(durationMs) });
       const reminderTitle =
         mode === 'date'
-          ? `日期倒计时结束 · ${formatReadableDateTime(targetAt)}`
-          : `倒计时结束 · ${formatDurationCompact(durationMs)}`;
+          ? t('countdown.finishedDateTitle', { time: formatReadableDateTime(targetAt) })
+          : t('countdown.finishedDurationTitle', { duration: formatDurationCompact(durationMs) });
       if (notifyOnEnd && typeof window !== 'undefined') {
         const instanceId = `${mode}-${targetAt}-${typeof getPos === 'function' ? getPos() : Math.random().toString(36).slice(2, 8)}`;
         window.dispatchEvent(
@@ -546,10 +580,10 @@ const CountdownNodeView: React.FC<NodeViewProps> = ({
         );
       }
       if (systemNotifyOnEnd) {
-        dispatchSystemNotification('倒计时已结束', msg);
+        dispatchSystemNotification(t('countdown.notifyTitle'), msg);
       }
     }
-  }, [remainingMs, notifyOnEnd, systemNotifyOnEnd, isRunning, targetAt, mode, durationMs, getPos]);
+  }, [remainingMs, notifyOnEnd, systemNotifyOnEnd, isRunning, targetAt, mode, durationMs, getPos, t]);
 
   // 点击外部或按 Esc 关闭调色盘
   useEffect(() => {
@@ -617,7 +651,7 @@ const CountdownNodeView: React.FC<NodeViewProps> = ({
 
     const parsedDate = draftDateValue ? new Date(draftDateValue).getTime() : Number.NaN;
     if (!Number.isFinite(parsedDate)) {
-      setDateError('请选择有效的日期和时间');
+      setDateError(t('countdown.invalidDateError'));
       return;
     }
     const now = Date.now();
@@ -701,10 +735,10 @@ const CountdownNodeView: React.FC<NodeViewProps> = ({
 
   const parts = splitDurationMs(remainingMs);
   const units: ReadonlyArray<{ key: string; value: string; label: string }> = [
-    { key: 'days', value: pad2(parts.days), label: '天' },
-    { key: 'hours', value: pad2(parts.hours), label: '时' },
-    { key: 'minutes', value: pad2(parts.minutes), label: '分' },
-    { key: 'seconds', value: pad2(parts.seconds), label: '秒' },
+    { key: 'days', value: pad2(parts.days), label: t('countdown.units.days') },
+    { key: 'hours', value: pad2(parts.hours), label: t('countdown.units.hours') },
+    { key: 'minutes', value: pad2(parts.minutes), label: t('countdown.units.minutes') },
+    { key: 'seconds', value: pad2(parts.seconds), label: t('countdown.units.seconds') },
   ];
 
   const showPauseControl =
@@ -761,8 +795,8 @@ const CountdownNodeView: React.FC<NodeViewProps> = ({
             {showPauseControl && (
               <button
                 type="button"
-                title={pausedRemainingMs !== null ? '继续倒计时' : '暂停倒计时'}
-                aria-label={pausedRemainingMs !== null ? '继续倒计时' : '暂停倒计时'}
+                title={pausedRemainingMs !== null ? t('countdown.resume') : t('countdown.pause')}
+                aria-label={pausedRemainingMs !== null ? t('countdown.resume') : t('countdown.pause')}
                 onClick={handleTogglePause}
                 className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
               >
@@ -777,8 +811,8 @@ const CountdownNodeView: React.FC<NodeViewProps> = ({
             {mode === 'duration' && durationMs > 0 && isConfigured && (
               <button
                 type="button"
-                title="重新开始"
-                aria-label="重新开始"
+                title={t('countdown.restart')}
+                aria-label={t('countdown.restart')}
                 onClick={handleReset}
                 className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
               >
@@ -788,8 +822,8 @@ const CountdownNodeView: React.FC<NodeViewProps> = ({
 
             <button
               type="button"
-              title="倒计时设置"
-              aria-label="倒计时设置"
+              title={t('countdown.settings')}
+              aria-label={t('countdown.settings')}
               onClick={() => openSettings()}
               className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
             >
@@ -799,8 +833,8 @@ const CountdownNodeView: React.FC<NodeViewProps> = ({
             <div className="relative">
               <button
                 type="button"
-                title="切换颜色"
-                aria-label="切换颜色"
+                title={t('countdown.changeColor')}
+                aria-label={t('countdown.changeColor')}
                 onClick={() => setPaletteOpen((v) => !v)}
                 className={`flex h-7 w-7 items-center justify-center rounded-lg transition-colors cursor-pointer ${
                   paletteOpen
@@ -816,16 +850,17 @@ const CountdownNodeView: React.FC<NodeViewProps> = ({
                   data-no-block-drag="true"
                   className="absolute right-0 top-full z-30 mt-1.5 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-3 shadow-[var(--shadow-lg)]"
                 >
-                  <div className="mb-2 text-xs font-medium text-[var(--fg-secondary)]">颜色</div>
+                  <div className="mb-2 text-xs font-medium text-[var(--fg-secondary)]">{t('common.color')}</div>
                   <div className="flex items-center gap-2">
                     {COUNTDOWN_COLORS.map((preset) => {
                       const active = preset.id === colorPreset.id;
+                      const colorLabel = t(preset.labelKey);
                       return (
                         <button
                           key={preset.id}
                           type="button"
-                          title={preset.label}
-                          aria-label={preset.label}
+                          title={colorLabel}
+                          aria-label={colorLabel}
                           onClick={() => {
                             updateAttributes({ color: preset.id });
                             setPaletteOpen(false);
@@ -846,8 +881,8 @@ const CountdownNodeView: React.FC<NodeViewProps> = ({
 
             <button
               type="button"
-              title="删除倒计时"
-              aria-label="删除倒计时"
+              title={t('countdown.delete')}
+              aria-label={t('countdown.delete')}
               onClick={() => deleteNode()}
               className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--fg-secondary)] transition-colors hover:bg-red-500/10 hover:text-red-500 cursor-pointer"
             >
@@ -896,19 +931,19 @@ const CountdownNodeView: React.FC<NodeViewProps> = ({
 
         {/* 状态副信息（仅在暂停、已结束或设定具体日期时轻量展示） */}
         {(pausedRemainingMs !== null || isFinished || (mode === 'date' && targetAt !== null)) && (
-          <div className="mt-3 flex items-center gap-2 text-[11.5px] text-[var(--fg-muted)]">
+          <div className="mt-3 flex flex-wrap items-center justify-center gap-2 text-[11.5px] text-[var(--fg-muted)]">
             {pausedRemainingMs !== null && (
               <span className="rounded-md bg-[var(--bg-hover)] px-2 py-0.5 text-[var(--fg-secondary)]">
-                已暂停
+                {t('countdown.paused')}
               </span>
             )}
             {isFinished && (
               <span className="rounded-md bg-[var(--bg-hover)] px-2 py-0.5 text-[var(--fg-secondary)]">
-                倒计时已结束
+                {t('countdown.finished')}
               </span>
             )}
             {mode === 'date' && targetAt !== null && (
-              <span>目标时间：{formatReadableDateTime(targetAt)}</span>
+              <span>{t('countdown.targetTime', { time: formatReadableDateTime(targetAt) })}</span>
             )}
           </div>
         )}
@@ -928,10 +963,12 @@ const CountdownNodeView: React.FC<NodeViewProps> = ({
             <div className="w-full max-w-[468px] rounded-2xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-5 text-[var(--fg-primary)] shadow-2xl">
               {/* 顶部标题栏 */}
               <div className="mb-4 flex items-center justify-between">
-                <h3 className="text-[15px] font-semibold text-[var(--fg-primary)]">倒计时设置</h3>
+                <h3 className="text-[15px] font-semibold text-[var(--fg-primary)]">
+                  {t('countdown.settings')}
+                </h3>
                 <button
                   type="button"
-                  aria-label="关闭"
+                  aria-label={t('common.close')}
                   onClick={() => setSettingsOpen(false)}
                   className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--fg-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
                 >
@@ -961,20 +998,20 @@ const CountdownNodeView: React.FC<NodeViewProps> = ({
                     )}
                   </span>
                   <span className="text-[13.5px] font-medium text-[var(--fg-primary)]">
-                    输入倒计时时长
+                    {t('countdown.modeDuration')}
                   </span>
                 </div>
 
                 <div className="mt-3.5 grid grid-cols-4 gap-2.5">
                   {(
                     [
-                      { label: '天', value: draftDays, max: 999, set: setDraftDays },
-                      { label: '时', value: draftHours, max: 23, set: setDraftHours },
-                      { label: '分', value: draftMinutes, max: 59, set: setDraftMinutes },
-                      { label: '秒', value: draftSeconds, max: 59, set: setDraftSeconds },
+                      { key: 'days', label: t('countdown.units.days'), value: draftDays, max: 999, set: setDraftDays },
+                      { key: 'hours', label: t('countdown.units.hours'), value: draftHours, max: 23, set: setDraftHours },
+                      { key: 'minutes', label: t('countdown.units.minutes'), value: draftMinutes, max: 59, set: setDraftMinutes },
+                      { key: 'seconds', label: t('countdown.units.seconds'), value: draftSeconds, max: 59, set: setDraftSeconds },
                     ] as const
                   ).map((field) => (
-                    <label key={field.label} className="flex items-center gap-1.5">
+                    <label key={field.key} className="flex items-center gap-1.5">
                       <input
                         type="text"
                         inputMode="numeric"
@@ -1019,7 +1056,7 @@ const CountdownNodeView: React.FC<NodeViewProps> = ({
                     )}
                   </span>
                   <span className="text-[13.5px] font-medium text-[var(--fg-primary)]">
-                    选择具体日期
+                    {t('countdown.modeDate')}
                   </span>
                 </div>
 
@@ -1042,8 +1079,8 @@ const CountdownNodeView: React.FC<NodeViewProps> = ({
               </div>
 
               {/* 底部：气泡提醒 / 系统通知 + 取消/确定 */}
-              <div className="mt-5 flex items-center justify-between gap-3">
-                <div className="flex items-center gap-4">
+              <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-4">
                   <button
                     type="button"
                     role="checkbox"
@@ -1060,7 +1097,7 @@ const CountdownNodeView: React.FC<NodeViewProps> = ({
                     >
                       {draftNotify && <Check className="h-3 w-3 stroke-[2.5]" />}
                     </span>
-                    <span>气泡提醒</span>
+                    <span className="whitespace-nowrap">{t('countdown.bubbleNotify')}</span>
                   </button>
 
                   <button
@@ -1079,7 +1116,7 @@ const CountdownNodeView: React.FC<NodeViewProps> = ({
                     >
                       {draftSystemNotify && <Check className="h-3 w-3 stroke-[2.5]" />}
                     </span>
-                    <span>系统通知</span>
+                    <span className="whitespace-nowrap">{t('countdown.systemNotify')}</span>
                   </button>
                 </div>
 
@@ -1087,16 +1124,16 @@ const CountdownNodeView: React.FC<NodeViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setSettingsOpen(false)}
-                    className="h-8 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-3.5 text-[13px] font-medium text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                    className="h-8 whitespace-nowrap rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-3.5 text-[13px] font-medium text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
                   >
-                    取消
+                    {t('common.cancel')}
                   </button>
                   <button
                     type="button"
                     onClick={handleConfirmSettings}
-                    className="h-8 rounded-lg bg-[var(--accent)] px-4 text-[13px] font-medium text-[var(--accent-fg)] transition-opacity hover:opacity-90 cursor-pointer"
+                    className="h-8 whitespace-nowrap rounded-lg bg-[var(--accent)] px-4 text-[13px] font-medium text-[var(--accent-fg)] transition-opacity hover:opacity-90 cursor-pointer"
                   >
-                    确定
+                    {t('common.confirm')}
                   </button>
                 </div>
               </div>
@@ -1186,7 +1223,7 @@ export const CountdownNode = Node.create({
     return [
       'div',
       mergeAttributes(HTMLAttributes, { 'data-countdown-block': 'true' }),
-      '倒计时',
+      i18nT('document:countdown.defaultLabel'),
     ];
   },
 

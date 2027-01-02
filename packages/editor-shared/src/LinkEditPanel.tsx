@@ -1,6 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { t as i18nT, useTranslation } from '@sedge/i18n';
 
-export const LINK_RULE_HINT = '请输入以 https://、http://、mailto:、/ 或 # 开头的地址';
+export function getLinkRuleHint(): string {
+  return i18nT('editor:linkPanel.ruleHint');
+}
+
+export const LINK_RULE_HINT = i18nT('editor:linkPanel.ruleHint');
 
 export const LinkMenuIcon: React.FC<{ className?: string; strokeWidth?: number }> = ({
   className,
@@ -104,6 +109,7 @@ export const LinkEditPanel: React.FC<LinkEditPanelProps> = ({
   onConfirm,
   onCancel,
 }) => {
+  const { t } = useTranslation('editor');
   const [draftText, setDraftText] = useState(initialText);
   const [draftUrl, setDraftUrl] = useState(initialUrl);
   const [urlError, setUrlError] = useState<string | null>(null);
@@ -126,7 +132,7 @@ export const LinkEditPanel: React.FC<LinkEditPanelProps> = ({
   const handleSubmit = () => {
     if (!normalizedUrl) {
       if (draftUrl.trim()) {
-        setUrlError(LINK_RULE_HINT);
+        setUrlError(t('linkPanel.ruleHint'));
       }
       return;
     }
@@ -145,10 +151,10 @@ export const LinkEditPanel: React.FC<LinkEditPanelProps> = ({
   };
 
   return (
-    <div className="w-[380px] rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-3 font-[family-name:var(--font-ui)] text-[var(--fg-primary)] shadow-[var(--shadow-lg)]">
+    <div className="w-[380px] max-w-[calc(100vw-2rem)] rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-3 font-[family-name:var(--font-ui)] text-[var(--fg-primary)] shadow-[var(--shadow-lg)]">
       <div className="grid grid-cols-[auto_1fr_auto] items-center gap-x-2.5 gap-y-2.5">
         <label className="text-[13px] text-[var(--fg-primary)] whitespace-nowrap select-none">
-          文本
+          {t('linkPanel.textLabel')}
         </label>
         <input
           ref={textInputRef}
@@ -156,13 +162,13 @@ export const LinkEditPanel: React.FC<LinkEditPanelProps> = ({
           value={draftText}
           onChange={(e) => setDraftText(e.target.value)}
           onKeyDown={handleKeyDown}
-          placeholder="输入文本"
+          placeholder={t('linkPanel.textPlaceholder')}
           className="h-8 w-full min-w-0 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 text-[13px] text-[var(--fg-primary)] outline-none placeholder:text-[var(--fg-muted)] focus:border-[var(--doc-accent,var(--accent))]"
         />
         <span aria-hidden="true" />
 
         <label className="text-[13px] text-[var(--fg-primary)] whitespace-nowrap select-none">
-          链接
+          {t('linkPanel.urlLabel')}
         </label>
         <input
           ref={urlInputRef}
@@ -173,7 +179,7 @@ export const LinkEditPanel: React.FC<LinkEditPanelProps> = ({
             if (urlError) setUrlError(null);
           }}
           onKeyDown={handleKeyDown}
-          placeholder="粘贴或输入链接"
+          placeholder={t('linkPanel.urlPlaceholder')}
           className="h-8 w-full min-w-0 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 text-[13px] text-[var(--fg-primary)] outline-none placeholder:text-[var(--fg-muted)] focus:border-[var(--doc-accent,var(--accent))]"
         />
         <span
@@ -187,20 +193,20 @@ export const LinkEditPanel: React.FC<LinkEditPanelProps> = ({
             type="button"
             onClick={handleSubmit}
             disabled={!canSubmit}
-            className={`h-8 shrink-0 rounded-lg px-4 text-[13px] font-medium transition-colors ${
+            className={`h-8 shrink-0 whitespace-nowrap rounded-lg px-4 text-[13px] font-medium transition-colors ${
               canSubmit
                 ? 'bg-[var(--doc-accent,var(--accent))] text-white hover:opacity-90 cursor-pointer'
                 : 'bg-[var(--fg-muted)]/35 text-white/90 cursor-not-allowed'
             }`}
           >
-            确认
+            {t('linkPanel.confirm')}
           </button>
           {!canSubmit && showConfirmHint && (
             <div
               role="tooltip"
-              className="pointer-events-none absolute bottom-full right-0 z-50 mb-1.5 whitespace-nowrap rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] px-2.5 py-1.5 text-[12px] text-[var(--fg-secondary)] shadow-[var(--shadow-lg)]"
+              className="pointer-events-none absolute bottom-full right-0 z-50 mb-1.5 w-max max-w-[340px] rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] px-2.5 py-1.5 text-[12px] text-[var(--fg-secondary)] shadow-[var(--shadow-lg)]"
             >
-              {LINK_RULE_HINT}
+              {t('linkPanel.ruleHint')}
             </div>
           )}
         </span>

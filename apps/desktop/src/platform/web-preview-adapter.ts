@@ -1,3 +1,4 @@
+import { getIntlLocale, t } from '@sedge/i18n';
 import {
   buildFileNameForKind,
   createInitialContentForKind,
@@ -66,7 +67,7 @@ function buildSeedVault(): StoredVault {
     config: {
       schemaVersion: 1,
       workspaceId: 'web-preview-vault',
-      name: 'Sedge 演示知识库',
+      name: t('shell:webPreview.vaultName'),
       defaultDocumentThemeId: 'modern-clean',
       preferredLinkFormat: 'relative-markdown',
       pinnedPaths: [],
@@ -346,7 +347,7 @@ function buildTree(vault: StoredVault): WorkspaceNode[] {
       const aDir = a.nodeType === 'folder' ? 0 : 1;
       const bDir = b.nodeType === 'folder' ? 0 : 1;
       if (aDir !== bDir) return aDir - bDir;
-      return a.name.localeCompare(b.name, 'zh-CN');
+      return a.name.localeCompare(b.name, getIntlLocale());
     });
     for (const item of arr) {
       if (item.children) sortNodes(item.children);
@@ -380,7 +381,7 @@ export function createWebPreviewPlatformAdapter(): PlatformAdapter {
     readDocumentText: async (_root, relativePath) => {
       const vault = loadVault();
       const file = vault.files[relativePath];
-      if (!file) throw new Error(`文档不存在: ${relativePath}`);
+      if (!file) throw new Error(t('shell:webPreview.docNotFound', { path: relativePath }));
       return file.content;
     },
 
@@ -399,7 +400,8 @@ export function createWebPreviewPlatformAdapter(): PlatformAdapter {
 
     createFolder: async (_root, parentFolderPath, folderName) => {
       const vault = loadVault();
-      const rel = joinRelativePath(parentFolderPath, folderName.trim() || '新建文件夹');
+      const cleanName = folderName.trim() || t('common:untitled.folder');
+      const rel = joinRelativePath(parentFolderPath, cleanName);
       if (!vault.folders.includes(rel)) {
         vault.folders.push(rel);
         saveVault(vault);
@@ -407,8 +409,8 @@ export function createWebPreviewPlatformAdapter(): PlatformAdapter {
       const now = Date.now();
       return {
         relativePath: rel,
-        name: folderName.trim() || '新建文件夹',
-        fileName: folderName.trim() || '新建文件夹',
+        name: cleanName,
+        fileName: cleanName,
         nodeType: 'folder',
         sizeBytes: 0,
         updatedAtMs: now,
@@ -557,7 +559,7 @@ export function createWebPreviewPlatformAdapter(): PlatformAdapter {
     restoreFromTrash: async (_root, trashId) => {
       const vault = loadVault();
       const idx = vault.trash.findIndex((t) => t.trashId === trashId);
-      if (idx === -1) throw new Error('回收站条目不存在');
+      if (idx === -1) throw new Error(t('shell:webPreview.trashItemNotFound'));
       const [item] = vault.trash.splice(idx, 1);
       if (item!.payload) {
         vault.files[item!.originalRelativePath] = item!.payload;
@@ -659,7 +661,7 @@ export function createWebPreviewPlatformAdapter(): PlatformAdapter {
             sourceRelativePath: relPath,
             sourceTitle: semantic.title,
             sourceContentKind: kind,
-            excerpt: `引用了 [[${stem}]]`,
+            excerpt: t('shell:webPreview.backlinkExcerpt', { target: stem }),
           });
         }
       }
@@ -670,14 +672,14 @@ export function createWebPreviewPlatformAdapter(): PlatformAdapter {
       indexedDocumentCount: Object.keys(loadVault().files).length,
       lastIndexedAtMs: Date.now(),
       isRebuilding: false,
-      tokenizerName: '本地预览索引',
+      tokenizerName: t('shell:webPreview.tokenizerName'),
     }),
 
     rebuildSearchIndex: async () => ({
       indexedDocumentCount: Object.keys(loadVault().files).length,
       lastIndexedAtMs: Date.now(),
       isRebuilding: false,
-      tokenizerName: '本地预览索引',
+      tokenizerName: t('shell:webPreview.tokenizerName'),
     }),
 
     listDocumentIcons: async () => {
@@ -755,7 +757,7 @@ export function createWebPreviewPlatformAdapter(): PlatformAdapter {
       const vault = loadVault();
       const clean = normalizeRelativePath(assetPath.replace(/^assets\//, ''));
       const found = vault.assets?.[clean];
-      if (!found) throw new Error(`附件不存在: ${clean}`);
+      if (!found) throw new Error(t('shell:webPreview.assetNotFound', { path: clean }));
       return found.dataUrl;
     },
 

@@ -1,4 +1,5 @@
 import { extractAssetSubPathFromRef } from '@sedge/core';
+import { t } from '@sedge/i18n';
 import { loadUiTypographySettings } from '../components/settings-typography';
 
 export type MarkdownExportScope = 'text-only' | 'all';
@@ -134,12 +135,12 @@ async function renderInlineNodesToHtml(
       continue;
     }
     if (node.type === 'docRef') {
-      const label = String(node.attrs?.label ?? node.attrs?.targetPath ?? '文档');
+      const label = String(node.attrs?.label ?? node.attrs?.targetPath ?? t('common:contentKinds.document'));
       parts.push(`<span class="export-doc-ref">${escapeHtml(label)}</span>`);
       continue;
     }
     if (node.type === 'sedgeFileInline') {
-      const name = String(node.attrs?.fileName ?? '附件');
+      const name = String(node.attrs?.fileName ?? t('shell:exportService.attachmentDefault'));
       parts.push(`<span class="export-file-inline">📎 ${escapeHtml(name)}</span>`);
       continue;
     }
@@ -270,7 +271,7 @@ async function renderBlockNodesToHtml(
         break;
       }
       case 'detailsBlock': {
-        const summary = String(node.attrs?.summary ?? '折叠列表');
+        const summary = String(node.attrs?.summary ?? t('shell:exportService.detailsDefault'));
         const inner = await renderBlockNodesToHtml(node.content, resolveAssetUrl);
         blocks.push(
           `<div class="export-details"><div class="export-details-title">▸ ${escapeHtml(summary)}</div><div class="export-details-body">${inner}</div></div>`
@@ -322,12 +323,12 @@ async function renderBlockNodesToHtml(
       }
       case 'sedgeFile':
       case 'sedgeVideo': {
-        const fileName = String(node.attrs?.fileName ?? '附件');
+        const fileName = String(node.attrs?.fileName ?? t('shell:exportService.attachmentDefault'));
         blocks.push(`<p class="export-attachment">📎 ${escapeHtml(fileName)}</p>`);
         break;
       }
       case 'htmlPreviewBlock': {
-        const title = String(node.attrs?.title ?? '').trim() || 'HTML 预览';
+        const title = String(node.attrs?.title ?? '').trim() || t('shell:exportService.htmlPreviewDefault');
         blocks.push(`<p class="export-attachment">🌐 ${escapeHtml(title)}</p>`);
         break;
       }
@@ -339,14 +340,16 @@ async function renderBlockNodesToHtml(
         if (targetAt) {
           const pad = (n: number) => String(n).padStart(2, '0');
           const str = `${targetAt.getFullYear()}-${pad(targetAt.getMonth() + 1)}-${pad(targetAt.getDate())} ${pad(targetAt.getHours())}:${pad(targetAt.getMinutes())}`;
-          blocks.push(`<p class="export-attachment">⏱ 倒计时（目标时间：${escapeHtml(str)}）</p>`);
+          blocks.push(
+            `<p class="export-attachment">⏱ ${escapeHtml(t('shell:exportService.countdownWithTarget', { time: str }))}</p>`
+          );
         } else {
-          blocks.push(`<p class="export-attachment">⏱ 倒计时</p>`);
+          blocks.push(`<p class="export-attachment">⏱ ${escapeHtml(t('shell:exportService.countdownDefault'))}</p>`);
         }
         break;
       }
       case 'actionButton': {
-        const label = String(node.attrs?.label ?? '按钮');
+        const label = String(node.attrs?.label ?? t('shell:exportService.buttonDefault'));
         const url = String(node.attrs?.url ?? '');
         blocks.push(
           url
@@ -691,7 +694,7 @@ export async function buildWordDocumentHtml(params: {
   readonly resolveAssetUrl?: (assetSubPath: string) => Promise<string | null>;
 }): Promise<string> {
   const bodyHtml = await buildExportBodyHtml({ ...params, targetFormat: 'word' });
-  const safeTitle = escapeHtml(params.title || '未命名文档');
+  const safeTitle = escapeHtml(params.title || t('common:untitled.document'));
   return `<html xmlns:o="urn:schemas-microsoft-com:office:office"
 xmlns:w="urn:schemas-microsoft-com:office:word"
 xmlns="http://www.w3.org/TR/REC-html40">
@@ -740,7 +743,7 @@ export async function mountPrintDocumentLayer(params: {
   if (token !== activePrintLayerToken) {
     return { cleanup: () => {} };
   }
-  const safeTitle = escapeHtml(params.title || '未命名文档');
+  const safeTitle = escapeHtml(params.title || t('common:untitled.document'));
 
   // 清理可能残留的旧打印节点
   document.getElementById('sedge-print-root')?.remove();
@@ -814,7 +817,7 @@ export async function mountPrintDocumentLayer(params: {
   document.documentElement.setAttribute('data-sedge-printing', 'true');
 
   const prevDocTitle = document.title;
-  document.title = params.title || '未命名文档';
+  document.title = params.title || t('common:untitled.document');
 
   let cleaned = false;
   const cleanup = () => {
@@ -939,7 +942,7 @@ export async function mountPrintImageLayer(params: {
   printRoot.id = 'sedge-print-root';
   const img = document.createElement('img');
   img.src = params.dataUrl;
-  img.alt = params.title || '白板';
+  img.alt = params.title || t('common:contentKinds.board');
   printRoot.appendChild(img);
 
   document.head.appendChild(styleEl);
@@ -947,7 +950,7 @@ export async function mountPrintImageLayer(params: {
   document.documentElement.setAttribute('data-sedge-printing', 'true');
 
   const prevDocTitle = document.title;
-  document.title = params.title || '未命名白板';
+  document.title = params.title || t('common:untitled.board');
 
   let cleaned = false;
   const cleanup = () => {

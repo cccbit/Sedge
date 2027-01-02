@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Circle, Group, Line, Rect, Shape as KonvaShape, Text as KonvaText } from 'react-konva';
 import type Konva from 'konva';
+import { useTranslation } from '@sedge/i18n';
 import { openBoardLinkUrl } from './editor-utils';
 import { isAdaptiveDefaultColor, resolveAdaptiveBoardColor } from './model';
 import { drawRichTextOnCanvas } from './rich-text';
@@ -63,6 +64,7 @@ export const BoardTableNode: React.FC<BoardTableNodeProps> = React.memo(({
   onMoveRow,
   externalLiveRowResize = null,
 }) => {
+  const { t } = useTranslation('board');
   const groupRef = useRef<Konva.Group | null>(null);
   const [hoveredCell, setHoveredCell] = useState<TableCellCoord | null>(null);
   const [hoveredColHeader, setHoveredColHeader] = useState<number | null>(null);
@@ -1004,7 +1006,7 @@ export const BoardTableNode: React.FC<BoardTableNodeProps> = React.memo(({
                   y={0}
                   width={Math.max(12, cellW - padX * 2 - quoteIndent)}
                   height={cellH}
-                  text="输入文本"
+                  text={t('placeholders.enterText')}
                   fontSize={cellFontSize}
                   fontFamily={fontFamily}
                   fill={placeholderFill}

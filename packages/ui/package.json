@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "sideEffects": ["*.css"],
   "exports": {
     ".": "./src/index.ts",
     "./theme.css": "./src/tokens/sedge-theme.css",
@@ -24,6 +25,7 @@
     "@radix-ui/react-tabs": "^1.1.12",
     "@radix-ui/react-tooltip": "^1.2.7",
     "@sedge/core": "workspace:*",
+    "@sedge/i18n": "workspace:*",
     "@sedge/shared-types": "workspace:*",
     "@tanstack/react-virtual": "^3.13.10",
     "clsx": "^2.1.1",

@@ -1,3 +1,4 @@
+import { t } from '@sedge/i18n';
 import {
   CURRENT_MINDMAP_SCHEMA_VERSION,
   type MindmapBoundary,
@@ -471,7 +472,9 @@ export function saveMindmapDefaultStyle(style: MindmapDefaultStyle): void {
   }
 }
 
-export function createEmptyMindmapDocument(title = '中心主题'): MindmapDocumentV1 {
+export function createEmptyMindmapDocument(
+  title = t('mindmap:defaults.centralTopic')
+): MindmapDocumentV1 {
   const saved = loadMindmapDefaultStyle();
   return {
     format: 'sedge-mindmap',
@@ -494,8 +497,8 @@ export function createEmptyMindmapDocument(title = '中心主题'): MindmapDocum
         childrenIds: ['n1', 'n2'],
         collapsed: false,
       },
-      n1: { id: 'n1', text: '分支主题 1', childrenIds: [], collapsed: false },
-      n2: { id: 'n2', text: '分支主题 2', childrenIds: [], collapsed: false },
+      n1: { id: 'n1', text: t('mindmap:defaults.branchTopic', { index: 1 }), childrenIds: [], collapsed: false },
+      n2: { id: 'n2', text: t('mindmap:defaults.branchTopic', { index: 2 }), childrenIds: [], collapsed: false },
     },
     relations: [],
   };
@@ -503,7 +506,7 @@ export function createEmptyMindmapDocument(title = '中心主题'): MindmapDocum
 
 export function parseMindmapDocument(
   rawContent: string,
-  fallbackTitle = '中心主题'
+  fallbackTitle = t('mindmap:defaults.centralTopic')
 ): ParsedMindmapResult {
   if (!rawContent || !rawContent.trim()) {
     return { document: createEmptyMindmapDocument(fallbackTitle), readOnly: false };
@@ -516,7 +519,10 @@ export function parseMindmapDocument(
         : CURRENT_MINDMAP_SCHEMA_VERSION;
     const readOnly = schemaVersion > CURRENT_MINDMAP_SCHEMA_VERSION;
     const readOnlyReason = readOnly
-      ? `该思维导图版本 (v${schemaVersion}) 高于当前客户端支持版本 (v${CURRENT_MINDMAP_SCHEMA_VERSION})，已锁定为只读安全预览模式。`
+      ? t('mindmap:readOnly.newerVersion', {
+          version: schemaVersion,
+          current: CURRENT_MINDMAP_SCHEMA_VERSION,
+        })
       : undefined;
 
     const layout: MindmapLayoutType = VALID_LAYOUTS.has(parsed.layout as MindmapLayoutType)
@@ -581,7 +587,7 @@ export function parseMindmapDocument(
       return {
         document: createEmptyMindmapDocument(fallbackTitle),
         readOnly: true,
-        readOnlyReason: '导图文件缺少有效根节点（rootId），已锁定为只读保护模式防止覆写原文件。',
+        readOnlyReason: t('mindmap:readOnly.missingRoot'),
       };
     }
 
@@ -725,7 +731,7 @@ export function parseMindmapDocument(
     return {
       document: createEmptyMindmapDocument(fallbackTitle),
       readOnly: true,
-      readOnlyReason: '思维导图 JSON 格式受损，已锁定为只读保护模式防止自动覆写原文件。',
+      readOnlyReason: t('mindmap:readOnly.corruptedJson'),
     };
   }
 }
@@ -812,7 +818,7 @@ export function countHiddenDescendants(doc: MindmapDocumentV1, nodeId: string): 
 export function addChildNode(
   doc: MindmapDocumentV1,
   parentId: string,
-  text = '新节点'
+  text = t('mindmap:defaults.newNode')
 ): { doc: MindmapDocumentV1; newNodeId: string } {
   const parent = doc.nodes[parentId];
   if (!parent) return { doc, newNodeId: parentId };
@@ -837,7 +843,7 @@ export function addChildNode(
 export function addSiblingNode(
   doc: MindmapDocumentV1,
   nodeId: string,
-  text = '同级节点'
+  text = t('mindmap:defaults.siblingNode')
 ): { doc: MindmapDocumentV1; newNodeId: string } {
   if (nodeId === doc.rootId) {
     return addChildNode(doc, doc.rootId, text);
@@ -1039,7 +1045,7 @@ export function deleteNodes(
 export function insertParentNode(
   doc: MindmapDocumentV1,
   nodeId: string,
-  text = '父级主题'
+  text = t('mindmap:defaults.parentTopic')
 ): { doc: MindmapDocumentV1; newNodeId: string } {
   if (nodeId === doc.rootId) return { doc, newNodeId: nodeId };
   const parentId = findParentId(doc, nodeId);
@@ -1301,7 +1307,7 @@ export function addRelation(
     id: relationId,
     fromNodeId,
     toNodeId,
-    label: label ?? '连接',
+    label: label ?? t('mindmap:defaults.relationLabel'),
     color: '#94A3B8',
     dashed: true,
     strokeWidth: 2,
@@ -1340,7 +1346,7 @@ export function addSummary(
   parentId: string,
   startIndex: number,
   endIndex: number,
-  text = '概要'
+  text = t('mindmap:defaults.summaryText')
 ): { doc: MindmapDocumentV1; summaryId: string } {
   const parent = doc.nodes[parentId];
   if (!parent || startIndex < 0 || endIndex < startIndex || endIndex >= parent.childrenIds.length) {
@@ -1482,15 +1488,15 @@ export function validateExternalUrl(raw: string): ExternalUrlValidationResult {
     return { valid: true, normalized: undefined };
   }
   if (/\s/.test(trimmed)) {
-    return { valid: false, error: '链接不能包含空格' };
+    return { valid: false, error: t('mindmap:urlValidation.noSpaces') };
   }
   if (!/^https?:\/\//i.test(trimmed)) {
-    return { valid: false, error: '链接需以 http:// 或 https:// 开头' };
+    return { valid: false, error: t('mindmap:urlValidation.requireProtocol') };
   }
   try {
     const parsed = new URL(trimmed);
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-      return { valid: false, error: '仅支持 http:// 或 https:// 链接' };
+      return { valid: false, error: t('mindmap:urlValidation.httpOnly') };
     }
     const host = parsed.hostname;
     const isLocalhost = host === 'localhost';
@@ -1506,10 +1512,10 @@ export function validateExternalUrl(raw: string): ExternalUrlValidationResult {
       /^[a-zA-Z0-9\u00a1-\uffff-]+(?:\.[a-zA-Z0-9\u00a1-\uffff-]+)+$/.test(host) &&
       /[a-zA-Z\u00a1-\uffff]{2,}$/.test(host.split('.').pop() ?? '');
     if (!isLocalhost && !isIpv4 && !isIpv6 && !isDomain) {
-      return { valid: false, error: '请输入有效的网页地址（如 https://example.com）' };
+      return { valid: false, error: t('mindmap:urlValidation.invalidUrl') };
     }
     return { valid: true, normalized: parsed.href };
   } catch {
-    return { valid: false, error: '请输入有效的网页地址（如 https://example.com）' };
+    return { valid: false, error: t('mindmap:urlValidation.invalidUrl') };
   }
 }

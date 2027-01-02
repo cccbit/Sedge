@@ -1,8 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { t as i18nT, useTranslation } from '@sedge/i18n';
 import { Extension, type Editor, type JSONContent } from '@tiptap/core';
 import { Fragment, type Node as PMNode } from '@tiptap/pm/model';
-import { Plugin, PluginKey, TextSelection } from '@tiptap/pm/state';
+import { Plugin, PluginKey, TextSelection, type Transaction } from '@tiptap/pm/state';
+import { undoDepth, redoDepth } from '@tiptap/pm/history';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import { EditorContent, useEditor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
@@ -150,7 +152,6 @@ import { DateReminderNode, getTomorrowIsoDate } from './extensions/date-reminder
 import { DocEmojiView, EmojiPickerPopover } from './EmojiPickerPopover';
 import { TableOverlayControls } from './TableOverlayControls';
 import {
-  LINK_RULE_HINT,
   LinkEditPanel,
   LinkHoverToolbar,
   LinkMenuIcon,
@@ -314,12 +315,18 @@ export interface RichDocumentEditorProps {
   readonly historyActionRequest?: { type: 'undo' | 'redo'; token: number } | null;
   /** 撤销/重做可用状态变更回调 */
   readonly onHistoryStateChange?: (state: { canUndo: boolean; canRedo: boolean }) => void;
+  /** 暴露挂起防抖序列化的 flush / cancel 控制句柄（供双模式切换消除竞态） */
+  readonly pendingSerializeControlRef?: React.MutableRefObject<{
+    flush: () => void;
+    cancel: () => void;
+  } | null>;
 }
 
 interface SlashCommandItem {
   readonly id: string;
   readonly group: 'basic' | 'common' | 'collab';
   readonly title: string;
+  readonly description?: string;
   readonly keywords: string[];
   readonly icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
   readonly run: () => void;
@@ -433,6 +440,83 @@ function normalizeStandaloneTaskListsDoc(doc: JSONContent): JSONContent {
 }
 
 /**
+ * 从一组 ProseMirror 事务的 StepMap 中提取新文档坐标系下的变更区间，
+ * 供 appendTransaction 插件增量扫描受影响块，避免普通打字时 O(N) 全树遍历。
+ */
+function collectTransactionChangedRanges(
+  transactions: readonly Transaction[],
+  docSize: number
+): Array<{ from: number; to: number }> {
+  const ranges: Array<{ from: number; to: number }> = [];
+  for (let t = 0; t < transactions.length; t += 1) {
+    const tr = transactions[t]!;
+    if (!tr.docChanged) continue;
+    const maps = tr.mapping.maps;
+    for (let m = 0; m < maps.length; m += 1) {
+      maps[m]!.forEach((_oldStart, _oldEnd, newStart, newEnd) => {
+        let from = newStart;
+        let to = newEnd;
+        for (let nm = m + 1; nm < maps.length; nm += 1) {
+          from = maps[nm]!.map(from, -1);
+          to = maps[nm]!.map(to, 1);
+        }
+        for (let nt = t + 1; nt < transactions.length; nt += 1) {
+          const nextMapping = transactions[nt]!.mapping;
+          from = nextMapping.map(from, -1);
+          to = nextMapping.map(to, 1);
+        }
+        ranges.push({
+          from: Math.max(0, Math.min(from, docSize)),
+          to: Math.max(0, Math.min(to, docSize)),
+        });
+      });
+    }
+  }
+  return ranges;
+}
+
+/**
+ * 判断一组事务是否全为纯文本块内的行内编辑（不跨块边界、不插入块级节点），
+ * 用于让结构守卫插件在普通打字时 O(1) 跳过。
+ */
+function areTransactionsPureInlineEdits(
+  transactions: readonly Transaction[],
+  oldDoc: PMNode
+): boolean {
+  let docForStep = oldDoc;
+  for (let t = 0; t < transactions.length; t += 1) {
+    const tr = transactions[t]!;
+    if (!tr.docChanged) continue;
+    const docs = tr.docs;
+    for (let s = 0; s < tr.steps.length; s += 1) {
+      const step = tr.steps[s] as {
+        from?: number;
+        to?: number;
+        slice?: { openStart: number; openEnd: number; content: Fragment };
+        gapFrom?: number;
+      };
+      // ReplaceAroundStep 或无 slice 的结构性 Step
+      if (!step.slice || typeof step.gapFrom === 'number') return false;
+      if (step.slice.openStart !== 0 || step.slice.openEnd !== 0) return false;
+      let hasBlockInSlice = false;
+      step.slice.content.forEach((n) => {
+        if (n.isBlock) hasBlockInSlice = true;
+      });
+      if (hasBlockInSlice) return false;
+      const baseDoc = docs[s] ?? docForStep;
+      const from = typeof step.from === 'number' ? step.from : -1;
+      const to = typeof step.to === 'number' ? step.to : -1;
+      if (from < 0 || to < 0 || to > baseDoc.content.size) return false;
+      const $from = baseDoc.resolve(from);
+      const $to = baseDoc.resolve(to);
+      if (!$from.sameParent($to) || !$from.parent.isTextblock) return false;
+    }
+    docForStep = tr.doc;
+  }
+  return true;
+}
+
+/**
  * 独立块待办列表：自动将顶层包含多个 taskItem 的 taskList 拆分为各自独立的顶层待办块，
  * 使每条待办都拥有独立的悬停高亮、拖拽句柄与块操作菜单，不会被合并成一大块。
  */
@@ -444,31 +528,45 @@ const StandaloneTaskList = TaskList.extend({
       ...parentPlugins,
       new Plugin({
         key: splitKey,
-        appendTransaction(transactions, _oldState, newState) {
+        appendTransaction(transactions, oldState, newState) {
           if (!transactions.some((tr) => tr.docChanged)) return null;
+          if (areTransactionsPureInlineEdits(transactions, oldState.doc)) return null;
+
+          const docSize = newState.doc.content.size;
+          const changedRanges = collectTransactionChangedRanges(transactions, docSize);
+          if (changedRanges.length === 0) return null;
+
           const isInternal = transactions.every(
             (tr) => Boolean(tr.getMeta('preventUpdate') || tr.getMeta('sedgeInternal'))
           );
-          const splitTargets: Array<{ pos: number; node: typeof newState.doc.firstChild }> = [];
-          let offset = 0;
-          for (let i = 0; i < newState.doc.childCount; i += 1) {
-            const child = newState.doc.child(i);
-            if (child.type.name === 'taskList' && child.childCount > 1) {
-              let itemOffset = offset + 1;
-              for (let j = 0; j < child.childCount; j += 1) {
-                if (j > 0) {
-                  splitTargets.push({ pos: itemOffset, node: child });
+          const visitedTopPos = new Set<number>();
+          const splitTargets: Array<{ pos: number; node: PMNode }> = [];
+
+          for (const range of changedRanges) {
+            const scanFrom = Math.max(0, range.from);
+            const scanTo = Math.min(docSize, Math.max(range.to, scanFrom));
+            newState.doc.nodesBetween(scanFrom, scanTo, (child, pos, parent) => {
+              if (parent !== newState.doc) return false;
+              if (visitedTopPos.has(pos)) return false;
+              visitedTopPos.add(pos);
+              if (child.type.name === 'taskList' && child.childCount > 1) {
+                let itemOffset = pos + 1;
+                for (let j = 0; j < child.childCount; j += 1) {
+                  if (j > 0) {
+                    splitTargets.push({ pos: itemOffset, node: child });
+                  }
+                  itemOffset += child.child(j).nodeSize;
                 }
-                itemOffset += child.child(j).nodeSize;
               }
-            }
-            offset += child.nodeSize;
+              return false;
+            });
           }
+
           if (splitTargets.length === 0) return null;
+          splitTargets.sort((a, b) => a.pos - b.pos);
           const tr = newState.tr;
           for (let k = splitTargets.length - 1; k >= 0; k -= 1) {
             const target = splitTargets[k]!;
-            if (!target.node) continue;
             tr.split(target.pos, 1, [
               {
                 type: target.node.type,
@@ -532,34 +630,47 @@ const StandaloneTable = Table.extend({
       ...parentPlugins,
       new Plugin({
         key: unwrapKey,
-        appendTransaction(transactions, _oldState, newState) {
+        appendTransaction(transactions, oldState, newState) {
           if (!transactions.some((tr) => tr.docChanged)) return null;
+          if (areTransactionsPureInlineEdits(transactions, oldState.doc)) return null;
+
+          const docSize = newState.doc.content.size;
+          const changedRanges = collectTransactionChangedRanges(transactions, docSize);
+          if (changedRanges.length === 0) return null;
+
           const isInternal = transactions.every(
             (tr) => Boolean(tr.getMeta('preventUpdate') || tr.getMeta('sedgeInternal'))
           );
 
+          const visitedTopPos = new Set<number>();
           const topRanges: Array<{ start: number; end: number; node: PMNode }> = [];
-          let offset = 0;
-          for (let i = 0; i < newState.doc.childCount; i += 1) {
-            const child = newState.doc.child(i);
-            const start = offset;
-            const end = offset + child.nodeSize;
-            if (TABLE_UNWRAP_CONTAINERS.has(child.type.name)) {
-              let hasTable = false;
-              child.descendants((desc) => {
-                if (desc.type.name === 'table') {
-                  hasTable = true;
-                  return false;
+
+          for (const range of changedRanges) {
+            const scanFrom = Math.max(0, range.from);
+            const scanTo = Math.min(docSize, Math.max(range.to, scanFrom));
+            newState.doc.nodesBetween(scanFrom, scanTo, (child, pos, parent) => {
+              if (parent !== newState.doc) return false;
+              if (visitedTopPos.has(pos)) return false;
+              visitedTopPos.add(pos);
+              if (TABLE_UNWRAP_CONTAINERS.has(child.type.name)) {
+                let hasTable = false;
+                child.descendants((desc) => {
+                  if (desc.type.name === 'table') {
+                    hasTable = true;
+                    return false;
+                  }
+                  return undefined;
+                });
+                if (hasTable) {
+                  topRanges.push({ start: pos, end: pos + child.nodeSize, node: child });
                 }
-                return undefined;
-              });
-              if (hasTable) {
-                topRanges.push({ start, end, node: child });
               }
-            }
-            offset = end;
+              return false;
+            });
           }
+
           if (topRanges.length === 0) return null;
+          topRanges.sort((a, b) => a.start - b.start);
 
           const tr = newState.tr;
           const selFrom = newState.selection.from;
@@ -703,6 +814,8 @@ interface FindHighlightMeta {
 
 const findHighlightPluginKey = new PluginKey<DecorationSet>('sedgeFindHighlight');
 
+const FIND_DECORATION_RADIUS = 150;
+
 const FindHighlightExtension = Extension.create({
   name: 'sedgeFindHighlight',
   addProseMirrorPlugins() {
@@ -720,14 +833,18 @@ const FindHighlightExtension = Extension.create({
               return DecorationSet.empty;
             }
             const docSize = tr.doc.content.size;
+            const total = meta.matches.length;
+            const safeActive = Math.max(0, Math.min(meta.activeIndex, total - 1));
+            const startIdx = Math.max(0, safeActive - FIND_DECORATION_RADIUS);
+            const endIdx = Math.min(total - 1, safeActive + FIND_DECORATION_RADIUS);
             const decorations: Decoration[] = [];
-            for (let i = 0; i < meta.matches.length; i += 1) {
+            for (let i = startIdx; i <= endIdx; i += 1) {
               const m = meta.matches[i]!;
               if (m.from < 0 || m.to > docSize || m.from >= m.to) continue;
               decorations.push(
                 Decoration.inline(m.from, m.to, {
                   class:
-                    i === meta.activeIndex
+                    i === safeActive
                       ? 'sedge-find-match sedge-find-match-active'
                       : 'sedge-find-match',
                 })
@@ -947,7 +1064,13 @@ export function RichDocumentEditor({
   onRedoOverride,
   historyActionRequest,
   onHistoryStateChange,
+  pendingSerializeControlRef,
 }: RichDocumentEditorProps) {
+  const { t } = useTranslation('document');
+  const getContentKindLabel = (kind: ContentKind): string =>
+    t(`contentKind.${kind}`, {
+      defaultValue: CONTENT_KIND_META[kind]?.shortLabel ?? t('contentKind.document'),
+    });
   const onDuplicateDocumentRef = useRef(onDuplicateDocument);
   onDuplicateDocumentRef.current = onDuplicateDocument;
   const onSwitchToSourceRef = useRef(onSwitchToSource);
@@ -1039,7 +1162,7 @@ export function RichDocumentEditor({
     setButtonDialog({
       range,
       buttonType,
-      label: buttonType === 'duplicate' ? '创建副本' : '打开超链接',
+      label: buttonType === 'duplicate' ? t('actionButton.createCopy') : t('actionButton.openLink'),
       color: 'blue-soft',
       url: '',
       urlError: null,
@@ -1198,6 +1321,10 @@ export function RichDocumentEditor({
   const [docInfoShowUpdated, setDocInfoShowUpdated] = useState<boolean>(
     () => document.documentElement.dataset.docInfoShowUpdated !== 'false'
   );
+  const showDocInfoRef = useRef(showDocInfo);
+  showDocInfoRef.current = showDocInfo;
+  const docInfoShowUpdatedRef = useRef(docInfoShowUpdated);
+  docInfoShowUpdatedRef.current = docInfoShowUpdated;
   const [docInfoMenuOpen, setDocInfoMenuOpen] = useState(false);
   const docInfoMenuRef = useRef<HTMLDivElement | null>(null);
   const [showDocProperties, setShowDocProperties] = useState<boolean>(
@@ -1253,6 +1380,30 @@ export function RichDocumentEditor({
   const serializeTimerRef = useRef<number | null>(null);
   const pendingSerializeRef = useRef<boolean>(false);
   const flushSerializeRef = useRef<() => void>(() => {});
+  useEffect(() => {
+    if (!pendingSerializeControlRef) return;
+    pendingSerializeControlRef.current = {
+      flush: () => {
+        if (serializeTimerRef.current !== null) {
+          window.clearTimeout(serializeTimerRef.current);
+          serializeTimerRef.current = null;
+        }
+        if (pendingSerializeRef.current) {
+          flushSerializeRef.current();
+        }
+      },
+      cancel: () => {
+        if (serializeTimerRef.current !== null) {
+          window.clearTimeout(serializeTimerRef.current);
+          serializeTimerRef.current = null;
+        }
+        pendingSerializeRef.current = false;
+      },
+    };
+    return () => {
+      pendingSerializeControlRef.current = null;
+    };
+  }, [pendingSerializeControlRef]);
   const readOnlyRef = useRef<boolean>(parsedInitial.readOnly);
   readOnlyRef.current = parsedInitial.readOnly;
   const callbacksRef = useRef({
@@ -1616,7 +1767,7 @@ export function RichDocumentEditor({
     const relPath = computeAssetRelativePath(originPath, assetSubPath);
     return {
       assetPath: relPath,
-      title: file.name || 'HTML 预览',
+      title: file.name || t('htmlPreview.defaultTitle'),
       sizeBytes: file.size,
     };
   };
@@ -1650,13 +1801,14 @@ export function RichDocumentEditor({
           bytesBase64,
         });
         if (callbacksRef.current.relativePath !== originPath) continue;
-        // 插入 .html / .htm 文件（≤ 10MB）时，独立存于 .assets/ 并自动识别为 HTML 沙箱预览块
+        // 插入 .html / .htm 文件（≤ 10MB）时，仅在支持富交互块的富文档模式转为 HTML 沙箱预览块；Markdown 模式降级为普通文件链接避免序列化丢失
         const isHtmlFile =
+          capabilities.allowRichInteractiveBlocks &&
           preferredKind !== 'image' &&
           file.size <= MAX_HTML_PREVIEW_FILE_BYTES &&
           (/\.html?$/i.test(file.name) || file.type === 'text/html');
         if (isHtmlFile) {
-          insertHtmlPreviewBlock(assetSubPath, file.name || 'HTML 预览', file.size);
+          insertHtmlPreviewBlock(assetSubPath, file.name || t('htmlPreview.defaultTitle'), file.size);
           continue;
         }
         const kind =
@@ -1664,13 +1816,17 @@ export function RichDocumentEditor({
             ? 'image'
             : 'file';
         if (kind === 'image') {
-          insertImageBlock(assetSubPath, file.name || '图片');
+          insertImageBlock(assetSubPath, file.name || t('converter.defaultImage'));
         } else {
-          insertFileBlock(assetSubPath, file.name || '附件文件', file.type || '', file.size);
+          insertFileBlock(assetSubPath, file.name || t('media.defaultAttachment'), file.type || '', file.size);
         }
       }
     } catch (err) {
-      setUploadError(`附件上传失败：${err instanceof Error ? err.message : String(err)}`);
+      setUploadError(
+        t('editor.uploadFailed', {
+          message: err instanceof Error ? err.message : String(err),
+        })
+      );
     } finally {
       setUploading(false);
       setUploadProgress(null);
@@ -1691,7 +1847,7 @@ export function RichDocumentEditor({
         StarterKit.configure({
           codeBlock: false,
           heading: { levels: [1, 2, 3, 4, 5, 6] },
-          history: { depth: 120, newGroupDelay: 350 },
+          history: onUndoOverride ? false : { depth: 120, newGroupDelay: 350 },
         }),
         Placeholder.configure({
           includeChildren: true,
@@ -1704,16 +1860,16 @@ export function RichDocumentEditor({
             if (node.type.name === 'paragraph') {
               try {
                 const parentName = ed.state.doc.resolve(pos).parent.type.name;
-                if (parentName === 'blockquote') return '引用内容';
-                if (parentName === 'taskItem') return '待办事项';
-                if (parentName === 'listItem') return '列表项';
-                if (parentName === 'callout') return '提示内容';
-                if (parentName === 'highlightBlock') return '输入高亮内容…';
+                if (parentName === 'blockquote') return i18nT('document:editor.placeholders.blockquote');
+                if (parentName === 'taskItem') return i18nT('document:editor.placeholders.taskItem');
+                if (parentName === 'listItem') return i18nT('document:editor.placeholders.listItem');
+                if (parentName === 'callout') return i18nT('document:editor.placeholders.callout');
+                if (parentName === 'highlightBlock') return i18nT('document:editor.placeholders.highlightBlock');
                 if (parentName === 'tableCell' || parentName === 'tableHeader') return '';
               } catch {
                 // ignore resolve errors
               }
-              return '输入“/”快速插入内容';
+              return i18nT('document:editor.placeholders.default');
             }
             return '';
           },
@@ -1742,7 +1898,7 @@ export function RichDocumentEditor({
         TableCell,
         SedgeCodeBlockNode,
         CalloutNode,
-        HighlightBlockNode,
+        ...(capabilities.allowHighlightBlock ? [HighlightBlockNode] : []),
         DetailsBlockNode,
         MathBlockNode,
         DisplayMathBlockNode,
@@ -1755,17 +1911,21 @@ export function RichDocumentEditor({
         }),
         RawMarkdownInlineNode,
         createCapabilitiesGuardExtension(capabilities),
-        DateReminderNode,
-        CountdownNode,
-        HtmlPreviewNode.configure({
-          resolveAssetUrl: (subPath) => callbacksRef.current.resolveAssetUrl(subPath),
-          onUploadHtmlFile: (file) => uploadHtmlFileRef.current(file),
-        }),
-        ActionButtonNode.configure({
-          onDuplicateDocument: onDuplicateDocument
-            ? () => onDuplicateDocumentRef.current?.()
-            : undefined,
-        }),
+        ...(capabilities.allowRichInteractiveBlocks
+          ? [
+              DateReminderNode,
+              CountdownNode,
+              HtmlPreviewNode.configure({
+                resolveAssetUrl: (subPath) => callbacksRef.current.resolveAssetUrl(subPath),
+                onUploadHtmlFile: (file) => uploadHtmlFileRef.current(file),
+              }),
+              ActionButtonNode.configure({
+                onDuplicateDocument: onDuplicateDocument
+                  ? () => onDuplicateDocumentRef.current?.()
+                  : undefined,
+              }),
+            ]
+          : []),
         SedgeImageNode.configure({
           resolveAssetUrl: (subPath) => callbacksRef.current.resolveAssetUrl(subPath),
         }),
@@ -1795,16 +1955,19 @@ export function RichDocumentEditor({
           onOpenAsset: (subPath) => callbacksRef.current.onOpenAsset?.(subPath),
           onDeleteAsset: (subPath) => callbacksRef.current.onDeleteAsset?.(subPath),
         }),
-        ColumnsNode,
-        ColumnNode,
+        ...(capabilities.allowColumns ? [ColumnsNode, ColumnNode] : []),
         DocRefNode.configure({
           onOpenLink: (target) => callbacksRef.current.onOpenLink(target),
         }),
-        DocumentEmbedNode.configure({
-          onOpenLink: (target) => callbacksRef.current.onOpenLink(target),
-          renderEmbeddedDocument: (params) =>
-            callbacksRef.current.renderEmbeddedDocument?.(params),
-        }),
+        ...(capabilities.allowRichInteractiveBlocks
+          ? [
+              DocumentEmbedNode.configure({
+                onOpenLink: (target) => callbacksRef.current.onOpenLink(target),
+                renderEmbeddedDocument: (params) =>
+                  callbacksRef.current.renderEmbeddedDocument?.(params),
+              }),
+            ]
+          : []),
         FindHighlightExtension,
       ],
       editorProps: {
@@ -1964,7 +2127,12 @@ export function RichDocumentEditor({
             return;
           }
           const now = new Date().toISOString();
-          setDocUpdatedAt(now);
+          if (showDocInfoRef.current && docInfoShowUpdatedRef.current) {
+            const nextLabel = formatDocTimestamp(now);
+            setDocUpdatedAt((prev) =>
+              formatDocTimestamp(prev) === nextLabel ? prev : now
+            );
+          }
           const json = serializeRichDocument(ed.getJSON(), {
             format: callbacksRef.current.format,
             title: callbacksRef.current.title,
@@ -2260,7 +2428,7 @@ export function RichDocumentEditor({
     }
   }, [historyActionRequest, editor, effectiveReadOnly]);
 
-  // 实时同步撤销/重做可用状态至宿主工具栏
+  // 实时同步撤销/重做可用状态至宿主工具栏（使用 O(1) undoDepth/redoDepth 替代干跑整条命令）
   useEffect(() => {
     if (!editor) {
       if (lastHistoryStateRef.current.canUndo || lastHistoryStateRef.current.canRedo) {
@@ -2269,9 +2437,11 @@ export function RichDocumentEditor({
       }
       return;
     }
+    if (onUndoOverrideRef.current) return;
     const syncHistory = () => {
-      const canUndo = editor.can().undo();
-      const canRedo = editor.can().redo();
+      if (editor.isDestroyed) return;
+      const canUndo = undoDepth(editor.state) > 0;
+      const canRedo = redoDepth(editor.state) > 0;
       if (
         lastHistoryStateRef.current.canUndo !== canUndo ||
         lastHistoryStateRef.current.canRedo !== canRedo
@@ -2374,16 +2544,31 @@ export function RichDocumentEditor({
   };
 
   useEffect(() => {
-    if (!findBarOpen) {
+    if (!findBarOpen || !editor || editor.isDestroyed) {
       setFindMatches([]);
       setFindMatchIndex(0);
       return;
     }
-    const hits = computeRichMatches(findQuery, findCaseSensitive);
-    setFindMatches(hits);
-    setFindMatchIndex((prev) => (hits.length === 0 ? 0 : Math.min(prev, hits.length - 1)));
+    let timerId: number | null = null;
+    const runSearch = () => {
+      timerId = null;
+      if (editor.isDestroyed) return;
+      const hits = computeRichMatches(findQuery, findCaseSensitive);
+      setFindMatches(hits);
+      setFindMatchIndex((prev) => (hits.length === 0 ? 0 : Math.min(prev, hits.length - 1)));
+    };
+    const scheduleSearch = () => {
+      if (timerId !== null) window.clearTimeout(timerId);
+      timerId = window.setTimeout(runSearch, 120);
+    };
+    scheduleSearch();
+    editor.on('update', scheduleSearch);
+    return () => {
+      if (timerId !== null) window.clearTimeout(timerId);
+      editor.off('update', scheduleSearch);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [findBarOpen, findQuery, findCaseSensitive, rawContent, editor]);
+  }, [findBarOpen, findQuery, findCaseSensitive, editor]);
 
   // 将查找匹配项同步到 ProseMirror 装饰层，高亮所有匹配项与当前激活项
   useEffect(() => {
@@ -2469,12 +2654,12 @@ export function RichDocumentEditor({
       return;
     }
     const { state } = ed;
-    const { from, empty } = state.selection;
-    if (!empty) {
+    const { from, empty, $from } = state.selection;
+    // 在代码块内部不触发 "/" 斜杠命令或 "[[" 双链联想，防止输入路径/注释/数组下标时误弹窗
+    if (!empty || $from.parent.type.spec.code) {
       setTriggerPopup((prev) => (prev === null ? prev : null));
       return;
     }
-    const $from = state.selection.$from;
     const textBefore = $from.parent.textBetween(0, $from.parentOffset, undefined, '\ufffc');
 
     const wikiMatch = /\[\[([^\]\n]*)$/.exec(textBefore);
@@ -2646,15 +2831,16 @@ export function RichDocumentEditor({
     return () => window.removeEventListener('mousedown', onOutsideMouseDown, true);
   }, [bubbleColorOpen]);
 
-  // 每次文本变更也刷新斜杠/双链浮层与选区浮动工具栏
+  // 合并 transaction 与选区变更监听，消除每次击键/点击触发双次 detectTriggerPopup + updateBubbleToolbar
   useEffect(() => {
     if (!editor) return;
-    const handleTx = ({ transaction }: { transaction: { docChanged: boolean } }) => {
+    const handleTx = ({
+      transaction,
+    }: {
+      transaction: { docChanged: boolean; selectionSet: boolean };
+    }) => {
+      if (!transaction.docChanged && !transaction.selectionSet) return;
       detectTriggerPopup(editor, false, transaction.docChanged);
-      updateBubbleToolbar(editor);
-    };
-    const handleSelectionUpdate = () => {
-      detectTriggerPopup(editor, false, false);
       updateBubbleToolbar(editor);
     };
     const handleCompositionEnd = () => {
@@ -2673,12 +2859,10 @@ export function RichDocumentEditor({
     };
     const dom = editor.view.dom;
     editor.on('transaction', handleTx);
-    editor.on('selectionUpdate', handleSelectionUpdate);
     editor.on('blur', handleBlur);
     dom.addEventListener('compositionend', handleCompositionEnd);
     return () => {
       editor.off('transaction', handleTx);
-      editor.off('selectionUpdate', handleSelectionUpdate);
       editor.off('blur', handleBlur);
       dom.removeEventListener('compositionend', handleCompositionEnd);
     };
@@ -2778,8 +2962,8 @@ export function RichDocumentEditor({
       {
         id: 'h1',
         group: 'basic',
-        title: '一级标题',
-        keywords: ['h1', 'heading', '标题', '一级'],
+        title: t('editor.slash.commands.h1'),
+        keywords: ['h1', 'heading', 'heading 1', 'title', '标题', '一级', '一级标题'],
         icon: Heading1,
         run: () => {
           clearTrigger();
@@ -2789,8 +2973,8 @@ export function RichDocumentEditor({
       {
         id: 'h2',
         group: 'basic',
-        title: '二级标题',
-        keywords: ['h2', 'heading', '标题', '二级'],
+        title: t('editor.slash.commands.h2'),
+        keywords: ['h2', 'heading', 'heading 2', 'subtitle', '标题', '二级', '二级标题'],
         icon: Heading2,
         run: () => {
           clearTrigger();
@@ -2800,8 +2984,8 @@ export function RichDocumentEditor({
       {
         id: 'h3',
         group: 'basic',
-        title: '三级标题',
-        keywords: ['h3', 'heading', '标题', '三级'],
+        title: t('editor.slash.commands.h3'),
+        keywords: ['h3', 'heading', 'heading 3', '标题', '三级', '三级标题'],
         icon: Heading3,
         run: () => {
           clearTrigger();
@@ -2811,8 +2995,8 @@ export function RichDocumentEditor({
       {
         id: 'h4',
         group: 'basic',
-        title: '四级标题',
-        keywords: ['h4', 'heading', '标题', '四级'],
+        title: t('editor.slash.commands.h4'),
+        keywords: ['h4', 'heading', 'heading 4', '标题', '四级', '四级标题'],
         icon: Heading4,
         run: () => {
           clearTrigger();
@@ -2822,8 +3006,8 @@ export function RichDocumentEditor({
       {
         id: 'h5',
         group: 'basic',
-        title: '五级标题',
-        keywords: ['h5', 'heading', '标题', '五级'],
+        title: t('editor.slash.commands.h5'),
+        keywords: ['h5', 'heading', 'heading 5', '标题', '五级', '五级标题'],
         icon: Heading5,
         run: () => {
           clearTrigger();
@@ -2833,8 +3017,8 @@ export function RichDocumentEditor({
       {
         id: 'ordered',
         group: 'basic',
-        title: '有序列表',
-        keywords: ['ol', 'ordered', 'number', '列表', '有序'],
+        title: t('editor.slash.commands.ordered'),
+        keywords: ['ol', 'ordered', 'ordered list', 'number', 'numbered', 'list', '列表', '有序', '有序列表'],
         icon: ListOrdered,
         run: () => {
           if (triggerPopup) {
@@ -2853,8 +3037,8 @@ export function RichDocumentEditor({
       {
         id: 'bullet',
         group: 'basic',
-        title: '无序列表',
-        keywords: ['ul', 'bullet', 'list', '列表', '无序'],
+        title: t('editor.slash.commands.bullet'),
+        keywords: ['ul', 'bullet', 'bullet list', 'unordered', 'list', '列表', '无序', '无序列表'],
         icon: List,
         run: () => {
           if (triggerPopup) {
@@ -2873,8 +3057,8 @@ export function RichDocumentEditor({
       {
         id: 'task',
         group: 'basic',
-        title: '任务',
-        keywords: ['todo', 'task', 'check', '任务', '待办'],
+        title: t('editor.slash.commands.task'),
+        keywords: ['todo', 'to-do', 'task', 'checklist', 'check', '任务', '待办', '待办列表'],
         icon: CheckSquare,
         run: () => {
           clearTrigger();
@@ -2884,8 +3068,8 @@ export function RichDocumentEditor({
       {
         id: 'code',
         group: 'basic',
-        title: '代码块',
-        keywords: ['code', 'codeblock', '代码'],
+        title: t('editor.slash.commands.code'),
+        keywords: ['code', 'codeblock', 'code block', 'snippet', '代码', '代码块'],
         icon: CodeBlockMenuIcon,
         run: () => {
           clearTrigger();
@@ -2895,8 +3079,8 @@ export function RichDocumentEditor({
       {
         id: 'quote',
         group: 'basic',
-        title: '引用块',
-        keywords: ['quote', 'blockquote', '引用'],
+        title: t('editor.slash.commands.quote'),
+        keywords: ['quote', 'blockquote', '引用', '引用块'],
         icon: QuoteMenuIcon,
         run: () => {
           clearTrigger();
@@ -2906,8 +3090,8 @@ export function RichDocumentEditor({
       {
         id: 'highlightBlock',
         group: 'basic',
-        title: '高亮块',
-        keywords: ['highlight', 'callout', 'emoji', '高亮', '高亮块', '卡片'],
+        title: t('editor.slash.commands.highlightBlock'),
+        keywords: ['highlight', 'callout', 'banner', 'emoji', '高亮', '高亮块', '卡片'],
         icon: HighlightBlockIcon,
         run: () => {
           clearTrigger();
@@ -2925,8 +3109,8 @@ export function RichDocumentEditor({
       {
         id: 'hr',
         group: 'basic',
-        title: '分割线',
-        keywords: ['hr', 'divider', '分割线'],
+        title: t('editor.slash.commands.hr'),
+        keywords: ['hr', 'divider', 'line', 'separator', '分割线', '分隔线'],
         icon: DividerMenuIcon,
         run: () => {
           clearTrigger();
@@ -2936,8 +3120,8 @@ export function RichDocumentEditor({
       {
         id: 'link',
         group: 'basic',
-        title: '超链接',
-        keywords: ['link', 'url', 'href', '链接', '超链接'],
+        title: t('editor.slash.commands.link'),
+        keywords: ['link', 'hyperlink', 'url', 'href', '链接', '超链接'],
         icon: LinkMenuIcon,
         run: () => {
           const fromPos = triggerPopup ? triggerPopup.from : editor.state.selection.from;
@@ -2966,8 +3150,8 @@ export function RichDocumentEditor({
       {
         id: 'table',
         group: 'common',
-        title: '表格',
-        keywords: ['table', 'grid', '表格'],
+        title: t('editor.slash.commands.table'),
+        keywords: ['table', 'grid', 'spreadsheet', '表格'],
         icon: TableIcon,
         run: () => {
           clearTrigger();
@@ -2977,8 +3161,8 @@ export function RichDocumentEditor({
       {
         id: 'image',
         group: 'common',
-        title: '图片',
-        keywords: ['image', 'img', 'asset', '图片'],
+        title: t('editor.slash.commands.image'),
+        keywords: ['image', 'img', 'picture', 'photo', 'asset', '图片'],
         icon: ImagePlus,
         run: () => {
           clearTrigger();
@@ -2990,8 +3174,8 @@ export function RichDocumentEditor({
       {
         id: 'file',
         group: 'common',
-        title: '视频及文件',
-        keywords: ['file', 'attachment', 'video', 'mp4', 'movie', 'media', 'pdf', 'zip', '视频', '文件', '附件'],
+        title: t('editor.slash.commands.file'),
+        keywords: ['file', 'attachment', 'video', 'mp4', 'movie', 'media', 'pdf', 'zip', '视频', '文件', '附件', '视频及文件'],
         icon: Paperclip,
         run: () => {
           clearTrigger();
@@ -3001,9 +3185,10 @@ export function RichDocumentEditor({
       {
         id: 'documentEmbed',
         group: 'common',
-        title: '嵌入文档',
+        title: t('editor.slash.commands.documentEmbed'),
         keywords: [
           'embed',
+          'embed document',
           'document',
           'doc',
           'markdown',
@@ -3014,8 +3199,10 @@ export function RichDocumentEditor({
           'board',
           'whiteboard',
           'mindmap',
+          'mind map',
           'flowchart',
           '嵌入',
+          '嵌入文档',
           '文档',
           '数据库',
           '多维表',
@@ -3042,7 +3229,7 @@ export function RichDocumentEditor({
       {
         id: 'columns',
         group: 'common',
-        title: '分栏',
+        title: t('editor.slash.commands.columns'),
         keywords: ['columns', 'column', 'layout', 'grid', '分栏', '多栏', '两栏', '三栏'],
         icon: Columns2,
         run: () => {
@@ -3054,8 +3241,8 @@ export function RichDocumentEditor({
       {
         id: 'details',
         group: 'common',
-        title: '折叠列表',
-        keywords: ['details', 'toggle', 'collapse', '折叠', '折叠列表', '详情'],
+        title: t('editor.slash.commands.details'),
+        keywords: ['details', 'toggle', 'toggle list', 'collapse', 'accordion', '折叠', '折叠列表', '详情'],
         icon: ToggleListIcon,
         run: () => {
           clearTrigger();
@@ -3064,7 +3251,7 @@ export function RichDocumentEditor({
             .focus()
             .insertContent({
               type: 'detailsBlock',
-              attrs: { summary: '折叠列表', open: true },
+              attrs: { summary: t('details.defaultSummary'), open: true },
               content: [{ type: 'paragraph' }],
             })
             .run();
@@ -3073,8 +3260,8 @@ export function RichDocumentEditor({
       {
         id: 'math',
         group: 'common',
-        title: '行内公式',
-        keywords: ['math', 'formula', 'fx', 'latex', 'katex', 'inline', '公式', '行内公式', '数学公式'],
+        title: t('editor.slash.commands.math'),
+        keywords: ['math', 'inline math', 'formula', 'equation', 'fx', 'latex', 'katex', 'inline', '公式', '行内公式', '数学公式'],
         icon: FormulaFxIcon,
         run: () => {
           clearTrigger();
@@ -3088,8 +3275,8 @@ export function RichDocumentEditor({
       {
         id: 'displayMath',
         group: 'common',
-        title: '块级公式',
-        keywords: ['math', 'display', 'block', 'formula', 'latex', 'katex', '块级公式', '公式块'],
+        title: t('editor.slash.commands.displayMath'),
+        keywords: ['math', 'block math', 'display', 'block', 'formula', 'equation', 'latex', 'katex', '块级公式', '公式块'],
         icon: FormulaFxIcon,
         run: () => {
           clearTrigger();
@@ -3103,7 +3290,7 @@ export function RichDocumentEditor({
       {
         id: 'button',
         group: 'common',
-        title: '按钮',
+        title: t('editor.slash.commands.button'),
         keywords: ['button', 'action', 'link', 'duplicate', 'copy', '按钮', '超链接', '打开超链接', '创建副本'],
         icon: MousePointerClick,
         run: () => {
@@ -3114,7 +3301,7 @@ export function RichDocumentEditor({
       {
         id: 'countdown',
         group: 'common',
-        title: '倒计时',
+        title: t('editor.slash.commands.countdown'),
         keywords: ['countdown', 'timer', 'clock', 'djs', '倒计时', '计时器', '计时'],
         icon: Timer,
         run: () => {
@@ -3140,8 +3327,8 @@ export function RichDocumentEditor({
       {
         id: 'htmlPreview',
         group: 'common',
-        title: 'HTML',
-        keywords: ['html', 'htm', 'preview', 'sandbox', 'embed', 'widget', '网页', '预览', '沙箱', '互动'],
+        title: t('editor.slash.commands.htmlPreview'),
+        keywords: ['html', 'htm', 'preview', 'sandbox', 'embed', 'widget', 'webpage', '网页', '预览', '沙箱', '互动'],
         icon: FileCode2,
         run: () => {
           clearTrigger();
@@ -3168,8 +3355,8 @@ export function RichDocumentEditor({
       {
         id: 'dateReminder',
         group: 'collab',
-        title: '日期提醒',
-        keywords: ['date', 'reminder', 'alarm', 'clock', 'schedule', 'tx', 'rq', '日期', '提醒', '日期提醒', '闹钟', '日程'],
+        title: t('editor.slash.commands.dateReminder'),
+        keywords: ['date', 'date reminder', 'reminder', 'alarm', 'clock', 'schedule', 'tx', 'rq', '日期', '提醒', '日期提醒', '闹钟', '日程'],
         icon: AlarmClock,
         run: () => {
           clearTrigger();
@@ -3192,7 +3379,7 @@ export function RichDocumentEditor({
         },
       },
     ];
-  }, [editor, triggerPopup]);
+  }, [editor, triggerPopup, t]);
 
   const allowedSlashCommands = useMemo(() => {
     if (!capabilities.allowedSlashIds) return slashCommands;
@@ -3201,12 +3388,13 @@ export function RichDocumentEditor({
 
   const filteredSlashItems = useMemo(() => {
     if (!triggerPopup || triggerPopup.kind !== 'slash') return [];
-    const q = triggerPopup.query;
+    const q = triggerPopup.query.trim().toLowerCase();
     if (!q) return allowedSlashCommands;
     return allowedSlashCommands.filter(
       (cmd) =>
         cmd.title.toLowerCase().includes(q) ||
-        cmd.keywords.some((k) => k.includes(q))
+        (cmd.description?.toLowerCase().includes(q) ?? false) ||
+        cmd.keywords.some((k) => k.toLowerCase().includes(q))
     );
   }, [allowedSlashCommands, triggerPopup]);
 
@@ -3464,53 +3652,53 @@ export function RichDocumentEditor({
 
   const getBlockStyleMeta = (idx: number): { id: string; badge: React.ReactNode; label: string } => {
     const info = getTopLevelBlockRange(idx);
-    if (!info) return { id: 'paragraph', badge: 'T', label: '正文' };
+    if (!info) return { id: 'paragraph', badge: 'T', label: t('editor.blockTypes.paragraph') };
     const { node } = info;
     const iconCls = 'h-3.5 w-3.5 shrink-0';
     switch (node.type.name) {
       case 'heading': {
         const lvl = Number(node.attrs.level ?? 1);
-        return { id: `h${lvl}`, badge: `H${lvl}`, label: `${lvl}级标题` };
+        return { id: `h${lvl}`, badge: `H${lvl}`, label: t('editor.blockTypes.headingLevel', { level: lvl }) };
       }
       case 'orderedList':
-        return { id: 'orderedList', badge: <ListOrdered className={iconCls} strokeWidth={2} />, label: '有序列表' };
+        return { id: 'orderedList', badge: <ListOrdered className={iconCls} strokeWidth={2} />, label: t('editor.blockTypes.orderedList') };
       case 'bulletList':
-        return { id: 'bulletList', badge: <List className={iconCls} strokeWidth={2} />, label: '无序列表' };
+        return { id: 'bulletList', badge: <List className={iconCls} strokeWidth={2} />, label: t('editor.blockTypes.bulletList') };
       case 'taskList':
-        return { id: 'taskList', badge: <CheckSquare className={iconCls} strokeWidth={2} />, label: '待办列表' };
+        return { id: 'taskList', badge: <CheckSquare className={iconCls} strokeWidth={2} />, label: t('editor.blockTypes.taskList') };
       case 'codeBlock':
-        return { id: 'codeBlock', badge: <CodeBlockMenuIcon className={iconCls} />, label: '代码块' };
+        return { id: 'codeBlock', badge: <CodeBlockMenuIcon className={iconCls} />, label: t('editor.blockTypes.codeBlock') };
       case 'blockquote':
-        return { id: 'blockquote', badge: <QuoteMenuIcon className={iconCls} />, label: '引用' };
+        return { id: 'blockquote', badge: <QuoteMenuIcon className={iconCls} />, label: t('editor.blockTypes.blockquote') };
       case 'callout':
-        return { id: 'callout', badge: <HighlightBlockIcon className={iconCls} />, label: '提示框' };
+        return { id: 'callout', badge: <HighlightBlockIcon className={iconCls} />, label: t('editor.blockTypes.callout') };
       case 'highlightBlock':
-        return { id: 'highlightBlock', badge: <HighlightBlockIcon className={iconCls} />, label: '高亮块' };
+        return { id: 'highlightBlock', badge: <HighlightBlockIcon className={iconCls} />, label: t('editor.blockTypes.highlightBlock') };
       case 'table':
-        return { id: 'table', badge: <TableIcon className={iconCls} strokeWidth={2} />, label: '表格' };
+        return { id: 'table', badge: <TableIcon className={iconCls} strokeWidth={2} />, label: t('editor.blockTypes.table') };
       case 'sedgeImage':
-        return { id: 'sedgeImage', badge: <ImageIcon className={iconCls} strokeWidth={2} />, label: '图片' };
+        return { id: 'sedgeImage', badge: <ImageIcon className={iconCls} strokeWidth={2} />, label: t('editor.blockTypes.image') };
       case 'sedgeVideo':
-        return { id: 'sedgeVideo', badge: <Paperclip className={iconCls} strokeWidth={2} />, label: '视频' };
+        return { id: 'sedgeVideo', badge: <Paperclip className={iconCls} strokeWidth={2} />, label: t('editor.blockTypes.video') };
       case 'sedgeFile':
-        return { id: 'sedgeFile', badge: <Paperclip className={iconCls} strokeWidth={2} />, label: '文件' };
+        return { id: 'sedgeFile', badge: <Paperclip className={iconCls} strokeWidth={2} />, label: t('editor.blockTypes.file') };
       case 'columns':
-        return { id: 'columns', badge: <Columns2 className={iconCls} strokeWidth={2} />, label: '分栏' };
+        return { id: 'columns', badge: <Columns2 className={iconCls} strokeWidth={2} />, label: t('editor.blockTypes.columns') };
       case 'detailsBlock':
-        return { id: 'detailsBlock', badge: <ToggleListIcon className={iconCls} strokeWidth={2} />, label: '折叠列表' };
+        return { id: 'detailsBlock', badge: <ToggleListIcon className={iconCls} strokeWidth={2} />, label: t('editor.blockTypes.detailsBlock') };
       case 'mathBlock':
       case 'displayMathBlock':
-        return { id: 'mathBlock', badge: <FormulaFxIcon className={iconCls} strokeWidth={2} />, label: '公式' };
+        return { id: 'mathBlock', badge: <FormulaFxIcon className={iconCls} strokeWidth={2} />, label: t('editor.blockTypes.math') };
       case 'frontmatterBlock':
-        return { id: 'frontmatterBlock', badge: 'Y', label: 'YAML 元信息' };
+        return { id: 'frontmatterBlock', badge: 'Y', label: t('editor.blockTypes.frontmatter') };
       case 'rawMarkdownBlock':
-        return { id: 'rawMarkdownBlock', badge: '<>', label: '扩展块' };
+        return { id: 'rawMarkdownBlock', badge: '<>', label: t('editor.blockTypes.rawMarkdown') };
       case 'actionButton':
-        return { id: 'actionButton', badge: <MousePointerClick className={iconCls} strokeWidth={2} />, label: '按钮' };
+        return { id: 'actionButton', badge: <MousePointerClick className={iconCls} strokeWidth={2} />, label: t('editor.blockTypes.actionButton') };
       case 'countdownBlock':
-        return { id: 'countdownBlock', badge: <Timer className={iconCls} strokeWidth={2} />, label: '倒计时' };
+        return { id: 'countdownBlock', badge: <Timer className={iconCls} strokeWidth={2} />, label: t('editor.blockTypes.countdown') };
       case 'htmlPreviewBlock':
-        return { id: 'htmlPreviewBlock', badge: <FileCode2 className={iconCls} strokeWidth={2} />, label: 'HTML' };
+        return { id: 'htmlPreviewBlock', badge: <FileCode2 className={iconCls} strokeWidth={2} />, label: t('editor.blockTypes.html') };
       case 'documentEmbed': {
         const rawKind = node.attrs.contentKind;
         const targetPath = String(node.attrs.targetPath ?? '');
@@ -3525,13 +3713,13 @@ export function RichDocumentEditor({
         return {
           id: 'documentEmbed',
           badge: <EmbedKindIcon kind={kind} className={iconCls} />,
-          label: `嵌入${CONTENT_KIND_META[kind]?.shortLabel ?? '文档'}`,
+          label: t('editor.blockTypes.embedKind', { kind: getContentKindLabel(kind) }),
         };
       }
       case 'horizontalRule':
-        return { id: 'hr', badge: <DividerMenuIcon className={iconCls} />, label: '分割线' };
+        return { id: 'hr', badge: <DividerMenuIcon className={iconCls} />, label: t('editor.blockTypes.hr') };
       default:
-        return { id: 'paragraph', badge: 'T', label: '正文' };
+        return { id: 'paragraph', badge: 'T', label: t('editor.blockTypes.paragraph') };
     }
   };
 
@@ -4385,6 +4573,28 @@ export function RichDocumentEditor({
   };
 
   // 跟踪鼠标悬停的顶层块（或有序/无序/待办列表内的单个列表项）以定位左侧拖拽句柄
+  // 优化：rAF 合帧节流 + e.target O(depth) 直达顶层块 + 留白区 O(log N) 二分查找 + posAtDOM O(1) 取位 + 同块短路跳过 getComputedStyle
+  const hoverMoveRafRef = useRef<number>(0);
+  const pendingHoverMoveRef = useRef<{
+    clientY: number;
+    target: EventTarget | null;
+  } | null>(null);
+  const lastHoveredTargetRef = useRef<{
+    el: HTMLElement;
+    liEl: HTMLElement | null;
+    doc: PMNode;
+    lineHeight: number;
+  } | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (hoverMoveRafRef.current) {
+        window.cancelAnimationFrame(hoverMoveRafRef.current);
+        hoverMoveRafRef.current = 0;
+      }
+    };
+  }, []);
+
   const handleArticleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
     if (
       !editor ||
@@ -4397,98 +4607,244 @@ export function RichDocumentEditor({
     ) {
       return;
     }
-    const proseDom = editor.view.dom;
-    const hostRect = containerRef.current?.getBoundingClientRect();
-    if (!hostRect) return;
+    pendingHoverMoveRef.current = { clientY: e.clientY, target: e.target };
+    if (hoverMoveRafRef.current !== 0) return;
 
-    const children = Array.from(proseDom.children) as HTMLElement[];
-    for (let i = 0; i < children.length; i += 1) {
-      const child = children[i]!;
-      const rect = child.getBoundingClientRect();
-      if (e.clientY >= rect.top - 4 && e.clientY <= rect.bottom + 4) {
-        let topPos = 0;
-        for (let k = 0; k < i && k < editor.state.doc.childCount; k += 1) {
-          topPos += editor.state.doc.child(k).nodeSize;
-        }
-        const handleHeight = 24;
-        const topNode = i < editor.state.doc.childCount ? editor.state.doc.child(i) : null;
-
-        // 有序/无序/待办列表：逐项定位到具体 <li>，使每个列表项都可独立操作与拖拽
-        if (
-          topNode &&
-          LIST_BLOCK_TYPES.has(topNode.type.name) &&
-          (child.tagName === 'OL' || child.tagName === 'UL')
-        ) {
-          const listItems = Array.from(child.children).filter(
-            (el): el is HTMLElement => el.tagName === 'LI'
-          );
-          if (listItems.length > 0) {
-            let matchedIdx = -1;
-            let nearestIdx = 0;
-            let nearestDist = Number.POSITIVE_INFINITY;
-            for (let j = 0; j < listItems.length; j += 1) {
-              const liRect = listItems[j]!.getBoundingClientRect();
-              if (e.clientY >= liRect.top - 2 && e.clientY <= liRect.bottom + 2) {
-                matchedIdx = j;
-                break;
-              }
-              const dist = Math.abs(e.clientY - (liRect.top + liRect.height / 2));
-              if (dist < nearestDist) {
-                nearestDist = dist;
-                nearestIdx = j;
-              }
-            }
-            const itemIdx = matchedIdx >= 0 ? matchedIdx : nearestIdx;
-            if (itemIdx < topNode.childCount) {
-              const liEl = listItems[itemIdx]!;
-              let itemPos = topPos + 1;
-              for (let j = 0; j < itemIdx; j += 1) {
-                itemPos += topNode.child(j).nodeSize;
-              }
-              const firstLineEl = (liEl.firstElementChild as HTMLElement | null) ?? liEl;
-              const firstLineRect = firstLineEl.getBoundingClientRect();
-              const computedLineHeight = parseFloat(window.getComputedStyle(firstLineEl).lineHeight);
-              const centerY =
-                !Number.isFinite(computedLineHeight) || computedLineHeight <= 0
-                  ? firstLineRect.top + Math.min(firstLineRect.height, 24) / 2
-                  : firstLineRect.top + Math.min(firstLineRect.height, computedLineHeight) / 2;
-              const nextTop = Math.round(centerY - hostRect.top - handleHeight / 2);
-              const nextLeft = Math.round(rect.left - hostRect.left - 12);
-              setHoveredBlock((prev) =>
-                prev &&
-                prev.index === i &&
-                prev.listItemIndex === itemIdx &&
-                prev.pos === itemPos &&
-                prev.top === nextTop &&
-                prev.left === nextLeft
-                  ? prev
-                  : { index: i, listItemIndex: itemIdx, pos: itemPos, top: nextTop, left: nextLeft }
-              );
-              return;
-            }
-          }
-        }
-
-        const computedLineHeight = parseFloat(window.getComputedStyle(child).lineHeight);
-        const centerY =
-          child.tagName === 'HR' || !Number.isFinite(computedLineHeight) || computedLineHeight <= 0
-            ? rect.top + rect.height / 2
-            : rect.top + Math.min(rect.height, computedLineHeight) / 2;
-        const nextTop = Math.round(centerY - hostRect.top - handleHeight / 2);
-        const nextLeft = Math.round(rect.left - hostRect.left - 12);
-        setHoveredBlock((prev) =>
-          prev &&
-          prev.index === i &&
-          prev.listItemIndex === undefined &&
-          prev.pos === topPos &&
-          prev.top === nextTop &&
-          prev.left === nextLeft
-            ? prev
-            : { index: i, pos: topPos, top: nextTop, left: nextLeft }
-        );
+    hoverMoveRafRef.current = window.requestAnimationFrame(() => {
+      hoverMoveRafRef.current = 0;
+      const pending = pendingHoverMoveRef.current;
+      pendingHoverMoveRef.current = null;
+      if (
+        !pending ||
+        !editor ||
+        editor.isDestroyed ||
+        !editor.isEditable ||
+        blockMenuOpen ||
+        triggerPopup !== null ||
+        embedPickerOpen ||
+        ctxMenu !== null ||
+        draggingBlockIdxRef.current !== null
+      ) {
         return;
       }
-    }
+
+      const proseDom = editor.view.dom;
+      const hostEl = containerRef.current;
+      if (!hostEl) return;
+      const children = proseDom.children;
+      const childCount = children.length;
+      if (childCount === 0) return;
+
+      const { clientY, target } = pending;
+      let matchedChild: HTMLElement | null = null;
+      let matchedIndex = -1;
+      let directLiEl: HTMLElement | null = null;
+
+      // 1. 优先从 e.target 向上 O(depth) 直达顶层块，避免扫描所有块
+      if (target instanceof HTMLElement && proseDom.contains(target) && target !== proseDom) {
+        let cur: HTMLElement | null = target;
+        while (cur && cur.parentElement !== proseDom) {
+          if (
+            cur.tagName === 'LI' &&
+            cur.parentElement &&
+            (cur.parentElement.tagName === 'OL' || cur.parentElement.tagName === 'UL') &&
+            cur.parentElement.parentElement === proseDom
+          ) {
+            directLiEl = cur;
+          }
+          cur = cur.parentElement;
+        }
+        if (cur && cur.parentElement === proseDom) {
+          matchedChild = cur;
+        }
+      }
+
+      // 2. 留白区命中：对 proseDom.children 做 O(log N) 二分查找
+      if (!matchedChild) {
+        let lo = 0;
+        let hi = childCount - 1;
+        while (lo <= hi) {
+          const mid = (lo + hi) >>> 1;
+          const el = children[mid] as HTMLElement;
+          const r = el.getBoundingClientRect();
+          if (clientY < r.top - 4) {
+            hi = mid - 1;
+          } else if (clientY > r.bottom + 4) {
+            lo = mid + 1;
+          } else {
+            matchedChild = el;
+            matchedIndex = mid;
+            break;
+          }
+        }
+      }
+
+      if (!matchedChild) return;
+
+      const doc = editor.state.doc;
+      const isListTag = matchedChild.tagName === 'OL' || matchedChild.tagName === 'UL';
+
+      // 同块短路：同一非列表顶层块且文档未变时，跳过 getComputedStyle 与位置重算
+      const lastHit = lastHoveredTargetRef.current;
+      if (
+        !isListTag &&
+        lastHit &&
+        lastHit.el === matchedChild &&
+        lastHit.doc === doc &&
+        hoveredBlock !== null
+      ) {
+        return;
+      }
+
+      // 通过 posAtDOM O(1) 获取顶层块索引与文档偏移
+      let topPos = -1;
+      let blockIdx = matchedIndex;
+      try {
+        const domPos = editor.view.posAtDOM(matchedChild, 0);
+        const safeDomPos = Math.max(0, Math.min(domPos, doc.content.size));
+        const $p = doc.resolve(safeDomPos);
+        if ($p.depth >= 1) {
+          topPos = $p.before(1);
+          blockIdx = $p.index(0);
+        } else {
+          topPos = safeDomPos;
+          blockIdx = $p.index(0);
+          // 若 posAtDOM 落到块后方则回退至索引位置
+          if (blockIdx >= doc.childCount && matchedIndex >= 0 && matchedIndex < doc.childCount) {
+            blockIdx = matchedIndex;
+            topPos = -1;
+          }
+        }
+      } catch {
+        topPos = -1;
+      }
+
+      if (blockIdx < 0 || blockIdx >= doc.childCount) {
+        blockIdx = Array.prototype.indexOf.call(children, matchedChild);
+      }
+      if (blockIdx < 0 || blockIdx >= doc.childCount) return;
+
+      if (topPos < 0) {
+        topPos = 0;
+        for (let k = 0; k < blockIdx; k += 1) {
+          topPos += doc.child(k).nodeSize;
+        }
+      }
+
+      const hostRect = hostEl.getBoundingClientRect();
+      const rect = matchedChild.getBoundingClientRect();
+      const handleHeight = 24;
+      const topNode = doc.child(blockIdx);
+
+      // 有序/无序/待办列表：定位到具体 <li>，使每个列表项都可独立操作与拖拽
+      if (LIST_BLOCK_TYPES.has(topNode.type.name) && isListTag) {
+        const listItems: HTMLElement[] = [];
+        for (let j = 0; j < matchedChild.children.length; j += 1) {
+          const c = matchedChild.children[j] as HTMLElement;
+          if (c.tagName === 'LI') listItems.push(c);
+        }
+        if (listItems.length > 0) {
+          let itemIdx = directLiEl ? listItems.indexOf(directLiEl) : -1;
+          if (itemIdx < 0) {
+            // 对列表项也采用 O(log M) 二分查找
+            let lo = 0;
+            let hi = listItems.length - 1;
+            while (lo <= hi) {
+              const mid = (lo + hi) >>> 1;
+              const liR = listItems[mid]!.getBoundingClientRect();
+              if (clientY < liR.top - 2) {
+                hi = mid - 1;
+              } else if (clientY > liR.bottom + 2) {
+                lo = mid + 1;
+              } else {
+                itemIdx = mid;
+                break;
+              }
+            }
+            if (itemIdx < 0) {
+              itemIdx = Math.max(0, Math.min(lo, listItems.length - 1));
+            }
+          }
+          if (itemIdx < topNode.childCount) {
+            const liEl = listItems[itemIdx]!;
+            if (
+              lastHit &&
+              lastHit.el === matchedChild &&
+              lastHit.liEl === liEl &&
+              lastHit.doc === doc &&
+              hoveredBlock !== null
+            ) {
+              return;
+            }
+            let itemPos = topPos + 1;
+            for (let j = 0; j < itemIdx; j += 1) {
+              itemPos += topNode.child(j).nodeSize;
+            }
+            const firstLineEl = (liEl.firstElementChild as HTMLElement | null) ?? liEl;
+            const firstLineRect = firstLineEl.getBoundingClientRect();
+            const computedLineHeight = parseFloat(window.getComputedStyle(firstLineEl).lineHeight);
+            lastHoveredTargetRef.current = {
+              el: matchedChild,
+              liEl,
+              doc,
+              lineHeight: computedLineHeight,
+            };
+            const centerY =
+              !Number.isFinite(computedLineHeight) || computedLineHeight <= 0
+                ? firstLineRect.top + Math.min(firstLineRect.height, 24) / 2
+                : firstLineRect.top + Math.min(firstLineRect.height, computedLineHeight) / 2;
+            const nextTop = Math.round(centerY - hostRect.top - handleHeight / 2);
+            const nextLeft = Math.round(rect.left - hostRect.left - 12);
+            setHoveredBlock((prev) =>
+              prev &&
+              prev.index === blockIdx &&
+              prev.listItemIndex === itemIdx &&
+              prev.pos === itemPos &&
+              prev.top === nextTop &&
+              prev.left === nextLeft
+                ? prev
+                : {
+                    index: blockIdx,
+                    listItemIndex: itemIdx,
+                    pos: itemPos,
+                    top: nextTop,
+                    left: nextLeft,
+                  }
+            );
+            return;
+          }
+        }
+      }
+
+      const computedLineHeight =
+        lastHit && lastHit.el === matchedChild
+          ? lastHit.lineHeight
+          : parseFloat(window.getComputedStyle(matchedChild).lineHeight);
+      lastHoveredTargetRef.current = {
+        el: matchedChild,
+        liEl: null,
+        doc,
+        lineHeight: computedLineHeight,
+      };
+      const centerY =
+        matchedChild.tagName === 'HR' ||
+        !Number.isFinite(computedLineHeight) ||
+        computedLineHeight <= 0
+          ? rect.top + rect.height / 2
+          : rect.top + Math.min(rect.height, computedLineHeight) / 2;
+      const nextTop = Math.round(centerY - hostRect.top - handleHeight / 2);
+      const nextLeft = Math.round(rect.left - hostRect.left - 12);
+      setHoveredBlock((prev) =>
+        prev &&
+        prev.index === blockIdx &&
+        prev.listItemIndex === undefined &&
+        prev.pos === topPos &&
+        prev.top === nextTop &&
+        prev.left === nextLeft
+          ? prev
+          : { index: blockIdx, pos: topPos, top: nextTop, left: nextLeft }
+      );
+    });
   };
 
   // 使用 Pointer Events 实现块（含单个列表项）流畅拖拽排序（左侧块按钮 + 图片/分割线/附件等原子块本体直拖）
@@ -5062,14 +5418,18 @@ export function RichDocumentEditor({
           <span>
             {parsedInitial.status === 'corrupted' ? (
               <>
-                该 Sedge文档格式受损（{parsedInitial.errorMessage}）。已锁定为
-                <strong>只读保护模式</strong>，请先备份或在本地文件目录检查原文件，防止自动覆盖原始数据。
+                {t('editor.readOnlyBanner.corruptedPrefix', { error: parsedInitial.errorMessage })}
+                <strong>{t('editor.readOnlyBanner.corruptedMode')}</strong>
+                {t('editor.readOnlyBanner.corruptedSuffix')}
               </>
             ) : (
               <>
-                该文档由更高版本客户端创建（schemaVersion v{parsedInitial.fileVersion}，当前支持 v
-                {parsedInitial.supportedVersion}）。已自动锁定为<strong>只读安全预览模式</strong>
-                ，防止写回导致新字段丢失。
+                {t('editor.readOnlyBanner.futureVersionPrefix', {
+                  fileVersion: parsedInitial.fileVersion,
+                  supportedVersion: parsedInitial.supportedVersion,
+                })}
+                <strong>{t('editor.readOnlyBanner.futureVersionMode')}</strong>
+                {t('editor.readOnlyBanner.futureVersionSuffix')}
               </>
             )}
           </span>
@@ -5141,12 +5501,12 @@ export function RichDocumentEditor({
               resolvedCoverUrl ? (
                 <img
                   src={resolvedCoverUrl}
-                  alt="文档封面"
+                  alt={t('editor.cover.alt')}
                   className="h-full w-full object-cover"
                 />
               ) : (
                 <div className="flex h-full w-full items-center justify-center bg-[var(--bg-muted)] text-xs text-[var(--fg-muted)]">
-                  正在加载封面图片…
+                  {t('editor.cover.loading')}
                 </div>
               )
             ) : (
@@ -5162,7 +5522,7 @@ export function RichDocumentEditor({
                   }}
                   className="rounded-md bg-black/60 px-2.5 py-1 text-xs font-medium text-white backdrop-blur-sm hover:bg-black/75 cursor-pointer"
                 >
-                  更换封面
+                  {t('editor.cover.change')}
                 </button>
                 <button
                   type="button"
@@ -5172,7 +5532,7 @@ export function RichDocumentEditor({
                   }}
                   className="rounded-md bg-black/60 px-2.5 py-1 text-xs font-medium text-white backdrop-blur-sm hover:bg-black/75 cursor-pointer"
                 >
-                  移除
+                  {t('editor.cover.remove')}
                 </button>
               </div>
             )}
@@ -5373,25 +5733,25 @@ export function RichDocumentEditor({
               topNode!.childCount === 0;
             const blockCount = editor.state.doc.childCount;
             const row1Items: Array<{ id: 'paragraph' | 'h1' | 'h2' | 'h3' | 'h4' | 'h5'; label: string; title: string }> = [
-              { id: 'paragraph', label: 'T', title: '正文' },
-              { id: 'h1', label: 'H1', title: '一级标题' },
-              { id: 'h2', label: 'H2', title: '二级标题' },
-              { id: 'h3', label: 'H3', title: '三级标题' },
-              { id: 'h4', label: 'H4', title: '四级标题' },
-              { id: 'h5', label: 'H5', title: '五级标题' },
+              { id: 'paragraph', label: 'T', title: t('editor.blockTypes.paragraph') },
+              { id: 'h1', label: 'H1', title: t('editor.blockTypes.h1') },
+              { id: 'h2', label: 'H2', title: t('editor.blockTypes.h2') },
+              { id: 'h3', label: 'H3', title: t('editor.blockTypes.h3') },
+              { id: 'h4', label: 'H4', title: t('editor.blockTypes.h4') },
+              { id: 'h5', label: 'H5', title: t('editor.blockTypes.h5') },
             ];
             const row2Items: Array<{
               id: 'orderedList' | 'bulletList' | 'taskList' | 'codeBlock' | 'blockquote' | 'highlightBlock';
               title: string;
               icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
             }> = [
-              { id: 'orderedList', title: '有序列表', icon: ListOrdered },
-              { id: 'bulletList', title: '无序列表', icon: List },
-              { id: 'taskList', title: '任务', icon: CheckSquare },
-              { id: 'codeBlock', title: '代码块', icon: CodeBlockMenuIcon },
-              { id: 'blockquote', title: '引用', icon: QuoteMenuIcon },
+              { id: 'orderedList', title: t('editor.blockTypes.orderedList'), icon: ListOrdered },
+              { id: 'bulletList', title: t('editor.blockTypes.bulletList'), icon: List },
+              { id: 'taskList', title: t('editor.blockTypes.task'), icon: CheckSquare },
+              { id: 'codeBlock', title: t('editor.blockTypes.codeBlock'), icon: CodeBlockMenuIcon },
+              { id: 'blockquote', title: t('editor.blockTypes.blockquote'), icon: QuoteMenuIcon },
               ...(capabilities.allowHighlightBlock
-                ? [{ id: 'highlightBlock' as const, title: '高亮块', icon: HighlightBlockIcon }]
+                ? [{ id: 'highlightBlock' as const, title: t('editor.blockTypes.highlightBlock'), icon: HighlightBlockIcon }]
                 : []),
             ];
 
@@ -5422,8 +5782,8 @@ export function RichDocumentEditor({
                     onMouseLeave={() => setBlockHandleHovered(false)}
                     onMouseDown={(e) => e.preventDefault()}
                     onClick={(e) => openQuickInsertForBlock(hoveredBlock.index, e.currentTarget)}
-                    title="快速插入内容"
-                    aria-label="快速插入内容"
+                    title={t('editor.blockMenu.quickInsert')}
+                    aria-label={t('editor.blockMenu.quickInsert')}
                     className="pointer-events-auto flex h-6 w-6 items-center justify-center rounded-md border border-[var(--border-default)] bg-[var(--bg-elevated)] text-[var(--fg-secondary)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
                   >
                     <Plus className="h-3.5 w-3.5" />
@@ -5438,7 +5798,7 @@ export function RichDocumentEditor({
                       listItemIndex: hoveredBlock.listItemIndex,
                     })
                   }
-                  title={`当前块：${currentMeta.label}（点击切换样式与常用操作，拖拽排序）`}
+                  title={t('editor.blockMenu.handleTitle', { label: currentMeta.label })}
                   className={`pointer-events-auto flex h-6 items-center gap-0.5 rounded-md border px-1 transition-colors cursor-grab active:cursor-grabbing ${
                     blockMenuOpen
                       ? 'border-[var(--border-default)] bg-[var(--bg-elevated)] text-[var(--fg-primary)] shadow-[var(--shadow-xs)]'
@@ -5564,11 +5924,11 @@ export function RichDocumentEditor({
                         className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                       >
                         <AlignLeft className="h-4 w-4 text-[var(--sidebar-icon)]" />
-                        <span className="flex-1">缩进和对齐</span>
+                        <span className="flex-1 truncate">{t('editor.blockMenu.alignAndIndent')}</span>
                         <ChevronRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
                       </button>
                       {blockSubmenu === 'align' && (
-                        <div className="absolute left-full top-0 z-50 ml-1.5 w-36 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 shadow-xl">
+                        <div className="absolute left-full top-0 z-50 ml-1.5 min-w-[144px] w-max rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 shadow-xl">
                           <button
                             type="button"
                             onClick={() => {
@@ -5576,10 +5936,10 @@ export function RichDocumentEditor({
                               setBlockAlignment('left');
                               closeBlockMenu();
                             }}
-                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                            className="flex w-full items-center gap-2 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                           >
-                            <AlignLeft className="h-4 w-4 text-[var(--sidebar-icon)]" />
-                            左对齐
+                            <AlignLeft className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
+                            {t('editor.blockMenu.alignLeft')}
                           </button>
                           <button
                             type="button"
@@ -5588,10 +5948,10 @@ export function RichDocumentEditor({
                               setBlockAlignment('center');
                               closeBlockMenu();
                             }}
-                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                            className="flex w-full items-center gap-2 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                           >
-                            <AlignCenter className="h-4 w-4 text-[var(--sidebar-icon)]" />
-                            居中对齐
+                            <AlignCenter className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
+                            {t('editor.blockMenu.alignCenter')}
                           </button>
                           <button
                             type="button"
@@ -5600,10 +5960,10 @@ export function RichDocumentEditor({
                               setBlockAlignment('right');
                               closeBlockMenu();
                             }}
-                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                            className="flex w-full items-center gap-2 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                           >
-                            <AlignRight className="h-4 w-4 text-[var(--sidebar-icon)]" />
-                            右对齐
+                            <AlignRight className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
+                            {t('editor.blockMenu.alignRight')}
                           </button>
                           <button
                             type="button"
@@ -5612,10 +5972,10 @@ export function RichDocumentEditor({
                               setBlockAlignment('justify');
                               closeBlockMenu();
                             }}
-                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                            className="flex w-full items-center gap-2 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                           >
-                            <AlignJustify className="h-4 w-4 text-[var(--sidebar-icon)]" />
-                            两端对齐
+                            <AlignJustify className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
+                            {t('editor.blockMenu.alignJustify')}
                           </button>
                           <div className="my-1 h-px bg-[var(--border-subtle)]" />
                           <button
@@ -5625,10 +5985,10 @@ export function RichDocumentEditor({
                               adjustBlockIndent(1);
                               closeBlockMenu();
                             }}
-                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                            className="flex w-full items-center gap-2 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                           >
-                            <IndentIncrease className="h-4 w-4 text-[var(--sidebar-icon)]" />
-                            增加缩进
+                            <IndentIncrease className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
+                            {t('editor.blockMenu.indentIncrease')}
                           </button>
                           <button
                             type="button"
@@ -5637,10 +5997,10 @@ export function RichDocumentEditor({
                               adjustBlockIndent(-1);
                               closeBlockMenu();
                             }}
-                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                            className="flex w-full items-center gap-2 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                           >
-                            <IndentDecrease className="h-4 w-4 text-[var(--sidebar-icon)]" />
-                            减少缩进
+                            <IndentDecrease className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
+                            {t('editor.blockMenu.indentDecrease')}
                           </button>
                         </div>
                       )}
@@ -5658,7 +6018,7 @@ export function RichDocumentEditor({
                           className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
                           <Palette className="h-4 w-4 text-[var(--sidebar-icon)]" />
-                          <span className="flex-1">颜色</span>
+                          <span className="flex-1 truncate">{t('common.color')}</span>
                           <ChevronRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
                         </button>
                         {blockSubmenu === 'color' && (
@@ -5701,7 +6061,7 @@ export function RichDocumentEditor({
                       className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                     >
                       <Scissors className="h-4 w-4 text-[var(--sidebar-icon)]" />
-                      剪切
+                      {t('common.cut')}
                     </button>
                     <button
                       type="button"
@@ -5710,7 +6070,7 @@ export function RichDocumentEditor({
                       className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                     >
                       <Copy className="h-4 w-4 text-[var(--sidebar-icon)]" />
-                      复制
+                      {t('common.copy')}
                     </button>
                     <button
                       type="button"
@@ -5721,7 +6081,7 @@ export function RichDocumentEditor({
                       className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                     >
                       <Repeat2 className="h-4 w-4 text-[var(--sidebar-icon)]" />
-                      创建副本
+                      {t('actionButton.createCopy')}
                     </button>
                     <button
                       type="button"
@@ -5732,7 +6092,7 @@ export function RichDocumentEditor({
                       className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-red-500 hover:bg-red-500/10 cursor-pointer"
                     >
                       <Trash2 className="h-4 w-4" />
-                      删除
+                      {t('common.delete')}
                     </button>
 
                     <div className="my-1.5 h-px bg-[var(--border-subtle)]" />
@@ -5750,70 +6110,70 @@ export function RichDocumentEditor({
                         className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                       >
                         <PlusSquare className="h-4 w-4 text-[var(--sidebar-icon)]" />
-                        <span className="flex-1">在下方添加</span>
+                        <span className="flex-1 truncate">{t('editor.blockMenu.insertBelow')}</span>
                         <ChevronRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
                       </button>
                       {blockSubmenu === 'insertBelow' && (
-                        <div className="absolute bottom-0 left-full z-50 ml-1.5 w-40 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 shadow-xl">
+                        <div className="absolute bottom-0 left-full z-50 ml-1.5 min-w-[160px] w-max rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 shadow-xl">
                           <button
                             type="button"
                             onClick={() =>
                               insertBlockBelow(hoveredBlock.index, 'paragraph', hoveredBlock.listItemIndex)
                             }
-                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                            className="flex w-full items-center gap-2 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                           >
-                            <Pilcrow className="h-4 w-4 text-[var(--sidebar-icon)]" />
-                            正文段落
+                            <Pilcrow className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
+                            {t('editor.blockTypes.paragraphFull')}
                           </button>
                           <button
                             type="button"
                             onClick={() =>
                               insertBlockBelow(hoveredBlock.index, 'h2', hoveredBlock.listItemIndex)
                             }
-                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                            className="flex w-full items-center gap-2 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                           >
-                            <Heading2 className="h-4 w-4 text-[var(--sidebar-icon)]" />
-                            二级标题
+                            <Heading2 className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
+                            {t('editor.blockTypes.h2')}
                           </button>
                           <button
                             type="button"
                             onClick={() =>
                               insertBlockBelow(hoveredBlock.index, 'bulletList', hoveredBlock.listItemIndex)
                             }
-                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                            className="flex w-full items-center gap-2 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                           >
-                            <List className="h-4 w-4 text-[var(--sidebar-icon)]" />
-                            无序列表
+                            <List className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
+                            {t('editor.blockTypes.bulletList')}
                           </button>
                           <button
                             type="button"
                             onClick={() =>
                               insertBlockBelow(hoveredBlock.index, 'taskList', hoveredBlock.listItemIndex)
                             }
-                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                            className="flex w-full items-center gap-2 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                           >
-                            <CheckSquare className="h-4 w-4 text-[var(--sidebar-icon)]" />
-                            任务
+                            <CheckSquare className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
+                            {t('editor.blockTypes.task')}
                           </button>
                           <button
                             type="button"
                             onClick={() =>
                               insertBlockBelow(hoveredBlock.index, 'codeBlock', hoveredBlock.listItemIndex)
                             }
-                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                            className="flex w-full items-center gap-2 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                           >
-                            <CodeBlockMenuIcon className="h-4 w-4 text-[var(--sidebar-icon)]" />
-                            代码块
+                            <CodeBlockMenuIcon className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
+                            {t('editor.blockTypes.codeBlock')}
                           </button>
                           <button
                             type="button"
                             onClick={() =>
                               insertBlockBelow(hoveredBlock.index, 'table', hoveredBlock.listItemIndex)
                             }
-                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                            className="flex w-full items-center gap-2 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                           >
-                            <TableIcon className="h-4 w-4 text-[var(--sidebar-icon)]" />
-                            表格
+                            <TableIcon className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
+                            {t('editor.blockTypes.table')}
                           </button>
                           {capabilities.allowHighlightBlock && (
                             <button
@@ -5825,10 +6185,10 @@ export function RichDocumentEditor({
                                   hoveredBlock.listItemIndex
                                 )
                               }
-                              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                              className="flex w-full items-center gap-2 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                             >
-                              <HighlightBlockIcon className="h-4 w-4 text-[var(--sidebar-icon)]" />
-                              高亮块
+                              <HighlightBlockIcon className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
+                              {t('editor.blockTypes.highlightBlock')}
                             </button>
                           )}
                           <button
@@ -5836,10 +6196,10 @@ export function RichDocumentEditor({
                             onClick={() =>
                               insertBlockBelow(hoveredBlock.index, 'hr', hoveredBlock.listItemIndex)
                             }
-                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                            className="flex w-full items-center gap-2 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                           >
-                            <DividerMenuIcon className="h-4 w-4 text-[var(--sidebar-icon)]" />
-                            分割线
+                            <DividerMenuIcon className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
+                            {t('editor.blockTypes.hr')}
                           </button>
                         </div>
                       )}
@@ -5892,19 +6252,19 @@ export function RichDocumentEditor({
                   icon: React.ReactNode;
                   dividerBefore?: boolean;
                 }> = [
-                  { id: 'paragraph', label: '正文', icon: <span className="text-[13px] font-semibold leading-none">T</span> },
-                  { id: 'h1', label: '一级标题', icon: <span className="text-[12px] font-semibold leading-none">H1</span> },
-                  { id: 'h2', label: '二级标题', icon: <span className="text-[12px] font-semibold leading-none">H2</span> },
-                  { id: 'h3', label: '三级标题', icon: <span className="text-[12px] font-semibold leading-none">H3</span> },
-                  { id: 'h4', label: '四级标题', icon: <span className="text-[12px] font-semibold leading-none">H4</span> },
-                  { id: 'h5', label: '五级标题', icon: <span className="text-[12px] font-semibold leading-none">H5</span> },
-                  { id: 'orderedList', label: '有序列表', icon: <ListOrdered className="h-4 w-4" strokeWidth={2} /> },
-                  { id: 'bulletList', label: '无序列表', icon: <List className="h-4 w-4" strokeWidth={2} /> },
-                  { id: 'taskList', label: '任务', icon: <CheckSquare className="h-4 w-4" strokeWidth={2} /> },
-                  { id: 'codeBlock', label: '代码块', icon: <CodeBlockMenuIcon className="h-4 w-4" /> },
-                  { id: 'blockquote', label: '引用', icon: <QuoteMenuIcon className="h-4 w-4" />, dividerBefore: true },
+                  { id: 'paragraph', label: t('editor.blockTypes.paragraph'), icon: <span className="text-[13px] font-semibold leading-none">T</span> },
+                  { id: 'h1', label: t('editor.blockTypes.h1'), icon: <span className="text-[12px] font-semibold leading-none">H1</span> },
+                  { id: 'h2', label: t('editor.blockTypes.h2'), icon: <span className="text-[12px] font-semibold leading-none">H2</span> },
+                  { id: 'h3', label: t('editor.blockTypes.h3'), icon: <span className="text-[12px] font-semibold leading-none">H3</span> },
+                  { id: 'h4', label: t('editor.blockTypes.h4'), icon: <span className="text-[12px] font-semibold leading-none">H4</span> },
+                  { id: 'h5', label: t('editor.blockTypes.h5'), icon: <span className="text-[12px] font-semibold leading-none">H5</span> },
+                  { id: 'orderedList', label: t('editor.blockTypes.orderedList'), icon: <ListOrdered className="h-4 w-4" strokeWidth={2} /> },
+                  { id: 'bulletList', label: t('editor.blockTypes.bulletList'), icon: <List className="h-4 w-4" strokeWidth={2} /> },
+                  { id: 'taskList', label: t('editor.blockTypes.task'), icon: <CheckSquare className="h-4 w-4" strokeWidth={2} /> },
+                  { id: 'codeBlock', label: t('editor.blockTypes.codeBlock'), icon: <CodeBlockMenuIcon className="h-4 w-4" /> },
+                  { id: 'blockquote', label: t('editor.blockTypes.blockquote'), icon: <QuoteMenuIcon className="h-4 w-4" />, dividerBefore: true },
                   ...(capabilities.allowHighlightBlock
-                    ? [{ id: 'highlightBlock' as const, label: '高亮块', icon: <HighlightBlockIcon className="h-4 w-4" /> }]
+                    ? [{ id: 'highlightBlock' as const, label: t('editor.blockTypes.highlightBlock'), icon: <HighlightBlockIcon className="h-4 w-4" /> }]
                     : []),
                 ];
                 return (
@@ -5918,7 +6278,7 @@ export function RichDocumentEditor({
                           setLinkPopoverOpen(false);
                           setBubbleBlockTypeOpen((v) => !v);
                         }}
-                        title={`切换块类型（当前：${blockMeta.label}）`}
+                        title={t('editor.bubble.switchBlockType', { label: blockMeta.label })}
                         className={`flex h-8 items-center gap-0.5 rounded-lg border px-1.5 transition-colors cursor-pointer ${
                           bubbleBlockTypeOpen
                             ? 'border-[var(--border-strong)] bg-[var(--bg-hover)]'
@@ -5983,7 +6343,7 @@ export function RichDocumentEditor({
                 className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors cursor-pointer ${
                   editor.isActive('bold') ? 'bg-[var(--accent-soft)] text-[var(--accent)]' : 'hover:bg-[var(--bg-hover)]'
                 }`}
-                title="粗体"
+                title={t('editor.bubble.bold')}
               >
                 <Bold className="h-[18px] w-[18px]" />
               </button>
@@ -5993,7 +6353,7 @@ export function RichDocumentEditor({
                 className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors cursor-pointer ${
                   editor.isActive('italic') ? 'bg-[var(--accent-soft)] text-[var(--accent)]' : 'hover:bg-[var(--bg-hover)]'
                 }`}
-                title="斜体"
+                title={t('editor.bubble.italic')}
               >
                 <Italic className="h-[18px] w-[18px]" />
               </button>
@@ -6004,7 +6364,7 @@ export function RichDocumentEditor({
                   className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors cursor-pointer ${
                     editor.isActive('underline') ? 'bg-[var(--accent-soft)] text-[var(--accent)]' : 'hover:bg-[var(--bg-hover)]'
                   }`}
-                  title="下划线"
+                  title={t('editor.bubble.underline')}
                 >
                   <UnderlineIcon className="h-[18px] w-[18px]" />
                 </button>
@@ -6015,7 +6375,7 @@ export function RichDocumentEditor({
                 className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors cursor-pointer ${
                   editor.isActive('strike') ? 'bg-[var(--accent-soft)] text-[var(--accent)]' : 'hover:bg-[var(--bg-hover)]'
                 }`}
-                title="删除线"
+                title={t('editor.bubble.strike')}
               >
                 <Strikethrough className="h-[18px] w-[18px]" />
               </button>
@@ -6025,7 +6385,7 @@ export function RichDocumentEditor({
                 className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors cursor-pointer ${
                   editor.isActive('code') ? 'bg-[var(--accent-soft)] text-[var(--accent)]' : 'hover:bg-[var(--bg-hover)]'
                 }`}
-                title="行内代码"
+                title={t('editor.bubble.inlineCode')}
               >
                 <Code className="h-[18px] w-[18px]" />
               </button>
@@ -6041,7 +6401,7 @@ export function RichDocumentEditor({
                         setBubbleAlignOpen(false);
                         setBubbleColorOpen((v) => !v);
                       }}
-                      title="字体与背景颜色"
+                      title={t('editor.bubble.textAndBgColor')}
                       className={`flex h-8 items-center overflow-hidden rounded-lg border transition-colors cursor-pointer ${
                         bubbleColorOpen
                           ? 'border-[var(--border-strong)] bg-[var(--bg-hover)]'
@@ -6128,7 +6488,7 @@ export function RichDocumentEditor({
                         setLinkPopoverOpen(false);
                         setBubbleAlignOpen((v) => !v);
                       }}
-                      title="缩进和对齐"
+                      title={t('editor.bubble.alignAndIndent')}
                       className={`flex h-8 items-center gap-0.5 rounded-lg border px-1.5 transition-colors cursor-pointer ${
                         bubbleAlignOpen
                           ? 'border-[var(--border-strong)] bg-[var(--bg-hover)]'
@@ -6142,10 +6502,10 @@ export function RichDocumentEditor({
                       <div className="absolute left-1/2 top-full z-40 mt-2 flex -translate-x-1/2 items-center gap-0.5 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1 shadow-[var(--shadow-lg)]">
                         {(
                           [
-                            { id: 'left', label: '左对齐', Icon: AlignLeft },
-                            { id: 'center', label: '居中对齐', Icon: AlignCenter },
-                            { id: 'right', label: '右对齐', Icon: AlignRight },
-                            { id: 'justify', label: '两端对齐', Icon: AlignJustify },
+                            { id: 'left', label: t('editor.blockMenu.alignLeft'), Icon: AlignLeft },
+                            { id: 'center', label: t('editor.blockMenu.alignCenter'), Icon: AlignCenter },
+                            { id: 'right', label: t('editor.blockMenu.alignRight'), Icon: AlignRight },
+                            { id: 'justify', label: t('editor.blockMenu.alignJustify'), Icon: AlignJustify },
                           ] as const
                         ).map(({ id, label, Icon }) => (
                           <button
@@ -6168,7 +6528,7 @@ export function RichDocumentEditor({
                         <span className="mx-0.5 h-5 w-px bg-[var(--border-subtle)]" />
                         <button
                           type="button"
-                          title="增加缩进"
+                          title={t('editor.blockMenu.indentIncrease')}
                           onClick={() => adjustBlockIndent(1)}
                           className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--sidebar-icon)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
@@ -6176,7 +6536,7 @@ export function RichDocumentEditor({
                         </button>
                         <button
                           type="button"
-                          title="减少缩进"
+                          title={t('editor.blockMenu.indentDecrease')}
                           onClick={() => adjustBlockIndent(-1)}
                           className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--sidebar-icon)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
@@ -6191,9 +6551,9 @@ export function RichDocumentEditor({
               <button
                 type="button"
                 onClick={captureCurrentFormat}
-                aria-label={formatPainterStyle ? '取消格式刷' : '格式刷'}
+                aria-label={formatPainterStyle ? t('editor.bubble.cancelFormatPainter') : t('editor.bubble.formatPainter')}
                 aria-pressed={Boolean(formatPainterStyle)}
-                title={formatPainterStyle ? '格式刷已开启：选中目标文字即可套用（Esc 取消）' : '格式刷：复制当前文字格式'}
+                title={formatPainterStyle ? t('editor.bubble.formatPainterActiveTitle') : t('editor.bubble.formatPainterTitle')}
                 className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors cursor-pointer ${
                   formatPainterStyle
                     ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
@@ -6220,13 +6580,13 @@ export function RichDocumentEditor({
                     setLinkError(null);
                     setLinkPopoverOpen(true);
                   }}
-                  aria-label="插入或编辑超链接"
+                  aria-label={t('editor.bubble.insertOrEditLink')}
                   className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors cursor-pointer ${
                     editor.isActive('link') || linkPopoverOpen
                       ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
                       : 'hover:bg-[var(--bg-hover)]'
                   }`}
-                  title="插入或编辑超链接"
+                  title={t('editor.bubble.insertOrEditLink')}
                 >
                   <LinkMenuIcon className="h-[18px] w-[18px]" strokeWidth={1.9} />
                 </button>
@@ -6261,7 +6621,7 @@ export function RichDocumentEditor({
                             setLinkPopoverOpen(false);
                             setLinkError(null);
                           } else {
-                            setLinkError('请输入以 https://、http://、mailto:、/ 或 # 开头的地址');
+                            setLinkError(t('linkToolbar.invalidUrlHint'));
                           }
                         }
                       }}
@@ -6280,12 +6640,12 @@ export function RichDocumentEditor({
                             setLinkPopoverOpen(false);
                             setLinkError(null);
                           }}
-                          className="rounded px-2 py-1 text-[11px] text-[var(--danger)] hover:bg-[var(--danger)]/10 cursor-pointer"
+                          className="whitespace-nowrap rounded px-2 py-1 text-[11px] text-[var(--danger)] hover:bg-[var(--danger)]/10 cursor-pointer"
                         >
-                          移除链接
+                          {t('linkToolbar.removeLink')}
                         </button>
                       ) : (
-                        <span className="text-[11px] text-[var(--fg-muted)]">Enter 确认 · Esc 取消</span>
+                        <span className="text-[11px] text-[var(--fg-muted)]">{t('linkToolbar.enterToConfirmEscToCancel')}</span>
                       )}
                       <div className="flex items-center gap-1.5">
                         <button
@@ -6295,9 +6655,9 @@ export function RichDocumentEditor({
                             setLinkError(null);
                             editor.chain().focus().run();
                           }}
-                          className="rounded-lg border border-[var(--border-subtle)] px-2.5 py-1 text-[11px] text-[var(--fg-secondary)] hover:bg-[var(--bg-muted)] cursor-pointer"
+                          className="whitespace-nowrap rounded-lg border border-[var(--border-subtle)] px-2.5 py-1 text-[11px] text-[var(--fg-secondary)] hover:bg-[var(--bg-muted)] cursor-pointer"
                         >
-                          取消
+                          {t('common.cancel')}
                         </button>
                         <button
                           type="button"
@@ -6312,12 +6672,12 @@ export function RichDocumentEditor({
                               setLinkPopoverOpen(false);
                               setLinkError(null);
                             } else {
-                              setLinkError('请输入以 https://、http://、mailto:、/ 或 # 开头的地址');
+                              setLinkError(t('linkToolbar.invalidUrlHint'));
                             }
                           }}
-                          className="rounded-lg bg-[var(--accent)] px-2.5 py-1 text-[11px] font-medium text-[var(--accent-fg)] hover:opacity-90 cursor-pointer"
+                          className="whitespace-nowrap rounded-lg bg-[var(--accent)] px-2.5 py-1 text-[11px] font-medium text-[var(--accent-fg)] hover:opacity-90 cursor-pointer"
                         >
-                          应用
+                          {t('linkToolbar.apply')}
                         </button>
                       </div>
                     </div>
@@ -6353,7 +6713,7 @@ export function RichDocumentEditor({
                     className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
                   >
                     <SmilePlus className="h-4 w-4" />
-                    <span>添加图标</span>
+                    <span>{t('editor.header.addIcon')}</span>
                   </button>
                 )}
                 {!docCover && (
@@ -6366,7 +6726,7 @@ export function RichDocumentEditor({
                     className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
                   >
                     <ImageIcon className="h-4 w-4" />
-                    <span>添加封面</span>
+                    <span>{t('editor.header.addCover')}</span>
                   </button>
                 )}
                 {showDocProperties &&
@@ -6380,18 +6740,20 @@ export function RichDocumentEditor({
                       className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--danger)] cursor-pointer"
                     >
                       <SlidersHorizontal className="h-4 w-4" />
-                      <span>移除属性</span>
+                      <span>{t('editor.header.removeProperties')}</span>
                     </button>
                   ) : (
                     <button
                       type="button"
                       onClick={() => {
-                        updateDocProperties([{ key: '属性', type: 'text', value: '' }]);
+                        updateDocProperties([
+                          { key: t('properties.defaultPropertyName'), type: 'text', value: '' },
+                        ]);
                       }}
                       className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
                     >
                       <SlidersHorizontal className="h-4 w-4" />
-                      <span>添加属性</span>
+                      <span>{t('editor.header.addProperties')}</span>
                     </button>
                   ))}
               </div>
@@ -6417,7 +6779,7 @@ export function RichDocumentEditor({
             {coverPickerOpen && editor.isEditable && (
               <div className="absolute left-0 top-full z-40 mt-1 w-80 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-3 shadow-[var(--shadow-xl)]">
                 <div className="mb-2 flex items-center justify-between text-xs text-[var(--fg-muted)]">
-                  <span>选择文档封面</span>
+                  <span>{t('editor.cover.chooseCover')}</span>
                   {docCover && (
                     <button
                       type="button"
@@ -6427,16 +6789,16 @@ export function RichDocumentEditor({
                       }}
                       className="rounded px-1.5 py-0.5 text-[11px] text-[var(--danger)] hover:bg-[var(--danger-soft)] cursor-pointer"
                     >
-                      移除封面
+                      {t('editor.cover.removeCover')}
                     </button>
                   )}
                 </div>
                 <div className="grid grid-cols-4 gap-2">
                   {DOC_COVER_PRESETS.map((preset) => (
                     <button
-                      key={preset.label}
+                      key={preset.key}
                       type="button"
-                      title={preset.label}
+                      title={t(preset.labelKey)}
                       onClick={() => {
                         updateDocHeaderMeta(docIcon, preset.value);
                         setCoverPickerOpen(false);
@@ -6458,7 +6820,7 @@ export function RichDocumentEditor({
                     className="mt-2.5 flex w-full items-center justify-center gap-1.5 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] py-1.5 text-xs font-medium text-[var(--fg-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
                   >
                     <ImagePlus className="h-3.5 w-3.5" />
-                    从本地选择封面图片…
+                    {t('editor.cover.pickLocalImage')}
                   </button>
                 )}
               </div>
@@ -6482,7 +6844,7 @@ export function RichDocumentEditor({
                       setCoverPickerOpen(false);
                       setIconPickerOpen((v) => !v);
                     }}
-                    title="点击更换或移除文档图标"
+                    title={t('editor.header.changeOrRemoveIcon')}
                     style={{ border: 'none', boxShadow: 'none' }}
                     className={`inline-flex shrink-0 appearance-none items-center justify-center rounded-lg border-none bg-transparent p-0 shadow-none ring-0 outline-none focus:outline-none focus-visible:outline-none transition-colors hover:bg-[var(--bg-hover)] cursor-pointer ${
                       effectiveTitleStyle === 'small' ? 'h-8 w-8' : 'h-10 w-10'
@@ -6514,7 +6876,7 @@ export function RichDocumentEditor({
                       editor.commands.focus('start');
                     }
                   }}
-                  placeholder="请输入标题"
+                  placeholder={t('editor.placeholders.title')}
                   data-title-style={effectiveTitleStyle === 'small' ? 'small' : 'default'}
                   className="sedge-doc-title-input min-w-0 flex-1 bg-transparent font-bold tracking-tight text-[var(--doc-heading-color,var(--fg-primary))] placeholder:text-[var(--fg-muted)]/60 outline-none"
                 />
@@ -6527,45 +6889,49 @@ export function RichDocumentEditor({
                 <button
                   type="button"
                   onClick={() => setDocInfoMenuOpen((v) => !v)}
-                  title="点击设置显示的文档信息"
+                  title={t('editor.header.docInfoTitle')}
                   className="inline-flex flex-wrap items-center gap-4 rounded-md px-1.5 py-0.5 -ml-1.5 text-[12px] text-[var(--fg-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-secondary)] cursor-pointer"
                 >
                   {docInfoShowCreated && (
                     <span className="inline-flex items-center gap-1">
                       <Clock className="h-3 w-3" />
-                      {formatDocTimestamp(
-                        docCreatedAt ||
-                          (createdAtMs && Number.isFinite(createdAtMs)
-                            ? new Date(createdAtMs).toISOString()
-                            : undefined) ||
-                          docUpdatedAt ||
-                          (updatedAtMs && Number.isFinite(updatedAtMs)
-                            ? new Date(updatedAtMs).toISOString()
-                            : undefined)
-                      )}创建
+                      {t('editor.header.createdAt', {
+                        time: formatDocTimestamp(
+                          docCreatedAt ||
+                            (createdAtMs && Number.isFinite(createdAtMs)
+                              ? new Date(createdAtMs).toISOString()
+                              : undefined) ||
+                            docUpdatedAt ||
+                            (updatedAtMs && Number.isFinite(updatedAtMs)
+                              ? new Date(updatedAtMs).toISOString()
+                              : undefined)
+                        ),
+                      })}
                     </span>
                   )}
                   {docInfoShowUpdated && (
                     <span>
-                      {formatDocTimestamp(
-                        docUpdatedAt ||
-                          (updatedAtMs && Number.isFinite(updatedAtMs)
-                            ? new Date(updatedAtMs).toISOString()
-                            : undefined)
-                      )}修改
+                      {t('editor.header.updatedAt', {
+                        time: formatDocTimestamp(
+                          docUpdatedAt ||
+                            (updatedAtMs && Number.isFinite(updatedAtMs)
+                              ? new Date(updatedAtMs).toISOString()
+                              : undefined)
+                        ),
+                      })}
                     </span>
                   )}
                   {!docInfoShowCreated && !docInfoShowUpdated && (
                     <span className="inline-flex items-center gap-1">
                       <Clock className="h-3 w-3" />
-                      文档信息（点击选择显示项）
+                      {t('editor.header.docInfoEmpty')}
                     </span>
                   )}
                 </button>
                 {docInfoMenuOpen && (
-                  <div className="absolute left-0 top-full z-40 mt-1.5 w-48 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 font-[family-name:var(--font-ui)] text-sm text-[var(--fg-primary)] shadow-xl">
+                  <div className="absolute left-0 top-full z-40 mt-1.5 min-w-48 w-max rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 font-[family-name:var(--font-ui)] text-sm text-[var(--fg-primary)] shadow-xl">
                     <div className="px-2 py-1 text-xs font-medium text-[var(--fg-muted)]">
-                      显示文档信息
+                      {t('editor.header.showDocInfo')}
                     </div>
                     <button
                       type="button"
@@ -6576,9 +6942,9 @@ export function RichDocumentEditor({
                           showDocInfo: next || docInfoShowUpdated,
                         });
                       }}
-                      className="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                      className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left whitespace-nowrap transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
                     >
-                      <span>创建时间</span>
+                      <span>{t('editor.header.createdTime')}</span>
                       {docInfoShowCreated && <Check className="h-3.5 w-3.5 text-[var(--accent)]" />}
                     </button>
                     <button
@@ -6590,9 +6956,9 @@ export function RichDocumentEditor({
                           showDocInfo: docInfoShowCreated || next,
                         });
                       }}
-                      className="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                      className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left whitespace-nowrap transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
                     >
-                      <span>最近修改时间</span>
+                      <span>{t('editor.header.lastModifiedTime')}</span>
                       {docInfoShowUpdated && <Check className="h-3.5 w-3.5 text-[var(--accent)]" />}
                     </button>
                     <div className="my-1 h-px bg-[var(--border-subtle)]" />
@@ -6606,10 +6972,10 @@ export function RichDocumentEditor({
                           docInfoShowUpdated: false,
                         });
                       }}
-                      className="flex w-full items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-left text-red-500 transition-colors hover:bg-red-500/10 cursor-pointer"
+                      className="flex w-full items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-left whitespace-nowrap text-red-500 transition-colors hover:bg-red-500/10 cursor-pointer"
                     >
                       <X className="h-3.5 w-3.5" />
-                      <span>关闭文档信息</span>
+                      <span>{t('editor.header.closeDocInfo')}</span>
                     </button>
                   </div>
                 )}
@@ -6710,14 +7076,14 @@ export function RichDocumentEditor({
                   >
                     {filteredSlashItems.length === 0 ? (
                       <div className="px-2 py-3 text-center text-[var(--fg-muted)]">
-                        无匹配的块命令
+                        {t('editor.slash.noMatch')}
                       </div>
                     ) : (
                       <>
                         {basicItems.length > 0 && (
                           <div>
                             <div className="px-1.5 pb-1 pt-0.5 text-xs font-medium text-[var(--fg-muted)]">
-                              基础
+                              {t('editor.slash.groups.basic')}
                             </div>
                             <div className="grid grid-cols-6 gap-1">
                               {basicItems.map(({ cmd, flatIdx }) => {
@@ -6762,7 +7128,7 @@ export function RichDocumentEditor({
                         {commonItems.length > 0 && (
                           <div>
                             <div className="px-1.5 pb-1 pt-0.5 text-xs font-medium text-[var(--fg-muted)]">
-                              常用
+                              {t('editor.slash.groups.common')}
                             </div>
                             <div className="space-y-0.5">
                               {commonItems.map(({ cmd, flatIdx }) => {
@@ -6830,7 +7196,7 @@ export function RichDocumentEditor({
                         {collabItems.length > 0 && (
                           <div>
                             <div className="px-1.5 pb-1 pt-0.5 text-xs font-medium text-[var(--fg-muted)]">
-                              团队协作
+                              {t('editor.slash.groups.collab')}
                             </div>
                             <div className="space-y-0.5">
                               {collabItems.map(({ cmd, flatIdx }) => {
@@ -6870,12 +7236,12 @@ export function RichDocumentEditor({
               })() : (
                 <>
                   <div className="px-3.5 pb-1 pt-2.5 text-xs font-medium text-[var(--fg-muted)]">
-                    关联工作空间文档
+                    {t('editor.wikiLink.title')}
                   </div>
                   <div className="sedge-scroll max-h-60 overflow-y-auto px-1.5 pb-1.5">
                     {filteredWikiItems.length === 0 ? (
                       <div className="px-2 py-3 text-center text-[var(--fg-muted)]">
-                        未找到匹配文档
+                        {t('editor.wikiLink.noMatch')}
                       </div>
                     ) : (
                       filteredWikiItems.map((item, idx) => (
@@ -6951,7 +7317,7 @@ export function RichDocumentEditor({
                 e.stopPropagation();
               }}
               onMouseLeave={() => setSlashButtonMenu(null)}
-              className="w-40 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 font-[family-name:var(--font-ui)] text-sm text-[var(--fg-primary)] shadow-xl select-none"
+              className="min-w-40 w-max rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 font-[family-name:var(--font-ui)] text-sm text-[var(--fg-primary)] shadow-xl select-none"
             >
               <button
                 type="button"
@@ -6961,10 +7327,10 @@ export function RichDocumentEditor({
                   const range = { from: triggerPopup.from, to: triggerPopup.to };
                   openButtonDialog('link', range);
                 }}
-                className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left whitespace-nowrap transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
               >
                 <ExternalLink className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
-                打开超链接
+                {t('actionButton.openLink')}
               </button>
               <button
                 type="button"
@@ -6974,10 +7340,10 @@ export function RichDocumentEditor({
                   const range = { from: triggerPopup.from, to: triggerPopup.to };
                   openButtonDialog('duplicate', range);
                 }}
-                className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left whitespace-nowrap transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
               >
                 <Copy className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
-                创建副本
+                {t('actionButton.createCopy')}
               </button>
             </div>
           )}
@@ -6988,7 +7354,7 @@ export function RichDocumentEditor({
               style={{ top: `${ctxMenu.y}px`, left: `${ctxMenu.x}px` }}
               onMouseDown={(e) => e.stopPropagation()}
               onContextMenu={(e) => e.preventDefault()}
-              className="fixed z-50 w-56 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 font-[family-name:var(--font-ui)] text-sm leading-normal text-[var(--fg-primary)] shadow-xl select-none"
+              className="fixed z-50 min-w-56 w-max rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 font-[family-name:var(--font-ui)] text-sm leading-normal text-[var(--fg-primary)] shadow-xl select-none"
             >
               {ctxMenu.isInTable && editor.isEditable ? (
                 (() => {
@@ -7063,19 +7429,19 @@ export function RichDocumentEditor({
                           <button
                             type="button"
                             onClick={handleCtxCopy}
-                            className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                            className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left whitespace-nowrap hover:bg-[var(--bg-hover)] cursor-pointer"
                           >
                             <Copy className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
-                            <span className="flex-1">复制</span>
+                            <span className="flex-1">{t('common.copy')}</span>
                             <span className="text-[11px] text-[var(--fg-muted)]">Ctrl+C</span>
                           </button>
                           <button
                             type="button"
                             onClick={handleCtxCut}
-                            className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                            className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left whitespace-nowrap hover:bg-[var(--bg-hover)] cursor-pointer"
                           >
                             <Scissors className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
-                            <span className="flex-1">剪切</span>
+                            <span className="flex-1">{t('common.cut')}</span>
                             <span className="text-[11px] text-[var(--fg-muted)]">Ctrl+X</span>
                           </button>
                         </>
@@ -7084,10 +7450,10 @@ export function RichDocumentEditor({
                         <button
                           type="button"
                           onClick={() => void handleCtxPaste()}
-                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left whitespace-nowrap hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
                           <ClipboardPaste className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
-                          <span className="flex-1">粘贴</span>
+                          <span className="flex-1">{t('common.paste')}</span>
                           <span className="text-[11px] text-[var(--fg-muted)]">Ctrl+V</span>
                         </button>
                       )}
@@ -7100,10 +7466,10 @@ export function RichDocumentEditor({
                           closeCtxMenu();
                           editor.chain().focus().addRowBefore().run();
                         }}
-                        className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                        className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left whitespace-nowrap hover:bg-[var(--bg-hover)] cursor-pointer"
                       >
                         <ArrowUp className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
-                        <span>在上方插入行</span>
+                        <span>{t('table.insertRowAbove')}</span>
                       </button>
                       <button
                         type="button"
@@ -7111,10 +7477,10 @@ export function RichDocumentEditor({
                           closeCtxMenu();
                           editor.chain().focus().addRowAfter().run();
                         }}
-                        className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                        className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left whitespace-nowrap hover:bg-[var(--bg-hover)] cursor-pointer"
                       >
                         <ArrowDown className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
-                        <span>在下方插入行</span>
+                        <span>{t('table.insertRowBelow')}</span>
                       </button>
                       <button
                         type="button"
@@ -7122,10 +7488,10 @@ export function RichDocumentEditor({
                           closeCtxMenu();
                           editor.chain().focus().addColumnBefore().run();
                         }}
-                        className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                        className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left whitespace-nowrap hover:bg-[var(--bg-hover)] cursor-pointer"
                       >
                         <ArrowLeft className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
-                        <span>在左侧插入列</span>
+                        <span>{t('table.insertColLeft')}</span>
                       </button>
                       <button
                         type="button"
@@ -7133,10 +7499,10 @@ export function RichDocumentEditor({
                           closeCtxMenu();
                           editor.chain().focus().addColumnAfter().run();
                         }}
-                        className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                        className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left whitespace-nowrap hover:bg-[var(--bg-hover)] cursor-pointer"
                       >
                         <ArrowRight className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
-                        <span>在右侧插入列</span>
+                        <span>{t('table.insertColRight')}</span>
                       </button>
                       <div className="my-1 h-px bg-[var(--border-subtle)]" />
                       {editor.can().mergeCells() && (
@@ -7146,10 +7512,10 @@ export function RichDocumentEditor({
                             closeCtxMenu();
                             editor.chain().focus().mergeCells().run();
                           }}
-                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left whitespace-nowrap hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
                           <TableCellsMerge className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
-                          <span>合并单元格</span>
+                          <span>{t('table.mergeCells')}</span>
                         </button>
                       )}
                       {editor.can().splitCell() && (
@@ -7159,10 +7525,10 @@ export function RichDocumentEditor({
                             closeCtxMenu();
                             editor.chain().focus().splitCell().run();
                           }}
-                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left whitespace-nowrap hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
                           <TableCellsSplit className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
-                          <span>拆分单元格</span>
+                          <span>{t('table.splitCell')}</span>
                         </button>
                       )}
                       <button
@@ -7173,10 +7539,10 @@ export function RichDocumentEditor({
                           closeCtxMenu();
                           editor.chain().focus().toggleHeaderRow().run();
                         }}
-                        className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                        className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left whitespace-nowrap hover:bg-[var(--bg-hover)] cursor-pointer"
                       >
                         <PanelTop className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
-                        <span className="flex-1">标题行</span>
+                        <span className="flex-1">{t('table.headerRow')}</span>
                         <span
                           aria-hidden="true"
                           className={`relative inline-flex h-[18px] w-[32px] shrink-0 items-center rounded-full p-[2px] transition-colors ${
@@ -7200,10 +7566,10 @@ export function RichDocumentEditor({
                           closeCtxMenu();
                           editor.chain().focus().toggleHeaderColumn().run();
                         }}
-                        className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                        className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left whitespace-nowrap hover:bg-[var(--bg-hover)] cursor-pointer"
                       >
                         <PanelLeft className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
-                        <span className="flex-1">标题列</span>
+                        <span className="flex-1">{t('table.headerCol')}</span>
                         <span
                           aria-hidden="true"
                           className={`relative inline-flex h-[18px] w-[32px] shrink-0 items-center rounded-full p-[2px] transition-colors ${
@@ -7227,10 +7593,10 @@ export function RichDocumentEditor({
                           closeCtxMenu();
                           editor.chain().focus().setCellAttribute('wrapText', !isCellWrapped).run();
                         }}
-                        className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                        className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left whitespace-nowrap hover:bg-[var(--bg-hover)] cursor-pointer"
                       >
                         <WrapText className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
-                        <span className="flex-1">自动换行</span>
+                        <span className="flex-1">{t('table.wrapText')}</span>
                         <span
                           aria-hidden="true"
                           className={`relative inline-flex h-[18px] w-[32px] shrink-0 items-center rounded-full p-[2px] transition-colors ${
@@ -7252,10 +7618,10 @@ export function RichDocumentEditor({
                           closeCtxMenu();
                           clearSelectedCellsContent();
                         }}
-                        className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                        className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left whitespace-nowrap hover:bg-[var(--bg-hover)] cursor-pointer"
                       >
                         <Eraser className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
-                        <span>清空内容</span>
+                        <span>{t('table.clearContent')}</span>
                       </button>
                       <div className="my-1 h-px bg-[var(--border-subtle)]" />
                       <button
@@ -7264,10 +7630,10 @@ export function RichDocumentEditor({
                           closeCtxMenu();
                           editor.chain().focus().deleteRow().run();
                         }}
-                        className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-red-500 hover:bg-red-500/10 cursor-pointer"
+                        className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left whitespace-nowrap text-red-500 hover:bg-red-500/10 cursor-pointer"
                       >
                         <Trash2 className="h-4 w-4 shrink-0" />
-                        <span>删除当前行</span>
+                        <span>{t('table.deleteRow')}</span>
                       </button>
                       <button
                         type="button"
@@ -7275,10 +7641,10 @@ export function RichDocumentEditor({
                           closeCtxMenu();
                           editor.chain().focus().deleteColumn().run();
                         }}
-                        className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-red-500 hover:bg-red-500/10 cursor-pointer"
+                        className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left whitespace-nowrap text-red-500 hover:bg-red-500/10 cursor-pointer"
                       >
                         <Trash2 className="h-4 w-4 shrink-0" />
-                        <span>删除当前列</span>
+                        <span>{t('table.deleteCol')}</span>
                       </button>
                       <button
                         type="button"
@@ -7286,10 +7652,10 @@ export function RichDocumentEditor({
                           closeCtxMenu();
                           editor.chain().focus().deleteTable().run();
                         }}
-                        className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-red-500 hover:bg-red-500/10 cursor-pointer"
+                        className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left whitespace-nowrap text-red-500 hover:bg-red-500/10 cursor-pointer"
                       >
                         <Trash2 className="h-4 w-4 shrink-0" />
-                        <span>删除表格</span>
+                        <span>{t('table.deleteTable')}</span>
                       </button>
                     </>
                   );
@@ -7301,20 +7667,20 @@ export function RichDocumentEditor({
                       <button
                         type="button"
                         onClick={handleCtxCopy}
-                        className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                        className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left whitespace-nowrap hover:bg-[var(--bg-hover)] cursor-pointer"
                       >
                         <Copy className="h-4 w-4 text-[var(--sidebar-icon)]" />
-                        <span className="flex-1">复制</span>
+                        <span className="flex-1">{t('common.copy')}</span>
                         <span className="text-[11px] text-[var(--fg-muted)]">Ctrl+C</span>
                       </button>
                       {editor.isEditable && (
                         <button
                           type="button"
                           onClick={handleCtxCut}
-                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left whitespace-nowrap hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
                           <Scissors className="h-4 w-4 text-[var(--sidebar-icon)]" />
-                          <span className="flex-1">剪切</span>
+                          <span className="flex-1">{t('common.cut')}</span>
                           <span className="text-[11px] text-[var(--fg-muted)]">Ctrl+X</span>
                         </button>
                       )}
@@ -7326,19 +7692,19 @@ export function RichDocumentEditor({
                       <button
                         type="button"
                         onClick={() => void handleCtxPaste()}
-                        className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                        className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left whitespace-nowrap hover:bg-[var(--bg-hover)] cursor-pointer"
                       >
                         <ClipboardPaste className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
-                        <span className="flex-1">粘贴</span>
+                        <span className="flex-1">{t('common.paste')}</span>
                         <span className="text-[11px] text-[var(--fg-muted)]">Ctrl+V</span>
                       </button>
                       <button
                         type="button"
                         onClick={() => void handleCtxPastePlainText()}
-                        className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                        className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left whitespace-nowrap hover:bg-[var(--bg-hover)] cursor-pointer"
                       >
                         <ClipboardType className="h-4 w-4 shrink-0 text-[var(--sidebar-icon)]" />
-                        <span className="flex-1">粘贴为纯文本</span>
+                        <span className="flex-1">{t('common.pastePlainText')}</span>
                         <span className="text-[11px] text-[var(--fg-muted)]">Ctrl+Shift+V</span>
                       </button>
                     </>
@@ -7347,10 +7713,10 @@ export function RichDocumentEditor({
                   <button
                     type="button"
                     onClick={handleCtxSelectAll}
-                    className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                    className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left whitespace-nowrap hover:bg-[var(--bg-hover)] cursor-pointer"
                   >
                     <TextSelect className="h-4 w-4 text-[var(--sidebar-icon)]" />
-                    <span className="flex-1">全选</span>
+                    <span className="flex-1">{t('common.selectAll')}</span>
                     <span className="text-[11px] text-[var(--fg-muted)]">Ctrl+A</span>
                   </button>
 
@@ -7366,15 +7732,15 @@ export function RichDocumentEditor({
                     <button
                       type="button"
                       onClick={() => setActiveSubmenu((v) => (v === 'insert' ? null : 'insert'))}
-                      className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                      className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left whitespace-nowrap hover:bg-[var(--bg-hover)] cursor-pointer"
                     >
                       <PlusSquare className="h-4 w-4 text-[var(--sidebar-icon)]" />
-                      <span className="flex-1">插入</span>
+                      <span className="flex-1">{t('editor.blockMenu.insert')}</span>
                       <ChevronRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
                     </button>
                     {activeSubmenu === 'insert' && (
                       <div
-                        className={`absolute z-50 w-44 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 shadow-xl ${
+                        className={`absolute z-50 min-w-44 w-max rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 shadow-xl ${
                           ctxMenu.x + 390 > window.innerWidth ? 'right-full mr-1' : 'left-full ml-1'
                         } ${
                           ctxMenu.y + 520 > window.innerHeight ? 'bottom-0' : 'top-0'
@@ -7389,10 +7755,10 @@ export function RichDocumentEditor({
                                 insertImageBlock(assetSubPath, fileName)
                               );
                             }}
-                            className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                            className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left whitespace-nowrap hover:bg-[var(--bg-hover)] cursor-pointer"
                           >
                             <ImagePlus className="h-4 w-4 text-[var(--sidebar-icon)]" />
-                            图片
+                            {t('editor.blockTypes.image')}
                           </button>
                         )}
                         <button
@@ -7401,10 +7767,10 @@ export function RichDocumentEditor({
                             closeCtxMenu();
                             fileInputRef.current?.click();
                           }}
-                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left whitespace-nowrap hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
                           <Paperclip className="h-4 w-4 text-[var(--sidebar-icon)]" />
-                          视频及文件
+                          {t('editor.slash.commands.file')}
                         </button>
                         <button
                           type="button"
@@ -7412,10 +7778,10 @@ export function RichDocumentEditor({
                             closeCtxMenu();
                             editor.chain().focus().insertContent('[[').run();
                           }}
-                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left whitespace-nowrap hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
                           <LinkMenuIcon className="h-4 w-4 text-[var(--sidebar-icon)]" />
-                          双向链接
+                          {t('editor.blockMenu.biLink')}
                         </button>
                         <button
                           type="button"
@@ -7423,10 +7789,10 @@ export function RichDocumentEditor({
                             closeCtxMenu();
                             insertStandaloneTable(editor, 3, 3);
                           }}
-                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left whitespace-nowrap hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
                           <TableIcon className="h-4 w-4 text-[var(--sidebar-icon)]" />
-                          表格
+                          {t('editor.blockTypes.table')}
                         </button>
                         {capabilities.allowColumns && (
                           <div
@@ -7441,10 +7807,10 @@ export function RichDocumentEditor({
                                 setCtxColumnPickerOpen(false);
                                 editor.chain().focus().insertContent(createColumnsContent(2)).run();
                               }}
-                              className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                              className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left whitespace-nowrap hover:bg-[var(--bg-hover)] cursor-pointer"
                             >
                               <Columns2 className="h-4 w-4 text-[var(--sidebar-icon)]" />
-                              <span className="flex-1">分栏</span>
+                              <span className="flex-1">{t('editor.blockTypes.columns')}</span>
                               <ChevronRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
                             </button>
                             {ctxColumnPickerOpen && (
@@ -7469,10 +7835,10 @@ export function RichDocumentEditor({
                             closeCtxMenu();
                             editor.chain().focus().toggleCodeBlock().run();
                           }}
-                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left whitespace-nowrap hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
                           <CodeBlockMenuIcon className="h-4 w-4 text-[var(--sidebar-icon)]" />
-                          代码块
+                          {t('editor.blockTypes.codeBlock')}
                         </button>
                         <button
                           type="button"
@@ -7480,10 +7846,10 @@ export function RichDocumentEditor({
                             closeCtxMenu();
                             editor.chain().focus().setHorizontalRule().run();
                           }}
-                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left whitespace-nowrap hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
                           <DividerMenuIcon className="h-4 w-4 text-[var(--sidebar-icon)]" />
-                          分割线
+                          {t('editor.blockTypes.hr')}
                         </button>
                         <button
                           type="button"
@@ -7495,10 +7861,10 @@ export function RichDocumentEditor({
                               .insertContent({ type: 'mathBlock', attrs: { latex: '' } })
                               .run();
                           }}
-                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left whitespace-nowrap hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
                           <FormulaFxIcon className="h-4 w-4 text-[var(--sidebar-icon)]" />
-                          公式
+                          {t('editor.blockTypes.math')}
                         </button>
                         <button
                           type="button"
@@ -7506,14 +7872,14 @@ export function RichDocumentEditor({
                             closeCtxMenu();
                             editor.chain().focus().insertContent({
                               type: 'detailsBlock',
-                              attrs: { summary: '折叠列表', open: true },
+                              attrs: { summary: t('details.defaultSummary'), open: true },
                               content: [{ type: 'paragraph' }],
                             }).run();
                           }}
-                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left whitespace-nowrap hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
                           <ToggleListIcon className="h-4 w-4 text-[var(--sidebar-icon)]" />
-                          折叠列表
+                          {t('editor.blockTypes.detailsBlock')}
                         </button>
                       </div>
                     )}
@@ -7527,15 +7893,15 @@ export function RichDocumentEditor({
                     <button
                       type="button"
                       onClick={() => setActiveSubmenu((v) => (v === 'convert' ? null : 'convert'))}
-                      className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                      className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left whitespace-nowrap hover:bg-[var(--bg-hover)] cursor-pointer"
                     >
                       <Repeat2 className="h-4 w-4 text-[var(--sidebar-icon)]" />
-                      <span className="flex-1">转换为</span>
+                      <span className="flex-1">{t('editor.blockMenu.convertTo')}</span>
                       <ChevronRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
                     </button>
                     {activeSubmenu === 'convert' && (
                       <div
-                        className={`absolute z-50 w-44 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 shadow-xl ${
+                        className={`absolute z-50 min-w-44 w-max rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 shadow-xl ${
                           ctxMenu.x + 390 > window.innerWidth ? 'right-full mr-1' : 'left-full ml-1'
                         } ${
                           ctxMenu.y + 520 > window.innerHeight ? 'bottom-0' : 'top-0'
@@ -7547,10 +7913,10 @@ export function RichDocumentEditor({
                             closeCtxMenu();
                             editor.chain().focus().setParagraph().run();
                           }}
-                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left whitespace-nowrap hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
                           <Pilcrow className="h-4 w-4 text-[var(--sidebar-icon)]" />
-                          正文段落
+                          {t('editor.blockTypes.paragraphFull')}
                         </button>
                         <button
                           type="button"
@@ -7558,10 +7924,10 @@ export function RichDocumentEditor({
                             closeCtxMenu();
                             editor.chain().focus().setHeading({ level: 1 }).run();
                           }}
-                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left whitespace-nowrap hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
                           <Heading1 className="h-4 w-4 text-[var(--sidebar-icon)]" />
-                          一级标题
+                          {t('editor.blockTypes.h1')}
                         </button>
                         <button
                           type="button"
@@ -7569,10 +7935,10 @@ export function RichDocumentEditor({
                             closeCtxMenu();
                             editor.chain().focus().setHeading({ level: 2 }).run();
                           }}
-                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left whitespace-nowrap hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
                           <Heading2 className="h-4 w-4 text-[var(--sidebar-icon)]" />
-                          二级标题
+                          {t('editor.blockTypes.h2')}
                         </button>
                         <button
                           type="button"
@@ -7580,10 +7946,10 @@ export function RichDocumentEditor({
                             closeCtxMenu();
                             editor.chain().focus().setHeading({ level: 3 }).run();
                           }}
-                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left whitespace-nowrap hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
                           <Heading3 className="h-4 w-4 text-[var(--sidebar-icon)]" />
-                          三级标题
+                          {t('editor.blockTypes.h3')}
                         </button>
                         <div className="my-1 h-px bg-[var(--border-subtle)]" />
                         <button
@@ -7592,10 +7958,10 @@ export function RichDocumentEditor({
                             closeCtxMenu();
                             editor.chain().focus().toggleBulletList().run();
                           }}
-                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left whitespace-nowrap hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
                           <List className="h-4 w-4 text-[var(--sidebar-icon)]" />
-                          无序列表
+                          {t('editor.blockTypes.bulletList')}
                         </button>
                         <button
                           type="button"
@@ -7603,10 +7969,10 @@ export function RichDocumentEditor({
                             closeCtxMenu();
                             editor.chain().focus().toggleOrderedList().run();
                           }}
-                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left whitespace-nowrap hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
                           <ListOrdered className="h-4 w-4 text-[var(--sidebar-icon)]" />
-                          有序列表
+                          {t('editor.blockTypes.orderedList')}
                         </button>
                         <button
                           type="button"
@@ -7614,10 +7980,10 @@ export function RichDocumentEditor({
                             closeCtxMenu();
                             editor.chain().focus().toggleTaskList().run();
                           }}
-                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left whitespace-nowrap hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
                           <CheckSquare className="h-4 w-4 text-[var(--sidebar-icon)]" />
-                          任务
+                          {t('editor.blockTypes.task')}
                         </button>
                         <button
                           type="button"
@@ -7625,10 +7991,10 @@ export function RichDocumentEditor({
                             closeCtxMenu();
                             editor.chain().focus().toggleBlockquote().run();
                           }}
-                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left whitespace-nowrap hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
                           <QuoteMenuIcon className="h-4 w-4 text-[var(--sidebar-icon)]" />
-                          引用块
+                          {t('editor.blockTypes.quoteBlock')}
                         </button>
                         <button
                           type="button"
@@ -7636,10 +8002,10 @@ export function RichDocumentEditor({
                             closeCtxMenu();
                             editor.chain().focus().toggleCodeBlock().run();
                           }}
-                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left whitespace-nowrap hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
                           <CodeBlockMenuIcon className="h-4 w-4 text-[var(--sidebar-icon)]" />
-                          代码块
+                          {t('editor.blockTypes.codeBlock')}
                         </button>
                       </div>
                     )}
@@ -7653,15 +8019,15 @@ export function RichDocumentEditor({
                     <button
                       type="button"
                       onClick={() => setActiveSubmenu((v) => (v === 'align' ? null : 'align'))}
-                      className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                      className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left whitespace-nowrap hover:bg-[var(--bg-hover)] cursor-pointer"
                     >
                       <AlignLeft className="h-4 w-4 text-[var(--sidebar-icon)]" />
-                      <span className="flex-1">缩进和对齐</span>
+                      <span className="flex-1">{t('editor.blockMenu.alignAndIndent')}</span>
                       <ChevronRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
                     </button>
                     {activeSubmenu === 'align' && (
                       <div
-                        className={`absolute z-50 w-36 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 shadow-xl ${
+                        className={`absolute z-50 min-w-36 w-max rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 shadow-xl ${
                           ctxMenu.x + 390 > window.innerWidth ? 'right-full mr-1' : 'left-full ml-1'
                         } ${
                           ctxMenu.y + 390 > window.innerHeight ? 'bottom-0' : 'top-0'
@@ -7670,34 +8036,34 @@ export function RichDocumentEditor({
                         <button
                           type="button"
                           onClick={() => setBlockAlignment('left')}
-                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left whitespace-nowrap hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
                           <AlignLeft className="h-4 w-4 text-[var(--sidebar-icon)]" />
-                          左对齐
+                          {t('editor.blockMenu.alignLeft')}
                         </button>
                         <button
                           type="button"
                           onClick={() => setBlockAlignment('center')}
-                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left whitespace-nowrap hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
                           <AlignCenter className="h-4 w-4 text-[var(--sidebar-icon)]" />
-                          居中对齐
+                          {t('editor.blockMenu.alignCenter')}
                         </button>
                         <button
                           type="button"
                           onClick={() => setBlockAlignment('right')}
-                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left whitespace-nowrap hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
                           <AlignRight className="h-4 w-4 text-[var(--sidebar-icon)]" />
-                          右对齐
+                          {t('editor.blockMenu.alignRight')}
                         </button>
                         <button
                           type="button"
                           onClick={() => setBlockAlignment('justify')}
-                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left whitespace-nowrap hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
                           <AlignJustify className="h-4 w-4 text-[var(--sidebar-icon)]" />
-                          两端对齐
+                          {t('editor.blockMenu.alignJustify')}
                         </button>
                         <div className="my-1 h-px bg-[var(--border-subtle)]" />
                         <button
@@ -7706,10 +8072,10 @@ export function RichDocumentEditor({
                             adjustBlockIndent(1);
                             closeCtxMenu();
                           }}
-                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left whitespace-nowrap hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
                           <IndentIncrease className="h-4 w-4 text-[var(--sidebar-icon)]" />
-                          增加缩进
+                          {t('editor.blockMenu.indentIncrease')}
                         </button>
                         <button
                           type="button"
@@ -7717,10 +8083,10 @@ export function RichDocumentEditor({
                             adjustBlockIndent(-1);
                             closeCtxMenu();
                           }}
-                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left whitespace-nowrap hover:bg-[var(--bg-hover)] cursor-pointer"
                         >
                           <IndentDecrease className="h-4 w-4 text-[var(--sidebar-icon)]" />
-                          减少缩进
+                          {t('editor.blockMenu.indentDecrease')}
                         </button>
                       </div>
                     )}
@@ -7736,10 +8102,10 @@ export function RichDocumentEditor({
                       closeCtxMenu();
                       moveTopLevelBlock(idx, idx - 1);
                     }}
-                    className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] disabled:opacity-40 cursor-pointer"
+                    className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left whitespace-nowrap hover:bg-[var(--bg-hover)] disabled:opacity-40 cursor-pointer"
                   >
                     <ArrowUp className="h-4 w-4 text-[var(--sidebar-icon)]" />
-                    上移块
+                    {t('editor.blockMenu.moveUp')}
                   </button>
                   <button
                     type="button"
@@ -7749,10 +8115,10 @@ export function RichDocumentEditor({
                       closeCtxMenu();
                       moveTopLevelBlock(idx, idx + 1);
                     }}
-                    className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] disabled:opacity-40 cursor-pointer"
+                    className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left whitespace-nowrap hover:bg-[var(--bg-hover)] disabled:opacity-40 cursor-pointer"
                   >
                     <ArrowDown className="h-4 w-4 text-[var(--sidebar-icon)]" />
-                    下移块
+                    {t('editor.blockMenu.moveDown')}
                   </button>
 
                   <div className="my-1 h-px bg-[var(--border-subtle)]" />
@@ -7760,10 +8126,10 @@ export function RichDocumentEditor({
                   <button
                     type="button"
                     onClick={handleCtxDelete}
-                    className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-red-500 hover:bg-red-500/10 cursor-pointer"
+                    className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left whitespace-nowrap text-red-500 hover:bg-red-500/10 cursor-pointer"
                   >
                     <Trash2 className="h-4 w-4 shrink-0" />
-                    <span className="flex-1">删除</span>
+                    <span className="flex-1">{t('common.delete')}</span>
                     <span className="text-[11px] text-red-400/80">Del</span>
                   </button>
                     </>
@@ -7784,7 +8150,9 @@ export function RichDocumentEditor({
                     prev
                       ? {
                           ...prev,
-                          urlError: prev.url.trim() ? LINK_RULE_HINT : '请输入链接地址',
+                          urlError: prev.url.trim()
+                            ? t('linkToolbar.invalidUrlHint')
+                            : t('actionButton.enterLinkUrl'),
                         }
                       : prev
                   );
@@ -7795,7 +8163,9 @@ export function RichDocumentEditor({
               }
               const nextLabel =
                 buttonDialog.label.trim() ||
-                (buttonDialog.buttonType === 'duplicate' ? '创建副本' : '打开超链接');
+                (buttonDialog.buttonType === 'duplicate'
+                  ? t('actionButton.createCopy')
+                  : t('actionButton.openLink'));
               const chain = editor.chain().focus();
               if (buttonDialog.range) {
                 chain.deleteRange(buttonDialog.range);
@@ -7815,6 +8185,8 @@ export function RichDocumentEditor({
             };
             const canSubmitButton =
               buttonDialog.buttonType !== 'link' || normalizeLinkHref(buttonDialog.url) !== null;
+            const openLinkLabel = t('actionButton.openLink');
+            const createCopyLabel = t('actionButton.createCopy');
             return (
               <div
                 ref={buttonDialogRef}
@@ -7829,7 +8201,9 @@ export function RichDocumentEditor({
               >
                 <div className="space-y-2.5">
                   <label className="block space-y-1">
-                    <span className="block text-xs font-medium text-[var(--fg-secondary)]">按钮文字</span>
+                    <span className="block text-xs font-medium text-[var(--fg-secondary)]">
+                      {t('actionButton.buttonText')}
+                    </span>
                     <input
                       ref={buttonLabelInputRef}
                       type="text"
@@ -7848,17 +8222,20 @@ export function RichDocumentEditor({
                         }
                       }}
                       placeholder={
-                        buttonDialog.buttonType === 'duplicate' ? '创建副本' : '打开超链接'
+                        buttonDialog.buttonType === 'duplicate' ? createCopyLabel : openLinkLabel
                       }
                       className="h-8 w-full rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 text-[12.5px] text-[var(--fg-primary)] outline-none placeholder:text-[var(--fg-muted)] focus:border-[var(--accent)]"
                     />
                   </label>
 
                   <div className="space-y-1">
-                    <span className="block text-xs font-medium text-[var(--fg-secondary)]">按钮颜色</span>
+                    <span className="block text-xs font-medium text-[var(--fg-secondary)]">
+                      {t('actionButton.buttonColor')}
+                    </span>
                     <div className="grid grid-cols-8 gap-1.5">
                       {ACTION_BUTTON_COLORS.map((preset) => {
                         const active = buttonDialog.color === preset.id;
+                        const colorLabel = t(preset.labelKey);
                         return (
                           <button
                             key={preset.id}
@@ -7868,8 +8245,8 @@ export function RichDocumentEditor({
                                 prev ? { ...prev, color: preset.id } : prev
                               )
                             }
-                            title={preset.label}
-                            aria-label={preset.label}
+                            title={colorLabel}
+                            aria-label={colorLabel}
                             style={{
                               backgroundColor: preset.swatch,
                               borderColor: active ? preset.activeRing : preset.swatchBorder,
@@ -7884,7 +8261,9 @@ export function RichDocumentEditor({
                   </div>
 
                   <div className="space-y-1">
-                    <span className="block text-xs font-medium text-[var(--fg-secondary)]">执行操作</span>
+                    <span className="block text-xs font-medium text-[var(--fg-secondary)]">
+                      {t('actionButton.action')}
+                    </span>
                     <div className="relative">
                       <button
                         type="button"
@@ -7893,7 +8272,11 @@ export function RichDocumentEditor({
                           buttonTypeMenuOpen ? 'border-[var(--accent)]' : 'border-[var(--border-default)]'
                         }`}
                       >
-                        <span>{buttonDialog.buttonType === 'duplicate' ? '创建副本' : '打开超链接'}</span>
+                        <span>
+                          {buttonDialog.buttonType === 'duplicate'
+                            ? createCopyLabel
+                            : openLinkLabel}
+                        </span>
                         <ChevronDown
                           className={`h-3.5 w-3.5 text-[var(--fg-muted)] transition-transform ${
                             buttonTypeMenuOpen ? 'rotate-180' : ''
@@ -7904,8 +8287,8 @@ export function RichDocumentEditor({
                         <div className="absolute left-0 right-0 top-full z-50 mt-1 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1 shadow-[var(--shadow-lg)]">
                           {(
                             [
-                              { value: 'link', label: '打开超链接' },
-                              { value: 'duplicate', label: '创建副本' },
+                              { value: 'link', label: openLinkLabel },
+                              { value: 'duplicate', label: createCopyLabel },
                             ] as const
                           ).map((opt) => {
                             const selected = buttonDialog.buttonType === opt.value;
@@ -7917,8 +8300,8 @@ export function RichDocumentEditor({
                                   setButtonDialog((prev) => {
                                     if (!prev) return prev;
                                     const nextLabel =
-                                      prev.label === '打开超链接' ||
-                                      prev.label === '创建副本' ||
+                                      prev.label === openLinkLabel ||
+                                      prev.label === createCopyLabel ||
                                       !prev.label.trim()
                                         ? opt.label
                                         : prev.label;
@@ -7944,7 +8327,9 @@ export function RichDocumentEditor({
 
                   {buttonDialog.buttonType === 'link' && (
                     <label className="block space-y-1">
-                      <span className="block text-xs font-medium text-[var(--fg-secondary)]">超链接地址</span>
+                      <span className="block text-xs font-medium text-[var(--fg-secondary)]">
+                        {t('actionButton.linkUrl')}
+                      </span>
                       <input
                         ref={buttonUrlInputRef}
                         type="text"
@@ -7964,7 +8349,7 @@ export function RichDocumentEditor({
                             submitButtonDialog();
                           }
                         }}
-                        placeholder="请输入链接地址"
+                        placeholder={t('actionButton.linkUrlPlaceholder')}
                         className={`h-8 w-full rounded-lg border bg-[var(--bg-surface)] px-2.5 text-[12.5px] text-[var(--fg-primary)] outline-none placeholder:text-[var(--fg-muted)] ${
                           buttonDialog.urlError
                             ? 'border-[var(--danger)] focus:border-[var(--danger)]'
@@ -7986,7 +8371,7 @@ export function RichDocumentEditor({
                     onClick={() => setButtonDialog(null)}
                     className="h-7 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-3 text-xs font-medium text-[var(--fg-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
                   >
-                    取消
+                    {t('common.cancel')}
                   </button>
                   <button
                     type="button"
@@ -7995,7 +8380,7 @@ export function RichDocumentEditor({
                       canSubmitButton ? 'hover:opacity-90' : 'opacity-45 hover:opacity-60'
                     }`}
                   >
-                    确定
+                    {t('common.confirm')}
                   </button>
                 </div>
               </div>
@@ -8017,7 +8402,8 @@ export function RichDocumentEditor({
                 s.title.toLowerCase().includes(kw) ||
                 s.relativePath.toLowerCase().includes(kw) ||
                 (meta?.label.toLowerCase().includes(kw) ?? false) ||
-                (meta?.shortLabel.toLowerCase().includes(kw) ?? false)
+                (meta?.shortLabel.toLowerCase().includes(kw) ?? false) ||
+                getContentKindLabel(kind).toLowerCase().includes(kw)
               );
             });
             const filtered = kw ? matched : matched.slice(0, 10);
@@ -8078,7 +8464,7 @@ export function RichDocumentEditor({
                           insertEmbedItem(filtered[0]);
                         }
                       }}
-                      placeholder="搜索文档…"
+                      placeholder={t('editor.embedPicker.searchPlaceholder')}
                       className="selectable-text min-w-0 flex-1 bg-transparent text-xs text-[var(--fg-primary)] outline-none placeholder:text-[var(--fg-muted)]"
                     />
                   </div>
@@ -8086,13 +8472,12 @@ export function RichDocumentEditor({
                     {filtered.length === 0 ? (
                       <div className="py-5 text-center text-xs text-[var(--fg-muted)]">
                         {allEmbeddable.length > 0
-                          ? '未找到匹配的文档'
-                          : '当前知识库暂无可嵌入的其他文档'}
+                          ? t('editor.embedPicker.noMatch')
+                          : t('editor.embedPicker.emptyWorkspace')}
                       </div>
                     ) : (
                       filtered.map((item) => {
                         const kind: ContentKind = item.contentKind ?? inferContentKindFromPath(item.relativePath) ?? 'document';
-                        const meta = CONTENT_KIND_META[kind];
                         const folderPath = getParentFolder(item.relativePath);
                         return (
                           <button
@@ -8116,7 +8501,7 @@ export function RichDocumentEditor({
                               ) : null}
                             </div>
                             <span className="shrink-0 rounded bg-[var(--bg-hover)] px-1.5 py-0.5 text-[10px] text-[var(--fg-muted)]">
-                              {meta?.shortLabel ?? '文档'}
+                              {getContentKindLabel(kind)}
                             </span>
                           </button>
                         );

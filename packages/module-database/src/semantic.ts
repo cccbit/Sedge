@@ -1,7 +1,8 @@
+import { t } from '@sedge/i18n';
 import type { SemanticDocumentView, SemanticOutlineNode } from '@sedge/shared-types';
 import {
-  COLUMN_TYPE_LABELS,
   formatCellToString,
+  getColumnTypeLabel,
   parseDatabaseBundle,
 } from './repository';
 
@@ -17,7 +18,7 @@ export interface DatabaseSemanticSliceOptions {
 export function extractDatabaseSemanticView(
   relativePath: string,
   rawContent: string,
-  fallbackTitle = '未命名数据库',
+  fallbackTitle = t('database:defaults.untitledDatabase'),
   options?: DatabaseSemanticSliceOptions
 ): SemanticDocumentView {
   const { bundle } = parseDatabaseBundle(rawContent, fallbackTitle);
@@ -26,7 +27,7 @@ export function extractDatabaseSemanticView(
   const tags = new Set<string>();
   const outline: SemanticOutlineNode[] = schema.columns.map((c) => ({
     level: 1,
-    text: `${c.name} (${COLUMN_TYPE_LABELS[c.type] ?? c.type})`,
+    text: `${c.name} (${getColumnTypeLabel(c.type) ?? c.type})`,
     anchorId: c.id,
   }));
 
@@ -37,7 +38,7 @@ export function extractDatabaseSemanticView(
   const lines: string[] = [];
   lines.push(`# ${schema.title}`);
   lines.push(
-    `字段结构: ${schema.columns
+    `${t('database:semantic.schemaPrefix')}: ${schema.columns
       .map((c) => {
         const opts = c.options?.length ? `[${c.options.map((o) => o.label).join('/')}]` : '';
         return `${c.name}:${c.type}${opts}`;

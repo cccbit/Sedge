@@ -1,4 +1,13 @@
-import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, {
+  Suspense,
+  lazy,
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { createPortal } from 'react-dom';
 import { toast } from 'sonner';
 import {
@@ -61,6 +70,7 @@ import {
   stripContentExtension,
 } from '@sedge/core';
 import { CONTENT_KIND_META, type ContentKind, type LinkSuggestionItem, type WorkspaceNode } from '@sedge/shared-types';
+import { useTranslation } from '@sedge/i18n';
 import {
   Button,
   ContentKindIcon,
@@ -75,14 +85,15 @@ import {
   type LossyWarningItem,
 } from '@sedge/ui';
 import {
-  flattenWorkspaceDocSuggestions,
+  registerEmbeddedDocFlusher,
+  unregisterEmbeddedDocFlusher,
   useWorkspaceStore,
 } from '../store/workspace-store';
 import {
   applyUiTypographySettings,
   loadUiTypographySettings,
   type DocOutlinePositionId,
-} from './SettingsPage';
+} from './settings-typography';
 import {
   exportBoardBinaryWithDialog,
   exportBoardSvgWithDialog,
@@ -105,9 +116,17 @@ import {
 } from '../services/document-export';
 import { createExportToast } from '../services/export-toast';
 import { getPlatformAdapter } from '../platform';
-import { DocumentInfoDrawer } from './DocumentInfoDrawer';
-import { VersionHistoryDrawer } from './VersionHistoryDrawer';
-import { PrintPreviewDialog, type PrintPreviewSource } from './PrintPreviewDialog';
+import type { PrintPreviewSource } from './PrintPreviewDialog';
+
+const LazyDocumentInfoDrawer = lazy(() =>
+  import('./DocumentInfoDrawer').then((m) => ({ default: m.DocumentInfoDrawer }))
+);
+const LazyVersionHistoryDrawer = lazy(() =>
+  import('./VersionHistoryDrawer').then((m) => ({ default: m.VersionHistoryDrawer }))
+);
+const LazyPrintPreviewDialog = lazy(() =>
+  import('./PrintPreviewDialog').then((m) => ({ default: m.PrintPreviewDialog }))
+);
 
 async function saveMindmapExportWithCard(payload: {
   readonly fileName: string;
@@ -408,8 +427,11 @@ const EmbeddedDocumentFrame: React.FC<EmbeddedDocumentFrameProps> = ({
   resolveAssetUrl,
   onOpenAssetPicker,
 }) => {
+  const { t } = useTranslation(['shell', 'common']);
   const resolvedKind: ContentKind = contentKind ?? inferContentKindFromPath(targetPath) ?? 'document';
-  const kindLabel = CONTENT_KIND_META[resolvedKind]?.shortLabel ?? '文档';
+  const kindLabel = t(`common:contentKinds.${resolvedKind}`, {
+    defaultValue: CONTENT_KIND_META[resolvedKind]?.shortLabel ?? t('common:contentKinds.document'),
+  });
   const isCycle = ancestorPaths.includes(targetPath);
   const isTooDeep = ancestorPaths.length >= MAX_EMBED_DEPTH;
 
@@ -424,6 +446,47 @@ const EmbeddedDocumentFrame: React.FC<EmbeddedDocumentFrameProps> = ({
     document.documentElement.dataset.boardToolbarPosition === 'bottom' ? 'bottom' : 'left'
   );
   const saveTimerRef = useRef<number | null>(null);
+  const pendingSaveRef = useRef<{ rootPath: string; targetPath: string; content: string } | null>(
+    null
+  );
+  const kindLabelRef = useRef(kindLabel);
+  kindLabelRef.current = kindLabel;
+  const flusherKeyRef = useRef<string>(
+    `embed_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`
+  );
+
+  const flushPendingSave = useCallback(async (): Promise<boolean> => {
+    if (saveTimerRef.current !== null) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    const pending = pendingSaveRef.current;
+    if (!pending) return true;
+    pendingSaveRef.current = null;
+    try {
+      await getPlatformAdapter().writeDocumentText(
+        pending.rootPath,
+        pending.targetPath,
+        pending.content
+      );
+      return true;
+    } catch (err) {
+      pendingSaveRef.current = pending;
+      toast.error(
+        t('shell:stage.saveEmbeddedFailed', { kind: kindLabelRef.current, error: String(err) })
+      );
+      return false;
+    }
+  }, [t]);
+
+  useEffect(() => {
+    const key = flusherKeyRef.current;
+    registerEmbeddedDocFlusher(key, flushPendingSave);
+    return () => {
+      unregisterEmbeddedDocFlusher(key);
+      void flushPendingSave();
+    };
+  }, [flushPendingSave]);
 
   useEffect(() => {
     const onAppearanceChanged = (e: Event) => {
@@ -447,18 +510,16 @@ const EmbeddedDocumentFrame: React.FC<EmbeddedDocumentFrameProps> = ({
         if (active) setDiskContent(text);
       })
       .catch((err) => {
-        if (active) setLoadError(`加载${kindLabel}失败：${String(err)}`);
+        if (active) {
+          setLoadError(
+            t('shell:stage.loadEmbeddedFailed', { kind: kindLabel, error: String(err) })
+          );
+        }
       });
     return () => {
       active = false;
     };
-  }, [isCycle, isTooDeep, kindLabel, openContent, rootPath, targetPath]);
-
-  useEffect(() => {
-    return () => {
-      if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current);
-    };
-  }, []);
+  }, [isCycle, isTooDeep, kindLabel, openContent, rootPath, t, targetPath]);
 
   const effectiveContent = openContent !== undefined ? openContent : diskContent;
 
@@ -470,26 +531,26 @@ const EmbeddedDocumentFrame: React.FC<EmbeddedDocumentFrameProps> = ({
       }
       setDiskContent(nextContent);
       if (!rootPath) return;
+      pendingSaveRef.current = { rootPath, targetPath, content: nextContent };
       if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current);
       saveTimerRef.current = window.setTimeout(() => {
-        void getPlatformAdapter()
-          .writeDocumentText(rootPath, targetPath, nextContent)
-          .catch((err) => toast.error(`保存内嵌${kindLabel}失败：${String(err)}`));
+        saveTimerRef.current = null;
+        void flushPendingSave();
       }, 400);
     },
-    [kindLabel, openContent, rootPath, targetPath, updateDocumentDraft]
+    [flushPendingSave, openContent, rootPath, targetPath, updateDocumentDraft]
   );
 
   if (isCycle) {
     return (
       <div className="flex flex-1 flex-col items-center justify-center gap-2 p-4 text-xs text-[var(--fg-muted)]">
-        <span>检测到循环嵌套，无法在此处递归显示「{targetPath}」</span>
+        <span>{t('shell:stage.embedCycleDetected', { path: targetPath })}</span>
         <button
           type="button"
           onClick={() => onOpenLink(targetPath)}
           className="rounded-md border border-[var(--border-subtle)] px-2.5 py-1 text-[11px] text-[var(--fg-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
         >
-          打开原文档
+          {t('shell:stage.openOriginalDoc')}
         </button>
       </div>
     );
@@ -498,13 +559,13 @@ const EmbeddedDocumentFrame: React.FC<EmbeddedDocumentFrameProps> = ({
   if (isTooDeep) {
     return (
       <div className="flex flex-1 flex-col items-center justify-center gap-2 p-4 text-xs text-[var(--fg-muted)]">
-        <span>已达到最大嵌套层级（{MAX_EMBED_DEPTH} 层），请点击打开查看完整内容</span>
+        <span>{t('shell:stage.embedMaxDepth', { depth: MAX_EMBED_DEPTH })}</span>
         <button
           type="button"
           onClick={() => onOpenLink(targetPath)}
           className="rounded-md border border-[var(--border-subtle)] px-2.5 py-1 text-[11px] text-[var(--fg-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
         >
-          打开原文档
+          {t('shell:stage.openOriginalDoc')}
         </button>
       </div>
     );
@@ -520,7 +581,7 @@ const EmbeddedDocumentFrame: React.FC<EmbeddedDocumentFrameProps> = ({
   if (effectiveContent === null) {
     return (
       <div className="flex flex-1 items-center justify-center p-4 text-xs text-[var(--fg-muted)]">
-        正在加载{kindLabel}…
+        {t('shell:stage.loadingKind', { kind: kindLabel })}
       </div>
     );
   }
@@ -531,7 +592,7 @@ const EmbeddedDocumentFrame: React.FC<EmbeddedDocumentFrameProps> = ({
     isTauriRuntime() && rootPath
       ? (subPath: string) => {
           void revealNodeInExplorer(rootPath, `.assets/${subPath}`).catch((err) =>
-            toast.error(`打开附件位置失败：${String(err)}`)
+            toast.error(t('shell:stage.revealAssetFailed', { error: String(err) }))
           );
         }
       : undefined;
@@ -539,7 +600,7 @@ const EmbeddedDocumentFrame: React.FC<EmbeddedDocumentFrameProps> = ({
     isTauriRuntime() && rootPath
       ? (subPath: string) => {
           void openAssetWithDefaultApp(rootPath, `.assets/${subPath}`).catch((err) =>
-            toast.error(`使用系统程序打开失败：${String(err)}`)
+            toast.error(t('shell:stage.openAssetFailed', { error: String(err) }))
           );
         }
       : undefined;
@@ -694,21 +755,8 @@ export interface StageViewerProps {
   ) => void;
 }
 
-function findWorkspaceNode(
-  nodes: readonly WorkspaceNode[],
-  targetPath: string
-): WorkspaceNode | null {
-  for (const node of nodes) {
-    if (node.relativePath === targetPath) return node;
-    if (node.children?.length) {
-      const found = findWorkspaceNode(node.children, targetPath);
-      if (found) return found;
-    }
-  }
-  return null;
-}
 
-export function StageViewer({
+export const StageViewer = React.memo(function StageViewer({
   relativePath,
   isSplitPane,
   isSplitActive,
@@ -718,6 +766,7 @@ export function StageViewer({
   onSelectFolder,
   onOpenAssetPicker,
 }: StageViewerProps) {
+  const { t } = useTranslation(['shell', 'common']);
   const showSplitSubmenu = isSplitActive ?? Boolean(isSplitPane);
   const [diffDialogOpen, setDiffDialogOpen] = useState(false);
   const [docInfoOpen, setDocInfoOpen] = useState(false);
@@ -883,7 +932,8 @@ export function StageViewer({
   const externalDiskSnapshot = useWorkspaceStore(
     (s) => s.externalDiskSnapshots[relativePath] ?? ''
   );
-  const tree = useWorkspaceStore((s) => s.tree);
+  const linkSuggestions = useWorkspaceStore((s) => s.docSuggestions);
+  const currentNode = useWorkspaceStore((s) => s.nodeByPathMap.get(relativePath) ?? null);
   const outlineJump = useWorkspaceStore((s) => s.outlineJump);
   const sidebarOpen = useWorkspaceStore((s) => s.sidebarOpen);
   const docMetaEntry = useWorkspaceStore((s) => s.docMetaStore.entries[relativePath]);
@@ -919,8 +969,6 @@ export function StageViewer({
   const titleStyleOverride = docMetaEntry?.titleStyle;
   const docThemeOverride = docMetaEntry?.documentThemeId ?? 'inherit';
 
-  const linkSuggestions = useMemo(() => flattenWorkspaceDocSuggestions(tree), [tree]);
-  const currentNode = useMemo(() => findWorkspaceNode(tree, relativePath), [tree, relativePath]);
   const allDocThemes = useMemo(() => getAllDocumentThemes(customThemes), [customThemes]);
 
   // 应用当前页面覆盖或软件设置中的文档排版主题
@@ -1025,11 +1073,12 @@ export function StageViewer({
     };
   }, [pageMenuOpen]);
 
-  // 文档语义视图（大纲与字数统计）
+  // 文档语义视图（使用 useDeferredValue 延迟低优先级计算，避免大文档每键阻塞输入）
+  const deferredContent = useDeferredValue(content);
   const semanticView = useMemo(() => {
     if (!isTextDocument) return null;
-    return extractSemanticDocumentView(relativePath, contentKind, content);
-  }, [relativePath, contentKind, content, isTextDocument]);
+    return extractSemanticDocumentView(relativePath, contentKind, deferredContent);
+  }, [relativePath, contentKind, deferredContent, isTextDocument]);
 
   const outlineItems = semanticView?.outline ?? [];
 
@@ -1071,10 +1120,10 @@ export function StageViewer({
     void openOrCreateLinkedDocument(relativePath, rawTarget)
       .then((res) => {
         if (res.created) {
-          toast.success(`已自动创建悬空引用笔记「${res.path}」并闭合双链`);
+          toast.success(t('shell:stage.createdLinkedNote', { path: res.path }));
         }
       })
-      .catch((err) => toast.error(`打开链接失败：${String(err)}`));
+      .catch((err) => toast.error(t('shell:stage.openLinkFailed', { error: String(err) })));
   };
 
   const handleRequestConvertDocToMd = async (currentJson: string) => {
@@ -1093,7 +1142,7 @@ export function StageViewer({
           `${title} (Markdown)`,
           result.markdown
         );
-        toast.success(`已另存为 Markdown「${created.name}」（原文档已完整保留）`);
+        toast.success(t('shell:stage.savedAsMarkdown', { name: created.name }));
         return;
       }
 
@@ -1104,11 +1153,11 @@ export function StageViewer({
           code: `loss-${index}`,
           label,
           count: 1,
-          detail: 'Markdown 不支持该特性，转换后可能会丢失或降级为普通文本。',
+          detail: t('shell:stage.lossyDetail'),
         })),
       });
     } catch (err) {
-      toast.error(`转换预览失败：${String(err)}`);
+      toast.error(t('shell:stage.convertPreviewFailed', { error: String(err) }));
     }
   };
 
@@ -1122,9 +1171,9 @@ export function StageViewer({
         convertDialogState.markdown
       );
       setConvertDialogState((s) => ({ ...s, open: false }));
-      toast.success(`已另存为 Markdown「${created.name}」（原文档已完整保留）`);
+      toast.success(t('shell:stage.savedAsMarkdown', { name: created.name }));
     } catch (err) {
-      toast.error(`另存为 Markdown 失败：${String(err)}`);
+      toast.error(t('shell:stage.saveAsMarkdownFailed', { error: String(err) }));
     }
   };
 
@@ -1136,12 +1185,12 @@ export function StageViewer({
       const created = await createDocument(
         parent,
         'document',
-        `${title} (Sedge文档)`,
+        `${title}${t('shell:stage.richDocCopySuffix')}`,
         JSON.stringify(payload, null, 2)
       );
-      toast.success(`已另存为 Sedge文档「${created.name}」（原 Markdown 已完整保留）`);
+      toast.success(t('shell:stage.savedAsRichDoc', { name: created.name }));
     } catch (err) {
-      toast.error(`另存为 Sedge文档失败：${String(err)}`);
+      toast.error(t('shell:stage.saveAsRichDocFailed', { error: String(err) }));
     }
   };
 
@@ -1160,28 +1209,30 @@ export function StageViewer({
     (result: { type: 'first-line-indent' | 'capitalize-first-letter'; count: number }) => {
       if (result.type === 'first-line-indent') {
         if (result.count > 0) {
-          toast.success(`已为 ${result.count} 个正文段落设置首行缩进`);
+          toast.success(t('shell:stage.firstLineIndentApplied', { count: result.count }));
         } else {
-          toast.info('未发现需要设置首行缩进的正文段落');
+          toast.info(t('shell:stage.firstLineIndentNone'));
         }
       } else {
         if (result.count > 0) {
-          toast.success(`已将 ${result.count} 个正文段落的首字母大写`);
+          toast.success(t('shell:stage.capitalizeApplied', { count: result.count }));
         } else {
-          toast.info('未发现需要首字母大写的英文开头段落');
+          toast.info(t('shell:stage.capitalizeNone'));
         }
       }
     },
-    []
+    [t]
   );
 
   const handleToggleLockPage = () => {
     const nextLocked = !isPageLocked;
     void updateDocumentMetadata(relativePath, { locked: nextLocked })
       .then(() => {
-        toast.success(nextLocked ? '已锁定当前页面（只读模式）' : '已解锁当前页面');
+        toast.success(
+          nextLocked ? t('shell:stage.pageLockedToast') : t('shell:stage.pageUnlockedToast')
+        );
       })
-      .catch((err) => toast.error(`更新锁定状态失败：${String(err)}`));
+      .catch((err) => toast.error(t('shell:stage.updateLockFailed', { error: String(err) })));
   };
 
   const handleExportMarkdown = async (scope: MarkdownExportScope) => {
@@ -1277,7 +1328,7 @@ export function StageViewer({
     setPrintPreviewSource({
       kind: contentKind,
       content,
-      title: title || '未命名文档',
+      title: title || t('common:untitled.document'),
       resolveAssetUrl,
     });
   };
@@ -1288,11 +1339,20 @@ export function StageViewer({
     const fileName = `${title || 'document'}.doc`;
     const exportToast = createExportToast(fileName);
     try {
+      // 导出离线 Word 文档时始终内嵌 data: URL，确保脱离应用单独打开 .doc 文件不裂图
+      const resolveAssetDataUrlForExport = async (assetSubPath: string): Promise<string | null> => {
+        if (!rootPath) return null;
+        try {
+          return await getPlatformAdapter().readAssetDataUrl(rootPath, assetSubPath);
+        } catch {
+          return null;
+        }
+      };
       const wordHtml = await buildWordDocumentHtml({
         contentKind,
         content,
-        title: title || '未命名文档',
-        resolveAssetUrl,
+        title: title || t('common:untitled.document'),
+        resolveAssetUrl: resolveAssetDataUrlForExport,
       });
       if (isTauriRuntime()) {
         const savedPath = await exportWordWithDialog(fileName, wordHtml, () =>
@@ -1344,7 +1404,7 @@ export function StageViewer({
   const handleRevealInExplorer = () => {
     if (!rootPath || !isTauriRuntime()) return;
     void revealNodeInExplorer(rootPath, relativePath).catch((err) =>
-      toast.error(`打开文件位置失败：${String(err)}`)
+      toast.error(t('shell:stage.revealFileFailed', { error: String(err) }))
     );
   };
 
@@ -1352,8 +1412,8 @@ export function StageViewer({
     if (!currentNode) return;
     setPageMenuOpen(false);
     void trashNode(currentNode)
-      .then(() => toast.success(`已删除「${title}」`))
-      .catch((err) => toast.error(`删除失败：${String(err)}`));
+      .then(() => toast.success(t('shell:app.deletedItemToast', { name: title })))
+      .catch((err) => toast.error(t('shell:stage.deleteFailed', { error: String(err) })));
   };
 
   const closePageMenu = () => {
@@ -1377,8 +1437,8 @@ export function StageViewer({
         <div ref={pageMenuRef} className="relative">
           <button
             type="button"
-            aria-label="页面更多设置"
-            title="页面设置与更多操作"
+            aria-label={t('shell:stage.pageMoreSettingsAria')}
+            title={t('shell:stage.pageMoreSettingsTooltip')}
             onClick={() => {
               setPageMenuOpen((v) => !v);
               setPageMenuView('main');
@@ -1413,11 +1473,11 @@ export function StageViewer({
                             : 'hover:bg-[var(--bg-hover)]'
                         }`}
                       >
-                        <span className="flex items-center gap-2">
-                          <SlidersHorizontal className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                          <span>页面设置</span>
+                        <span className="flex min-w-0 items-center gap-2">
+                          <SlidersHorizontal className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                          <span className="truncate">{t('shell:stage.pageSettings')}</span>
                         </span>
-                        <ChevronRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                        <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--fg-muted)]" />
                       </button>
 
                       {pageMenuView === 'page-settings' && (
@@ -1426,9 +1486,9 @@ export function StageViewer({
                             {/* 页宽选择（参考卡片式缩略图） */}
                             <div className="px-1.5 pb-1.5 pt-1">
                               <div className="mb-2 flex items-center gap-1 px-0.5 text-xs text-[var(--fg-muted)]">
-                                <span>为当前窗口选择合适页宽</span>
+                                <span>{t('shell:stage.pageWidthPrompt')}</span>
                                 <span
-                                  title="仅对当前文档生效；未单独设置时继承全局默认页宽"
+                                  title={t('shell:stage.pageWidthHint')}
                                   className="inline-flex items-center text-[var(--fg-muted)]/80"
                                 >
                                   <HelpCircle className="h-3.5 w-3.5" strokeWidth={1.75} />
@@ -1437,9 +1497,9 @@ export function StageViewer({
                               <div className="grid grid-cols-3 gap-2">
                                 {(
                                   [
-                                    { id: 'standard', label: '默认', barWidths: ['w-6', 'w-6', 'w-6', 'w-4'] },
-                                    { id: 'wide', label: '较宽', barWidths: ['w-9', 'w-9', 'w-9', 'w-6'] },
-                                    { id: 'full', label: '全宽', barWidths: ['w-full', 'w-full', 'w-full', 'w-3/5'] },
+                                    { id: 'standard', label: t('shell:stage.widthStandard'), barWidths: ['w-6', 'w-6', 'w-6', 'w-4'] },
+                                    { id: 'wide', label: t('shell:stage.widthWide'), barWidths: ['w-9', 'w-9', 'w-9', 'w-6'] },
+                                    { id: 'full', label: t('shell:stage.widthFull'), barWidths: ['w-full', 'w-full', 'w-full', 'w-3/5'] },
                                   ] as const
                                 ).map((opt) => {
                                   const effectiveWidth = pageWidthOverride ?? globalDocPageWidth;
@@ -1491,26 +1551,27 @@ export function StageViewer({
                             {/* 标题样式 */}
                             <div className="px-1.5 py-1">
                               <div className="mb-1.5 px-1 text-xs text-[var(--fg-muted)]">
-                                标题样式
+                                {t('shell:stage.titleStyle')}
                               </div>
                               <div className="grid grid-cols-4 gap-1 rounded-lg bg-[var(--bg-muted)] p-0.5">
                                 {(
                                   [
-                                    { id: null, label: '默认' },
-                                    { id: 'standard', label: '标准' },
-                                    { id: 'small', label: '小' },
-                                    { id: 'hidden', label: '隐藏' },
+                                    { id: null, label: t('shell:stage.titleDefault') },
+                                    { id: 'standard', label: t('shell:stage.titleStandard') },
+                                    { id: 'small', label: t('shell:stage.titleSmall') },
+                                    { id: 'hidden', label: t('shell:stage.titleHidden') },
                                   ] as const
                                 ).map((opt) => {
                                   const active = (titleStyleOverride ?? null) === opt.id;
                                   return (
                                     <button
-                                      key={opt.label}
+                                      key={opt.id ?? 'default'}
                                       type="button"
+                                      title={opt.label}
                                       onClick={() =>
                                         void updateDocumentMetadata(relativePath, { titleStyle: opt.id })
                                       }
-                                      className={`rounded-md py-1 text-xs transition-colors cursor-pointer ${
+                                      className={`truncate rounded-md px-1 py-1 text-xs transition-colors cursor-pointer ${
                                         active
                                           ? 'bg-[var(--bg-elevated)] font-medium text-[var(--fg-primary)] shadow-xs'
                                           : 'text-[var(--fg-muted)] hover:text-[var(--fg-primary)]'
@@ -1540,7 +1601,7 @@ export function StageViewer({
                                 className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
                               >
                                 <IndentIncrease className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
-                                <span>全文首行缩进</span>
+                                <span className="truncate">{t('shell:stage.firstLineIndent')}</span>
                               </button>
 
                               <button
@@ -1556,7 +1617,7 @@ export function StageViewer({
                                 className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
                               >
                                 <CaseSensitive className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
-                                <span>全文首字母大写</span>
+                                <span className="truncate">{t('shell:stage.capitalizeFirstLetter')}</span>
                               </button>
                             </div>
                           </div>
@@ -1580,11 +1641,11 @@ export function StageViewer({
                             : 'hover:bg-[var(--bg-hover)]'
                         }`}
                       >
-                        <span className="flex items-center gap-2">
-                          <Eye className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                          <span>文档视图</span>
+                        <span className="flex min-w-0 items-center gap-2">
+                          <Eye className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                          <span className="truncate">{t('shell:stage.docView')}</span>
                         </span>
-                        <ChevronRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                        <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--fg-muted)]" />
                       </button>
 
                       {pageMenuView === 'view' && (
@@ -1598,9 +1659,9 @@ export function StageViewer({
                               }
                               className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
                             >
-                              <span className="flex items-center gap-2">
+                              <span className="flex min-w-0 items-center gap-2">
                                 <AlignCenter className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
-                                <span>打字机模式</span>
+                                <span className="truncate">{t('shell:stage.typewriterMode')}</span>
                               </span>
                               <span
                                 aria-hidden="true"
@@ -1626,9 +1687,9 @@ export function StageViewer({
                               }
                               className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
                             >
-                              <span className="flex items-center gap-2">
+                              <span className="flex min-w-0 items-center gap-2">
                                 <Focus className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
-                                <span>段落聚焦</span>
+                                <span className="truncate">{t('shell:stage.focusParagraphMode')}</span>
                               </span>
                               <span
                                 aria-hidden="true"
@@ -1657,7 +1718,9 @@ export function StageViewer({
                               className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
                             >
                               <Maximize2 className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
-                              <span>{focusMode ? '退出专注模式' : '沉浸专注模式'}</span>
+                              <span className="truncate">
+                                {focusMode ? t('shell:stage.focusModeExit') : t('shell:stage.focusModeEnter')}
+                              </span>
                             </button>
                           </div>
                         </div>
@@ -1676,11 +1739,11 @@ export function StageViewer({
                       }}
                       className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
                     >
-                      <span className="flex items-center gap-2">
-                        <Search className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                        <span>查找和替换</span>
+                      <span className="flex min-w-0 items-center gap-2">
+                        <Search className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                        <span className="truncate">{t('shell:stage.findAndReplace')}</span>
                       </span>
-                      <span className="text-[11px] text-[var(--fg-muted)]">Ctrl+H</span>
+                      <span className="shrink-0 text-[11px] text-[var(--fg-muted)]">Ctrl+H</span>
                     </button>
 
                     <button
@@ -1692,22 +1755,24 @@ export function StageViewer({
                       }}
                       className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
                     >
-                      <span className="flex items-center gap-2">
+                      <span className="flex min-w-0 items-center gap-2">
                         {isPageLocked ? (
-                          <LockOpen className="h-3.5 w-3.5 text-amber-500" />
+                          <LockOpen className="h-3.5 w-3.5 shrink-0 text-amber-500" />
                         ) : (
-                          <Lock className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                          <Lock className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
                         )}
-                        <span>{isPageLocked ? '解锁页面' : '锁定页面'}</span>
+                        <span className="truncate">
+                          {isPageLocked ? t('shell:stage.unlockPage') : t('shell:stage.lockPage')}
+                        </span>
                       </span>
                       <span
-                        className={`rounded-full px-1.5 py-0.5 text-[10px] font-medium ${
+                        className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-medium ${
                           isPageLocked
                             ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
                             : 'bg-[var(--bg-muted)] text-[var(--fg-muted)]'
                         }`}
                       >
-                        {isPageLocked ? '已锁' : '关'}
+                        {isPageLocked ? t('shell:stage.lockedBadge') : t('shell:stage.unlockedBadge')}
                       </span>
                     </button>
 
@@ -1725,8 +1790,8 @@ export function StageViewer({
                     }}
                     className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
                   >
-                    <Columns2 className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                    <span>分屏</span>
+                    <Columns2 className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                    <span className="truncate">{t('shell:stage.splitView')}</span>
                   </button>
                 ) : (
                   <div
@@ -1744,11 +1809,11 @@ export function StageViewer({
                           : 'hover:bg-[var(--bg-hover)]'
                       }`}
                     >
-                      <span className="flex items-center gap-2">
-                        <Columns2 className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                        <span>分屏</span>
+                      <span className="flex min-w-0 items-center gap-2">
+                        <Columns2 className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                        <span className="truncate">{t('shell:stage.splitView')}</span>
                       </span>
-                      <ChevronRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                      <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--fg-muted)]" />
                     </button>
                     {pageMenuView === 'split' && (
                       <div className="absolute right-full top-0 z-50 pr-1.5">
@@ -1762,8 +1827,8 @@ export function StageViewer({
                               }}
                               className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
                             >
-                              <ArrowLeftRight className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                              <span>左右互换</span>
+                              <ArrowLeftRight className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                              <span className="truncate">{t('shell:stage.swapSplit')}</span>
                             </button>
                           )}
                           {onCloseSplit && (
@@ -1775,8 +1840,8 @@ export function StageViewer({
                               }}
                               className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
                             >
-                              <X className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                              <span>关闭分屏</span>
+                              <X className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                              <span className="truncate">{t('shell:stage.closeSplit')}</span>
                             </button>
                           )}
                         </div>
@@ -1792,13 +1857,13 @@ export function StageViewer({
                       onMouseEnter={() => setPageMenuView('main')}
                       onClick={() => {
                         setDatabaseActionRequest({ type: 'copy-markdown', token: Date.now() });
-                        toast.success('已复制 Markdown 表格');
+                        toast.success(t('shell:stage.copiedMarkdownTable'));
                         closePageMenu();
                       }}
                       className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
                     >
-                      <Copy className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                      <span>复制 Markdown 表格</span>
+                      <Copy className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                      <span className="truncate">{t('shell:stage.copyMarkdownTable')}</span>
                     </button>
 
                     <button
@@ -1810,8 +1875,8 @@ export function StageViewer({
                       }}
                       className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
                     >
-                      <Upload className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                      <span>导入 CSV</span>
+                      <Upload className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                      <span className="truncate">{t('shell:stage.importCsv')}</span>
                     </button>
 
                     <button
@@ -1823,8 +1888,8 @@ export function StageViewer({
                       }}
                       className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
                     >
-                      <Download className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                      <span>导出 CSV</span>
+                      <Download className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                      <span className="truncate">{t('shell:stage.exportCsv')}</span>
                     </button>
                   </>
                 )}
@@ -1847,11 +1912,11 @@ export function StageViewer({
                             : 'hover:bg-[var(--bg-hover)]'
                         }`}
                       >
-                        <span className="flex items-center gap-2">
-                          <Download className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                          <span>导出</span>
+                        <span className="flex min-w-0 items-center gap-2">
+                          <Download className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                          <span className="truncate">{t('common:actions.export')}</span>
                         </span>
-                        <ChevronRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                        <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--fg-muted)]" />
                       </button>
 
                       {pageMenuView === 'export' && (
@@ -1865,7 +1930,7 @@ export function StageViewer({
                               }}
                               className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
                             >
-                              <FileCode2 className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                              <FileCode2 className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
                               <span>Markdown</span>
                             </button>
 
@@ -1877,7 +1942,7 @@ export function StageViewer({
                               }}
                               className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
                             >
-                              <FileOutput className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                              <FileOutput className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
                               <span>PDF</span>
                             </button>
 
@@ -1889,7 +1954,7 @@ export function StageViewer({
                               }}
                               className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
                             >
-                              <FileText className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                              <FileText className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
                               <span>Word</span>
                             </button>
                           </div>
@@ -1906,8 +1971,8 @@ export function StageViewer({
                       }}
                       className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
                     >
-                      <Printer className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                      <span>打印</span>
+                      <Printer className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                      <span className="truncate">{t('shell:stage.print')}</span>
                     </button>
 
                     <button
@@ -1923,11 +1988,11 @@ export function StageViewer({
                       }}
                       className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
                     >
-                      <FileOutput className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                      <span>
+                      <FileOutput className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                      <span className="truncate">
                         {contentKind === 'document'
-                          ? '另存为 Markdown 副本'
-                          : '另存为 Sedge文档副本'}
+                          ? t('shell:stage.saveAsMarkdownCopy')
+                          : t('shell:stage.saveAsRichDocCopy')}
                       </span>
                     </button>
                   </>
@@ -1944,22 +2009,24 @@ export function StageViewer({
                       }}
                       className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
                     >
-                      <span className="flex items-center gap-2">
+                      <span className="flex min-w-0 items-center gap-2">
                         {isPageLocked ? (
-                          <LockOpen className="h-3.5 w-3.5 text-amber-500" />
+                          <LockOpen className="h-3.5 w-3.5 shrink-0 text-amber-500" />
                         ) : (
-                          <Lock className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
+                          <Lock className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
                         )}
-                        <span>{isPageLocked ? '解锁页面' : '锁定页面'}</span>
+                        <span className="truncate">
+                          {isPageLocked ? t('shell:stage.unlockPage') : t('shell:stage.lockPage')}
+                        </span>
                       </span>
                       <span
-                        className={`rounded-full px-1.5 py-0.5 text-[10px] font-medium ${
+                        className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-medium ${
                           isPageLocked
                             ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
                             : 'bg-[var(--bg-muted)] text-[var(--fg-muted)]'
                         }`}
                       >
-                        {isPageLocked ? '已锁' : '关'}
+                        {isPageLocked ? t('shell:stage.lockedBadge') : t('shell:stage.unlockedBadge')}
                       </span>
                     </button>
 
@@ -1977,9 +2044,9 @@ export function StageViewer({
                       }
                       className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
                     >
-                      <span className="flex items-center gap-2">
+                      <span className="flex min-w-0 items-center gap-2">
                         <MapIcon className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
-                        <span>小地图</span>
+                        <span className="truncate">{t('shell:stage.minimap')}</span>
                       </span>
                       <span
                         aria-hidden="true"
@@ -2012,11 +2079,11 @@ export function StageViewer({
                         }
                         className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
                       >
-                        <span className="flex items-center gap-2">
+                        <span className="flex min-w-0 items-center gap-2">
                           <CirclePlus className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
-                          <span>快捷创建</span>
+                          <span className="truncate">{t('shell:stage.quickCreate')}</span>
                         </span>
-                        <span className="flex items-center gap-2">
+                        <span className="flex shrink-0 items-center gap-2">
                           <span className="text-[11px] text-[var(--fg-muted)]">Shift+Q</span>
                           <span
                             aria-hidden="true"
@@ -2035,7 +2102,7 @@ export function StageViewer({
                         </span>
                       </button>
                       <div className="pointer-events-none invisible absolute right-full top-1/2 z-50 mr-2 w-[196px] -translate-y-1/2 rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] px-2.5 py-2 text-[11px] leading-[1.45] text-[var(--fg-secondary)] opacity-0 shadow-xl transition-opacity duration-150 group-hover/quick-create:visible group-hover/quick-create:opacity-100">
-                        显示或隐藏图形周围的快捷创建入口
+                        {t('shell:stage.quickCreateTooltip')}
                       </div>
                     </div>
 
@@ -2055,17 +2122,17 @@ export function StageViewer({
                             : 'hover:bg-[var(--bg-hover)]'
                         }`}
                       >
-                        <span className="flex items-center gap-2">
-                          <Grid3x3 className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                          <span>背景网格</span>
+                        <span className="flex min-w-0 items-center gap-2">
+                          <Grid3x3 className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                          <span className="truncate">{t('shell:stage.backgroundGrid')}</span>
                         </span>
-                        <span className="flex items-center gap-1 text-xs text-[var(--fg-muted)]">
+                        <span className="flex shrink-0 items-center gap-1 text-xs text-[var(--fg-muted)]">
                           <span>
                             {boardToolbarState.gridMode === 'dots'
-                              ? '点阵'
+                              ? t('shell:stage.gridDots')
                               : boardToolbarState.gridMode === 'lines'
-                                ? '网格'
-                                : '无'}
+                                ? t('shell:stage.gridLines')
+                                : t('shell:stage.gridNone')}
                           </span>
                           <ChevronRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
                         </span>
@@ -2076,9 +2143,9 @@ export function StageViewer({
                           <div className="w-[148px] space-y-0.5 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 shadow-xl">
                             {(
                               [
-                                { id: 'dots', action: 'grid-dots', label: '点阵' },
-                                { id: 'lines', action: 'grid-lines', label: '网格' },
-                                { id: 'none', action: 'grid-none', label: '无背景' },
+                                { id: 'dots', action: 'grid-dots', label: t('shell:stage.gridDots') },
+                                { id: 'lines', action: 'grid-lines', label: t('shell:stage.gridLines') },
+                                { id: 'none', action: 'grid-none', label: t('shell:stage.gridNoneFull') },
                               ] as const
                             ).map((opt) => (
                               <button
@@ -2120,11 +2187,11 @@ export function StageViewer({
                         }}
                         className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
                       >
-                        <Upload className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                        <span>导入…</span>
+                        <Upload className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                        <span className="truncate">{t('shell:stage.importEllipsis')}</span>
                       </button>
                       <div className="pointer-events-none invisible absolute right-full top-1/2 z-50 mr-2 w-[224px] -translate-y-1/2 rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] px-2.5 py-2 text-[11px] leading-[1.45] text-[var(--fg-secondary)] opacity-0 shadow-xl transition-opacity duration-150 group-hover/import-drawio:visible group-hover/import-drawio:opacity-100">
-                        支持导入 .drawio / .xml / .drawio.svg 文件；已尽可能兼容常见图形与连线，导入后的图形可能与源文件不完全一致。
+                        {t('shell:stage.importDrawioHint')}
                       </div>
                     </div>
 
@@ -2143,11 +2210,11 @@ export function StageViewer({
                           : 'hover:bg-[var(--bg-hover)]'
                       }`}
                     >
-                      <span className="flex items-center gap-2">
-                        <Download className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                        <span>导出</span>
+                      <span className="flex min-w-0 items-center gap-2">
+                        <Download className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                        <span className="truncate">{t('common:actions.export')}</span>
                       </span>
-                      <ChevronRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                      <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--fg-muted)]" />
                     </button>
 
                     {pageMenuView === 'export' && (
@@ -2164,8 +2231,8 @@ export function StageViewer({
                             }}
                             className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
                           >
-                            <ImageIcon className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                            <span>导出 PNG / SVG…</span>
+                            <ImageIcon className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                            <span className="truncate">{t('shell:stage.exportPngSvg')}</span>
                           </button>
 
                           <button
@@ -2179,8 +2246,8 @@ export function StageViewer({
                             }}
                             className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
                           >
-                            <FileText className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                            <span>导出 PDF…</span>
+                            <FileText className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                            <span className="truncate">{t('shell:stage.exportPdf')}</span>
                           </button>
 
                           <div className="my-1 h-px bg-[var(--border-subtle)]" />
@@ -2196,11 +2263,11 @@ export function StageViewer({
                             }}
                             className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
                           >
-                            <span className="flex items-center gap-2">
-                              <Copy className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                              <span>复制到剪贴板</span>
+                            <span className="flex min-w-0 items-center gap-2">
+                              <Copy className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                              <span className="truncate">{t('shell:stage.copyToClipboard')}</span>
                             </span>
-                            <span className="text-[11px] text-[var(--fg-muted)]">Ctrl+Shift+C</span>
+                            <span className="shrink-0 text-[11px] text-[var(--fg-muted)]">Ctrl+Shift+C</span>
                           </button>
                         </div>
                       </div>
@@ -2219,8 +2286,8 @@ export function StageViewer({
                       }}
                       className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
                     >
-                      <Printer className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                      <span>打印</span>
+                      <Printer className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                      <span className="truncate">{t('shell:stage.print')}</span>
                     </button>
                   </>
                 )}
@@ -2241,9 +2308,9 @@ export function StageViewer({
                       }
                       className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
                     >
-                      <span className="flex items-center gap-2">
+                      <span className="flex min-w-0 items-center gap-2">
                         <MapIcon className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
-                        <span>小地图</span>
+                        <span className="truncate">{t('shell:stage.minimap')}</span>
                       </span>
                       <span
                         aria-hidden="true"
@@ -2275,8 +2342,8 @@ export function StageViewer({
                       }}
                       className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
                     >
-                      <Presentation className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                      <span>演示放映</span>
+                      <Presentation className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                      <span className="truncate">{t('shell:stage.presentation')}</span>
                     </button>
 
                     <div
@@ -2295,11 +2362,11 @@ export function StageViewer({
                         }}
                         className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
                       >
-                        <Upload className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                        <span>导入…</span>
+                        <Upload className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                        <span className="truncate">{t('shell:stage.importEllipsis')}</span>
                       </button>
                       <div className="pointer-events-none invisible absolute right-full top-1/2 z-50 mr-2 w-[224px] -translate-y-1/2 rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] px-2.5 py-2 text-[11px] leading-[1.45] text-[var(--fg-secondary)] opacity-0 shadow-xl transition-opacity duration-150 group-hover/import-mindmap:visible group-hover/import-mindmap:opacity-100">
-                        支持导入 .xmind、.mm（FreeMind）、.opml 与 Markdown 缩进大纲文件。
+                        {t('shell:stage.importMindmapHint')}
                       </div>
                     </div>
 
@@ -2318,11 +2385,11 @@ export function StageViewer({
                             : 'hover:bg-[var(--bg-hover)]'
                         }`}
                       >
-                        <span className="flex items-center gap-2">
-                          <Download className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                          <span>导出</span>
+                        <span className="flex min-w-0 items-center gap-2">
+                          <Download className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                          <span className="truncate">{t('common:actions.export')}</span>
                         </span>
-                        <ChevronRight className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+                        <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--fg-muted)]" />
                       </button>
 
                       {pageMenuView === 'export' && (
@@ -2339,8 +2406,8 @@ export function StageViewer({
                               }}
                               className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
                             >
-                              <FileOutput className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                              <span>导出 OPML / Markdown…</span>
+                              <FileOutput className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                              <span className="truncate">{t('shell:stage.exportOpmlMd')}</span>
                             </button>
 
                             <button
@@ -2354,8 +2421,8 @@ export function StageViewer({
                               }}
                               className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
                             >
-                              <ImageIcon className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                              <span>导出 PNG / SVG…</span>
+                              <ImageIcon className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                              <span className="truncate">{t('shell:stage.exportPngSvg')}</span>
                             </button>
 
                             <button
@@ -2369,8 +2436,8 @@ export function StageViewer({
                               }}
                               className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
                             >
-                              <FileText className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                              <span>导出 PDF…</span>
+                              <FileText className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                              <span className="truncate">{t('shell:stage.exportPdf')}</span>
                             </button>
 
                             <div className="my-1 h-px bg-[var(--border-subtle)]" />
@@ -2386,8 +2453,8 @@ export function StageViewer({
                               }}
                               className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
                             >
-                              <Copy className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                              <span>复制为图片</span>
+                              <Copy className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                              <span className="truncate">{t('shell:stage.copyAsImage')}</span>
                             </button>
                           </div>
                         </div>
@@ -2406,8 +2473,8 @@ export function StageViewer({
                       }}
                       className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
                     >
-                      <Printer className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                      <span>打印</span>
+                      <Printer className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                      <span className="truncate">{t('shell:stage.print')}</span>
                     </button>
 
                     <button
@@ -2422,8 +2489,8 @@ export function StageViewer({
                       }}
                       className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
                     >
-                      <Keyboard className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                      <span>快捷键说明</span>
+                      <Keyboard className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                      <span className="truncate">{t('shell:stage.shortcutsHelp')}</span>
                     </button>
                   </>
                 )}
@@ -2439,8 +2506,8 @@ export function StageViewer({
                   }}
                   className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
                 >
-                  <Info className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                  <span>文档信息</span>
+                  <Info className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                  <span className="truncate">{t('shell:stage.docInfo')}</span>
                 </button>
 
                 {isTauriRuntime() && (
@@ -2453,8 +2520,8 @@ export function StageViewer({
                     }}
                     className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
                   >
-                    <History className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                    <span>版本历史</span>
+                    <History className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                    <span className="truncate">{t('shell:stage.versionHistory')}</span>
                   </button>
                 )}
 
@@ -2468,8 +2535,8 @@ export function StageViewer({
                     }}
                     className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
                   >
-                    <FolderOpen className="h-3.5 w-3.5 text-[var(--sidebar-icon)]" />
-                    <span>{getRevealInFileManagerLabel()}</span>
+                    <FolderOpen className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-icon)]" />
+                    <span className="truncate">{getRevealInFileManagerLabel()}</span>
                   </button>
                 )}
 
@@ -2480,8 +2547,8 @@ export function StageViewer({
                     onClick={handleMoveToTrash}
                     className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-red-500 transition-colors hover:bg-red-500/10 cursor-pointer"
                   >
-                    <Trash2 className="h-3.5 w-3.5" />
-                    <span>删除</span>
+                    <Trash2 className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate">{t('common:actions.delete')}</span>
                   </button>
                 )}
               </div>
@@ -2560,8 +2627,8 @@ export function StageViewer({
                         <DropdownMenuTrigger asChild>
                           <button
                             type="button"
-                            title={`展开 ${hiddenCrumbs.length} 级中间目录`}
-                            aria-label="展开中间目录"
+                            title={t('shell:stage.expandMiddleFoldersTooltip', { count: hiddenCrumbs.length })}
+                            aria-label={t('shell:stage.expandMiddleFoldersAria')}
                             className="flex h-6 shrink-0 items-center justify-center rounded-md px-1.5 text-[var(--fg-muted)] outline-none transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] data-[state=open]:bg-[var(--bg-hover)] data-[state=open]:text-[var(--fg-primary)] cursor-pointer"
                           >
                             <MoreHorizontal className="h-3.5 w-3.5" strokeWidth={1.75} />
@@ -2610,21 +2677,21 @@ export function StageViewer({
             </span>
             {isReadOnlyMirror && (
               <span
-                title="左右打开了同一篇文档，右栏自动设为只读对照以防编辑冲突"
+                title={t('shell:stage.readOnlyMirrorTooltip')}
                 className="ml-1.5 shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium text-[var(--fg-muted)] bg-[var(--bg-muted)]"
               >
-                只读对照
+                {t('shell:stage.readOnlyMirror')}
               </span>
             )}
             {(isTextDocument || contentKind === 'board') && isPageLocked && (
               <button
                 type="button"
                 onClick={handleToggleLockPage}
-                title="当前页面已锁定，点击解锁"
+                title={t('shell:stage.lockedChipTooltip')}
                 className="ml-1 flex h-6 shrink-0 items-center gap-1 rounded-md border border-amber-500/30 bg-amber-500/10 px-2 text-[11px] font-medium text-amber-600 transition-colors hover:bg-amber-500/20 cursor-pointer"
               >
                 <Lock className="h-3 w-3" />
-                <span>已锁定</span>
+                <span>{t('shell:stage.lockedChip')}</span>
               </button>
             )}
           </div>
@@ -2636,8 +2703,8 @@ export function StageViewer({
                 <>
                   <button
                     type="button"
-                    title="撤销 (Ctrl+Z)"
-                    aria-label="撤销"
+                    title={t('shell:stage.undoWithShortcut')}
+                    aria-label={t('common:actions.undo')}
                     disabled={!databaseToolbarState.canUndo}
                     onClick={() =>
                       setDatabaseActionRequest((prev) => ({
@@ -2651,8 +2718,8 @@ export function StageViewer({
                   </button>
                   <button
                     type="button"
-                    title="重做 (Ctrl+Y)"
-                    aria-label="重做"
+                    title={t('shell:stage.redoWithShortcut')}
+                    aria-label={t('shell:stage.redo')}
                     disabled={!databaseToolbarState.canRedo}
                     onClick={() =>
                       setDatabaseActionRequest((prev) => ({
@@ -2669,8 +2736,8 @@ export function StageViewer({
                 <>
                   <button
                     type="button"
-                    title="撤销 (Ctrl+Z)"
-                    aria-label="撤销"
+                    title={t('shell:stage.undoWithShortcut')}
+                    aria-label={t('common:actions.undo')}
                     disabled={!boardToolbarState.canUndo}
                     onClick={() =>
                       setBoardActionRequest((prev) => ({
@@ -2684,8 +2751,8 @@ export function StageViewer({
                   </button>
                   <button
                     type="button"
-                    title="重做 (Ctrl+Y)"
-                    aria-label="重做"
+                    title={t('shell:stage.redoWithShortcut')}
+                    aria-label={t('shell:stage.redo')}
                     disabled={!boardToolbarState.canRedo}
                     onClick={() =>
                       setBoardActionRequest((prev) => ({
@@ -2702,8 +2769,8 @@ export function StageViewer({
                 <>
                   <button
                     type="button"
-                    title="撤销 (Ctrl+Z)"
-                    aria-label="撤销"
+                    title={t('shell:stage.undoWithShortcut')}
+                    aria-label={t('common:actions.undo')}
                     disabled={!mindmapToolbarState.canUndo}
                     onClick={() =>
                       setMindmapActionRequest((prev) => ({
@@ -2717,8 +2784,8 @@ export function StageViewer({
                   </button>
                   <button
                     type="button"
-                    title="重做 (Ctrl+Y)"
-                    aria-label="重做"
+                    title={t('shell:stage.redoWithShortcut')}
+                    aria-label={t('shell:stage.redo')}
                     disabled={!mindmapToolbarState.canRedo}
                     onClick={() =>
                       setMindmapActionRequest((prev) => ({
@@ -2735,8 +2802,8 @@ export function StageViewer({
                 <>
                   <button
                     type="button"
-                    title="撤销 (Ctrl+Z)"
-                    aria-label="撤销"
+                    title={t('shell:stage.undoWithShortcut')}
+                    aria-label={t('common:actions.undo')}
                     disabled={!textHistoryState.canUndo}
                     onClick={() =>
                       setTextHistoryRequest((prev) => ({
@@ -2750,8 +2817,8 @@ export function StageViewer({
                   </button>
                   <button
                     type="button"
-                    title="重做 (Ctrl+Y)"
-                    aria-label="重做"
+                    title={t('shell:stage.redoWithShortcut')}
+                    aria-label={t('shell:stage.redo')}
                     disabled={!textHistoryState.canRedo}
                     onClick={() =>
                       setTextHistoryRequest((prev) => ({
@@ -2770,8 +2837,8 @@ export function StageViewer({
               contentKind === 'database' ? (
                 <button
                   type="button"
-                  title="表内搜索"
-                  aria-label="表内搜索"
+                  title={t('shell:stage.tableSearch')}
+                  aria-label={t('shell:stage.tableSearch')}
                   onClick={() =>
                     setDatabaseActionRequest((prev) => ({
                       type: 'search',
@@ -2790,8 +2857,8 @@ export function StageViewer({
                 <>
                   <button
                     type="button"
-                    title="导图搜索 (Ctrl+F)"
-                    aria-label="导图搜索"
+                    title={t('shell:stage.mindmapSearchWithShortcut')}
+                    aria-label={t('shell:stage.mindmapSearch')}
                     onClick={() =>
                       setMindmapActionRequest((prev) => ({
                         type: 'search',
@@ -2810,8 +2877,8 @@ export function StageViewer({
                   <div className="relative">
                     <button
                       type="button"
-                      title="展开/折叠主题"
-                      aria-label="展开/折叠主题"
+                      title={t('shell:stage.expandCollapseTopics')}
+                      aria-label={t('shell:stage.expandCollapseTopics')}
                       onClick={() => setMindmapExpandMenuOpen((v) => !v)}
                       className={`flex h-7 w-7 items-center justify-center rounded-md text-[var(--sidebar-icon)] transition-colors cursor-pointer ${
                         mindmapExpandMenuOpen
@@ -2846,22 +2913,22 @@ export function StageViewer({
                           {(
                             [
                               {
-                                label: '全部主题',
+                                label: t('shell:stage.allTopics'),
                                 shortcut: 'Alt+Shift+.',
                                 type: 'expand-level-all' as const,
                               },
                               {
-                                label: '1 级主题',
+                                label: t('shell:stage.level1Topics'),
                                 shortcut: 'Ctrl+Alt+1',
                                 type: 'expand-level-1' as const,
                               },
                               {
-                                label: '2 级主题',
+                                label: t('shell:stage.level2Topics'),
                                 shortcut: 'Ctrl+Alt+2',
                                 type: 'expand-level-2' as const,
                               },
                               {
-                                label: '3 级主题',
+                                label: t('shell:stage.level3Topics'),
                                 shortcut: 'Ctrl+Alt+3',
                                 type: 'expand-level-3' as const,
                               },
@@ -2879,8 +2946,8 @@ export function StageViewer({
                               }}
                               className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
                             >
-                              <span>{opt.label}</span>
-                              <span className="text-[11px] text-[var(--fg-muted)]">
+                              <span className="truncate">{opt.label}</span>
+                              <span className="shrink-0 text-[11px] text-[var(--fg-muted)]">
                                 {opt.shortcut}
                               </span>
                             </button>
@@ -2893,8 +2960,8 @@ export function StageViewer({
                   {mindmapToolbarState.viewMode === 'map' && (
                     <button
                       type="button"
-                      title="全局主题设置"
-                      aria-label="全局主题设置"
+                      title={t('shell:stage.globalThemeSettings')}
+                      aria-label={t('shell:stage.globalThemeSettings')}
                       onClick={() =>
                         setMindmapActionRequest((prev) => ({
                           type: 'toggle-theme',
@@ -2918,10 +2985,14 @@ export function StageViewer({
                       type="button"
                       title={
                         markdownMode === 'live'
-                          ? '切换到源码模式 (Ctrl+Shift+M)'
-                          : '切换到预览模式 (Ctrl+Shift+M)'
+                          ? t('shell:stage.switchToSourceWithShortcut')
+                          : t('shell:stage.switchToPreviewWithShortcut')
                       }
-                      aria-label={markdownMode === 'live' ? '切换到源码模式' : '切换到预览模式'}
+                      aria-label={
+                        markdownMode === 'live'
+                          ? t('shell:stage.switchToSource')
+                          : t('shell:stage.switchToPreview')
+                      }
                       onClick={() =>
                         setMarkdownMode((prev) => (prev === 'live' ? 'source' : 'live'))
                       }
@@ -2931,14 +3002,18 @@ export function StageViewer({
                           : 'text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)]'
                       }`}
                     >
-                      <FileCode2 className="h-3.5 w-3.5" strokeWidth={1.75} />
-                      <span>{markdownMode === 'source' ? '源码' : '预览'}</span>
+                      <FileCode2 className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+                      <span>
+                        {markdownMode === 'source'
+                          ? t('shell:stage.sourceMode')
+                          : t('shell:stage.previewMode')}
+                      </span>
                     </button>
                   )}
                   <button
                     type="button"
-                    title="查找 (Ctrl+F)"
-                    aria-label="查找"
+                    title={t('shell:stage.findWithShortcut')}
+                    aria-label={t('shell:stage.find')}
                     onClick={() =>
                       setFindReplaceRequest({
                         mode: 'find',
@@ -2981,19 +3056,19 @@ export function StageViewer({
               <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-amber-500/15 text-[var(--warning)]">
                 <AlertTriangle className="h-3 w-3" />
               </span>
-              <span className="truncate">文件已在外部更新，当前有未保存的修改</span>
+              <span className="truncate">{t('shell:stage.externalConflictBanner')}</span>
             </div>
             <div className="flex shrink-0 items-center gap-1.5">
               <Button size="xs" variant="primary" onClick={() => setDiffDialogOpen(true)}>
                 <GitCompare className="h-3 w-3" />
-                查看差异
+                {t('shell:stage.viewDiff')}
               </Button>
               <Button
                 size="xs"
                 variant="secondary"
                 onClick={() => dismissExternalNotice(relativePath)}
               >
-                保留当前
+                {t('shell:stage.keepLocal')}
               </Button>
             </div>
           </div>
@@ -3003,7 +3078,7 @@ export function StageViewer({
       {/* 主内容视口 */}
       <EditorErrorBoundary
         resetKey={`${relativePath}::${contentRevision}`}
-        title="当前文档视图渲染异常"
+        title={t('shell:stage.renderErrorTitle')}
       >
       {contentKind === 'markdown' || contentKind === 'document' ? (
         <div
@@ -3019,7 +3094,7 @@ export function StageViewer({
             <button
               type="button"
               onClick={() => setOutlineCollapsed((v) => !v)}
-              title={outlineCollapsed ? '展开文档大纲' : '收起文档大纲'}
+              title={outlineCollapsed ? t('shell:stage.expandOutline') : t('shell:stage.collapseOutline')}
               style={{
                 top: `${Math.max(outlineAnchorTop, 72)}px`,
               }}
@@ -3040,7 +3115,7 @@ export function StageViewer({
           {/* 展开态文档大纲栏：作为独立分栏占据空间，正文自动腾开不遮挡，且顶部目录行与按钮齐平 */}
           {outlinePosition !== 'off' && outlineItems.length > 0 && !outlineCollapsed && (
             <nav
-              aria-label="文档大纲"
+              aria-label={t('shell:stage.docOutlineAria')}
               style={{
                 paddingTop: `${Math.max(54, Math.max(outlineAnchorTop, 72) - 18)}px`,
               }}
@@ -3055,7 +3130,7 @@ export function StageViewer({
                   outlinePosition === 'right' ? 'justify-end pr-11 pl-2' : 'pl-11 pr-2'
                 }`}
               >
-                <span className="text-xs font-medium text-[var(--fg-muted)]">目录</span>
+                <span className="text-xs font-medium text-[var(--fg-muted)]">{t('shell:stage.outlineTitle')}</span>
               </div>
               <div className="sedge-scroll flex-1 space-y-0.5 overflow-y-auto pt-1">
                 {outlineItems.map((item, idx) => (
@@ -3113,7 +3188,7 @@ export function StageViewer({
                     isTauriRuntime() && rootPath
                       ? (subPath) => {
                           void openAssetWithDefaultApp(rootPath, `.assets/${subPath}`).catch((err) =>
-                            toast.error(`使用系统程序打开失败：${String(err)}`)
+                            toast.error(t('shell:stage.openAssetFailed', { error: String(err) }))
                           );
                         }
                       : undefined
@@ -3169,7 +3244,7 @@ export function StageViewer({
                     isTauriRuntime() && rootPath
                       ? (subPath) => {
                           void revealNodeInExplorer(rootPath, `.assets/${subPath}`).catch((err) =>
-                            toast.error(`打开文件位置失败：${String(err)}`)
+                            toast.error(t('shell:stage.revealFileFailed', { error: String(err) }))
                           );
                         }
                       : undefined
@@ -3178,14 +3253,14 @@ export function StageViewer({
                     isTauriRuntime() && rootPath
                       ? (subPath) => {
                           void openAssetWithDefaultApp(rootPath, `.assets/${subPath}`).catch((err) =>
-                            toast.error(`使用系统程序打开失败：${String(err)}`)
+                            toast.error(t('shell:stage.openAssetFailed', { error: String(err) }))
                           );
                         }
                       : undefined
                   }
                   onDeleteAsset={(subPath) => {
                     void deleteAssets([subPath]).catch((err) =>
-                      toast.error(`清理附件文件失败：${String(err)}`)
+                      toast.error(t('shell:stage.deleteAssetFailed', { error: String(err) }))
                     );
                   }}
                   onOpenAssetPicker={onOpenAssetPicker}
@@ -3232,17 +3307,20 @@ export function StageViewer({
                         })
                         .map((s) => s.title.toLowerCase())
                     );
-                    let copyName = `${title} 副本`;
+                    const copySuffix = t('shell:stage.copySuffix');
+                    let copyName = `${title} ${copySuffix}`;
                     if (siblingTitles.has(copyName.toLowerCase())) {
                       let seq = 2;
-                      while (siblingTitles.has(`${title} 副本 ${seq}`.toLowerCase())) {
+                      while (siblingTitles.has(`${title} ${copySuffix} ${seq}`.toLowerCase())) {
                         seq += 1;
                       }
-                      copyName = `${title} 副本 ${seq}`;
+                      copyName = `${title} ${copySuffix} ${seq}`;
                     }
                     void createDocument(parentFolder, 'document', copyName, content)
-                      .then(() => toast.success(`已创建副本：${copyName}`))
-                      .catch((err) => toast.error(`创建副本失败：${String(err)}`));
+                      .then(() => toast.success(t('shell:stage.duplicateCreated', { name: copyName })))
+                      .catch((err) =>
+                        toast.error(t('shell:stage.duplicateFailed', { error: String(err) }))
+                      );
                   }}
                   onOutlineAnchorChange={setOutlineAnchorTop}
                   createdAtMs={currentNode?.createdAtMs}
@@ -3355,7 +3433,7 @@ export function StageViewer({
                 isTauriRuntime() && rootPath
                   ? (subPath) => {
                       void revealNodeInExplorer(rootPath, `.assets/${subPath}`).catch((err) =>
-                        toast.error(`打开附件位置失败：${String(err)}`)
+                        toast.error(t('shell:stage.revealAssetFailed', { error: String(err) }))
                       );
                     }
                   : undefined
@@ -3405,14 +3483,14 @@ export function StageViewer({
         onAdoptExternal={() => {
           setDiffDialogOpen(false);
           void reloadExternalDocument(relativePath).then(() =>
-            toast.success('已采纳外部磁盘最新版本')
+            toast.success(t('shell:stage.adoptedExternalToast'))
           );
         }}
         onSaveLocalAsCopy={() => {
           setDiffDialogOpen(false);
           void saveDirtyTabAsCopyAndReloadExternal(relativePath).then((copyPath) => {
             if (copyPath) {
-              toast.success(`已另存当前修改为「${copyPath}」并载入外部磁盘版本`);
+              toast.success(t('shell:stage.savedLocalCopyAndAdopted', { path: copyPath }));
             }
           });
         }}
@@ -3432,63 +3510,70 @@ export function StageViewer({
         onConfirmSaveAsMarkdown={() => void handleConfirmSaveDocAsMarkdown()}
       />
 
-      {/* 文档信息抽屉（概览 / 文档统计 / 存储位置） */}
-      <DocumentInfoDrawer
-        open={docInfoOpen}
-        onClose={() => setDocInfoOpen(false)}
-        title={title}
-        relativePath={relativePath}
-        rootPath={rootPath}
-        contentKind={contentKind}
-        content={content}
-        locked={isPageLocked || Boolean(isReadOnlyMirror)}
-        createdAtMs={currentNode?.createdAtMs}
-        updatedAtMs={currentNode?.updatedAtMs}
-        wordCount={docStats?.wordCount}
-        charCount={docStats?.charCount}
-        readingMinutes={docStats?.readingMinutes}
-        canRevealInExplorer={Boolean(isTauriRuntime() && rootPath)}
-        onRevealInExplorer={handleRevealInExplorer}
-      />
+      {/* 文档信息抽屉（仅打开时按需挂载，关闭态零解析开销） */}
+      {docInfoOpen && (
+        <Suspense fallback={null}>
+          <LazyDocumentInfoDrawer
+            open={docInfoOpen}
+            onClose={() => setDocInfoOpen(false)}
+            title={title}
+            relativePath={relativePath}
+            rootPath={rootPath}
+            contentKind={contentKind}
+            content={content}
+            locked={isPageLocked || Boolean(isReadOnlyMirror)}
+            createdAtMs={currentNode?.createdAtMs}
+            updatedAtMs={currentNode?.updatedAtMs}
+            wordCount={docStats?.wordCount}
+            charCount={docStats?.charCount}
+            readingMinutes={docStats?.readingMinutes}
+            canRevealInExplorer={Boolean(isTauriRuntime() && rootPath)}
+            onRevealInExplorer={handleRevealInExplorer}
+          />
+        </Suspense>
+      )}
 
-      {/* 版本历史抽屉（行级改动对比 / 恢复版本 / 留存副本） */}
-      <VersionHistoryDrawer
-        open={versionHistoryOpen}
-        onClose={() => setVersionHistoryOpen(false)}
-        rootPath={rootPath}
-        relativePath={relativePath}
-        title={title}
-        contentKind={contentKind}
-        currentContent={content}
-        locked={isPageLocked || Boolean(isReadOnlyMirror)}
-        onRestoreVersion={async (restoredContent) => {
-          await replaceDocumentContent(relativePath, restoredContent);
-        }}
-        onSaveCopy={async (copyContent, versionLabel) => {
-          if (!rootPath) return;
-          const parentFolder = getParentFolder(relativePath);
-          const copyTitle = `${title || '未命名文档'}（历史副本-${versionLabel}）`;
-          const created = await createDocument(parentFolder, contentKind, copyTitle);
-          await getPlatformAdapter().writeDocumentText(
-            rootPath,
-            created.relativePath,
-            copyContent
-          );
-          await openDocument(created.relativePath);
-          toast.success(`已留存副本「${copyTitle}」`);
-          setVersionHistoryOpen(false);
-        }}
-      />
+      {/* 版本历史抽屉（仅打开时按需挂载，关闭态零 Diff 计算开销） */}
+      {versionHistoryOpen && (
+        <Suspense fallback={null}>
+          <LazyVersionHistoryDrawer
+            open={versionHistoryOpen}
+            onClose={() => setVersionHistoryOpen(false)}
+            rootPath={rootPath}
+            relativePath={relativePath}
+            title={title}
+            contentKind={contentKind}
+            currentContent={content}
+            locked={isPageLocked || Boolean(isReadOnlyMirror)}
+            onRestoreVersion={async (restoredContent) => {
+              await replaceDocumentContent(relativePath, restoredContent);
+            }}
+            onSaveCopy={async (copyContent, versionLabel) => {
+              if (!rootPath) return;
+              const parentFolder = getParentFolder(relativePath);
+              const copyTitle = t('shell:stage.historyCopyTitle', {
+                title: title || t('common:untitled.document'),
+                label: versionLabel,
+              });
+              await createDocument(parentFolder, contentKind, copyTitle, copyContent);
+              toast.success(t('shell:stage.savedHistoryCopy', { title: copyTitle }));
+              setVersionHistoryOpen(false);
+            }}
+          />
+        </Suspense>
+      )}
 
-      {/* 应用内真 PDF 打印预览与系统打印弹窗（Portal 到 body） */}
+      {/* 应用内真 PDF 打印预览与系统打印弹窗（Portal 到 body，按需懒加载） */}
       {printPreviewSource &&
         typeof document !== 'undefined' &&
         createPortal(
-          <PrintPreviewDialog
-            open
-            source={printPreviewSource}
-            onClose={() => setPrintPreviewSource(null)}
-          />,
+          <Suspense fallback={null}>
+            <LazyPrintPreviewDialog
+              open
+              source={printPreviewSource}
+              onClose={() => setPrintPreviewSource(null)}
+            />
+          </Suspense>,
           document.body
         )}
 
@@ -3505,11 +3590,11 @@ export function StageViewer({
           <div className="w-full max-w-[520px] rounded-2xl border border-[var(--border-default)] bg-[var(--bg-elevated)] px-6 py-5 text-[var(--fg-primary)] shadow-2xl">
             <div className="mb-5 flex items-center justify-between">
               <h3 className="text-[15px] font-semibold text-[var(--fg-primary)]">
-                导出 Markdown 设置
+                {t('shell:stage.exportMarkdownTitle')}
               </h3>
               <button
                 type="button"
-                aria-label="关闭"
+                aria-label={t('common:actions.close')}
                 onClick={() => setMarkdownExportDialogOpen(false)}
                 className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--fg-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
               >
@@ -3518,12 +3603,14 @@ export function StageViewer({
             </div>
 
             <div className="flex flex-wrap items-center gap-x-6 gap-y-3 py-1">
-              <span className="shrink-0 text-[13.5px] text-[var(--fg-muted)]">内容范围</span>
+              <span className="shrink-0 text-[13.5px] text-[var(--fg-muted)]">
+                {t('shell:stage.exportScopeLabel')}
+              </span>
               <div className="flex flex-wrap items-center gap-6">
                 {(
                   [
-                    { id: 'text-only', label: '仅文本（不含图片和附件）' },
-                    { id: 'all', label: '所有内容' },
+                    { id: 'text-only', label: t('shell:stage.exportScopeTextOnly') },
+                    { id: 'all', label: t('shell:stage.exportScopeAll') },
                   ] as const
                 ).map((option) => {
                   const active = markdownExportScope === option.id;
@@ -3556,7 +3643,7 @@ export function StageViewer({
                 onClick={() => setMarkdownExportDialogOpen(false)}
                 className="h-8 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-4 text-[13px] font-medium text-[var(--fg-primary)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
               >
-                取消
+                {t('common:actions.cancel')}
               </button>
               <button
                 type="button"
@@ -3567,7 +3654,7 @@ export function StageViewer({
                 }}
                 className="h-8 rounded-lg bg-[var(--accent)] px-4 text-[13px] font-medium text-[var(--accent-fg)] transition-opacity hover:opacity-90 disabled:opacity-50 cursor-pointer"
               >
-                导出
+                {t('common:actions.export')}
               </button>
             </div>
           </div>
@@ -3576,4 +3663,4 @@ export function StageViewer({
         )}
     </div>
   );
-}
+});

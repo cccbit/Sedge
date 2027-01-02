@@ -1,3 +1,5 @@
+import { t } from '@sedge/i18n';
+
 export type MindmapMarkerGroup =
   | 'tag'
   | 'priority'
@@ -147,6 +149,15 @@ export const MINDMAP_MARKER_MAP: ReadonlyMap<string, MindmapMarkerDef> = new Map
   ...MINDMAP_MARKERS.map((m) => [m.id, m] as const),
   ...Object.entries(LEGACY_MARKER_ALIASES),
 ]);
+
+export function getMarkerGroupLabel(group: MindmapMarkerGroup): string {
+  return t(`mindmap:markers.groups.${group}`, { defaultValue: MARKER_GROUP_LABELS[group] });
+}
+
+export function getMarkerLabel(markerId: string): string {
+  const fallback = MINDMAP_MARKER_MAP.get(markerId)?.label ?? markerId;
+  return t(`mindmap:markers.items.${markerId}`, { defaultValue: fallback });
+}
 
 /**
  * 切换节点标记：单个节点仅保留 1 个图标标记（点击已选图标取消，点击其他图标直接替换）

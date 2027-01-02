@@ -1,4 +1,5 @@
 import React from 'react';
+import { t as i18nT, useTranslation } from '@sedge/i18n';
 
 export interface UploadProgressState {
   readonly current: number;
@@ -22,17 +23,19 @@ export function validateUploadFiles(files: readonly File[]): {
   const rejected: string[] = [];
   const validFiles: File[] = [];
   for (const file of files) {
+    const fileName = file.name || i18nT('editor:upload.unnamedFile');
     if (file.size <= 0) {
-      rejected.push(`「${file.name || '未命名文件'}」为空文件（0 字节）`);
+      rejected.push(i18nT('editor:upload.emptyFileError', { name: fileName }));
     } else if (file.size > MAX_EDITOR_UPLOAD_BYTES) {
-      rejected.push(`「${file.name || '未命名文件'}」超过 200MB 上限`);
+      rejected.push(i18nT('editor:upload.fileTooLargeError', { name: fileName }));
     } else {
       validFiles.push(file);
     }
   }
   return {
     validFiles,
-    errorMessage: rejected.length > 0 ? rejected.join('；') : null,
+    errorMessage:
+      rejected.length > 0 ? rejected.join(i18nT('editor:upload.errorSeparator')) : null,
   };
 }
 
@@ -55,6 +58,7 @@ export const EditorUploadBanner: React.FC<EditorUploadBannerProps> = ({
   error,
   onDismissError,
 }) => {
+  const { t } = useTranslation('editor');
   if (!uploading && !error) return null;
 
   return (
@@ -66,20 +70,24 @@ export const EditorUploadBanner: React.FC<EditorUploadBannerProps> = ({
       }`}
       role={error ? 'alert' : 'status'}
     >
-      <span className="truncate">
+      <span className="min-w-0 flex-1 truncate">
         {error
           ? error
           : progress
-            ? `正在上传附件 (${progress.current}/${progress.total})：${progress.fileName}`
-            : '正在上传附件…'}
+            ? t('upload.uploadingWithProgress', {
+                current: progress.current,
+                total: progress.total,
+                fileName: progress.fileName,
+              })
+            : t('upload.uploading')}
       </span>
       {error && (
         <button
           type="button"
           onClick={onDismissError}
-          className="shrink-0 rounded px-1.5 py-0.5 text-[11px] hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
+          className="shrink-0 whitespace-nowrap rounded px-1.5 py-0.5 text-[11px] hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
         >
-          关闭
+          {t('upload.dismiss')}
         </button>
       )}
     </div>

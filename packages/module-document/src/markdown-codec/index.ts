@@ -1,10 +1,16 @@
 import type { JSONContent } from '@tiptap/core';
+import { t } from '@sedge/i18n';
 import { parseAndMigrateRichDocument, type RichDocumentPayloadV1 } from '../schema';
 
 export { computeBlockSemanticHash } from './hash';
 export { parseMarkdownToUnifiedDoc, parseMdastTree, sniffMarkdownStyle } from './parse';
 export { serializeBlockToMarkdown, serializeUnifiedDocLossless } from './serialize';
-export { mapBlockAnchorToMarkdownOffset, mapMarkdownOffsetToBlockAnchor } from './cursor-map';
+export {
+  computeOffsetInBlockText,
+  mapBlockAnchorToMarkdownOffset,
+  mapMarkdownOffsetToBlockAnchor,
+  mapMarkdownOffsetToBlockAnchorFromSnapshot,
+} from './cursor-map';
 export {
   FRONTMATTER_ICON_KEY,
   extractFrontmatterSection,
@@ -23,6 +29,7 @@ export type {
   MarkdownSourceSnapshot,
   MarkdownStyleProfile,
   ParsedMarkdownDocument,
+  SerializeLosslessOptions,
   SerializeLosslessResult,
   SourceBlockRecord,
 } from './types';
@@ -38,13 +45,13 @@ export function detectRichDocToMarkdownLoss(
 ): string[] {
   const payload =
     typeof rawOrPayload === 'string'
-      ? parseAndMigrateRichDocument(rawOrPayload, '未命名文档').payload
+      ? parseAndMigrateRichDocument(rawOrPayload, t('document:converter.untitledDoc')).payload
       : rawOrPayload;
 
   const lost = new Set<string>();
 
-  if (payload.icon) lost.add('页面图标');
-  if (payload.cover) lost.add('页面封面');
+  if (payload.icon) lost.add(t('document:loss.icon'));
+  if (payload.cover) lost.add(t('document:loss.cover'));
 
   const walk = (node: JSONContent | undefined) => {
     if (!node) return;
@@ -52,26 +59,26 @@ export function detectRichDocToMarkdownLoss(
 
     if (type === 'text' && Array.isArray(node.marks)) {
       for (const mark of node.marks) {
-        if (mark.type === 'textStyle' && mark.attrs?.color) lost.add('文字颜色');
-        if (mark.type === 'highlight') lost.add('文字背景色');
-        if (mark.type === 'underline') lost.add('下划线');
+        if (mark.type === 'textStyle' && mark.attrs?.color) lost.add(t('document:loss.textColor'));
+        if (mark.type === 'highlight') lost.add(t('document:loss.highlight'));
+        if (mark.type === 'underline') lost.add(t('document:loss.underline'));
       }
     }
 
-    if (type === 'columns') lost.add('多栏布局');
-    if (type === 'highlightBlock') lost.add('高亮块样式');
-    if (type === 'actionButton') lost.add('按钮');
-    if (type === 'countdownBlock') lost.add('倒计时');
-    if (type === 'dateReminder') lost.add('日期提醒');
-    if (type === 'mention') lost.add('提及');
-    if (type === 'htmlPreviewBlock') lost.add('HTML 预览');
-    if (type === 'documentEmbed') lost.add('嵌入文档/数据库');
+    if (type === 'columns') lost.add(t('document:loss.columns'));
+    if (type === 'highlightBlock') lost.add(t('document:loss.highlightBlock'));
+    if (type === 'actionButton') lost.add(t('document:loss.actionButton'));
+    if (type === 'countdownBlock') lost.add(t('document:loss.countdown'));
+    if (type === 'dateReminder') lost.add(t('document:loss.dateReminder'));
+    if (type === 'mention') lost.add(t('document:loss.mention'));
+    if (type === 'htmlPreviewBlock') lost.add(t('document:loss.htmlPreview'));
+    if (type === 'documentEmbed') lost.add(t('document:loss.documentEmbed'));
 
     if (type === 'tableCell' || type === 'tableHeader') {
       const colspan = Number(node.attrs?.colspan ?? 1);
       const rowspan = Number(node.attrs?.rowspan ?? 1);
-      if (colspan > 1 || rowspan > 1) lost.add('合并单元格');
-      if (node.attrs?.backgroundColor) lost.add('单元格背景');
+      if (colspan > 1 || rowspan > 1) lost.add(t('document:loss.mergedCell'));
+      if (node.attrs?.backgroundColor) lost.add(t('document:loss.cellBackground'));
     }
 
     for (const child of node.content ?? []) {

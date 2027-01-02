@@ -6,6 +6,7 @@ import type {
   WorkspaceNode,
   WorkspaceTreeSortConfig,
 } from '@sedge/shared-types';
+import { getIntlLocale, t } from '@sedge/i18n';
 
 /** 默认排序策略：名称 A → Z 自然排序，文件夹置顶 */
 export const DEFAULT_TREE_SORT_POLICY: TreeSortPolicy = {
@@ -18,11 +19,21 @@ export const DEFAULT_TREE_SORT_CONFIG: WorkspaceTreeSortConfig = {
   defaultPolicy: DEFAULT_TREE_SORT_POLICY,
 };
 
-/** 复用 Collator 实例：中文拼音 + 自然数字（第2章 < 第10章）+ 忽略大小写 */
-const NATURAL_ZH_COLLATOR = new Intl.Collator('zh-CN', {
-  numeric: true,
-  sensitivity: 'base',
-});
+/** 按当前 locale 缓存 Collator 实例：自然数字（第2章 < 第10章）+ 忽略大小写 */
+const NATURAL_COLLATOR_CACHE = new Map<string, Intl.Collator>();
+
+function getNaturalCollator(): Intl.Collator {
+  const locale = getIntlLocale();
+  let collator = NATURAL_COLLATOR_CACHE.get(locale);
+  if (!collator) {
+    collator = new Intl.Collator(locale, {
+      numeric: true,
+      sensitivity: 'base',
+    });
+    NATURAL_COLLATOR_CACHE.set(locale, collator);
+  }
+  return collator;
+}
 
 const CONTENT_KIND_RANK: Record<ContentKind, number> = {
   document: 1,
@@ -44,7 +55,7 @@ export interface ResolvedFolderSortPolicy {
 }
 
 export function compareNamesNatural(a: string, b: string): number {
-  const cmp = NATURAL_ZH_COLLATOR.compare(a, b);
+  const cmp = getNaturalCollator().compare(a, b);
   if (cmp !== 0) return cmp;
   return a.localeCompare(b);
 }
@@ -59,11 +70,20 @@ export function normalizeTreeSortPolicy(policy?: Partial<TreeSortPolicy> | null)
   return { mode, direction, foldersFirst };
 }
 
+const NORMALIZED_SORT_CONFIG_CACHE = new WeakMap<
+  WorkspaceTreeSortConfig,
+  WorkspaceTreeSortConfig
+>();
+
 export function normalizeTreeSortConfig(
   config?: WorkspaceTreeSortConfig | null
 ): WorkspaceTreeSortConfig {
   if (!config) {
     return { defaultPolicy: { ...DEFAULT_TREE_SORT_POLICY } };
+  }
+  const cached = NORMALIZED_SORT_CONFIG_CACHE.get(config);
+  if (cached) {
+    return cached;
   }
   const defaultPolicy = normalizeTreeSortPolicy(config.defaultPolicy);
   const folderOverrides: Record<string, TreeSortPolicy> = {};
@@ -87,19 +107,20 @@ export function normalizeTreeSortConfig(
       }
     }
   }
-  return {
+  const result: WorkspaceTreeSortConfig = {
     defaultPolicy,
     ...(Object.keys(folderOverrides).length > 0 ? { folderOverrides } : {}),
     ...(Object.keys(manualOrder).length > 0 ? { manualOrder } : {}),
   };
+  NORMALIZED_SORT_CONFIG_CACHE.set(config, result);
+  NORMALIZED_SORT_CONFIG_CACHE.set(result, result);
+  return result;
 }
 
-export function resolveFolderSortPolicy(
-  config: WorkspaceTreeSortConfig | undefined | null,
-  folderPath: string
+function resolveFolderSortPolicyFromNormalized(
+  normalized: WorkspaceTreeSortConfig,
+  cleanFolder: string
 ): ResolvedFolderSortPolicy {
-  const normalized = normalizeTreeSortConfig(config);
-  const cleanFolder = folderPath.replace(/^\/+|\/+$/g, '');
   if (cleanFolder && normalized.folderOverrides?.[cleanFolder]) {
     return {
       policy: normalized.folderOverrides[cleanFolder]!,
@@ -110,6 +131,15 @@ export function resolveFolderSortPolicy(
     policy: normalized.defaultPolicy,
     isOverridden: false,
   };
+}
+
+export function resolveFolderSortPolicy(
+  config: WorkspaceTreeSortConfig | undefined | null,
+  folderPath: string
+): ResolvedFolderSortPolicy {
+  const normalized = normalizeTreeSortConfig(config);
+  const cleanFolder = folderPath.replace(/^\/+|\/+$/g, '');
+  return resolveFolderSortPolicyFromNormalized(normalized, cleanFolder);
 }
 
 /**
@@ -154,7 +184,7 @@ export function sortPairedWorkspaceEntries(
 ): PairedWorkspaceEntry[] {
   const normalized = normalizeTreeSortConfig(config);
   const cleanFolder = folderPath.replace(/^\/+|\/+$/g, '');
-  const { policy } = resolveFolderSortPolicy(normalized, cleanFolder);
+  const { policy } = resolveFolderSortPolicyFromNormalized(normalized, cleanFolder);
   const copy = [...entries];
 
   if (policy.mode === 'manual') {
@@ -559,29 +589,45 @@ export function removePathFromSortConfig(
 export function formatSortPolicyLabel(policy: TreeSortPolicy): string {
   switch (policy.mode) {
     case 'manual':
-      return '手动排序';
+      return t('core:sort.label.manual');
     case 'name':
-      return policy.direction === 'desc' ? '名称 (Z → A)' : '名称 (A → Z)';
+      return policy.direction === 'desc'
+        ? t('core:sort.label.nameDesc')
+        : t('core:sort.label.nameAsc');
     case 'updated':
-      return policy.direction === 'asc' ? '最早修改' : '最近修改';
+      return policy.direction === 'asc'
+        ? t('core:sort.label.updatedAsc')
+        : t('core:sort.label.updatedDesc');
     case 'created':
-      return policy.direction === 'asc' ? '最早创建' : '最新创建';
+      return policy.direction === 'asc'
+        ? t('core:sort.label.createdAsc')
+        : t('core:sort.label.createdDesc');
     case 'kind':
-      return policy.direction === 'desc' ? '类型（逆序）' : '类型';
+      return policy.direction === 'desc'
+        ? t('core:sort.label.kindDesc')
+        : t('core:sort.label.kindAsc');
   }
 }
 
 export function formatSortPolicyShortLabel(policy: TreeSortPolicy): string {
   switch (policy.mode) {
     case 'manual':
-      return '手动';
+      return t('core:sort.shortLabel.manual');
     case 'name':
-      return policy.direction === 'desc' ? '名称 Z→A' : '名称 A→Z';
+      return policy.direction === 'desc'
+        ? t('core:sort.shortLabel.nameDesc')
+        : t('core:sort.shortLabel.nameAsc');
     case 'updated':
-      return policy.direction === 'asc' ? '最早修改' : '最近修改';
+      return policy.direction === 'asc'
+        ? t('core:sort.shortLabel.updatedAsc')
+        : t('core:sort.shortLabel.updatedDesc');
     case 'created':
-      return policy.direction === 'asc' ? '最早创建' : '最新创建';
+      return policy.direction === 'asc'
+        ? t('core:sort.shortLabel.createdAsc')
+        : t('core:sort.shortLabel.createdDesc');
     case 'kind':
-      return policy.direction === 'desc' ? '类型逆序' : '按类型';
+      return policy.direction === 'desc'
+        ? t('core:sort.shortLabel.kindDesc')
+        : t('core:sort.shortLabel.kindAsc');
   }
 }

@@ -48,6 +48,31 @@ let highlighterPromise: Promise<HighlighterCore> | null = null;
 const loadedLangs = new Set<string>();
 const pendingLangLoads = new Map<string, Promise<void>>();
 
+const HIGHLIGHT_CACHE_MAX = 200;
+const HIGHLIGHT_CACHE_MAX_CODE_LEN = 20 * 1024;
+const highlightLruCache = new Map<string, string>();
+
+function getCachedHighlight(key: string): string | undefined {
+  const hit = highlightLruCache.get(key);
+  if (hit !== undefined) {
+    highlightLruCache.delete(key);
+    highlightLruCache.set(key, hit);
+  }
+  return hit;
+}
+
+function setCachedHighlight(key: string, html: string): void {
+  if (highlightLruCache.has(key)) {
+    highlightLruCache.delete(key);
+  } else if (highlightLruCache.size >= HIGHLIGHT_CACHE_MAX) {
+    const oldestKey = highlightLruCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      highlightLruCache.delete(oldestKey);
+    }
+  }
+  highlightLruCache.set(key, html);
+}
+
 async function getHighlighterInstance(): Promise<HighlighterCore> {
   if (!highlighterPromise) {
     highlighterPromise = Promise.all([
@@ -103,13 +128,24 @@ export async function highlightCodeWithShiki(
   const lang = LANG_ALIAS[normalized] ?? normalized;
   if (!(lang in LANG_LOADERS)) return null;
 
+  const canCache = code.length <= HIGHLIGHT_CACHE_MAX_CODE_LEN;
+  const cacheKey = canCache ? `${colorScheme}\0${lang}\0${code}` : '';
+  if (canCache) {
+    const cached = getCachedHighlight(cacheKey);
+    if (cached !== undefined) return cached;
+  }
+
   try {
     const highlighter = await getHighlighterInstance();
     await ensureLanguageLoaded(highlighter, lang);
-    return highlighter.codeToHtml(code, {
+    const html = highlighter.codeToHtml(code, {
       lang,
       theme: colorScheme === 'dark' ? 'github-dark' : 'github-light',
     });
+    if (canCache) {
+      setCachedHighlight(cacheKey, html);
+    }
+    return html;
   } catch {
     return null;
   }

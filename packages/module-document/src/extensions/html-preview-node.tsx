@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { t as i18nT, useTranslation } from '@sedge/i18n';
 import { Node, mergeAttributes } from '@tiptap/core';
 import { NodeViewWrapper, ReactNodeViewRenderer, type NodeViewProps } from '@tiptap/react';
 import {
@@ -120,6 +121,7 @@ const HtmlPreviewNodeView: React.FC<NodeViewProps> = ({
   updateAttributes,
   deleteNode,
 }) => {
+  const { t } = useTranslation('document');
   const assetPath = typeof node.attrs.assetPath === 'string' ? node.attrs.assetPath : '';
   const inlineHtml = typeof node.attrs.html === 'string' ? node.attrs.html : '';
   const title = typeof node.attrs.title === 'string' ? node.attrs.title : '';
@@ -264,19 +266,19 @@ const HtmlPreviewNodeView: React.FC<NodeViewProps> = ({
     return () => window.removeEventListener('keydown', onKey);
   }, [fullscreen]);
 
-  const loadHtmlFile = useCallback(
+    const loadHtmlFile = useCallback(
     async (file: File) => {
       if (!editor.isEditable) return;
       if (!/\.html?$/i.test(file.name) && file.type !== 'text/html') {
-        setFileError('仅支持上传 .html 或 .htm 文件');
+        setFileError(t('htmlPreview.errors.invalidType'));
         return;
       }
       if (file.size <= 0) {
-        setFileError('文件为空，请选择包含内容的 HTML 文件');
+        setFileError(t('htmlPreview.errors.emptyFile'));
         return;
       }
       if (file.size > MAX_HTML_PREVIEW_FILE_BYTES) {
-        setFileError('HTML 文件大小不能超过 10MB');
+        setFileError(t('htmlPreview.errors.tooLarge'));
         return;
       }
       setUploadingFile(true);
@@ -285,7 +287,7 @@ const HtmlPreviewNodeView: React.FC<NodeViewProps> = ({
         if (options.onUploadHtmlFile) {
           const uploaded = await options.onUploadHtmlFile(file);
           if (!uploaded) {
-            setFileError('保存 HTML 附件失败，请重试');
+            setFileError(t('htmlPreview.errors.saveFailed'));
             return;
           }
           // 优先落盘 .assets/，文档仅存轻量的相对路径 assetPath，清空内嵌 html
@@ -295,7 +297,7 @@ const HtmlPreviewNodeView: React.FC<NodeViewProps> = ({
           updateAttributes({
             assetPath: uploaded.assetPath,
             html: '',
-            title: uploaded.title || file.name || 'HTML 预览',
+            title: uploaded.title || file.name || t('htmlPreview.defaultTitle'),
             sizeBytes: uploaded.sizeBytes,
           });
         } else {
@@ -304,7 +306,7 @@ const HtmlPreviewNodeView: React.FC<NodeViewProps> = ({
           updateAttributes({
             assetPath: '',
             html: text,
-            title: file.name || 'HTML 预览',
+            title: file.name || t('htmlPreview.defaultTitle'),
             sizeBytes: file.size,
           });
         }
@@ -312,12 +314,12 @@ const HtmlPreviewNodeView: React.FC<NodeViewProps> = ({
         setInteractive(false);
         setReloadNonce((n) => n + 1);
       } catch {
-        setFileError('读取或保存 HTML 文件失败，请重试');
+        setFileError(t('htmlPreview.errors.readOrSaveFailed'));
       } finally {
         setUploadingFile(false);
       }
     },
-    [editor.isEditable, options, updateAttributes]
+    [editor.isEditable, options, updateAttributes, setViewMode, t]
   );
 
   const handleImportHtmlFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -500,7 +502,7 @@ const HtmlPreviewNodeView: React.FC<NodeViewProps> = ({
                       onClick={() => setInteractive(false)}
                       className="flex h-8 items-center gap-1 rounded-lg bg-[var(--accent)] px-2.5 text-[12px] font-medium text-[var(--accent-fg)] transition-opacity hover:opacity-90 cursor-pointer"
                     >
-                      <span>退出互动</span>
+                      <span>{t('htmlPreview.exitInteractive')}</span>
                     </button>
                     <span className="mx-1 h-5 w-px bg-[var(--border-subtle)]" />
                   </>
@@ -508,8 +510,8 @@ const HtmlPreviewNodeView: React.FC<NodeViewProps> = ({
 
                 <button
                   type="button"
-                  title="预览视图"
-                  aria-label="预览视图"
+                  title={t('htmlPreview.viewPreview')}
+                  aria-label={t('htmlPreview.viewPreview')}
                   onClick={() => {
                     setViewMode('preview');
                     setInteractive(false);
@@ -525,8 +527,8 @@ const HtmlPreviewNodeView: React.FC<NodeViewProps> = ({
 
                 <button
                   type="button"
-                  title="源码视图"
-                  aria-label="源码视图"
+                  title={t('htmlPreview.viewCode')}
+                  aria-label={t('htmlPreview.viewCode')}
                   onClick={() => {
                     setViewMode('code');
                     setInteractive(false);
@@ -542,8 +544,8 @@ const HtmlPreviewNodeView: React.FC<NodeViewProps> = ({
 
                 <button
                   type="button"
-                  title="卡片视图"
-                  aria-label="卡片视图"
+                  title={t('htmlPreview.viewCard')}
+                  aria-label={t('htmlPreview.viewCard')}
                   onClick={() => {
                     setViewMode('card');
                     setInteractive(false);
@@ -559,8 +561,8 @@ const HtmlPreviewNodeView: React.FC<NodeViewProps> = ({
 
                 <button
                   type="button"
-                  title="文字视图"
-                  aria-label="文字视图"
+                  title={t('htmlPreview.viewText')}
+                  aria-label={t('htmlPreview.viewText')}
                   onClick={() => {
                     setViewMode('text');
                     setInteractive(false);
@@ -579,8 +581,8 @@ const HtmlPreviewNodeView: React.FC<NodeViewProps> = ({
                 {editor.isEditable && (
                   <button
                     type="button"
-                    title="更换 HTML 文件"
-                    aria-label="更换 HTML 文件"
+                    title={t('htmlPreview.replaceFile')}
+                    aria-label={t('htmlPreview.replaceFile')}
                     onClick={() => fileInputRef.current?.click()}
                     className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
                   >
@@ -591,8 +593,8 @@ const HtmlPreviewNodeView: React.FC<NodeViewProps> = ({
                 {viewMode === 'preview' && (
                   <button
                     type="button"
-                    title="重新加载预览"
-                    aria-label="重新加载预览"
+                    title={t('htmlPreview.reloadPreview')}
+                    aria-label={t('htmlPreview.reloadPreview')}
                     onClick={() => setReloadNonce((n) => n + 1)}
                     className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
                   >
@@ -602,8 +604,8 @@ const HtmlPreviewNodeView: React.FC<NodeViewProps> = ({
 
                 <button
                   type="button"
-                  title={copied ? '已复制完整源码' : '复制 HTML 源码'}
-                  aria-label="复制 HTML 源码"
+                  title={copied ? t('htmlPreview.copiedSource') : t('htmlPreview.copySource')}
+                  aria-label={t('htmlPreview.copySource')}
                   onClick={handleCopySource}
                   className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
                 >
@@ -616,8 +618,8 @@ const HtmlPreviewNodeView: React.FC<NodeViewProps> = ({
 
                 <button
                   type="button"
-                  title="全屏预览"
-                  aria-label="全屏预览"
+                  title={t('htmlPreview.fullscreenPreview')}
+                  aria-label={t('htmlPreview.fullscreenPreview')}
                   onClick={() => {
                     setInteractive(false);
                     setFullscreen(true);
@@ -630,8 +632,8 @@ const HtmlPreviewNodeView: React.FC<NodeViewProps> = ({
                 {editor.isEditable && (
                   <button
                     type="button"
-                    title="删除 HTML 块"
-                    aria-label="删除 HTML 块"
+                    title={t('htmlPreview.deleteBlock')}
+                    aria-label={t('htmlPreview.deleteBlock')}
                     onClick={() => deleteNode()}
                     className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--fg-secondary)] transition-colors hover:bg-red-500/10 hover:text-red-500 cursor-pointer"
                   >
@@ -649,14 +651,14 @@ const HtmlPreviewNodeView: React.FC<NodeViewProps> = ({
                 e.stopPropagation();
                 setViewMode('preview');
               }}
-              title={`${title || 'HTML 预览'}${sizeBytes > 0 ? ` (${formatBytesReadable(sizeBytes)})` : ''} · 双击展开预览`}
+              title={`${title || t('htmlPreview.defaultTitle')}${sizeBytes > 0 ? ` (${formatBytesReadable(sizeBytes)})` : ''} · ${t('htmlPreview.doubleClickToPreview')}`}
               className={`inline-flex max-w-full cursor-pointer items-center gap-2 rounded-md px-1.5 py-0.5 transition-colors hover:bg-[var(--bg-hover)] ${
                 selected || active ? 'ring-[1.5px] ring-[#2563eb]' : ''
               }`}
             >
               <CodeFileBadgeIcon className="h-4 w-3.5 shrink-0" />
               <span className="truncate text-[14px] font-normal text-[#3b6ff5] hover:underline dark:text-[#60a5fa]">
-                {title || 'HTML 预览'}
+                {title || t('htmlPreview.defaultTitle')}
               </span>
             </div>
           ) : hasSourceRef && viewMode === 'card' ? (
@@ -675,13 +677,13 @@ const HtmlPreviewNodeView: React.FC<NodeViewProps> = ({
                 <div className="min-w-0">
                   <div
                     className="truncate text-[13.5px] font-medium leading-snug text-[var(--fg-primary)]"
-                    title={title || 'HTML 页面'}
+                    title={title || t('htmlPreview.defaultPageTitle')}
                   >
-                    {title || 'HTML 页面'}
+                    {title || t('htmlPreview.defaultPageTitle')}
                   </div>
                   <div className="mt-0.5 flex items-center gap-2 text-[12px] leading-none text-[var(--fg-muted)]">
                     {loadFailed ? (
-                      <span className="text-[var(--danger)]">文件不存在</span>
+                      <span className="text-[var(--danger)]">{t('htmlPreview.fileNotFound')}</span>
                     ) : (
                       sizeBytes > 0 && <span>{formatBytesReadable(sizeBytes)}</span>
                     )}
@@ -692,8 +694,8 @@ const HtmlPreviewNodeView: React.FC<NodeViewProps> = ({
               <button
                 type="button"
                 data-no-block-drag="true"
-                title="展开预览"
-                aria-label="展开预览"
+                title={t('htmlPreview.expandPreview')}
+                aria-label={t('htmlPreview.expandPreview')}
                 onClick={(e) => {
                   e.stopPropagation();
                   setViewMode('preview');
@@ -730,8 +732,8 @@ const HtmlPreviewNodeView: React.FC<NodeViewProps> = ({
                     type="button"
                     data-no-block-drag="true"
                     data-drag-ghost-omit="true"
-                    title="删除 HTML 块"
-                    aria-label="删除 HTML 块"
+                    title={t('htmlPreview.deleteBlock')}
+                    aria-label={t('htmlPreview.deleteBlock')}
                     onClick={(e) => {
                       e.stopPropagation();
                       deleteNode();
@@ -749,13 +751,13 @@ const HtmlPreviewNodeView: React.FC<NodeViewProps> = ({
                 <div className="space-y-1">
                   <div className="text-[13.5px] font-medium text-[var(--fg-primary)]">
                     {uploadingFile
-                      ? '正在保存 HTML 文件…'
+                      ? t('htmlPreview.uploading')
                       : fileDragOver
-                        ? '松开鼠标导入 HTML 文件'
-                        : '点击上传或拖入 HTML 文件'}
+                        ? t('htmlPreview.dropToImport')
+                        : t('htmlPreview.clickOrDropToUpload')}
                   </div>
                   <div className="text-xs text-[var(--fg-muted)]">
-                    支持 .html / .htm 文件（最大 10MB），独立存于附件库并在沙箱中渲染预览
+                    {t('htmlPreview.uploadHint')}
                   </div>
                 </div>
 
@@ -772,7 +774,7 @@ const HtmlPreviewNodeView: React.FC<NodeViewProps> = ({
             {loadFailed ? (
               <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-[var(--bg-surface)] text-xs text-[var(--fg-muted)]">
                 <CodeFileBadgeIcon className="h-8 w-7 opacity-70" />
-                <span>无法读取本地 HTML 附件（文件可能已被移动或删除）</span>
+                <span>{t('htmlPreview.loadFailed')}</span>
                 {editor.isEditable && (
                   <button
                     type="button"
@@ -780,32 +782,32 @@ const HtmlPreviewNodeView: React.FC<NodeViewProps> = ({
                     onClick={() => fileInputRef.current?.click()}
                     className="mt-1 rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] px-3 py-1 text-xs font-medium text-[var(--fg-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
                   >
-                    重新上传 HTML
+                    {t('htmlPreview.reupload')}
                   </button>
                 )}
               </div>
             ) : loadingAsset || !inViewport ? (
               <div className="flex h-full w-full items-center justify-center bg-[var(--bg-surface)] text-xs text-[var(--fg-muted)]">
-                {loadingAsset ? '正在读取本地 HTML 文件…' : 'HTML 预览（滚动至可视区自动加载）'}
+                {loadingAsset ? t('htmlPreview.loadingLocalFile') : t('htmlPreview.lazyLoadPlaceholder')}
               </div>
             ) : srcDoc ? (
               <iframe
                 key={reloadNonce}
-                title={title || 'HTML 沙箱预览'}
+                title={title || t('htmlPreview.sandboxTitle')}
                 srcDoc={srcDoc}
                 sandbox="allow-scripts allow-forms allow-popups"
                 className="block h-full w-full border-0 bg-white"
               />
             ) : (
               <div className="flex h-full w-full items-center justify-center bg-[var(--bg-surface)] text-xs text-[var(--fg-muted)]">
-                HTML 内容为空
+                {t('htmlPreview.emptyContent')}
               </div>
             )}
 
             {/* 拖入新 HTML 文件时的覆盖提示 */}
             {fileDragOver && (
               <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-black/45 text-sm font-medium text-white backdrop-blur-[2px]">
-                松开鼠标替换为新的 HTML 文件
+                {t('htmlPreview.dropToReplace')}
               </div>
             )}
 
@@ -833,7 +835,7 @@ const HtmlPreviewNodeView: React.FC<NodeViewProps> = ({
                     className="flex items-center gap-1.5 rounded-full bg-black/78 px-4 py-2 text-[13px] font-medium text-white shadow-lg backdrop-blur-sm opacity-0 transition-all duration-150 group-hover:opacity-100 hover:bg-black/88 hover:scale-[1.03] cursor-pointer"
                   >
                     <MousePointerClick className="h-4 w-4" />
-                    <span>互动</span>
+                    <span>{t('htmlPreview.interactive')}</span>
                   </button>
                 )}
               </div>
@@ -857,7 +859,7 @@ const HtmlPreviewNodeView: React.FC<NodeViewProps> = ({
                     e.stopPropagation();
                     updateAttributes({ widthPercent: DEFAULT_HTML_WIDTH_PERCENT });
                   }}
-                  title="左右拖动调整预览宽度（双击恢复 100%）"
+                  title={t('htmlPreview.resizeWidthTitle')}
                   className="absolute inset-y-0 left-0 z-20 flex w-3.5 items-center justify-center cursor-ew-resize"
                 >
                   <span className="h-12 w-1.5 rounded-full border border-white/40 bg-black/45 opacity-0 shadow-xs transition-all group-hover:opacity-100 hover:h-16 hover:bg-black/65" />
@@ -870,7 +872,7 @@ const HtmlPreviewNodeView: React.FC<NodeViewProps> = ({
                     e.stopPropagation();
                     updateAttributes({ widthPercent: DEFAULT_HTML_WIDTH_PERCENT });
                   }}
-                  title="左右拖动调整预览宽度（双击恢复 100%）"
+                  title={t('htmlPreview.resizeWidthTitle')}
                   className="absolute inset-y-0 right-0 z-20 flex w-3.5 items-center justify-center cursor-ew-resize"
                 >
                   <span className="h-12 w-1.5 rounded-full border border-white/40 bg-black/45 opacity-0 shadow-xs transition-all group-hover:opacity-100 hover:h-16 hover:bg-black/65" />
@@ -884,7 +886,7 @@ const HtmlPreviewNodeView: React.FC<NodeViewProps> = ({
                 data-no-block-drag="true"
                 data-drag-ghost-omit="true"
                 onPointerDown={startResizeHeight}
-                title="上下拖动调整预览高度"
+                title={t('htmlPreview.resizeHeightTitle')}
                 className="absolute inset-x-0 bottom-0 z-20 flex h-4 items-center justify-center cursor-ns-resize"
               >
                 <span className="h-1.5 w-12 rounded-full border border-white/40 bg-black/45 shadow-xs transition-all group-hover:w-16 group-hover:bg-black/65" />
@@ -897,24 +899,24 @@ const HtmlPreviewNodeView: React.FC<NodeViewProps> = ({
             <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)]/70 px-3.5 py-2">
               <div className="flex min-w-0 items-center gap-2 text-xs font-medium text-[var(--fg-secondary)]">
                 <CodeFileBadgeIcon className="h-4 w-3.5 shrink-0" />
-                <span className="truncate">{title || 'HTML 源码'}</span>
+                <span className="truncate">{title || t('htmlPreview.defaultSourceTitle')}</span>
               </div>
 
-              <div className="flex items-center gap-1">
+              <div className="flex shrink-0 items-center gap-1">
                 {editor.isEditable && (
                   <button
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
-                    className="flex h-7 items-center gap-1 rounded-lg px-2 text-xs text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
+                    className="flex h-7 items-center gap-1 whitespace-nowrap rounded-lg px-2 text-xs text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
                   >
-                    <Upload className="h-3.5 w-3.5" />
-                    <span>更换文件</span>
+                    <Upload className="h-3.5 w-3.5 shrink-0" />
+                    <span>{t('htmlPreview.replaceFileShort')}</span>
                   </button>
                 )}
 
                 <button
                   type="button"
-                  title={copied ? '已复制完整源码' : '复制完整 HTML 源码'}
+                  title={copied ? t('htmlPreview.copiedSource') : t('htmlPreview.copyFullSource')}
                   onClick={handleCopySource}
                   className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
                 >
@@ -927,17 +929,17 @@ const HtmlPreviewNodeView: React.FC<NodeViewProps> = ({
                     setViewMode('preview');
                     setInteractive(false);
                   }}
-                  className="flex h-7 items-center gap-1.5 rounded-lg bg-[var(--accent)] px-2.5 text-xs font-medium text-[var(--accent-fg)] transition-opacity hover:opacity-90 cursor-pointer"
+                  className="flex h-7 items-center gap-1.5 whitespace-nowrap rounded-lg bg-[var(--accent)] px-2.5 text-xs font-medium text-[var(--accent-fg)] transition-opacity hover:opacity-90 cursor-pointer"
                 >
-                  <Eye className="h-3.5 w-3.5" />
-                  <span>预览</span>
+                  <Eye className="h-3.5 w-3.5 shrink-0" />
+                  <span>{t('htmlPreview.preview')}</span>
                 </button>
 
                 {editor.isEditable && (
                   <button
                     type="button"
-                    title="删除 HTML 块"
-                    aria-label="删除 HTML 块"
+                    title={t('htmlPreview.deleteBlock')}
+                    aria-label={t('htmlPreview.deleteBlock')}
                     onClick={() => deleteNode()}
                     className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--fg-secondary)] transition-colors hover:bg-red-500/10 hover:text-red-500 cursor-pointer"
                   >
@@ -949,7 +951,7 @@ const HtmlPreviewNodeView: React.FC<NodeViewProps> = ({
 
             {loadingAsset ? (
               <div className="flex h-40 items-center justify-center text-xs text-[var(--fg-muted)]">
-                正在读取源码…
+                {t('htmlPreview.loadingSource')}
               </div>
             ) : (
               <>
@@ -961,7 +963,7 @@ const HtmlPreviewNodeView: React.FC<NodeViewProps> = ({
                 </pre>
                 {isSourceTruncated && (
                   <div className="border-t border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 px-3.5 py-1.5 text-[11.5px] text-[var(--fg-muted)]">
-                    文件较大，源码视图仅展示前 200KB 内容；点击右上角复制按钮可复制完整源码。
+                    {t('htmlPreview.sourceTruncatedNotice')}
                   </div>
                 )}
               </>
@@ -986,14 +988,14 @@ const HtmlPreviewNodeView: React.FC<NodeViewProps> = ({
           >
             <div className="flex h-[88vh] w-[92vw] max-w-6xl flex-col overflow-hidden rounded-2xl border border-[var(--border-default)] bg-[var(--bg-elevated)] shadow-2xl">
               <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-4 py-2.5">
-                <div className="flex items-center gap-2 text-sm font-medium text-[var(--fg-primary)]">
+                <div className="flex min-w-0 items-center gap-2 text-sm font-medium text-[var(--fg-primary)]">
                   <CodeFileBadgeIcon className="h-4 w-3.5 shrink-0" />
-                  <span>{title || 'HTML 沙箱预览'}</span>
+                  <span className="truncate">{title || t('htmlPreview.sandboxTitle')}</span>
                 </div>
-                <div className="flex items-center gap-1.5">
+                <div className="flex shrink-0 items-center gap-1.5">
                   <button
                     type="button"
-                    title="重新加载"
+                    title={t('htmlPreview.reload')}
                     onClick={() => setReloadNonce((n) => n + 1)}
                     className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--fg-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
                   >
@@ -1001,7 +1003,7 @@ const HtmlPreviewNodeView: React.FC<NodeViewProps> = ({
                   </button>
                   <button
                     type="button"
-                    aria-label="关闭全屏"
+                    aria-label={t('htmlPreview.exitFullscreen')}
                     onClick={() => setFullscreen(false)}
                     className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--fg-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg-primary)] cursor-pointer"
                   >
@@ -1013,7 +1015,7 @@ const HtmlPreviewNodeView: React.FC<NodeViewProps> = ({
                 {srcDoc && (
                   <iframe
                     key={`fs-${reloadNonce}`}
-                    title={title || 'HTML 全屏沙箱预览'}
+                    title={title || t('htmlPreview.fullscreenSandboxTitle')}
                     srcDoc={srcDoc}
                     sandbox="allow-scripts allow-forms allow-popups"
                     className="block h-full w-full border-0 bg-white"
@@ -1100,7 +1102,7 @@ export const HtmlPreviewNode = Node.create<HtmlPreviewNodeOptions>({
     return [
       'div',
       mergeAttributes(HTMLAttributes, { 'data-html-preview-block': 'true' }),
-      'HTML 预览',
+      i18nT('document:htmlPreview.defaultTitle'),
     ];
   },
 
